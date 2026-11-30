@@ -50,7 +50,7 @@ $explicitOnly = @('NetworkRaceTests', 'ChainRushProbeTests', 'BotLapBenchTests')
 $rules = @(
     # Lap eligibility is separate from the ordinary test table; see VERIFICATION §4-4 (one rule source).
     @{ Pattern = '^Assets/_Project/Data/Circuit_(Stadium|Skyway|FingerLanes|PalmCoast|SummitDrop)\.asset$'; Classes = @('ChainRushCircuitTests'); LapAsset = $true; Why = '트랙 정의: 해당 트랙의 Lap 칸' }
-    @{ Pattern = '^Assets/_Project/Data/TrackLook_'; Tests = @('ChainRushFlowTests.Race_WithATrackLook_'); Fingerprint = $false; Why = '트랙 표현 SO (주행 시뮬 참조 없음)' }
+    @{ Pattern = '^Assets/_Project/Data/TrackLook_'; Tests = @('ChainRushFlowTests.Race_WithATrackLook', 'ChainRushFlowTests.Race_FingerLanesLook_'); Fingerprint = $false; Why = '트랙 표현 SO (주행 시뮬 참조 없음)' }
     # The runner's model, clips' controller, looks, materials and portraits (docs/PROPOSAL_RUNNER_UNITY.md, DECISIONS
     # 2026-11-16 "러너 캐릭터 Unity 반영 1·2단계"). Before the decoration line, which would take the runner's materials
     # and textures. No colliders in them; the fingerprint stays in, as the user asked when the model was swapped.
@@ -59,10 +59,10 @@ $rules = @(
     # Revisit when a prefab or builder starts using this model (docs/DECISIONS.md 2026-11-09 "Blender 시험 제작").
     @{ Pattern = '^Assets/_Project/Art/Models/ShortcutSign\.fbx(\.meta)?$'; Classes = @(); Fingerprint = $false; Why = '지름길 표지판 FBX (아직 참조하는 코드·씬·프리팹 없음)' }
     # Decoration kit FBX read only by the exterior builders (docs/ART_REQUEST_PROPS.md).
-    @{ Pattern = '^Assets/_Project/Art/Models/(RockKit|TreeKit|RoadsideKit)\.fbx(\.meta)?$'; Classes = @(); Fingerprint = $false; Why = '장식 킷 FBX (장식 빌더만 읽는다, 시뮬 참조 없음)' }
-    @{ Pattern = '^' + $scripts + 'Editor/ChainRush/(.*EnvironmentBuilder|ExteriorAssets|ExteriorKit|RoadCorridor)\.cs$'; Classes = @(); Fingerprint = $false; Why = '장식 빌더 (침범 검사와 구조 테스트로 확인)' }
+    @{ Pattern = '^Assets/_Project/Art/Models/(CabinKit|CityTowerKit|RoadsideKit|RoadsideNatureKit|RockKit|SkylineTowerKit|TownHouseKit|TreeKit)\.fbx(\.meta)?$'; Classes = @(); Fingerprint = $false; Why = '장식 킷 FBX (장식 빌더만 읽는다, 시뮬 참조 없음)' }
+    @{ Pattern = '^' + $scripts + 'Editor/ChainRush/(.*EnvironmentBuilder|CityTowerAssembly|ExteriorAssets|ExteriorKit|RoadCorridor|TownHouseAssembly)\.cs$'; Classes = @(); Fingerprint = $false; Why = '장식 빌더 (침범 검사와 구조 테스트로 확인)' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/ChainRushCircuitSceneBuilder\.cs$'; Classes = @('ChainRushCircuitTests'); LapTracks = @('*'); Why = '트랙 생성: 개별 Create...Track만 바뀌었으면 영향 평가로 그 트랙만 좁힌다' }
-    @{ Pattern = '^' + $runtime + 'Race/TrackLook\.cs$'; Tests = @('ChainRushFlowTests.Race_WithATrackLook_'); Fingerprint = $false; Why = '도로·벽·차선 표현 (시뮬 참조 없음)' }
+    @{ Pattern = '^' + $runtime + 'Race/TrackLook\.cs$'; Tests = @('ChainRushFlowTests.Race_WithATrackLook', 'ChainRushFlowTests.Race_FingerLanesLook_'); Fingerprint = $false; Why = '도로·벽·차선 표현 (시뮬 참조 없음)' }
     @{ Pattern = '^' + $runtime + 'Race/CircuitScenery\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushRoadTests'); CheckPaint = $true; Why = '도로 깔기·가드 틈과 차선 칠을 diff로 구분' }
     @{ Pattern = '^(Packages|ProjectSettings)/';                    All = $true;  Why = '패키지·프로젝트 설정' }
     @{ Pattern = '^Assets/_Project/(Data|Scenes)/';                 All = $true;  Why = 'SO 값·씬은 시뮬에 들어간다' }
@@ -79,7 +79,7 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Motion/';                        All = $true; LapTracks = @('*'); Why = '코어 시뮬 (RunnerMotor 가 부르는 이동 규칙)' }
     @{ Pattern = '^' + $runtime + 'Track/Centerline\.cs$';          All = $true; LapTracks = @('*'); Why = 'RunnerMotor·GrappleController 가 쓰는 트랙 좌표계' }
     @{ Pattern = '^' + $runtime + 'Track/(TrackFrame|TrackCoord)\.cs$'; All = $true; LapTracks = @('*'); Why = 'RunnerMotor·GrappleController 가 쓰는 트랙 좌표계' }
-    @{ Pattern = '^' + $runtime + 'Track/(LapCounter|TrackDefinition)\.cs$'; Classes = @('ChainRushCircuitTests') + $net; LapTracks = @('*'); Why = '서킷 랩·정의 (RaceOrder·SimSnapshotCodec 이 쓴다)' }
+    @{ Pattern = '^' + $runtime + 'Track/(LapCounter|TrackDefinition)\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushFlowTests') + $net; LapTracks = @('*'); Why = '서킷 랩·정의 (RaceOrder·SimSnapshotCodec·ChainRushFlowTests 가 쓴다)' }
     @{ Pattern = '^' + $runtime + 'Track/';                         Classes = $course + @('ChainRushPresentationTests', 'ChainRushReplayTests'); LapTracks = @('*'); Why = '노면·트랙 조각' }
     @{ Pattern = '^' + $runtime + 'Race/CircuitRace\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushWorldTests', 'ChainRushControllerCostTests', 'ChainRushReplayTests', 'ChainRushRollbackTests', 'ChainRushFlowTests') + $net; LapTracks = @('*'); Why = '서킷 구성·랩·앵커' }
     @{ Pattern = '^' + $runtime + 'Control/(IInputSource|TickInput)\.cs$'; All = $true; LapTracks = @('*'); Why = '시뮬이 소비하는 컨트롤러 입력' }
@@ -91,9 +91,9 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Tutorial(/|$)'; Classes = @('ChainRushTutorialTests'); Fingerprint = $false; Why = '튜토리얼 스테이지·진행 판정 (레이스 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/(GameSettings|ScreenOptions)\.cs$'; Classes = @('ChainRushPresentationTests'); Tests = @('ChainRushFlowTests.Lobby_'); Fingerprint = $false; Why = '설정 값 (로비 설정 페이지가 바꾸고 레이스에서는 ChainRushAudio·FollowCamera 가 읽는다. 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/(RaceAssembler|RaceSetup|SpeedScale)\.cs$'; Classes = @('ChainRushFlowTests', 'ChainRushProfileTests', 'ChainRushRaceFieldTests', 'ChainRushBotRaceTests'); LapTracks = @('*'); Why = '트랙 정의·속도·프로필을 러너에 전달, 상대 월드 조립 (표현만 바뀌면 영향 평가로 Lap 제외)' }
-    @{ Pattern = '^' + $runtime + 'Flow/(Lobby(/|$)|LobbyMenu\.cs$|RunnerPreview\.cs$|TitleScreen\.cs$)'; Classes = @('ChainRushBotRaceTests'); Tests = @('ChainRushFlowTests.Lobby_', 'ChainRushFlowTests.Race_FromTheLobby_RacesTheChosenDefinitionAndCountsIn'); Fingerprint = $false; Why = '타이틀·로비 화면 (Lobby_TrackChoices가 실제 메뉴와 저장 원본을 비교, 시뮬은 읽지 않는다)' }
+    @{ Pattern = '^' + $runtime + 'Flow/(Lobby(/|$)|LobbyMenu\.cs$|RunnerPreview\.cs$|TitleScreen\.cs$)'; Classes = @('ChainRushBotRaceTests'); Tests = @('ChainRushFlowTests.Title_', 'ChainRushFlowTests.Lobby_', 'ChainRushFlowTests.Race_FromTheLobby_RacesTheChosenDefinitionAndCountsIn'); Fingerprint = $false; Why = '타이틀·로비 화면 (Title_*·Lobby_TrackChoices가 실제 메뉴와 저장 원본을 비교, 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/';                          Classes = @('ChainRushFlowTests', 'ChainRushProfileTests'); Why = '타이틀·로비·레이스 조립 (DECISIONS 2026-10-19 "M2 씬 구성")' }
-    @{ Pattern = '^' + $runtime + 'RunnerProfile\.cs$';             Classes = @('ChainRushProfileTests', 'ChainRushFlowTests', 'ChainRushReplayTests'); LapTracks = @('*'); Why = '러너 프로필 (DECISIONS 2026-10-19 "M2-b 러너 프로필")' }
+    @{ Pattern = '^' + $runtime + 'RunnerProfile\.cs$';             Classes = @('ChainRushProfileTests', 'ChainRushFlowTests', 'ChainRushReplayTests', 'ChainRushTutorialTests'); Tests = @('ChainRushCornerSwingTests.Swing_BoosterOnAShortenedRope_GoesAtTheHooksSpeed(\(|$)'); LapTracks = @('*'); Why = '러너 프로필 (DECISIONS 2026-10-19 "M2-b 러너 프로필", CreateInstance<RunnerProfile> 테스트 포함)' }
     @{ Pattern = '^' + $runtime + 'Control/(KeyboardMouseInputSource|InputLatch)\.cs$'; Classes = @('ChainRushInputSourceTests'); LapTracks = @('*'); Why = '장치 입력 경로'; Note = '②에서 Run Device Input Tests 도 1회 (§9-2)' }
     @{ Pattern = '^' + $runtime + 'Control/(InputLog|InputLogFile|InputRecorder|InputReplay|TickInputCodec)\.cs$'; Classes = @('ChainRushReplayTests', 'ChainRushRollbackTests', 'ChainRushWorldTests') + $net; Why = '입력 기록·재생' }
     @{ Pattern = '^' + $runtime + 'Visuals/(NightUi|RunnerTilt|RunnerLook)\.cs$'; Classes = @('ChainRushPresentationTests', 'ChainRushInputSourceTests'); Fingerprint = $false; Why = '표현 (시뮬 참조는 RunnerProfile 의 RunnerLook 주석뿐)' }

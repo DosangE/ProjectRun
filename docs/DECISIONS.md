@@ -10,6 +10,29 @@
 
 ---
 
+## 2026-11-30 · `tools/select-tests.ps1` 테스트 선택 표 누락 6건 보강 (`fix/select-tests-table-gaps`)
+
+- **결정 (사용자 2026-11-30 HANDOFF 다음 작업 → 추천 §3-2 요청서 "ㄱㄱ", 구현 `antigravity`)**: `tools/select-tests.ps1` 의 경로→테스트 매핑 누락 6건을 실제 `git grep` 근거로 보강했다(`Assets/`·`Packages/`·`ProjectSettings/` 무변경).
+  - **장식 킷 FBX 5종 추가** (`select-tests.ps1:62`): 기존 `RockKit|TreeKit|RoadsideKit` 에 `CabinKit|CityTowerKit|RoadsideNatureKit|SkylineTowerKit|TownHouseKit` 을 추가했다(`Assets/_Project/Scripts/Runtime/`·`Tests/` 참조 0건 확인, 장식 빌더만 읽음).
+  - **장식 공용 조립 빌더 2종 추가** (`select-tests.ps1:63`): `CityTowerAssembly`·`TownHouseAssembly` 를 장식 빌더 줄에 추가했다(기존에는 `Editor/` 전체 규칙 `:69` 로 떨어졌음; `Runtime/`·`Tests/` 참조 0건 확인).
+  - **`RunnerProfile.cs` 의 `CreateInstance<RunnerProfile>` 테스트 보강** (`select-tests.ps1:96`): `ChainRushTutorialTests`(`ChainRushTutorialTests.cs:41`) 와 `ChainRushCornerSwingTests.Swing_BoosterOnAShortenedRope_GoesAtTheHooksSpeed(\(|$)`(`ChainRushCornerSwingTests.cs:328-331`, v0.7.1 게이트에서 `OnValidate` 검사 추가로 뒤늦게 실패가 드러난 케이스)를 추가했다.
+  - **`TrackDefinition.cs`·`LapCounter.cs` 에 `ChainRushFlowTests` 추가** (`select-tests.ps1:82`): `CreateInstance<TrackDefinition>` 6곳(`ChainRushFlowTests.cs:91,104,114,716,738,852`)과 `LapCounter` 3곳(`:962,1412,1554`)을 덮는다.
+  - **`TrackLook_*.asset` · `TrackLook.cs` 접두사 수정** (`select-tests.ps1:53,65`): 기존 `ChainRushFlowTests.Race_WithATrackLook_` 의 끝 `_` 때문에 `Race_WithATrackLookSky_*`(`:1844`)·`Race_WithATrackLookLight_*`(`:1900`)·`Race_WithATrackLookWithoutItsOwnLight_*`(`:1919`) 가 빠지고, 실제 FINGER 에셋을 읽는 `Race_FingerLanesLook_*`(`:1760`) 도 누락됐다 → `ChainRushFlowTests.Race_WithATrackLook`, `ChainRushFlowTests.Race_FingerLanesLook_` 로 수정.
+  - **`TitleScreen.cs` 에 `ChainRushFlowTests.Title_` 추가** (`select-tests.ps1:94`): `TitleScreen` 을 여는 테스트 2건(`ChainRushFlowTests.cs:132,151`)을 추가했다.
+- **버린 대안**: `docs/RULES/VERIFICATION.md` §4-4 에 "SO `OnValidate` 추가 시 `CreateInstance` 테스트 grep" 규칙 문구를 함께 넣기(하네스 보호 파일이라 `guard.ps1` 차단 대상, 별도 합의로 남김). `Race_SkywayHighway_ClosesBothEndsAndJoinsRampsWithoutInteriorGuards`(`ChainRushFlowTests.cs:1233`) 를 `TrackLook` 줄에 추가하기(승인된 §3-2 범위 밖).
+- **검증 (비-Unity 문서·도구 검증, CLAUDE.md §9-2)**:
+  - UTF-8 with BOM 유지 확인(`239,187,191`).
+  - 과거 실제 커밋 12건 `-Range` 전후 대조(경고 0):
+    - `39b39d8^..39b39d8` (`TrackLook_*.asset` 3개): `Race_WithATrackLook_` 1개 → `Race_FingerLanesLook_`, `Race_WithATrackLook` 2개(지문 없음).
+    - `89fdba9^..89fdba9` (`TrackLook.cs`·`TrackLook_PalmCoast.asset`): 두 경로 모두 `Race_WithATrackLook*`, `Race_FingerLanesLook_*`, 지문 없음.
+    - `386895a^..386895a` (`TitleScreen.cs`): `ChainRushFlowTests.Title_*` 추가 확인.
+    - `79628b9^..79628b9` (`RunnerProfile.cs`): `ChainRushTutorialTests`, `ChainRushCornerSwingTests.Swing_BoosterOnAShortenedRope_GoesAtTheHooksSpeed` 추가 확인.
+    - `08194c7^..08194c7` (`TrackDefinition.cs`): `ChainRushFlowTests` 추가 확인.
+    - `ac1ebeb^..ac1ebeb` (`TownHouseKit.fbx`)·`aa2734f^..aa2734f` (`CityTowerKit.fbx`)·`39e6f61^..39e6f61` (`SkylineTowerKit.fbx`·`CityTowerAssembly.cs`)·`ba606ca^..ba606ca` (`CabinKit.fbx`)·`d006c63^..d006c63` (`RoadsideNatureKit.fbx`)·`a7032bd^..a7032bd` (`CityTowerAssembly.cs`): 모두 `전체` → `PlayMode 없음, 지문 없음`.
+    - `4951ac3^..4951ac3` (`TownHouseAssembly.cs`·`TrackLook_*.asset`): `전체` → `TownHouseAssembly.cs` `PlayMode 없음, 지문 없음` + `TrackLook` 2개 접두사만 선택.
+- **독립 검토 (`tools/agent-relay.ps1 -Target claude -Role review -Base dev -IncludeWorktree -RunId select-tests-gaps-r1`, `구현: antigravity` → `검토: claude`, `docs/RULES/SUBAGENTS.md` §7-6)**: `exit=0`, `verdict=PASS` (session `a16c6f10-7647-4bbf-b91f-2909fa2da27a`, 65.04 s, `$0.61`). 막는 지적 0건. 범위 밖 제안 2건(실제 코드 대조 확인): ① `ChainRushBotRaceTests.cs:430` `ArmFinish` 도 `LapCounter` 를 읽으나 `:82` 에 없음 → 남은 후보로 기록 ② `ChainRushFlowTests.cs:2716` (`LobbyLapSetup`) 도 `TrackLook` 을 읽으나 Lap 전용이라 일반 선택 대상 아님.
+- **남은 것**: `docs/RULES/VERIFICATION.md` §4-4 영향 평가에 "SO `OnValidate` 변경 시 `CreateInstance` 테스트 grep" 규칙 문구를 넣을지 여부(보호 파일 별도 합의). `select-tests.ps1` 추가 후보 — `LapCounter` 줄(`:82`)에 `ChainRushBotRaceTests`(`ChainRushBotRaceTests.cs:430`) 추가 여부, `TrackLook` 줄(`:53,65`)에 `Race_SkywayHighway_ClosesBothEndsAndJoinsRampsWithoutInteriorGuards`(`ChainRushFlowTests.cs:1233`) 포함 여부.
+
 ## 2026-11-30 · 남은 세 트랙도 자기 조명: FINGER = PALM 값, STADIUM = 밤 투광등, SUMMIT = 고산의 맑은 날 (`feature/track-lighting-rest`)
 
 - **결정 (사용자 2026-11-30 HANDOFF "다음작업후보" → 추천 "B(남은 트랙 조명) 다음 A(PALM·STADIUM 장식)" 에 "추천대로, agy 동시 작업할 것도 작업시켜서" → 요청서(대화) "추천대로 ㄱㄱ" → 비교 렌더 뒤 "네 추천대로 하겠다" → 플레이 "좋다 커밋푸시병합")**: 다섯 트랙이 모두 자기 조명(`TrackLook.ownLight`)을 갖는다. 서킷 씬의 공용 조명(해 `(0.83, 0.93, 1)` × 1.9, Flat 앰비언트 `(0.34, 0.38, 0.54)`)은 이제 look 이 없는 레이스(씬을 직접 열 때, `RaceAssembler.cs:100-104`)만 쓴다.
