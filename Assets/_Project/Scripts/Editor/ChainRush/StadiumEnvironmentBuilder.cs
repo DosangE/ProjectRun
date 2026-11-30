@@ -62,7 +62,11 @@ namespace ProtoHarness.Editor.ChainRush
                 ExteriorAssets.Palette("Stadium", "Marking", new Color(0.93f, 0.93f, 0.90f), 0.05f),
                 ExteriorAssets.Palette("Stadium", "Accent", new Color(0.96f, 0.78f, 0.18f), 0.05f),
                 new ExteriorAssets.Lanes(1.22f, 99f, false, true),
-                ExteriorAssets.BuildSky("Stadium", new Color(0.012f, 0.016f, 0.05f), new Color(0.06f, 0.06f, 0.13f), new Color(0.11f, 0.11f, 0.19f), 0.22f, true, 60f, 300f));
+                ExteriorAssets.BuildSky("Stadium", new Color(0.012f, 0.016f, 0.05f), new Color(0.06f, 0.06f, 0.13f), new Color(0.11f, 0.11f, 0.19f), 0.22f, true, 60f, 300f),
+                // Floodlights under the night sky (user 2026-11-30, candidate A of two compared renders): a dimmer, slightly
+                // warm white for the sun and a dark navy ambient, where the race scene's bright cold day sun lit the night.
+                new ExteriorAssets.Lighting(new Color(0.95f, 0.93f, 0.88f), 1.2f,
+                    new Color(0.20f, 0.23f, 0.36f), new Color(0.24f, 0.24f, 0.30f), new Color(0.14f, 0.13f, 0.14f)));
 
         private static GameObject BuildPrefab()
         {

@@ -64,7 +64,11 @@ namespace ProtoHarness.Editor.ChainRush
                 Palette("Marking", new Color(0.49f, 0.40f, 0.27f)), Palette("Accent", new Color(0.67f, 0.51f, 0.24f)),
                 new ExteriorAssets.Lanes(7.2f, 20f, false, false),
                 ExteriorAssets.BuildSky("Summit", new Color(0.19f, 0.43f, 0.70f), new Color(0.73f, 0.80f, 0.82f),
-                    new Color(0.93f, 0.94f, 0.92f), 0.23f, false, 230f, 850f));
+                    new Color(0.93f, 0.94f, 0.92f), 0.23f, false, 230f, 850f),
+                // A clear mountain day (user 2026-11-30, candidate B of two compared renders): a near-white sun and a bluer
+                // sky ambient; the race scene's cold sun and flat violet ambient turned the crags navy.
+                new ExteriorAssets.Lighting(new Color(1f, 0.98f, 0.95f), 1.6f,
+                    new Color(0.64f, 0.75f, 0.90f), new Color(0.66f, 0.69f, 0.70f), new Color(0.38f, 0.35f, 0.30f)));
         }
 
         private static Material Palette(string name, Color colour) => ExteriorAssets.Palette("Summit", name, colour);
