@@ -10,6 +10,29 @@
 
 ---
 
+## 2026-11-30 · 가속할 때 조향이 확 꺾임: 회전 한계는 달리기 속도 × 1.3 의 회전율에서 더 오르지 않는다 (`feature/steer-accel-snap`)
+
+- **문제** (사용자 2026-11-27 "가속했을때 조향이 확 꺾이는 부분이 있는데", 2026-11-28 어느 가속인지에 "1,2,3 이었던거 같은데" — 부스트존·부스터가 끝날 때·스윙 놓은 직후): 땅 위 회전 한계는 속도 ÷ 최소 반경 25 m(상한 120 °/s)라 속도에 비례한다. 반경을 넓히는 것은 부스터(×2)·드래프트(×1.3)가 켜져 있는 동안뿐이라, 그 밖의 빠른 상태에서 초당 회전각이 커졌다(서킷 값, 속도 등급 Fast): 달리기 20 m/s 45.8 °/s, 스윙 놓기 29 m/s 66.5, 부스터가 끝나는 틱 32 m/s 36.7 → 73.3(반경 ×2 → ×1 이 한 틱에), 부스트존 55 m/s 120(필요한 구심 가속 약 115 m/s² 가 옆 접지력 60 을 넘어 방향이 먼저 돌고 몸이 미끄러진다).
+- **재현** (`BotLapBenchTests.Trace_Solo(PalmCoast|SummitDrop, Normal)`, 기존 Explicit 진단 — 새 파일 없음, scratchpad 분석은 땅·스윙 아닌 틱만): 평범한 달리기 최대 50.5 °/s 에 대해 부스터 끝 26건 중 10건·스윙 놓기 45건 중 13건이 달리기 한계 ×1.1 을 넘어 최대 67 °/s(26~29 m/s, 조향 1.0). 부스터를 걸고 스윙해 놓으면 부스터도 거의 같은 틱에 끝나 2·3 이 겹친다(PALM s562~566, s1414). 부스트존은 봇이 직선에서 조향하지 않아(0.2 이하) 재현되지 않았다 — 계산과 EditMode 테스트로만 확인.
+- **결정** (사용자 2026-11-28 "추천대로 해봐라", 안 A2): `RunDrive.Settings.MaxTurnSpeed` 를 두고 `TurnLimit` 을 `MaxTurnSpeed ÷ MinTurnRadius` 이하로 묶는다. `RunnerMotor` 가 `RunSpeed × turnSpeedCapScale`(새 직렬화 필드, 기본 1.3 — 경사 배율 상한, 씬 YAML 에 없어 코드 기본값)로 채운다. 반경 배율을 곱하기 전 값에 거는 상한이라 부스터·드래프트 중 회전은 그대로다(처음 설계는 속도를 먼저 깎아 부스터 중 36.7 → 29.8 이 됐다 — `SlipstreamTests.cs:233` 을 읽다 바꿨다). 0 이면 상한 없음(기존 테스트의 `Settings` 초기화는 0 이라 그대로). 속도 등급마다 상한이 같이 움직인다(Normal 47.7·Fast 59.6·VeryFast 71.5 °/s) — 반경 25 m 는 등급과 무관. 그래서 `maxTurnRate` 120 은 어느 등급에서도 닿지 않는다.
+  - 지금 값(Fast): 달리기 45.8·드래프트 45.8·부스터 36.7·부스터+드래프트 33.5 그대로, 가장 가파른 내리막 26 m/s 59.6(경계), 스윙 놓기·부스터 끝·부스트존·부스트존+드래프트(97 이던 것)·내리막+견인 모두 59.6.
+- **버린 대안**: A1 상한 = 달리기 속도(46 °/s) — 내리막·견인까지 반경이 넓어지고 스윙 놓은 뒤 반경 약 36 m 라 탈출 라인이 크게 바뀐다. 부스터 끝 단계 점프만 서서히 바꾸기(나) — 부스트존이 풀리지 않는다. 이번 범위 밖으로 둔 것: 부스터 끝 단계 점프 완화(지금 36.7 → 59.6, ×1.6).
+- **병합 전 리뷰** (Tier 1 ③ — 공개 struct `RunDrive.Settings` 에 필드 추가):
+  - `unity-reviewer`: 치명·중대·보통 0, 주석 정확도 제안 2 → 둘 다 고쳤다(`RunnerMotor.cs` 의 "downhill and catch-up as before", `RunDrive.cs` 의 "already keep under").
+  - Codex(`adversarial-review --base dev`) `needs-attention` 중간 2건:
+    - ① 고속 가드 접촉에서 실제 회전이 봇이 읽는 상한을 넘는다(`GuardContact.TurnOut` 의 바닥 60 °/s) → **고치지 않음**. dev 에서도 달리기 20 m/s(한계 45.8)로 가드에 닿으면 60 °/s 로 돌았다 — 새로 생긴 어긋남이 아니고, 부스트존에서는 120 → 60 으로 오히려 줄었다. 바닥값은 "가드가 러너를 돌리지 않으니 플레이어가 돌려 나온다"(2026-11-04) 결정이다.
+    - ② 내리막과 견인이 겹치면(최대 31 m/s) 71 → 59.6 °/s, 부스트존 위 드래프트 97 → 59.6 → 사용자 2026-11-30 "추천대로 ㄱㄱ"(안 가: 겹치면 상한을 받는다, 주석을 사실대로). 견인을 넣어 상한을 세는 안(나)은 견인이 `RacerState` 밖이라 봇이 읽는 `RunnerMotor.TurnLimit` 과 실제 회전이 어긋난다(2026-11-27 견인 Q4 와 같은 이유). 배율 1.55 로 겹침까지 보존하는 안(다)은 부스터 끝(73)·스윙 놓기(66)가 거의 그대로라 버렸다. 같은 회전율에서 상한이 낮아지면 `TurnCost` 비율이 커져 감속이 조금 더 크다.
+- **검증** (에디터 6000.3.19f1, 모두 `test-runs.ps1 -Record`):
+  - 고치기 전 `RunDriveTests` `testcasecount="9" result="Failed(Child)" passed="6" failed="3"` (2026-11-28 08:08:10Z) — `Expected: 59.5876122f +/- 0.00100000005f But was: 120.0f` / `73.3386002f` / `66.4631042f`.
+  - 고친 뒤 EditMode `!Enemy` `testcasecount="510" result="Passed" passed="510" failed="0"` (08:09:52Z).
+  - PlayMode 영향 범위(바뀐 것 `RunDrive.TurnLimit` → 읽는 곳 `RunDrive.Turn`·`RunnerMotor.TurnLimit`(`RaceBot.cs:92`·`TrackFollower.cs:44`)·`ChainRushProbeTests` → 고른 것): `ChainRushSteeringTests`·`ChainRushCornerSwingTests`·`ChainRushFlowTests`·`ChainRushDraftTests`·`ChainRushContactTests`·`ChainRushDriftTests`·`ChainRushCurveTests`·`ChainRushSlopeTests`·`RaceBotTests`·`ChainRushBotRaceTests`·`ChainRushReplayTests`(서킷 지문)·`ChainRushRollbackTests`·`ChainRushProbeTests`·`ChainRushCircuitTests`, `!Device !Enemy !NetEndReplay !^Lap$` → `testcasecount="215" result="Passed" passed="211" failed="0" skipped="4"` (08:11:42Z, 건너뜀 4 는 `ChainRushProbeTests` 의 Explicit 탐침). `select-tests.ps1` 은 코어 시뮬이라 "전체" 판정.
+  - Lap 5트랙 × 3속도 + FINGER 지름길(도구 출력 그대로) `testcasecount="17" result="Passed" passed="17" failed="0"` (08:26:20Z).
+  - 봇 벤치 `Race_FourSeedsTwoTracks(Normal|Hard)` + `Trace_Solo` 2 `testcasecount="4" result="Passed" passed="4"` (08:32:35Z).
+  - 주석 수정 뒤 EditMode `!Enemy` `testcasecount="510" result="Passed" passed="510" failed="0"` (2026-11-30 02:42:33Z). PlayMode 는 다시 돌리지 않았다 — 그 뒤 바뀐 줄은 주석 4줄뿐이다.
+- **봇 레이스 측정** (ALPHA 4명, 시드 4개, 견인 켬; dev 는 2026-11-27 "견인" 의 리뷰 대응 판 — BotBench TSV 06:25Z 행): 중앙값 / 최악 s — STADIUM Hard 58.16 / 58.36 → 58.52 / 59.30, SUMMIT Hard 66.88 / 73.54 → 66.87 / 67.56, STADIUM Normal 62.74 / 63.86 → 62.46 / 63.90, SUMMIT Normal 77.79 / 78.46 → 78.57 / 78.86. 낙하·미완주 0. **스윙 끊김 86 → 118**(+37%, 칸마다 늘었다) — 스윙 놓은 뒤 반경이 넓어져 러너끼리 더 닿는 것으로 보이나 가르지 않았다. 회전율 재측정: 부스터 끝·스윙 놓기 최대 65~67 → 60 °/s, PALM 한 바퀴 7,174 → 7,180틱.
+- **사용자 플레이**: 2026-11-30 "좋다 커밋 병합 푸시".
+- **남은 것·확인 못 한 것**: 스윙 끊김 증가의 원인, 부스트존에서 사람이 키를 끝까지 누를 때의 실주행(봇은 재현 안 함), 부스터 끝 단계 점프(36.7 → 59.6), 부스터 표시가 켜진 22~24 m/s 에서 64~66 °/s 가 나온 틱(SUMMIT s452·s708, PALM s1775 — 수정 전과 같은 값이라 이번 변경과 무관, 출처 미확인), `BOT_TUNING_LOG` 기준선 재측정(별도 요청서).
+
 ## 2026-11-28 · 비-Unity sparse worktree: Unity 가 읽지 않는 작업만 `--no-checkout` + cone 5폴더 트리에서, 훅이 우회 명령과 다른 트리의 보호 파일을 막는다 (`docs/sparse-worktree-and-reviewer`)
 
 - **결정 (사용자 2026-11-28 "ㅇㅋ 진행해보자")**: 요청서 `docs/PROPOSAL_SPARSE_WORKTREE_AND_REVIEWER.md` v4 의 Q1~Q3 모두 (a). 규칙은 CLAUDE.md §0 Git·실행, §7 병렬 절대 금지 1번, §9-2 와 `docs/RULES/BRANCHING.md` §9-4(신설), `docs/RULES/SUBAGENTS.md` §7-6.

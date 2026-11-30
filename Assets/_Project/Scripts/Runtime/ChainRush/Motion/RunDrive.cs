@@ -97,7 +97,8 @@ namespace ProtoHarness.ChainRush.Motion
         // speed / MinTurnRadius when that is set. A booster's speed must not buy a tighter turn (user 2026-11-04 "오히려
         // 덜꺽여야"), so its radius is wider by BoostTurnRadiusScale; a draft's boost widens it
         // the same way (TurnRadiusScale). Above MaxTurnSpeed the rate stops growing: it holds at that speed's rate on
-        // MinTurnRadius, which a booster's and a draft's wider radius already keep under.
+        // MinTurnRadius. A booster's or a draft's wider radius keeps it under that until the speed is far past (a draft
+        // over 33.8 m/s, a booster over 52 at the circuit's values, as on a pad).
         public static float TurnLimit(Vector3 velocity, float radiusScale, in Settings settings)
         {
             if (settings.MinTurnRadius <= 0f) return settings.MaxTurnRate;

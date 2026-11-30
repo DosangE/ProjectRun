@@ -40,7 +40,8 @@ namespace ProtoHarness.ChainRush
         [SerializeField] private float boostTurnRadiusScale = 2f;
         // Above run speed times this the turn rate stops growing with speed (user 2026-11-28, "가속했을때 조향이 확
         // 꺾이는"): a pad's 55 m/s reached 120 degrees a second, a booster ending at 32 m/s 73, a swing let go at 29 m/s 66,
-        // against a run's 46. 1.3 is the slope's top scale, so a downhill run and a catch-up turn as before.
+        // against a run's 46. 1.3 is the slope's top scale, so a downhill run or a catch-up alone turns as before; both
+        // together go past it and are held to it (user 2026-11-30, review: 71 down to 60 degrees a second at the most).
         [SerializeField] private float turnSpeedCapScale = 1.3f;
         // Turning costs speed on the ground (KartRider style): the run target, and a booster's, drops by turnSpeedLoss times
         // turnSpeedLossScale times how hard the runner turns (its turn rate over the turn limit). 0 turns it off. The scale
