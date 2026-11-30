@@ -76,9 +76,10 @@ namespace ProtoHarness.Editor.ChainRush
             return material;
         }
 
-        // The grains a road or wall surface is textured with (user 2026-11-02, "실제 아스팔트 도로 같은 디자인"), and the
-        // leaves on SUMMIT's bushes (docs/ART_REQUEST_PROPS.md K12). A new grain goes last: the seed is its number.
-        public enum Grain { Asphalt, Concrete, Rubber, Leaf }
+        // The grains a road or wall surface is textured with (user 2026-11-02, "실제 아스팔트 도로 같은 디자인"), the
+        // leaves on SUMMIT's bushes (docs/ART_REQUEST_PROPS.md K12), and PALM COAST's beach sand and sea (user 2026-11-30,
+        // "바다나 모래같은 바닥 재질같은것도 잘 표현해보자"). A new grain goes last: the seed is its number.
+        public enum Grain { Asphalt, Concrete, Rubber, Leaf, Sand, Water }
 
         private const string TextureFolder = "Assets/_Project/Art/Textures/";
         private const int GrainSize = 512;
@@ -113,7 +114,7 @@ namespace ProtoHarness.Editor.ChainRush
             string basePath = TextureFolder + "T_" + grain + "Grain.png";
             string normalPath = TextureFolder + "T_" + grain + "Grain_Normal.png";
             WriteTexture(basePath, Encode(height, v => new Color(v, v, v, 1f)), false);
-            float strength = grain == Grain.Asphalt ? 6f : grain == Grain.Rubber ? 4f : 3f;
+            float strength = grain == Grain.Asphalt ? 6f : grain == Grain.Rubber ? 4f : grain == Grain.Water ? 2f : 3f;
             WriteTexture(normalPath, NormalPixels(height, strength), true);
             return (Require<Texture2D>(basePath), Require<Texture2D>(normalPath));
         }
@@ -147,6 +148,22 @@ namespace ProtoHarness.Editor.ChainRush
                     break;
                 case Grain.Leaf:
                     Leaves(height, random);
+                    break;
+                case Grain.Sand:
+                    // Soft drifts, wind ripples bent by the drifts, and a fine pale and dark grain. The drifts are what
+                    // reads from the runner's height (2026-11-30 survey: at 0.08 the sand looked plain).
+                    Add(height, Noise(3, random), 0.16f);
+                    Ripples(height, Noise(6, random), SandRipples, 0.8f, 0.05f);
+                    Add(height, Noise(256, random), 0.10f);
+                    Dots(height, random, 9000, 1, 0.08f, 0.5f);
+                    break;
+                case Grain.Water:
+                    // Crossing swells and a broken chop: bright crests and darker troughs that catch the sun. Large soft
+                    // patches across the tile break up its repeat, which read as a grid toward the horizon (2026-11-30
+                    // survey, a 14 m tile).
+                    Waves(height, 0.12f);
+                    Add(height, Noise(5, random), 0.10f);
+                    Add(height, Noise(64, random), 0.04f);
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(grain), grain, "No heights for this grain.");
@@ -228,6 +245,41 @@ namespace ProtoHarness.Editor.ChainRush
                         }
                     float rim = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((second - first) / LeafRim));
                     height[i] += Mathf.Lerp(-0.30f, 0.18f, shade[nearest]) - rim * 0.30f - first * 0.08f;
+                }
+        }
+
+        // The sand's ripples: whole periods across the tile, shifted by bend (wrapping noise, so the tile still wraps).
+        private const int SandRipples = 18;
+
+        private static void Ripples(float[] height, float[] bend, int periods, float bendPeriods, float amplitude)
+        {
+            for (int y = 0; y < GrainSize; y++)
+                for (int x = 0; x < GrainSize; x++)
+                {
+                    int i = y * GrainSize + x;
+                    float phase = (float)y * periods / GrainSize + bend[i] * bendPeriods;
+                    height[i] += Mathf.Sin(phase * 2f * Mathf.PI) * amplitude;
+                }
+        }
+
+        // Sea swells: waves along whole-number directions across the tile (so it wraps), summed and scaled to amplitude.
+        // On PALM COAST's 36 m tile they are about 4.2 m down to 1.5 m long.
+        private static readonly (int X, int Y, float Weight, float Phase)[] Swells =
+        {
+            (8, 3, 1f, 0.1f), (3, 10, 0.8f, 0.6f), (-5, 8, 0.7f, 0.3f), (12, -5, 0.5f, 0.8f), (17, 15, 0.35f, 0.45f), (-22, 10, 0.25f, 0.2f),
+        };
+
+        private static void Waves(float[] height, float amplitude)
+        {
+            float total = 0f;
+            foreach (var swell in Swells) total += swell.Weight;
+            for (int y = 0; y < GrainSize; y++)
+                for (int x = 0; x < GrainSize; x++)
+                {
+                    float sum = 0f;
+                    foreach (var swell in Swells)
+                        sum += swell.Weight * Mathf.Sin(((float)(swell.X * x + swell.Y * y) / GrainSize + swell.Phase) * 2f * Mathf.PI);
+                    height[y * GrainSize + x] += sum / total * amplitude;
                 }
         }
 
