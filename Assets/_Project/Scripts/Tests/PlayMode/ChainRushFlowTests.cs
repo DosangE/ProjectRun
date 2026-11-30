@@ -123,6 +123,64 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.Throws<ArgumentException>(() => RaceLaunch.Request(default));
         }
 
+        // ---- the title -----------------------------------------------------------------------------------
+
+        // The title keeps the lobby's look (user 2026-11-27): it draws in the last launched runner's lobby colors, read
+        // from the lobby's store (here the test's, LobbyMenu.DefaultSettings). OMEGA is the runner whose three colors tell
+        // a regression apart: its inner stripe is red (not the old fixed white) and its wide stripe is not its accent.
+        [UnityTest]
+        public IEnumerator Title_AfterOmegaWasLaunched_DrawsInOmegasThreeLobbyColors()
+        {
+            lobbySettings.SetLastRunner("OMEGA");
+            TitleScreen title = null;
+            yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
+            Assert.That(title.enabled, Is.True, "The title woke with its runners.");
+            RunnerProfile omega = title.Runner;
+            Assert.That(omega.DisplayName, Is.EqualTo("OMEGA"));
+            Assert.That(omega.LobbyStripeColor, Is.Not.EqualTo(Color.white), "OMEGA's inner stripe is not the old fixed white.");
+            Assert.That(omega.LobbyColor, Is.Not.EqualTo(omega.LobbyAccentColor), "OMEGA's wide stripe and accent differ, so a swap shows.");
+            Assert.That(title.BackdropStripe, Is.EqualTo(omega.LobbyColor));
+            Assert.That(title.BackdropInnerStripe, Is.EqualTo(omega.LobbyStripeColor));
+            Assert.That(title.Accent, Is.EqualTo(omega.LobbyAccentColor));
+            yield return null;
+        }
+
+        // With nothing stored the title opens on the lobby's first runner, and the two scenes list the same runners in the
+        // same order (Codex review 2026-11-30), so the title never shows a runner the lobby would not open on.
+        [UnityTest]
+        public IEnumerator Title_NothingStored_ListsTheLobbysRunnersAndShowsItsFirst()
+        {
+#if UNITY_EDITOR
+            TitleScreen title = null;
+            yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
+            Assert.That(title.enabled, Is.True, "The title woke with its runners.");
+            RunnerProfile[] titleRunners = SerializedRunners(title);
+            RunnerProfile shown = title.Runner;
+            LobbyMenu menu = null;
+            yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+            RunnerProfile[] lobbyRunners = SerializedRunners(menu);
+            Assert.That(titleRunners, Is.EqualTo(lobbyRunners), "The title's runners are the lobby's, in the lobby's order.");
+            Assert.That(menu.SetupRunner, Is.EqualTo(0));
+            Assert.That(shown, Is.SameAs(lobbyRunners[menu.SetupRunner]), "Both open on the same runner.");
+#else
+            Assert.Fail("Flow tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+#if UNITY_EDITOR
+        // A component's serialized "runners" list (TitleScreen and LobbyMenu both keep one).
+        private static RunnerProfile[] SerializedRunners(Component owner)
+        {
+            SerializedProperty list = new SerializedObject(owner).FindProperty("runners");
+            Assert.That(list, Is.Not.Null, $"{owner.GetType().Name} has no serialized runners list.");
+            var runners = new RunnerProfile[list.arraySize];
+            for (int i = 0; i < runners.Length; i++)
+                runners[i] = (RunnerProfile)list.GetArrayElementAtIndex(i).objectReferenceValue;
+            return runners;
+        }
+#endif
+
         // ---- the lobby -----------------------------------------------------------------------------------
 
         [UnityTest]

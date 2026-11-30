@@ -10,15 +10,15 @@ namespace ProtoHarness.ChainRush.Flow
     // The entry scene: the game's name, and Enter (or a click) into the lobby. Drawn like ChainRushHud (OnGUI,
     // a 1600 x 900 canvas scaled to the screen, Malgun Gothic). The logo follows KartRider's title (user 2026-10-21): a
     // big slanted name crossed by speed stripes over a checker band, and a pulsing start button. The right-hand middle is
-    // left empty until the runner art is settled; the top right names the version and the build.
+    // left empty until the runner art is settled; the top right names the version and the build. The colors are the last
+    // launched runner's lobby colors (the first runner's when none is stored), so the title looks like the lobby it opens.
     public sealed class TitleScreen : MonoBehaviour
     {
         // Not the Player Settings bundle version (ProjectSettings is off limits, CLAUDE.md §0); raised by hand to match
         // the milestone tag (user 2026-10-29).
         public const string Version = "0.7.1";
-        // The title has no runner list, so these stripes use fixed colors.
-        private static readonly Color Teal = new Color32(31, 181, 174, 255);
-        private static readonly NightUi.Palette Palette = LobbyView.CreateBrightPalette(Teal);
+        // The lobby's runners, in the lobby's order: the title draws in the last launched one's lobby colors.
+        [SerializeField] private RunnerProfile[] runners;
         private static readonly Color LogoShadow = new Color(LobbyView.Ink.r, LobbyView.Ink.g, LobbyView.Ink.b, .18f);
         private static readonly Color CheckerDark = new Color(LobbyView.Ink.r, LobbyView.Ink.g, LobbyView.Ink.b, .85f);
         private static readonly Color CheckerLight = new Color(LobbyView.Ink.r, LobbyView.Ink.g, LobbyView.Ink.b, .08f);
@@ -37,12 +37,56 @@ namespace ProtoHarness.ChainRush.Flow
         private Font font;
         private Font displayFont;
         private bool leaving;
+        private RunnerProfile runner;
+        private NightUi.Palette palette;
+        // What OnGUI draws with, set once in Awake: the backdrop's wide and inner stripes and the accent.
+        private Color stripe;
+        private Color innerStripe;
+        private Color accent;
 
         // "TEST BUILD" in the editor and development builds, "RELEASE" in a release build.
         public static string BuildName => Debug.isDebugBuild ? "TEST BUILD" : "RELEASE";
 
-        // The game starts here, so the stored screen settings take effect here (ScreenOptions).
-        private void Awake() => ScreenOptions.Apply(GameSettings.Player);
+        // The runner whose lobby colors the title draws in (null if the title failed to wake).
+        public RunnerProfile Runner => runner;
+        // The colors drawn: the backdrop's wide stripe (the runner's LobbyColor), its inner stripe (LobbyStripeColor) and
+        // the accent of the logo's RUSH, the version tag, the speed stripes and the card (LobbyAccentColor).
+        public Color BackdropStripe => stripe;
+        public Color BackdropInnerStripe => innerStripe;
+        public Color Accent => accent;
+
+        private void Awake()
+        {
+            // The game starts here, so the stored screen settings take effect here (ScreenOptions).
+            ScreenOptions.Apply(GameSettings.Player);
+            if (runners == null || runners.Length == 0)
+            {
+                Debug.LogError("TitleScreen: at least one runner is required. Assign the lobby's runners in the inspector.", this);
+                enabled = false;
+                return;
+            }
+            for (int i = 0; i < runners.Length; i++)
+            {
+                if (runners[i] == null)
+                {
+                    Debug.LogError($"TitleScreen: runner {i} is missing.", this);
+                    enabled = false;
+                    return;
+                }
+                if (!runners[i].TryValidateLobbyColors(out string error))
+                {
+                    Debug.LogError(error, this);
+                    enabled = false;
+                    return;
+                }
+            }
+            // The lobby's store, so a test's store (LobbyMenu.DefaultSettings) is read here too.
+            runner = runners[LobbyMenu.LastRunnerIndex(runners, LobbyMenu.DefaultSettings ?? GameSettings.Player, this)];
+            stripe = runner.LobbyColor;
+            innerStripe = runner.LobbyStripeColor;
+            accent = runner.LobbyAccentColor;
+            palette = LobbyView.CreateBrightPalette(accent);
+        }
 
         private void Update()
         {
@@ -73,7 +117,7 @@ namespace ProtoHarness.ChainRush.Flow
             }
             small = Style(15, LobbyView.Muted);
             title = NightUi.Style(displayFont, 160, LobbyView.Ink, FontStyle.BoldAndItalic);
-            accentTitle = NightUi.Style(displayFont, 160, Teal, FontStyle.BoldAndItalic);
+            accentTitle = NightUi.Style(displayFont, 160, accent, FontStyle.BoldAndItalic);
             brand = NightUi.Style(displayFont, 34, LobbyView.Ink, FontStyle.BoldAndItalic);
             button = Style(26, NightUi.Background, FontStyle.Bold);
             button.alignment = TextAnchor.MiddleCenter;
@@ -114,22 +158,22 @@ namespace ProtoHarness.ChainRush.Flow
             Matrix4x4 canvas = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
             GUI.matrix = canvas;
             if (Event.current.type == EventType.Repaint)
-                LobbyView.DrawBackdrop(width, height, Teal, Color.white);
+                LobbyView.DrawBackdrop(width, height, stripe, innerStripe);
             GUI.Label(new Rect(64, 38, 500, 52), "CHAIN RUSH", brand);
 
             // Version and build, top right.
             var tag = new Rect(width - 324, 40, 260, 44);
-            NightUi.Card(tag, palette: Palette);
-            NightUi.Block(new Rect(tag.x, tag.y, 4, tag.height), Teal);
+            NightUi.Card(tag, palette: palette);
+            NightUi.Block(new Rect(tag.x, tag.y, 4, tag.height), accent);
             GUI.Label(new Rect(tag.x + 20, tag.y, 110, tag.height), versionText, versionLabel);
             GUI.Label(new Rect(tag.x + 110, tag.y, tag.width - 128, tag.height), buildText, buildLabel);
 
             // Speed stripes behind the logo, leaning up to the right.
             var pivot = new Vector2(480, 420);
-            Stripe(canvas, pivot, new Rect(-300, 352, 1380, 18), new Color(Teal.r, Teal.g, Teal.b, .85f));
+            Stripe(canvas, pivot, new Rect(-300, 352, 1380, 18), new Color(accent.r, accent.g, accent.b, .85f));
             Stripe(canvas, pivot, new Rect(-300, 380, 1220, 6), new Color(LobbyView.Ink.r, LobbyView.Ink.g, LobbyView.Ink.b, .25f));
             Stripe(canvas, pivot, new Rect(-300, 395, 1060, 3), LobbyView.Yellow);
-            Stripe(canvas, pivot, new Rect(-300, 520, 900, 2), new Color(Teal.r, Teal.g, Teal.b, .35f));
+            Stripe(canvas, pivot, new Rect(-300, 520, 900, 2), new Color(accent.r, accent.g, accent.b, .35f));
 
             NightUi.ShadowLabel(new Rect(87, 235, 780, 190), "CHAIN", title, shadowColor: LogoShadow);
             NightUi.ShadowLabel(new Rect(167, 387, 780, 190), "RUSH", accentTitle, shadowColor: LogoShadow);
