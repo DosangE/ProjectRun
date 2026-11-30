@@ -10,6 +10,20 @@
 
 ---
 
+## 2026-11-30 · 타이틀도 마지막으로 출발한 러너의 로비 색으로 그린다 — 타이틀 씬에 로비와 같은 러너 5종을 같은 순서로 직렬화 (`feature/title-runner-palette`)
+
+- **문제** (사용자 2026-11-27 "게임 타이틀씬에서도 러너별 로비 디자인 유지하도록"): 로비는 고른 러너의 색으로 B 팔레트를 그리는데(2026-11-23 "로비·타이틀 밝은 B 팔레트 …"), 타이틀은 `TitleScreen` 의 고정 Teal(31,181,174)·흰색이었다.
+- **결정** (사용자 2026-11-30 안 A 선택 → "ㄱㄱ"): `TitleScreen` 에 `[SerializeField] private RunnerProfile[] runners` 를 두고 `ChainRushTitle.unity` 에 로비(`ChainRushLobby.unity` 의 `LobbyMenu.runners`)와 같은 5종을 같은 순서(ALPHA·BETA·THETA·DELTA·OMEGA)로 넣었다(사용자가 에디터에서 연결·저장). `Awake` 에서 저장된 마지막 러너(`GameSettings.LastRunner`, 테스트는 `LobbyMenu.DefaultSettings`)를 고르고, 없으면 첫 러너다. 바깥 띠 = `LobbyColor`, 안쪽 띠 = `LobbyStripeColor`, 로고 RUSH·버전 표시줄·속도 띠·카드 팔레트 = `LobbyAccentColor`. 이름 찾기는 `LobbyMenu.LastRunnerIndex` 하나를 로비(`RestoreRunner`)와 타이틀이 같이 쓴다. 러너 배열이 비었거나 색이 잘못되면 `LogError` 후 타이틀을 끈다. ALPHA 의 로비 색은 옛 고정색과 같아, 저장된 러너가 없거나 ALPHA 면 화면이 전과 같다.
+- **버린 대안**: B — 로비가 색 3개를 PlayerPrefs 에 같이 저장하고 타이틀이 읽기(씬은 안 바뀌지만 색 원본이 둘이 되어 프로필을 고치면 낡는다). 두 씬이 함께 쓰는 러너 목록 SO(Codex 권고 — 새 파일·두 씬 수정이라 이번 범위 밖, 대신 두 목록이 같은지 테스트로 막는다).
+- **병합 전 리뷰** (Tier 4 — `Flow/` 일반 수정, 새 MonoBehaviour 없음):
+  - 메인 체크리스트 대조: §0 위반 없음(`public` 필드 없음 — 읽기 전용 속성만, `Update` 할당 없음, 씬은 에디터에서 저장), §5 직렬화 참조 null·색 오류는 `LogError(…, this)` + `enabled = false`, §1 새 파일 없음.
+  - Codex(`adversarial-review --scope working-tree`, 커밋 전 작업 트리) `needs-attention` 중간 2건, 둘 다 고쳤다: ① 두 씬의 러너 목록이 어긋나면 타이틀과 로비가 다른 러너로 열린다 → `Title_NothingStored_ListsTheLobbysRunnersAndShowsItsFirst` 가 두 씬의 직렬화 목록(프로필·순서)과 첫 러너를 비교한다. ② 테스트가 그리는 색을 보지 않는다 → 그리는 세 색을 `Awake` 에서 필드로 정하고 OnGUI 는 그 필드만 쓰며 `BackdropStripe`·`BackdropInnerStripe`·`Accent` 로 연다. `Title_AfterOmegaWasLaunched_DrawsInOmegasThreeLobbyColors` 가 OMEGA(안쪽 띠 빨강 ≠ 옛 흰색, 바깥 띠 ≠ 강조색)로 세 색을 각각 단언한다. 남는 한계: 속성과 OnGUI 가 같은 필드를 쓴다는 데까지이고 화면 픽셀은 보지 않는다. 고친 코드는 Codex 에 다시 보내지 않았다.
+- **검증** (에디터 6000.3.19f1, 모두 `test-runs.ps1 -Record`): 영향 범위(바뀐 것 `TitleScreen`·`LobbyMenu.RestoreRunner` → `select-tests.ps1:94` 타이틀·로비 줄 → 고른 것) `ChainRushFlowTests.Title_*`·`Lobby_*`·`Race_FromTheLobby_RacesTheChosenDefinitionAndCountsIn`·`ChainRushBotRaceTests`, `!Device !Enemy !NetEndReplay !^Lap$`:
+  - 첫 판 `testcasecount="46" result="Passed" passed="46" failed="0"` (03:09:11Z), 씬 순서를 로비와 맞춘 뒤 타이틀 테스트 `testcasecount="1" result="Passed"` (03:12:31Z).
+  - 리뷰 대응 뒤 `testcasecount="47" result="Passed" passed="47" failed="0" skipped="0"` (03:22:09Z). 시뮬은 읽지 않아 지문·Lap 은 넣지 않았다.
+- **사용자 플레이**: 2026-11-30 "플레이 확인했다 커밋해라". agy 시각 검수는 사용자 "내가 플레이 확인을 이미 했는데" 로 하지 않았다.
+- **남은 것**: 타이틀 오른쪽 빈자리의 러너 그림, 로비처럼 색이 바뀔 때의 전환(타이틀은 한 번 정하고 그대로).
+
 ## 2026-11-30 · 가속할 때 조향이 확 꺾임: 회전 한계는 달리기 속도 × 1.3 의 회전율에서 더 오르지 않는다 (`feature/steer-accel-snap`)
 
 - **문제** (사용자 2026-11-27 "가속했을때 조향이 확 꺾이는 부분이 있는데", 2026-11-28 어느 가속인지에 "1,2,3 이었던거 같은데" — 부스트존·부스터가 끝날 때·스윙 놓은 직후): 땅 위 회전 한계는 속도 ÷ 최소 반경 25 m(상한 120 °/s)라 속도에 비례한다. 반경을 넓히는 것은 부스터(×2)·드래프트(×1.3)가 켜져 있는 동안뿐이라, 그 밖의 빠른 상태에서 초당 회전각이 커졌다(서킷 값, 속도 등급 Fast): 달리기 20 m/s 45.8 °/s, 스윙 놓기 29 m/s 66.5, 부스터가 끝나는 틱 32 m/s 36.7 → 73.3(반경 ×2 → ×1 이 한 틱에), 부스트존 55 m/s 120(필요한 구심 가속 약 115 m/s² 가 옆 접지력 60 을 넘어 방향이 먼저 돌고 몸이 미끄러진다).

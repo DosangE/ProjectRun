@@ -148,8 +148,12 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0c73c6e473e944143bdae9cdb2ec5acf, type: 3}
   m_Name: 
   m_EditorClassIdentifier: ProtoHarness.Runtime::ProtoHarness.ChainRush.Flow.TitleScreen
-  nightBackground: {fileID: 2800000, guid: a8700617a79091f46bdf9037022fd350, type: 3}
-  runnerArtwork: {fileID: 2800000, guid: dcd2dd543490a5445a62a44984aa5797, type: 3}
+  runners:
+  - {fileID: 11400000, guid: 70e8d84855df5114182dddd9a937357d, type: 2}
+  - {fileID: 11400000, guid: 25ffae7fda0824f4ebdf655e4c2a5fd0, type: 2}
+  - {fileID: 11400000, guid: 939024b43794adc4d90581ddd9e087eb, type: 2}
+  - {fileID: 11400000, guid: 7822bc817583d674d8f1c8436dbc12ea, type: 2}
+  - {fileID: 11400000, guid: 731d18b39cbc9464493a5143c24ad3bf, type: 2}
 --- !u!4 &1740583680
 Transform:
   m_ObjectHideFlags: 0

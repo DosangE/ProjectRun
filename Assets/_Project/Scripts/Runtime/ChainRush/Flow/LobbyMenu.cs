@@ -170,20 +170,18 @@ namespace ProtoHarness.ChainRush.Flow
             page = pages[(int)Page.Main];
         }
 
-        private void RestoreRunner()
+        private void RestoreRunner() => context.Runner = LastRunnerIndex(runners, settings, this);
+
+        // The index in runners of the stored last runner, or 0 (the first) when none is stored. A stored name that is not
+        // among runners is logged against owner and also gives 0. The lobby and the title both start from it.
+        internal static int LastRunnerIndex(RunnerProfile[] runners, GameSettings settings, UnityEngine.Object owner)
         {
             string name = settings.LastRunner;
-            if (name.Length > 0)
-            {
-                for (int i = 0; i < runners.Length; i++)
-                {
-                    if (!string.Equals(runners[i].DisplayName, name, StringComparison.Ordinal)) continue;
-                    context.Runner = i;
-                    return;
-                }
-                Debug.LogError($"LobbyMenu: the last runner '{name}' is not in the lobby's runners; starting from {runners[0].DisplayName}.", this);
-            }
-            context.Runner = 0;
+            if (name.Length == 0) return 0;
+            for (int i = 0; i < runners.Length; i++)
+                if (string.Equals(runners[i].DisplayName, name, StringComparison.Ordinal)) return i;
+            Debug.LogError($"{owner.GetType().Name}: the last runner '{name}' is not in the runners; starting from {runners[0].DisplayName}.", owner);
+            return 0;
         }
 
         private void OnValidate()
