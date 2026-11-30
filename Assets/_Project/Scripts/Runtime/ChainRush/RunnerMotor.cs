@@ -38,6 +38,10 @@ namespace ProtoHarness.ChainRush
         // While a slingshot booster runs minTurnRadius grows by this, so its speed does not buy a tighter turn: 2 at the
         // circuit's run 20 and booster 32 turns 0.8 times as fast as running (user 2026-11-04 "오히려 덜꺽여야").
         [SerializeField] private float boostTurnRadiusScale = 2f;
+        // Above run speed times this the turn rate stops growing with speed (user 2026-11-28, "가속했을때 조향이 확
+        // 꺾이는"): a pad's 55 m/s reached 120 degrees a second, a booster ending at 32 m/s 73, a swing let go at 29 m/s 66,
+        // against a run's 46. 1.3 is the slope's top scale, so a downhill run and a catch-up turn as before.
+        [SerializeField] private float turnSpeedCapScale = 1.3f;
         // Turning costs speed on the ground (KartRider style): the run target, and a booster's, drops by turnSpeedLoss times
         // turnSpeedLossScale times how hard the runner turns (its turn rate over the turn limit). 0 turns it off. The scale
         // halves the 0.2 saved in the scenes (user 2026-11-04 "감속 절반"), which only the editor may change.
@@ -155,7 +159,8 @@ namespace ProtoHarness.ChainRush
         public Vector3 Facing => RunDrive.FacingOf(game.Racer.Heading);
         public float ForwardSpeed => Vector3.Dot(game.Racer.Velocity, Facing);
         // The ground turn rate full steering reaches at the current speed, in degrees a second (Step's limit, before the
-        // air scale): maxTurnRate, held to speed / minTurnRadius when that is set, a wider radius under a booster or a draft's boost.
+        // air scale): maxTurnRate, held to speed / minTurnRadius when that is set, a wider radius under a booster or a draft's boost,
+        // and no more than at run speed times turnSpeedCapScale.
         public float TurnLimit
         {
             get
@@ -247,6 +252,8 @@ namespace ProtoHarness.ChainRush
                 Debug.LogError("RunnerMotor: movement settings must be positive.", this);
             if (maxTurnRate <= 0f || turnAcceleration <= 0f || airTurnScale < 0f || airTurnScale > 1f || minTurnRadius < 0f)
                 Debug.LogError("RunnerMotor: turn rate and acceleration must be positive, air turn scale within [0, 1], the turn radius not negative.", this);
+            if (turnSpeedCapScale < 1f)
+                Debug.LogError("RunnerMotor: the turn speed cap scale must be at least 1 (the run turns as it always did).", this);
             if (boostTurnRadiusScale < 1f || turnSpeedLossScale < 0f || turnSpeedLossScale > 1f || turnFalloffScale <= 0f || turnFalloffScale > 1f)
                 Debug.LogError("RunnerMotor: the booster's turn radius scale must be at least 1, the turn speed loss scale within [0, 1], the turn falloff scale within (0, 1].", this);
             if (turnSpeedLoss < 0f || turnSpeedLoss >= 1f || runAcceleration <= 0f || airDeceleration < 0f)
@@ -491,6 +498,7 @@ namespace ProtoHarness.ChainRush
             AirTurnScale = airTurnScale,
             MinTurnRadius = minTurnRadius,
             BoostTurnRadiusScale = boostTurnRadiusScale,
+            MaxTurnSpeed = RunSpeed * turnSpeedCapScale,
             TurnSpeedLoss = turnSpeedLoss * turnSpeedLossScale,
             TurnFalloffScale = turnFalloffScale,
             CoastDeceleration = coastDeceleration,

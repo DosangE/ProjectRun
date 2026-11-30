@@ -28,6 +28,9 @@ namespace ProtoHarness.ChainRush.Motion
             public float MinTurnRadius;
             // MinTurnRadius grows by this while a slingshot booster runs.
             public float BoostTurnRadiusScale;
+            // The turn rate stops growing with speed above this, in m/s (0: no cap): a pad's carry, a swing let go or a
+            // booster just ended turns no faster than a run at this speed does.
+            public float MaxTurnSpeed;
             public float TurnSpeedLoss;
             // The share of the usual overspeed falloff that speed lost only to turning falls at.
             public float TurnFalloffScale;
@@ -93,12 +96,14 @@ namespace ProtoHarness.ChainRush.Motion
         // The ground turn rate full steering reaches at this velocity, in degrees a second: MaxTurnRate, held to
         // speed / MinTurnRadius when that is set. A booster's speed must not buy a tighter turn (user 2026-11-04 "오히려
         // 덜꺽여야"), so its radius is wider by BoostTurnRadiusScale; a draft's boost widens it
-        // the same way (TurnRadiusScale).
+        // the same way (TurnRadiusScale). Above MaxTurnSpeed the rate stops growing: it holds at that speed's rate on
+        // MinTurnRadius, which a booster's and a draft's wider radius already keep under.
         public static float TurnLimit(Vector3 velocity, float radiusScale, in Settings settings)
         {
             if (settings.MinTurnRadius <= 0f) return settings.MaxTurnRate;
             float radius = settings.MinTurnRadius * radiusScale;
-            return Mathf.Min(settings.MaxTurnRate, new Vector2(velocity.x, velocity.z).magnitude / radius * Mathf.Rad2Deg);
+            float limit = Mathf.Min(settings.MaxTurnRate, new Vector2(velocity.x, velocity.z).magnitude / radius * Mathf.Rad2Deg);
+            return settings.MaxTurnSpeed > 0f ? Mathf.Min(limit, settings.MaxTurnSpeed / settings.MinTurnRadius * Mathf.Rad2Deg) : limit;
         }
 
         // How much wider than MinTurnRadius the runner turns: a booster's scale, a draft's, or both.
