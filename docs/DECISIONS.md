@@ -10,6 +10,22 @@
 
 ---
 
+## 2026-11-30 · 남은 세 트랙도 자기 조명: FINGER = PALM 값, STADIUM = 밤 투광등, SUMMIT = 고산의 맑은 날 (`feature/track-lighting-rest`)
+
+- **결정 (사용자 2026-11-30 HANDOFF "다음작업후보" → 추천 "B(남은 트랙 조명) 다음 A(PALM·STADIUM 장식)" 에 "추천대로, agy 동시 작업할 것도 작업시켜서" → 요청서(대화) "추천대로 ㄱㄱ" → 비교 렌더 뒤 "네 추천대로 하겠다" → 플레이 "좋다 커밋푸시병합")**: 다섯 트랙이 모두 자기 조명(`TrackLook.ownLight`)을 갖는다. 서킷 씬의 공용 조명(해 `(0.83, 0.93, 1)` × 1.9, Flat 앰비언트 `(0.34, 0.38, 0.54)`)은 이제 트랙 look 이 없는 레이스(씬을 직접 열 때·튜토리얼 등)만 쓴다.
+- **비교 렌더** (PALM·SKYWAY 와 같은 방식, `Unity_RunCommand`): 플레이 중 타임어택 출발 대기에서 게임 카메라를 복사한 임시 카메라로 랩 4등분 4곳(S 0·¼·½·¾)을 지금 / A / B 로 찍고, 해·앰비언트를 `finally` 에서 되돌렸다(복원 로그 `sun RGBA(0.830, 0.930, 1.000) x1.9, ambient Flat`). 시트는 세션 scratchpad `light_compare/*_sheet.png` 에만 있다. 지금 조명에서는 FINGER 집 그늘면이 남색·자주, STADIUM 은 낮 해가 밤 경기장을 비춰 흰 벽이 파랗게 번쩍임, SUMMIT 바위 절벽이 짙은 남색.
+- **값** (`ExteriorAssets.Lighting` 을 `BuildLook` 에 넘김, 메뉴 `Rebuild … Look` 으로 `TrackLook_*.asset` 만 다시 만듦 — 장식 프리팹은 그대로):
+  - FINGER (`FingerLanesEnvironmentBuilder.cs:70`): 후보 A = PALM 값. 해 `(1, 0.95, 0.86)` × 1.5, 앰비언트 하늘 `(0.74, 0.80, 0.88)` · 지평선 `(0.70, 0.69, 0.65)` · 땅 `(0.46, 0.42, 0.36)`. B(SKYWAY 값)보다 노란 벽·주황 지붕이 맑은 여름 마을에 맞았다.
+  - STADIUM (`StadiumEnvironmentBuilder.cs:66`): 후보 A = 투광등. 해 `(0.95, 0.93, 0.88)` × 1.2, 앰비언트 `(0.20, 0.23, 0.36)` · `(0.24, 0.24, 0.30)` · `(0.14, 0.13, 0.14)`. B(× 1.5, 한 단계 밝은 앰비언트)보다 밤 느낌이 확실하고 트랙은 잘 읽힌다. 실제 `Light` 는 두지 않았다(`ValidateDecoration` 이 장식의 `Light` 를 막는다, 투광등 띠는 발광 머티리얼뿐).
+  - SUMMIT (`SummitDropEnvironmentBuilder.cs:68`): 후보 B = 고산의 맑은 날. 해 `(1, 0.98, 0.95)` × 1.6, 앰비언트 `(0.64, 0.75, 0.90)` · `(0.66, 0.69, 0.70)` · `(0.38, 0.35, 0.30)`. A(SKYWAY 값)와 차이는 작다 — 바위가 중립 회색, SKYWAY 와 겹치지 않는다.
+- **에셋 diff**: 세 look 의 조명 6줄. STADIUM 은 `music`·`ambience` 빈 줄 2개가 더 붙었다(HANDOFF 4절 "장식 재빌드" 의 알려진 현상, 둘 다 null). FINGER 의 음악·환경음 참조는 그대로.
+- **검증 (에디터 6000.3.19f1)**: 컴파일 `*** Tundra build success (5.26 seconds), 7 items updated, 1618 evaluated`. 재빌드 뒤 세 look 을 읽어 `ownLight True` 와 위 값 확인. EditMode `TrackLookTests` `testcasecount="10" result="Passed" passed="10" failed="0" skipped="0"` (03:45:44Z), PlayMode (`!Device !Enemy !NetEndReplay !^Lap$`) `Race_WithATrackLook*` 4건 + `Race_FingerLanesLook_PlaysTheTracksMusicAndAmbience`(바뀐 FINGER 에셋을 읽는다, `ChainRushFlowTests.cs:1765`) + `Race_FromTheLobby_RacesTheChosenDefinitionAndCountsIn`(로비의 실제 트랙 look 으로 레이스) `testcasecount="6" result="Passed" passed="6" failed="0" skipped="0"` (03:48:14Z~03:48:25Z), 둘 다 `test-runs.ps1 -Record`. Console 에러 0. 영향 평가: 에디터 빌더 3개 + `TrackLook_*.asset` 3개 → `RaceAssembler.UseLight`(`RaceAssembler.cs:230,435`) → 위 테스트. 조명 테스트는 자기 look 을 만들어 쓰므로 트랙 에셋과 무관하다. 시뮬은 `TrackLook` 을 읽지 않아 지문·Lap 은 돌리지 않았다(VERIFICATION §4-4).
+- **사용자 플레이 확인**: "좋다 커밋푸시병합".
+- **확인 못 한 것**: 바꾼 뒤 렌더는 따로 찍지 않았다(비교 렌더가 같은 값이고 사용자가 플레이로 봤다). 봇전(상대 월드)에서의 조명 — `UseLight` 는 플레이어 월드 `Start` 에서만 부른다(PALM 항목과 같음). 플레이어 빌드.
+- **두는 것**: 서킷 씬 앰비언트와 `ChainRushSceneBuilder.cs:185` 값의 어긋남(이제 트랙 레이스에서는 보이지 않는다), STADIUM 의 실제 투광 `Light`(프레임 비용), PALM·SKYWAY 값 재조정.
+- **같이 돌린 것 — agy 조사 (`tools/agy-run.ps1 -Role ask -RunId decor-gap-ask1`, 읽기 전용)**: 다음 작업 후보 "PALM·STADIUM 장식 보충" 의 코드 기준 사전 조사. exit 0, 바뀐 파일 0, 336 s, 모델 `gemini-4-neon-high`, 입력 354,950·출력 34,628 토큰. 결과 원문은 `%TEMP%/protoharness-agy-run/decor-gap-ask1/out.md`(지워질 수 있다) — 요약은 HANDOFF 2절 8번 "맵별 장식 보충". Claude 가 근거 5곳을 대조했다(`StadiumEnvironmentBuilder.cs:693-696` 전광판 바깥쪽만, `PalmCoastEnvironmentBuilder.cs:325,450,564` 의 구간 건너뛰기, `:172-178` 구간 나눔 — 모두 맞음). 조명 비교 렌더는 agy 실행이 끝난 뒤 시작했다(§7-6 — 실행 중에는 어느 세션도 작업 트리를 바꾸지 않는다).
+- **검토했으나 버린 대안**: 서킷 씬 공용 조명 바꾸기(PALM 항목과 같은 이유), STADIUM 에 낮 조명 그대로 두기(밤 하늘과 어긋남), 세 트랙에 한 값 쓰기(STADIUM 은 밤이라 맞지 않음).
+
 ## 2026-11-30 · 타이틀도 마지막으로 출발한 러너의 로비 색으로 그린다 — 타이틀 씬에 로비와 같은 러너 5종을 같은 순서로 직렬화 (`feature/title-runner-palette`)
 
 - **문제** (사용자 2026-11-27 "게임 타이틀씬에서도 러너별 로비 디자인 유지하도록"): 로비는 고른 러너의 색으로 B 팔레트를 그리는데(2026-11-23 "로비·타이틀 밝은 B 팔레트 …"), 타이틀은 `TitleScreen` 의 고정 Teal(31,181,174)·흰색이었다.

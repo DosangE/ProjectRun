@@ -66,7 +66,11 @@ namespace ProtoHarness.Editor.ChainRush
                 ExteriorAssets.Palette("Finger", "Marking", new Color(0.93f, 0.93f, 0.90f), 0.05f),
                 ExteriorAssets.Palette("Finger", "Accent", new Color(0.96f, 0.78f, 0.18f), 0.05f),
                 new ExteriorAssets.Lanes(3.6f, 0f, true, false),
-                ExteriorAssets.BuildSky("Finger", new Color(0.28f, 0.54f, 0.90f), new Color(0.78f, 0.87f, 0.95f), Color.white, 0.42f, false, 160f, 520f));
+                ExteriorAssets.BuildSky("Finger", new Color(0.28f, 0.54f, 0.90f), new Color(0.78f, 0.87f, 0.95f), Color.white, 0.42f, false, 160f, 520f),
+                // A warm summer day, PALM's light (user 2026-11-30, candidate A of two compared renders): the race scene's
+                // cold sun and flat violet ambient turned the houses' shaded walls navy and mauve.
+                new ExteriorAssets.Lighting(new Color(1f, 0.95f, 0.86f), 1.5f,
+                    new Color(0.74f, 0.80f, 0.88f), new Color(0.70f, 0.69f, 0.65f), new Color(0.46f, 0.42f, 0.36f)));
 
         private static Material Require(string name) => ExteriorAssets.Require<Material>(ExteriorAssets.MaterialFolder + name);
 
