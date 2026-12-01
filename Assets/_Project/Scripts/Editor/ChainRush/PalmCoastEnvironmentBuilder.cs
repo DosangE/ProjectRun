@@ -888,7 +888,9 @@ namespace ProtoHarness.Editor.ChainRush
 
             private void Umbrellas(Transform parent)
             {
-                Mesh canopyA = Canopy("PalmCoastParasol_CanopyA", 0), canopyB = Canopy("PalmCoastParasol_CanopyB", 1);
+                // Made at the first parasol placed: a mesh no filter points at would be neither saved nor destroyed
+                // (ExteriorAssets.SavePrefab goes by the filters).
+                Mesh canopyA = null, canopyB = null;
                 int index = 0;
                 for (double s = 3d; s < lap; s += 11d)
                 {
@@ -902,6 +904,11 @@ namespace ProtoHarness.Editor.ChainRush
                         if (!corridor.Available(position, 2.6f)) continue;
                         Transform spot = Group("Beach umbrella " + index, parent);
                         spot.SetPositionAndRotation(position, Flat(frame.Forward));
+                        if (canopyA == null)
+                        {
+                            canopyA = Canopy("PalmCoastParasol_CanopyA", 0);
+                            canopyB = Canopy("PalmCoastParasol_CanopyB", 1);
+                        }
                         Transform parasol = Group("Parasol", spot);
                         Vector3 lean = Quaternion.Euler(0f, 360f * Hash(index * 3 + 1), 0f) * Vector3.right;
                         parasol.localRotation = Quaternion.AngleAxis(ParasolTilt * Hash(index * 3 + 2), lean) * Quaternion.Euler(0f, 45f * Hash(index * 3 + 3), 0f);
