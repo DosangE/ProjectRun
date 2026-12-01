@@ -25,7 +25,7 @@
     기록의 api-request-shape / api-request-blob 에서 글자 수로 나누고, 실측 토큰을 글자 비율로 나눠 붙인다(항목별 토큰은 근사).
 안 나오는 것: 달러 비용(토큰 종류별 단가를 반영하지 않는다), Codex 사용량(리뷰는 사용량을 남기지 않는다).
 """
-import argparse, collections, glob, json, os, re, statistics, sys
+import argparse, collections, glob, json, os, re, statistics, subprocess, sys
 from datetime import datetime, timezone
 
 sys.stdout.reconfigure(encoding='utf-8')
@@ -85,9 +85,28 @@ def file_searches(cmd):
     return n
 
 
+def _main_worktree_path(repo):
+    """linked worktree 에서 실행할 때 메인 작업 트리 경로를 구한다. 실패하면 repo 그대로."""
+    try:
+        r = subprocess.run(
+            ['git', '-C', repo, 'worktree', 'list', '--porcelain', '-z'],
+            capture_output=True, check=False, timeout=5,
+        )
+        if r.returncode == 0 and r.stdout:
+            for entry in r.stdout.split(b'\x00'):
+                if entry.startswith(b'worktree '):
+                    path = entry[len(b'worktree '):].decode('utf-8', errors='replace')
+                    if path:
+                        return os.path.abspath(path)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return os.path.abspath(repo)
+
+
 def default_root():
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(os.path.expanduser('~'), '.claude', 'projects', re.sub(r'[:\\/]', '-', repo))
+    main_repo = _main_worktree_path(repo)
+    return os.path.join(os.path.expanduser('~'), '.claude', 'projects', re.sub(r'[:\\/]', '-', main_repo))
 
 
 def band(c):
@@ -133,13 +152,30 @@ class Stats:
         self.bad_lines = 0
 
 
+def parse_utc(raw):
+    """ISO 타임스탬프를 UTC datetime 으로 바꾼다. naive 는 UTC 로 간주하고, 잘못된 값은 None."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
 def first_timestamp(path):
     """세션의 첫 timestamp(UTC). 없으면 None (빈 세션)."""
     with open(path, encoding='utf-8') as f:
         for line in f:
-            m = re.search(r'"timestamp"\s*:\s*"([^"]+)"', line)
-            if m:
-                return datetime.fromisoformat(m.group(1).replace('Z', '+00:00'))
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            ts = parse_utc(d.get('timestamp'))
+            if ts is not None:
+                return ts
     return None
 
 
@@ -154,6 +190,20 @@ def early_read_key(path):
     return base
 
 
+def _has_user_text(content):
+    if isinstance(content, str):
+        return bool(content.strip())
+    if isinstance(content, list):
+        for b in content:
+            if isinstance(b, str) and b.strip():
+                return True
+            if isinstance(b, dict) and b.get('type') == 'text':
+                txt = b.get('text')
+                if isinstance(txt, str) and txt.strip():
+                    return True
+    return False
+
+
 def scan(path, st, seen, track_session=False):
     """한 jsonl 을 읽어 st 에 더한다. track_session=True 이면 메인 세션별 브랜치·세션 경계 정보도 모은다."""
     id2tool = {}
@@ -166,6 +216,12 @@ def scan(path, st, seen, track_session=False):
     entrypoint = ''
     req_ctx = []          # 요청 순서대로 컨텍스트 (요청 번호 = mid_to_idx)
     early_reads = []      # (요청 번호, 묶은 이름, 통째로 읽었나)
+    seen_early_tids = set()
+    turn_tools = collections.defaultdict(set)
+    turn_reads = collections.defaultdict(list)
+    ok_tids_by_turn = collections.defaultdict(set)
+    failed_tids = set()
+    turn_user_text = set()
     with open(path, encoding='utf-8') as f:
         for line in f:
             try:
@@ -173,19 +229,19 @@ def scan(path, st, seen, track_session=False):
             except json.JSONDecodeError:
                 st.bad_lines += 1
                 continue
+            if not isinstance(d, dict):
+                st.bad_lines += 1
+                continue
             if track_session:
                 if not entrypoint and isinstance(d.get('entrypoint'), str):
                     entrypoint = d['entrypoint']
-                ts_raw = d.get('timestamp')
-                if isinstance(ts_raw, str) and ts_raw:
-                    try:
-                        ts_val = datetime.fromisoformat(ts_raw.replace('Z', '+00:00'))
-                        if last_ts is None or ts_val > last_ts:
-                            last_ts = ts_val
-                    except ValueError:
-                        pass
+                ts_val = parse_utc(d.get('timestamp'))
+                if ts_val is not None and (last_ts is None or ts_val > last_ts):
+                    last_ts = ts_val
             t = d.get('type')
-            m = d.get('message') or {}
+            m = d.get('message')
+            if not isinstance(m, dict):
+                m = {}
             if t == 'assistant':
                 mid = m.get('id') or d.get('requestId')
                 if mid and mid not in seen and m.get('model') != '<synthetic>':
@@ -197,38 +253,50 @@ def scan(path, st, seen, track_session=False):
                         br = d.get('gitBranch') or ''
                         if br:
                             branch_counts[br] += 1
-                    u = m.get('usage') or {}
+                    u = m.get('usage') if isinstance(m.get('usage'), dict) else {}
                     for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'):
                         st.tok[k] += u.get(k) or 0
                     ctx = sum(u.get(k) or 0 for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'))
                     if ctx:
                         st.ctx.append(ctx)
                     req_ctx.append(ctx)
-                for b in m.get('content') or []:
+                content = m.get('content')
+                for b in content if isinstance(content, list) else []:
                     if not isinstance(b, dict):
                         continue
                     bt = b.get('type')
                     if bt == 'text':
                         if track_session and mid and mid in mid_to_idx and mid not in notice_mids:
-                            txt = b.get('text') or ''
-                            if BOUNDARY_LINE.search(txt):
+                            txt = b.get('text')
+                            if isinstance(txt, str) and BOUNDARY_LINE.search(txt):
                                 notice_mids.add(mid)
                                 notice_indices.append(mid_to_idx[mid])
                         continue
                     if bt != 'tool_use':
                         continue
                     name = b.get('name') or '?'
-                    inp = b.get('input') or {}
+                    inp = b.get('input') if isinstance(b.get('input'), dict) else {}
                     short = 'mcp:' + name.split('__')[-1] if name.startswith('mcp__') else name
                     st.tools[short] += 1
-                    id2tool[b.get('id')] = short
+                    tid = b.get('id')
+                    if tid is not None:
+                        id2tool[tid] = short
+                    if track_session and mid in mid_to_idx and mid_to_idx[mid] < 5:
+                        idx = mid_to_idx[mid]
+                        key_tid = tid if tid is not None else object()
+                        turn_tools[idx].add(key_tid)
                     if name == 'Read':
                         k = read_kind(inp.get('file_path'))
                         st.reads[k] += 1
                         if k == 'index': st.lookup['index'] += 1
                         if track_session and mid in mid_to_idx and mid_to_idx[mid] < 5:
-                            whole = not inp.get('offset') and not inp.get('limit')
-                            early_reads.append((mid_to_idx[mid], early_read_key(inp.get('file_path')), whole))
+                            if tid is None or tid not in seen_early_tids:
+                                if tid is not None:
+                                    seen_early_tids.add(tid)
+                                whole = not inp.get('offset') and not inp.get('limit')
+                                rk = early_read_key(inp.get('file_path'))
+                                early_reads.append((mid_to_idx[mid], rk, whole))
+                                turn_reads[mid_to_idx[mid]].append((tid, rk, whole))
                     elif name == 'Grep':
                         where = f"{inp.get('path', '')} {inp.get('glob', '')}"
                         st.lookup['index' if 'symbols.tsv' in where else 'code:Grep'] += 1
@@ -243,90 +311,204 @@ def scan(path, st, seen, track_session=False):
                 if isinstance(pdx, dict):
                     st.perm[f"{pdx.get('decision')}/{pdx.get('source')}"] += 1
                 c = m.get('content')
+                if track_session and 0 < req_count <= 5 and _has_user_text(c):
+                    turn_user_text.add(req_count - 1)
                 if isinstance(c, list):
                     for b in c:
                         if isinstance(b, dict) and b.get('type') == 'tool_result':
                             txt = text_of(b.get('content'))
+                            tuid = b.get('tool_use_id')
                             if "doesn't want to proceed" in txt:
                                 st.rejected += 1
+                                if tuid is not None:
+                                    failed_tids.add(tuid)
                             elif b.get('is_error'):
-                                st.tool_err[id2tool.get(b.get('tool_use_id'), '?')] += 1
+                                st.tool_err[id2tool.get(tuid, '?')] += 1
+                                if tuid is not None:
+                                    failed_tids.add(tuid)
+                            elif track_session and 0 < req_count <= 5 and tuid is not None:
+                                ok_tids_by_turn[req_count - 1].add(tuid)
     if track_session:
         def ctx_at(i):
-            nz = [c for c in req_ctx if c]
-            return nz[min(i, len(nz) - 1)] if nz else 0
-        read_deltas = []  # (묶은 이름, 다음 요청 컨텍스트 - 이 요청 컨텍스트), 통째로 읽은 것만
-        for idx, key, whole in early_reads:
-            if whole and idx + 1 < len(req_ctx) and req_ctx[idx] and req_ctx[idx + 1] > req_ctx[idx]:
-                read_deltas.append((key, req_ctx[idx + 1] - req_ctx[idx]))
+            return req_ctx[i] if i < len(req_ctx) else 0
+        read_deltas = []  # (묶은 이름, 다음 요청 컨텍스트 - 이 요청 컨텍스트), 단독 성공 통째 Read 턴만
+        for idx in sorted(turn_reads):
+            if (
+                idx + 1 < len(req_ctx)
+                and req_ctx[idx] > 0
+                and req_ctx[idx + 1] > 0
+                and len(turn_tools[idx]) == 1
+                and len(turn_reads[idx]) == 1
+                and idx not in turn_user_text
+            ):
+                tid, key, whole = turn_reads[idx][0]
+                if whole and tid is not None and tid in ok_tids_by_turn[idx] and tid not in failed_tids:
+                    read_deltas.append((key, req_ctx[idx + 1] - req_ctx[idx]))
         return dict(req_count=req_count, branch_counts=branch_counts, notice_indices=notice_indices, last_ts=last_ts,
-                    entrypoint=entrypoint, ctx_at_3=ctx_at(2), ctx_at_5=ctx_at(4),
+                    entrypoint=entrypoint, first_ctx=ctx_at(0), ctx_at_3=ctx_at(2), ctx_at_5=ctx_at(4),
                     early_reads=[key for _, key, _ in early_reads], read_deltas=read_deltas)
     return None
 
 
 # --breakdown: 첫 요청의 메시지 블록 안에서 이 머리말이 나오면 그 자리부터 다음 머리말까지를 그 항목으로 센다.
 SECTION_HEADS = [
-    (re.compile(r'Contents of [^\n]*CLAUDE\.md'), 'CLAUDE.md'),
-    (re.compile(r'Contents of [^\n]*MEMORY\.md'), 'memory/MEMORY.md'),
-    (re.compile(r'(?m)^# gitStatus'), 'gitStatus'),
-    (re.compile(r'SessionStart:[^\n]*hook success'), 'SessionStart 훅'),
-    (re.compile(r'(?m)^# Environment'), 'Environment·지연 도구·에이전트 목록'),
-    (re.compile(r'(?m)^# MCP Server Instructions'), 'MCP 서버 지침'),
-    (re.compile(r'The following skills are available'), 'Skill 목록'),
+    (re.compile(r'(?m)^Contents of (?:[^\n]*[/\\])?CLAUDE\.md(?:\s*\([^)]*\))?:\s*$'), 'CLAUDE.md'),
+    (re.compile(r'(?m)^Contents of (?:[^\n]*[/\\])?MEMORY\.md(?:\s*\([^)]*\))?:\s*$'), 'memory/MEMORY.md'),
+    (re.compile(r'(?m)^# gitStatus\s*$'), 'gitStatus'),
+    (re.compile(r'(?m)^SessionStart:[^\n:]*hook success(?::|\s*$)'), 'SessionStart 훅'),
+    (re.compile(r'(?m)^# Environment\s*\nYou have been invoked in the following environment:'), 'Environment·지연 도구·에이전트 목록'),
+    (re.compile(r'(?m)^# MCP Server Instructions\s*$'), 'MCP 서버 지침'),
+    (re.compile(r'(?m)^The following skills are available for use with the Skill tool:\s*$'), 'Skill 목록'),
 ]
 
 
+def _extract_block_texts(content):
+    if isinstance(content, str):
+        return [content]
+    if isinstance(content, list):
+        out = []
+        for b in content:
+            if isinstance(b, str):
+                out.append(b)
+            elif isinstance(b, dict) and isinstance(b.get('text'), str):
+                out.append(b['text'])
+        return out
+    return []
+
+
 def first_request_breakdown(path):
-    """대화형 세션 첫 API 요청의 구성. 기록에 api-request-shape/blob 이 없으면 None."""
-    shapes, blobs, req, first_ctx = {}, {}, None, 0
+    """대화형 세션 첫 API 요청의 구성. 기록에 api-request-shape/blob 이 없거나 불완전하면 None."""
+    shapes, blobs, reqs_by_id, reqs_ordered = {}, {}, {}, []
+    seen_first, first_mid, req_ref, first_ctx = False, None, None, 0
     with open(path, encoding='utf-8') as f:
         for line in f:
             try:
                 d = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(d, dict):
+                continue
             t = d.get('type')
             if t == 'api-request-shape':
-                shapes[d.get('shapeHash')] = d.get('shape') or {}
+                sh = d.get('shapeHash')
+                shape = d.get('shape')
+                if isinstance(sh, str) and isinstance(shape, dict):
+                    shapes[sh] = shape
             elif t == 'api-request-blob':
-                blobs[d.get('hash')] = d.get('message') or {}
-            elif t == 'api-request' and req is None:
-                req = d
+                bh = d.get('hash')
+                msg = d.get('message')
+                if isinstance(bh, str) and isinstance(msg, dict):
+                    blobs[bh] = msg
+            elif t == 'api-request':
+                reqs_ordered.append(d)
+                rid = d.get('id')
+                if isinstance(rid, str) and rid:
+                    reqs_by_id[rid] = d
             elif t == 'assistant':
-                m = d.get('message') or {}
-                if m.get('model') == '<synthetic>':
+                m = d.get('message')
+                if not isinstance(m, dict) or m.get('model') == '<synthetic>':
                     continue
-                u = m.get('usage') or {}
-                first_ctx = sum(u.get(k) or 0 for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'))
-                if first_ctx:
+                mid = m.get('id') or d.get('requestId')
+                if not seen_first:
+                    seen_first = True
+                    first_mid = mid
+                elif first_mid is None or mid != first_mid:
                     break
-    if not req or not first_ctx or req.get('shapeHash') not in shapes:
+                if req_ref is None and isinstance(d.get('requestRef'), str) and d.get('requestRef'):
+                    req_ref = d.get('requestRef')
+                u = m.get('usage') if isinstance(m.get('usage'), dict) else {}
+                ctx = sum(u.get(k) or 0 for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'))
+                if ctx:
+                    first_ctx = ctx
+                    break
+    if not first_ctx:
         return None
-    shape = shapes[req['shapeHash']]
+    if isinstance(req_ref, str) and req_ref:
+        req = reqs_by_id.get(req_ref)
+    elif len(reqs_ordered) == 1:
+        req = reqs_ordered[0]
+    else:
+        req = None
+    sh = req.get('shapeHash') if isinstance(req, dict) else None
+    if not isinstance(sh, str) or sh not in shapes:
+        return None
+    # api-request 의 keep 은 직전 요청 메시지 목록에서 유지할 앞부분 개수(정수)다.
+    blob_hashes = None
+    cur_msgs = []
+    for r in reqs_ordered:
+        k = r.get('keep', 0)
+        tl = r.get('tail') if r.get('tail') is not None else []
+        if isinstance(k, bool) or not isinstance(k, int) or k < 0 or k > len(cur_msgs) or not isinstance(tl, list):
+            if r is req:
+                return None
+            cur_msgs = []
+            continue
+        cur_msgs = cur_msgs[:k] + tl
+        if r is req:
+            blob_hashes = cur_msgs
+            break
+    if blob_hashes is None:
+        return None
+    for h in blob_hashes:
+        if not isinstance(h, str) or h not in blobs:
+            return None
+    shape = shapes[sh]
     parts = collections.Counter()
-    parts['system prompt'] = sum(len(json.dumps(b, ensure_ascii=False)) for b in shape.get('system') or [])
-    parts['도구 스키마'] = sum(len(json.dumps(t, ensure_ascii=False)) for t in shape.get('tools') or [])
-    tool_count = len(shape.get('tools') or [])
-    for h in req.get('tail') or []:
-        content = (blobs.get(h) or {}).get('content')
-        blocks = content if isinstance(content, list) else [{'text': content or ''}]
-        for b in blocks:
-            txt = b.get('text', '') if isinstance(b, dict) else str(b)
-            hits = sorted((m.start(), name) for rx, name in SECTION_HEADS for m in [rx.search(txt)] if m)
+    sys_blocks = shape.get('system') if isinstance(shape.get('system'), list) else []
+    tools_list = shape.get('tools') if isinstance(shape.get('tools'), list) else []
+    parts['system prompt'] = sum(len(json.dumps(b, ensure_ascii=False)) for b in sys_blocks)
+    parts['도구 스키마'] = sum(len(json.dumps(t, ensure_ascii=False)) for t in tools_list)
+    tool_count = len(tools_list)
+    for h in blob_hashes:
+        for txt in _extract_block_texts(blobs[h].get('content')):
+            raw_hits = sorted(
+                (m.start(), m.end(), name)
+                for rx, name in SECTION_HEADS
+                for m in rx.finditer(txt)
+            )
+            hits = []
+            prev_end = -1
+            for start, end, name in raw_hits:
+                if start >= prev_end:
+                    hits.append((start, name))
+                    prev_end = end
             covered = 0
             for i, (pos, name) in enumerate(hits):
                 end = hits[i + 1][0] if i + 1 < len(hits) else len(txt)
                 parts[name] += end - pos
                 covered += end - pos
             parts['그 밖의 메시지(사용자 요청·알림)'] += len(txt) - covered
+    if sum(parts.values()) <= 0:
+        return None
     return dict(first_ctx=first_ctx, parts=parts, tool_count=tool_count)
+
+
+def _parse_since_arg(raw):
+    dt = parse_utc(raw)
+    if dt is None:
+        raise argparse.ArgumentTypeError(f'잘못된 날짜 형식(YYYY-MM-DD 또는 ISO 8601): {raw}')
+    return dt
+
+
+def _aliases_input(out_path, input_paths):
+    out_norm = os.path.normcase(os.path.abspath(out_path))
+    out_exists = os.path.exists(out_path)
+    for inp in input_paths:
+        if os.path.normcase(os.path.abspath(inp)) == out_norm:
+            return inp
+        if out_exists and os.path.exists(inp):
+            try:
+                if os.path.samefile(out_path, inp):
+                    return inp
+            except OSError:
+                pass
+    return None
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--root', default=None, help='세션 기록 폴더 (기본: 이 리포의 ~/.claude/projects 폴더)')
-    ap.add_argument('--since', default=None, help='YYYY-MM-DD — 그 날짜(UTC) 이후 시작한 세션만')
+    ap.add_argument('--since', type=_parse_since_arg, default=None, help='YYYY-MM-DD — 그 날짜(UTC) 이후 시작한 세션만')
     ap.add_argument('--json', default=None, help='세션별 원자료를 이 경로에 쓴다')
     ap.add_argument('--breakdown', action='store_true', help='최신 대화형 세션 첫 요청의 구성을 나눠 보인다')
     a = ap.parse_args()
@@ -334,13 +516,27 @@ def main():
     root = a.root or default_root()
     if not os.path.isdir(root):
         raise SystemExit(f'harness-cost: 세션 기록 폴더가 없다: {root} (--root 로 지정한다)')
-    since = datetime.fromisoformat(a.since).replace(tzinfo=timezone.utc) if a.since else None
+    since = a.since
+
+    session_files = sorted(glob.glob(os.path.join(root, '*.jsonl')))
+    input_paths = list(session_files)
+    for f in session_files:
+        sid = os.path.basename(f)[:-6]
+        for sf in sorted(glob.glob(os.path.join(root, sid, 'subagents', '*.jsonl'))):
+            input_paths.append(sf)
+            meta = sf[:-6] + '.meta.json'
+            if os.path.exists(meta):
+                input_paths.append(meta)
+    if a.json:
+        aliased = _aliases_input(a.json, input_paths)
+        if aliased:
+            raise SystemExit(f'harness-cost: --json 출력 경로가 입력 파일과 겹친다: {aliased}')
 
     main_st, sub_st = Stats(), Stats()
     first_ctx, sub_first_ctx, per_session = [], [], []
     sub_kind = collections.Counter()
     skipped = 0
-    for f in sorted(glob.glob(os.path.join(root, '*.jsonl'))):
+    for f in session_files:
         sid = os.path.basename(f)[:-6]
         start = first_timestamp(f)
         if start is None or (since and start < since):
@@ -349,16 +545,27 @@ def main():
         n0 = len(main_st.ctx)
         sinfo = scan(f, main_st, set(), track_session=True)
         sess_ctx = main_st.ctx[n0:]
-        if sess_ctx:
-            first_ctx.append(sess_ctx[0])
+        if sinfo['first_ctx']:
+            first_ctx.append(sinfo['first_ctx'])
         subs = sorted(glob.glob(os.path.join(root, sid, 'subagents', '*.jsonl')))
         sub_in = 0
         for sf in subs:
             meta = sf[:-6] + '.meta.json'
             kind = 'unknown'
             if os.path.exists(meta):
-                with open(meta, encoding='utf-8') as mf:
-                    kind = json.load(mf).get('agentType') or 'unknown'
+                try:
+                    with open(meta, encoding='utf-8') as mf:
+                        mobj = json.load(mf)
+                    if isinstance(mobj, dict):
+                        at = mobj.get('agentType')
+                        if isinstance(at, str) and at:
+                            kind = at
+                        elif at is not None:
+                            print(f'harness-cost: 메타 파일 agentType 이 문자열이 아님: {meta}', file=sys.stderr)
+                    else:
+                        print(f'harness-cost: 메타 파일이 JSON 객체가 아님: {meta}', file=sys.stderr)
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    print(f'harness-cost: 메타 파일 읽기 실패({exc}): {meta}', file=sys.stderr)
             sub_kind[kind] += 1
             before_in = sum(sub_st.tok[k] for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'))
             n1 = len(sub_st.ctx)
@@ -385,7 +592,7 @@ def main():
             subagents=len(subs),
             subagent_input=sub_in,
             entrypoint=sinfo['entrypoint'] or 'unknown',
-            first_ctx=sess_ctx[0] if sess_ctx else 0,
+            first_ctx=sinfo['first_ctx'],
             ctx_at_3=sinfo['ctx_at_3'],
             ctx_at_5=sinfo['ctx_at_5'],
             early_reads=sinfo['early_reads'],
@@ -394,7 +601,8 @@ def main():
         ))
 
     if not per_session:
-        raise SystemExit(f'harness-cost: 조건에 맞는 세션이 없다 (root={root}, since={a.since})')
+        since_label = since.date().isoformat() if since else None
+        raise SystemExit(f'harness-cost: 조건에 맞는 세션이 없다 (root={root}, since={since_label})')
     per_session.sort(key=lambda s: (s['start'], s['session']))
 
     def tin(st):
@@ -403,7 +611,8 @@ def main():
     allc = main_st.ctx
     total_in = tin(main_st) + tin(sub_st)
     active = [s for s in per_session if s['requests'] > 0]
-    print(f'세션 {len(per_session)}개 (요청 있는 것 {len(active)}, 건너뜀 {skipped}), 서브에이전트 기록 {sum(sub_kind.values())}개, 기간 시작 {a.since or "전체"}')
+    since_str = since.date().isoformat() if since else '전체'
+    print(f'세션 {len(per_session)}개 (요청 있는 것 {len(active)}, 건너뜀 {skipped}), 서브에이전트 기록 {sum(sub_kind.values())}개, 기간 시작 {since_str}')
     print(f'읽지 못한 줄: 메인 {main_st.bad_lines}, 서브 {sub_st.bad_lines}')
     print('\n[토큰]')
     print(f'  메인 요청 {main_st.requests}  입력 {tin(main_st):,} (캐시 읽기 {main_st.tok["cache_read_input_tokens"] * 100 / max(tin(main_st), 1):.1f}%)  출력 {main_st.tok["output_tokens"]:,}')
@@ -411,16 +620,20 @@ def main():
     print('\n[요청당 컨텍스트 — 메인]')
     if allc:
         print(f'  중앙값 {int(statistics.median(allc)):,}  평균 {int(statistics.mean(allc)):,}  최대 {max(allc):,}')
-        print(f'  세션 첫 요청 중앙값 {int(statistics.median(first_ctx)):,} (서브 {int(statistics.median(sub_first_ctx)) if sub_first_ctx else 0:,})')
+        first_med = int(statistics.median(first_ctx)) if first_ctx else 0
+        print(f'  세션 첫 요청 중앙값 {first_med:,} (서브 {int(statistics.median(sub_first_ctx)) if sub_first_ctx else 0:,})')
         groups = collections.defaultdict(list)
         for s in active:
-            if s['first_ctx']:
+            if s['first_ctx'] or s['ctx_at_3'] or s['ctx_at_5']:
                 groups[s['entrypoint']].append(s)
         for ep in sorted(groups):
             g = groups[ep]
             label = {'cli': '대화형', 'sdk-cli': '비대화형(claude -p)'}.get(ep, ep)
-            print(f'    {label:18} 세션 {len(g):3}개  첫 요청 중앙값 {int(statistics.median(s["first_ctx"] for s in g)):,}'
-                  f'  3번째 {int(statistics.median(s["ctx_at_3"] for s in g)):,}  5번째 {int(statistics.median(s["ctx_at_5"] for s in g)):,}')
+            m1 = [s['first_ctx'] for s in g if s['first_ctx'] > 0]
+            m3 = [s['ctx_at_3'] for s in g if s['ctx_at_3'] > 0]
+            m5 = [s['ctx_at_5'] for s in g if s['ctx_at_5'] > 0]
+            print(f'    {label:18} 세션 {len(g):3}개  첫 요청 중앙값 {int(statistics.median(m1)) if m1 else 0:,}'
+                  f'  3번째 {int(statistics.median(m3)) if m3 else 0:,}  5번째 {int(statistics.median(m5)) if m5 else 0:,}')
         bn, bt = collections.Counter(), collections.Counter()
         for c in allc:
             bn[band(c)] += 1
