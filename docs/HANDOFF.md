@@ -45,6 +45,7 @@
    - **Codex·기타 미확인**: `codex-unity.ps1` 10 뒤 `-ResumeLast`·사용량 소진 출력, `codex-wait.ps1` 10분 무활동(3)·자정 넘김, `codex -c mcp_servers.blender.enabled=true` 실호출, D:/PCUBE Unity relay 2개 해소 경위, `unity-reviewer` 작업 트리=HEAD 실제 파견 기록, SessionStart `resume` 트리거·서브에이전트 훅.
 8. **사용자가 적은 기능·콘텐츠 후보** (범위·순서는 각각 §3-2 요청서에서):
    - **맵별 장식 보충**: SUMMIT(1~3단계)·FINGER(1단계)·SKYWAY(1단계)·**PALM 바닥 1단계**(`feature/palm-coast-ground`, `DECISIONS.md` 2026-11-30) 끝.
+     - 앞 세 트랙 남은 것(상세·사후 리뷰는 `DECISIONS.md` 2026-11-21·22): SUMMIT(덤불 각·풀 색·소품 크기/밀도·이정표 방향), FINGER(s300 민벽 옆면·나무 고른 간격·2단계 안쪽 땅/잔디), SKYWAY(도로 옆 빈 포장·잔디 블록·고가 아파트 옆면 칸·바퀴 정점).
      - PALM 남은 것: 피드백 2건(얕은물·깊은물 직각 경계 → 다단 띠/정점색/투명 재질, 파라솔 직각 → 경사 지붕·살 킷), `ExteriorAssets.SavePrefab` 메시 선덮어쓰기(Codex 지적, 전 트랙 공용), 미확인(플레이어 빌드·봇전 상대 월드·p99 25.83 ms), 2단계 소품(`Climb`·해변 바깥·다리 바다·`Harbour`·마을 뒤).
      - **남은 트랙: STADIUM** (agy 코드 조사 `decor-gap-ask1`: 직선 안쪽·인필드·화살표판·정점 548만 예산부터). 화면 조사는 출발 대기 타임어택(`RaceLaunch.Request` + `SceneManager.LoadScene(RaceLaunch.RaceScene)`) 임시 카메라 50 m 간격, 에디터 창 전면 필수.
    - **UI·이펙트 후속**: 로비 B 팔레트·후속 ①~⑤(사후 리뷰 선택)·타이틀 러너 색·부스터/봉 표시 끝. 남은 것: 타이틀 오른쪽 러너 그림·색 전환, 부스터 튜토리얼 게이지 배치·플레이어 빌드·프레임·몸 발광(선택), 봉 마름모(화면 밖 0.8배)·튜토리얼 그림 캡처 확인.
@@ -64,7 +65,7 @@
 
 ## 4. 작업 흐름 메모
 
-- **장식 킷·재빌드**: `ExteriorKit.KitMesh` 는 슬롯 1개·원점 가운데를 검사. FBX 내보내기는 `use_selection=True, apply_scale_options='FBX_SCALE_ALL', bake_space_transform=True`(Blender −Y → Unity +Z). 재빌드 시 프리팹 fileID·`TrackLook` 빈 줄 diff 가 생길 수 있어 내용 같으면 커밋하지 않고, 렌더 이상 시 에디터 재시작. 상세 레시피(킷 제작·새 트랙 장식)는 `docs/archive/HANDOFF-2026-11-30.md` 4절.
+- **장식 킷·재빌드**: `ExteriorKit.KitMesh` 는 슬롯 1개·원점 가운데를 검사. FBX 내보내기는 `use_selection=True, apply_scale_options='FBX_SCALE_ALL', bake_space_transform=True`(Blender −Y → Unity +Z)이며, 새 FBX 는 `.meta` 없이 복사해 Unity 가 GUID 를 발급하게 한다. 재빌드 시 프리팹 fileID·`TrackLook` 빈 줄 diff 가 생길 수 있어 내용 같으면 커밋하지 않고, 렌더 이상 시 에디터 재시작. 상세 레시피(킷 제작·새 트랙 장식)는 `docs/archive/HANDOFF-2026-11-30.md` 4절.
 - **Codex·Antigravity·워크트리**: 절차 원본은 `docs/RULES/SUBAGENTS.md` §7-5·§7-6, `docs/RULES/BRANCHING.md` §9-4.
 - **마일스톤·패치 태그**: `TitleScreen.Version`·`README` 갱신, 절차는 마일스톤 조건 ③. GIF 캡처 뒤 봇 결승 임시 기록 확인.
 - **`dev` 병합**: 훅은 `dev`/`main` 의 `git commit` 만 막는다(`merge --no-ff -F` 허용). 충돌은 기능 브랜치에 `dev` 를 먼저 병합해 해결.
