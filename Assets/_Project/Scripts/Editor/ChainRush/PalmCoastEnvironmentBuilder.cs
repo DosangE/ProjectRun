@@ -195,7 +195,9 @@ namespace ProtoHarness.Editor.ChainRush
             {
                 if (townDistricts.Count == 0) throw new InvalidOperationException("Palm Coast built no town houses; check the town's scenery shares.");
                 if (towerDistricts.Count == 0) throw new InvalidOperationException("Palm Coast built no city towers; check the city's scenery shares.");
-                if (yachtGroup == null || coastGroup == null) throw new InvalidOperationException("Palm Coast built no yachts or coast props group; Build makes both.");
+                // A merged group with nothing placed has no parts left (MergeByMaterial).
+                if (yachtGroup == null || yachtGroup.childCount == 0) throw new InvalidOperationException("Palm Coast built no yachts; check the sea gap's and the bridges' open water.");
+                if (coastGroup == null || coastGroup.childCount == 0) throw new InvalidOperationException("Palm Coast built no coast props; check the harbour, the beaches and the climb.");
                 var merged = new List<Transform>(townDistricts);
                 merged.AddRange(towerDistricts);
                 merged.Add(yachtGroup);
@@ -256,11 +258,33 @@ namespace ProtoHarness.Editor.ChainRush
                 buoyTop = KitPiece(CoastKitName, "BuoyTop");
                 lifeguardFrame = KitMesh(CoastKitName, "LifeguardFrame");
                 lifeguardCabin = KitPiece(CoastKitName, "LifeguardCabin");
+                // The pieces placed by their first piece's origin: one exported from its own bounds centre would sit
+                // sunk into the hull or the frame with no check catching it (review 2026-12-01). Each stands where K13
+                // puts it: centred across, the stripe below the hull's middle, the rest on the deck, float or platform.
+                foreach (Mesh piece in new[] { yachtStripe, yachtCabin, yachtGlass, yachtMast, yachtSail, boatCabin, buoyTop, lifeguardCabin })
+                    if (Mathf.Abs(piece.bounds.center.x) > 0.05f)
+                        throw new InvalidOperationException($"Kit mesh {piece.name} in {CoastKitName}.fbx is off its prop's middle ({piece.bounds.center}); export it from its first piece's origin (K13).");
+                PieceAbove(yachtCabin, yachtHull.bounds.max.y);
+                PieceAbove(yachtGlass, yachtHull.bounds.max.y);
+                PieceAbove(yachtMast, yachtHull.bounds.max.y);
+                PieceAbove(yachtSail, yachtHull.bounds.max.y);
+                PieceAbove(boatCabin, boatHull.bounds.max.y);
+                PieceAbove(buoyTop, buoyFloat.bounds.max.y);
+                PieceAbove(lifeguardCabin, lifeguardFrame.bounds.min.y + 2f);
+                if (yachtStripe.bounds.max.y > yachtHull.bounds.center.y)
+                    throw new InvalidOperationException($"Kit mesh {yachtStripe.name} in {CoastKitName}.fbx reaches above the hull's middle ({yachtStripe.bounds}); export it from the hull's origin (K13).");
                 const string nature = "RoadsideNatureKit";
                 bushes = new[] { KitMesh(nature, "BushA"), KitMesh(nature, "BushB") };
                 tufts = new[] { KitMesh(nature, "GrassTuftA"), KitMesh(nature, "GrassTuftB") };
                 stones = new[] { KitMesh(nature, "StoneA"), KitMesh(nature, "StoneB"), KitMesh(nature, "StoneC") };
                 crags = new[] { KitMesh("RockKit", "CragA"), KitMesh("RockKit", "CragB"), KitMesh("RockKit", "CragC") };
+            }
+
+            // A piece that stands on another (the deck, the float, the platform at floor) starts no lower than it.
+            private static void PieceAbove(Mesh piece, float floor)
+            {
+                if (piece.bounds.min.y < floor - 0.1f)
+                    throw new InvalidOperationException($"Kit mesh {piece.name} in {CoastKitName}.fbx starts at {piece.bounds.min.y:F2}, below {floor:F2} where it stands; export it from its first piece's origin (K13).");
             }
 
             // The sea and the land under the road as built meshes (user 2026-11-30): the 2026-11-30 survey found the old
@@ -668,7 +692,8 @@ namespace ProtoHarness.Editor.ChainRush
                         TrackFrame frame = line.FrameAt(gapMiddle + k * 24d);
                         // Beyond the land under the road (its half width is the road's plus LandReach).
                         Vector3 position = frame.Position + frame.Right * side * (definition.HalfWidthAt(gapMiddle) + LandReach + 12f + (k + 2) % 3 * 14f);
-                        if (!corridor.Available(position, YachtRadius)) continue;
+                        // Past the next run's beach too: one of the old spots put the hull into its sand (Codex 2026-12-01).
+                        if (!OpenSea(position, GapYachtClear) || !corridor.Available(position, YachtRadius)) continue;
                         Yacht(parent, position, Quaternion.Euler(0f, 30f * k + (side < 0 ? 0f : 180f), 0f), index++);
                     }
                 int seed = 300;
@@ -686,6 +711,7 @@ namespace ProtoHarness.Editor.ChainRush
                         offshore++;
                     }
                 }
+                if (offshore == 0) throw new InvalidOperationException("Palm Coast put no yachts off its bridges or harbour; check the open-water test.");
                 MergeByMaterial(parent, MeshPrefix, "Yachts");
                 Debug.Log($"Palm Coast yachts ({CoastKitName}): {index - offshore} round the sea gap, {offshore} off the bridges and the harbour.", parent);
             }
@@ -694,8 +720,11 @@ namespace ProtoHarness.Editor.ChainRush
             // hid it); a harbour boat a little deeper, its deck lower.
             private const float YachtSink = 0.3f, BoatSink = 0.45f;
             private const float YachtRadius = 8f;
-            // How far past the land's edge the shore and its shallows reach (Beach: the shallows out to 26 m).
+            // How far past the land's edge the shore and its shallows reach (Beach: the shallows out to 26 m; a concave
+            // corner's mitre can push them further, so an offshore yacht may still float over shallow water there).
             private const float ShoreBand = 30f;
+            // A yacht by the sea gap stays past every run's beach slope (Beach: 10 m) by its half length (6 m).
+            private const float GapYachtClear = 16f;
 
             private void Yacht(Transform parent, Vector3 position, Quaternion turn, int index)
             {
@@ -725,8 +754,9 @@ namespace ProtoHarness.Editor.ChainRush
                 return along.normalized;
             }
 
-            // The land's sample points and reaches, made the first time: the land is every LandAt sample's disc of the
-            // road's half width plus LandReach (LandRun lays its edges that far out, and rounds its ends).
+            // The land's sample points and reaches, made the first time: every LandAt sample's disc of the road's half
+            // width plus LandReach (LandRun lays its edges that far out). The discs cover a run's square-cut ends and a
+            // reach beyond them too, so the test errs toward leaving water empty, never toward a prop on land.
             private List<(Vector3 Centre, float Reach)> landDiscs;
 
             // Whether position (x, z) lies beyond every run of land by clearance: out on the water.
@@ -1122,8 +1152,9 @@ namespace ProtoHarness.Editor.ChainRush
                             corridor.Reserve(boat, boatHull.bounds.extents.z);
                             boats++;
                         }
-                        // Bollards and crates only where water lies just past this edge: where the next run's land
-                        // overlaps it, the edge is inside a square, not on the water (2026-12-01 render).
+                        // Bollards, crates and the buoy only where water lies just past this edge: where the next run's land
+                        // overlaps it, the edge is inside a square, not on the water (2026-12-01 render). The boat above
+                        // has its own open-water test, so now and then one is moored with no bollard beside it.
                         if (!OpenSea(centre + across * side * (edge + 1.5f) + along * 2f, 0.5f)) continue;
                         Vector3 post = centre + across * side * (edge - 0.6f) + along * 2f;
                         if (corridor.Available(post, 0.4f))
@@ -1140,11 +1171,15 @@ namespace ProtoHarness.Editor.ChainRush
                             Transform pile = Group("Crates " + seed, parent);
                             pile.SetPositionAndRotation(new Vector3(stack.x, quay, stack.z), Flat(along));
                             int count = 2 + (int)(Hash(seed * 17) * 3f);
+                            float pitch = crate.bounds.size.x + 0.05f;
+                            int ground = count > 2 ? count - 1 : count;
                             for (int c = 0; c < count; c++)
                             {
-                                // Side by side along the quay, the last one on top of the first.
+                                // Side by side along the quay round the pile's middle; with three or more, the last sits
+                                // across the first two.
                                 bool top = c == count - 1 && count > 2;
-                                var at = new Vector3(top ? 0f : c * 1.05f - 0.5f, crate.bounds.extents.y + (top ? crate.bounds.size.y : 0f), (Hash(seed * 19 + c) - 0.5f) * 0.3f);
+                                float x = ((top ? 0.5f : c) - (ground - 1) * 0.5f) * pitch;
+                                var at = new Vector3(x, crate.bounds.extents.y + (top ? crate.bounds.size.y : 0f), (Hash(seed * 19 + c) - 0.5f) * 0.3f);
                                 Piece("Crate", pile, at, wood, crate).transform.localRotation = Quaternion.Euler(0f, (Hash(seed * 23 + c) - 0.5f) * 20f, 0f);
                                 crates++;
                             }
@@ -1168,8 +1203,9 @@ namespace ProtoHarness.Editor.ChainRush
                 Debug.Log($"Palm Coast harbour ({CoastKitName}): {boats} moored boats, {bollards} bollards, {crates} crates, {buoys} buoys.", parent);
             }
 
-            // A lifeguard tower every LifeguardStep along the beaches, on alternate sides, out toward the water and facing
-            // it (its cabin's open front is the kit's +Z).
+            // A lifeguard tower every LifeguardStep along the beaches, on alternate sides, facing the water (its cabin's
+            // open front is the kit's +Z): 26 .. 34 m past the road's edge, among the umbrellas (11 .. 17 m) and palms
+            // (7 m) on the way to the water (the land ends at 52 m), so it reads from the road and not only from the sea.
             private const double LifeguardStep = 90d;
 
             private void Lifeguards(Transform parent)
@@ -1183,6 +1219,7 @@ namespace ProtoHarness.Editor.ChainRush
                     TrackFrame frame = line.FrameAt(s);
                     Vector3 across = Across(frame);
                     Vector3 position = frame.Position + across * side * (definition.HalfWidthAt(s) + 26f + Hash(seed * 7) * 8f);
+                    // The frame's corner from its middle (the square's half diagonal, √2 ≈ 1.5 times its half width).
                     float radius = lifeguardFrame.bounds.extents.x * 1.5f;
                     if (!corridor.Available(position, radius)) continue;
                     // The legs a little into the sand.
@@ -1199,10 +1236,11 @@ namespace ProtoHarness.Editor.ChainRush
             }
 
             // The climb's sand (user 2026-12-01; agy 2026-11-30: bare sand and one row of palms): clumps of grass, bushes
-            // and stones (K12) every ClimbStep on both sides out to ClimbSpread past the road's keep-out, and rocks (K4) at
-            // the water line, half in the sea.
+            // and stones (K12) every ClimbStep on both sides out to ClimbSpread past the road's edge, and rocks (K4) at
+            // the water line, partly in the sea. The offset and scale follow SUMMIT's roadside props (RoadsideProp); the
+            // corridor (keep-out 1.5 m here) has the last word through Available.
             private const double ClimbStep = 6d;
-            private const float ClimbSpread = 22f, CorridorKeepOut = 1.8f;
+            private const float ClimbSpread = 22f, ClimbEdge = 1.8f;
             // K12: a plant's or stone's base this far into the sand (the bushes' bottoms are open).
             private static readonly float[] ClimbSink = { 0.06f, 0.12f, 0.08f };
 
@@ -1221,6 +1259,10 @@ namespace ProtoHarness.Editor.ChainRush
                         {
                             tried++;
                             double at = s + (Hash(seed * 5) - 0.5f) * ClimbStep;
+                            // Where it goes, not only s: near a run's end (the sea gap, the city) it would stand on the
+                            // shore's slope or a lower floor at the sand's height (review 2026-12-01).
+                            double wrapped = (at % lap + lap) % lap;
+                            if (SceneryAt(wrapped) != Scenery.Climb || !LandAt(wrapped)) continue;
                             TrackFrame frame = line.FrameAt(at);
                             float pick = Hash(seed * 7);
                             int kind = pick < 0.45f ? 0 : pick < 0.80f ? 1 : 2;
@@ -1229,7 +1271,7 @@ namespace ProtoHarness.Editor.ChainRush
                             float scale = 0.7f + Hash(seed * 13) * 0.6f;
                             Vector3 size = mesh.bounds.size * scale;
                             float radius = Mathf.Max(size.x, size.z) * 0.5f;
-                            float offset = definition.HalfWidthAt(at) + CorridorKeepOut + radius * 1.45f + 0.2f + Hash(seed * 17) * ClimbSpread;
+                            float offset = definition.HalfWidthAt(at) + ClimbEdge + radius * 1.45f + 0.2f + Hash(seed * 17) * ClimbSpread;
                             Vector3 position = frame.Position + Across(frame) * side * offset;
                             if (!corridor.Available(position, radius)) continue;
                             position.y = sand + size.y * 0.5f - ClimbSink[kind] * scale;
@@ -1250,7 +1292,10 @@ namespace ProtoHarness.Editor.ChainRush
                         float scale = 0.6f + Hash(seed * 29) * 0.8f;
                         Vector3 position = here.Position + Across(here) * side * (definition.HalfWidthAt(s) + LandReach + 6.5f + Hash(seed * 31) * 2f);
                         float radius = Mathf.Max(crag.bounds.size.x, crag.bounds.size.z) * scale * 0.5f;
-                        if (!corridor.Available(position, radius)) continue;
+                        // Not under another run's land (Codex 2026-12-01: five were buried under the town's floor): past
+                        // every disc but this edge's own, which it sits 6.5 .. 8.5 m beyond.
+                        if (!OpenSea(position, 5.5f) || !corridor.Available(position, radius)) continue;
+                        // About a third of its height in the water.
                         position.y = SeaTop + crag.bounds.extents.y * scale * 0.3f;
                         Transform stone = Group("Shore rock " + seed, parent);
                         stone.SetPositionAndRotation(position, Quaternion.Euler((Hash(seed * 37) - 0.5f) * 20f, Hash(seed * 41) * 360f, 0f));
@@ -1260,10 +1305,12 @@ namespace ProtoHarness.Editor.ChainRush
                         placed[3]++;
                     }
                 }
+                if (placed[0] + placed[1] + placed[2] == 0 || placed[3] == 0)
+                    throw new InvalidOperationException($"Palm Coast's climb got {placed[0] + placed[1] + placed[2]} plants and stones and {placed[3]} shore rocks; check the climb's share and the corridor.");
                 Debug.Log($"Palm Coast climb: {placed[0]} grass tufts, {placed[1]} bushes, {placed[2]} stones (RoadsideNatureKit), {placed[3]} shore rocks (RockKit) from {tried} plant tries.", parent);
             }
 
-            // A few rock islets out on the water off each bridge (K4 crags at 5 .. 12 times), half sunk.
+            // A few rock islets out on the water off each bridge (K4 crags at 5 .. 12 times), about two fifths sunk.
             private void Islets(Transform parent)
             {
                 int placed = 0, seed = 1500;
@@ -1288,6 +1335,7 @@ namespace ProtoHarness.Editor.ChainRush
                         placed++;
                     }
                 }
+                if (placed == 0) throw new InvalidOperationException("Palm Coast put no rock islets off its bridges; check the open-water test.");
                 Debug.Log($"Palm Coast rock islets (RockKit): {placed}.", parent);
             }
 
