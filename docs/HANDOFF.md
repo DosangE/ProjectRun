@@ -17,7 +17,7 @@
 ## 2. 다음 작업 (각각 §3-2 요청서부터, 사용자가 고른다)
 
 0. **마일스톤 선택**: v0.8(M7 멀티, 9번) vs 싱글 다듬기(1~8번). M6 에서 뺀 헤어핀·그래플 트랙·종합 맵은 마일스톤 미정(`docs/DESIGN.md` §5-1). MP3 는 재생만 끝났고 여러 레이서 롤백은 M7(`DECISIONS.md` 2026-11-18 "MP3 범위").
-1. **봇전·드래프트·견인·조향 후속 (시뮬/봇)**:
+1. **봇전·드래프트·견인·조향 후속 (시뮬/봇)** — **요청서 초안 작성·Codex PASS** (`docs/PROPOSAL_BOT_BALANCE_FOLLOWUP.md`, 2026-12-01, Phase A 무동작 정비·테스트 공백 → Phase B 기준선·진단 → Phase C 개선, B1~B3 확인 후 착수):
    - **난이도 디벨롭·기준선 재측정**: 드래프트·견인·회전 상한 반영 뒤 `docs/BOT_TUNING_LOG.tsv` 기준선 재측정과 난이도 폭·트랙별 차이·봇 성향 디벨롭(요청서 필요). 측정·루프 절차는 `DECISIONS.md` 2026-11-15 "MP2 ④ 봇 난이도"·`HANDOFF-2026-11-30.md` 2절 1번.
    - **미해결 이상치·진단**: SUMMIT Normal 시드 4(`90.38 s`, 지름길 이탈 여부), 드래프트 끊김 98·회전 상한 뒤 스윙 끊김 `86→118` 원인 분리, SUMMIT Hard 선두–꼴찌 격차(233 m) 원인, Hard 봇 STADIUM 코너 진입, Normal PALM 감속 뒤 빨라짐, 부스터 끝 단계 점프(`36.7→59.6`), 부스터 22~24 m/s 64~66 °/s 출처(`SUMMIT s452·s708`, `PALM s1775`).
    - **표시·규칙·테스트 공백**: 견인 화면 표시 없음, 드래프트 수치(12 m·쿨타임 표시·이탈 0)·PALM 틈 점프/SKYWAY 겹침 실주행·밝은 트랙 바람 선 구분·agy 시각 검수·소리 청취·OnGUI 프레임, 스윙 쿨타임 후속(모든 시도 쿨타임 재검토·`BotTuning.ContactRehookTicks` 중복·사후 리뷰), `RaceField.Initialize` 견인 배율 거부 PlayMode 테스트, 추월 훅 연기·지름길 반폭 단위 테스트, 테스트 헬퍼 `Place` 3곳 통합, 리뷰 두고 온 제안(`RaceBot.cs`·`RaceField`·`GuardContact.TurnOut` 60 °/s·`FindDrafts` 투영 3→1 — `DECISIONS.md` 각 항목).
@@ -30,7 +30,7 @@
    - 출발선 5트랙 끝(3.4~5.3 ms). 남은 것: 주행 중·이펙트 화면, 봇전 4명(MP1 복사본) 프레임, 플레이어 빌드, D:/PCUBE PC, SKYWAY 출발선 프레임 저하 원인(`4.43 → 9.40 ms`). 탐침은 플레이 진입 뒤 로비에서 붙인다.
 5. **서킷에서 쓰지 않는 코드 정리**:
    - 공격 입력(Space 입력 여전히 읽음)·체력·`CourseTarget`·`RunRules` 공격 값·`Enemy` 테스트 — 아이템전이 v1.0 밖이라 쓸 곳 없음(삭제 합의 대상, `DECISIONS.md` 2026-11-18 "화면 텍스트 정리").
-6. **작은 후속 (`fix/` 묶음, 테스트 필요)**:
+6. **작은 후속 (`fix/` 묶음, 테스트 필요)** — **요청서 초안 작성** (`docs/PROPOSAL_FIX_BATCH.md`, 2026-12-01 줄 번호 재대조 끝, F1~F4 확인 후 착수):
    - SUMMIT 틈 건너편 낙하 복귀 테스트(`DECISIONS.md` 2026-11-20 "PALM 복귀 지점이 바다 위" 후속; 테스트 중 `M_PalmTower*.mat` 7개 자동 변경 커밋 금지).
    - 튜토리얼 리뷰 후속 ①~⑦ (`TutorialCourse.cs` 6번 Release/줄 5 m, `RaceAssembler` `TryDress` 고리 해제, 주석·상수·`GoalColor`/`Part` 중복·테스트 이름 3단 — 2026-11-06 줄 번호 재대조 필요).
    - 녹음 리뷰 제안 4건(`DECISIONS.md` 2026-11-09: `loadType` 중복, `Update` `initialized` 가드, `UnloadAudioData` 5 MB, WebGL `GetData`).
@@ -38,7 +38,7 @@
    - FBX 복사→임포트→확인→렌더 도구, `ShortcutSign.fbx` 트랙 배치.
    - `ChainRushHud.DrawReady`(씬 직접 열 때) 상단 여백·옛 직선 코스 안내(`496m`, `체력 3칸`) 정리.
 7. **하네스·규칙 후보 (`.claude/`·`tools/` 별도 합의)**:
-   - **비용·에이전트** (`DECISIONS.md` 2026-11-13 항목의 11-27 정식 재측정·11-30 고정 비용 분해): 대화형 첫 요청 `68.1k` 중 75%+ 가 Claude Code 고정분이고 초반 `HANDOFF.md` Read(`+22~33k`)가 최대 절감원 → 이번 2차 다이어트 반영. 남은 후속: 76세션 파견 0회 `.claude/agents/` 5종(`unity-explorer`·`unity-architect`·`unity-verifier`·`unity-implementer`·`gameplay-designer`, `first_ctx` 몫 ~0.6k·주 비용은 규칙 동기화 유지보수) 정리 여부(보호 파일 합의), `CLAUDE.md` 축소 여부(보호 파일), PC 미사용 MCP·`MEMORY.md` 정리(사용자 PC 설정).
+   - **비용·에이전트** (`DECISIONS.md` 2026-11-13 항목의 11-27 정식 재측정·11-30 고정 비용 분해; 2026-12-01 `tools/harness-cost.py` 마일스톤·`read_deltas`·`--breakdown`·sparse `default_root`·CLI 계약 보강 및 `tools/test_harness_cost.py` 11건 추가): 대화형 첫 요청 `68.1k` 중 75%+ 가 Claude Code 고정분이고 초반 `HANDOFF.md` Read(`+22~33k`)가 최대 절감원 → 이번 2차 다이어트 반영. 남은 후속: 76세션 파견 0회 `.claude/agents/` 5종(`unity-explorer`·`unity-architect`·`unity-verifier`·`unity-implementer`·`gameplay-designer`, `first_ctx` 몫 ~0.6k·주 비용은 규칙 동기화 유지보수) 정리 여부(보호 파일 합의), `CLAUDE.md` 축소 여부(보호 파일), PC 미사용 MCP·`MEMORY.md` 정리(사용자 PC 설정).
    - **Antigravity·중계** (`SUBAGENTS.md` §7-6): 시범 ②(다음 아트 킷 렌더 검수 1건), `.agents/` 정의(시범 뒤), `agent-relay.ps1` 실제 `claude` CLI 실패 경로 확인·`SUBAGENTS.md:163` 계약 문구 정합화(보호 파일), `AGENTS.md` 미확인(`allow`·`ask`·훅 실패).
    - **sparse worktree·`unity-reviewer` 4단** (`BRANCHING.md` §9-4, `DECISIONS.md` 2026-11-28): 미확인 — `codex-unity.ps1` sparse 사용, Codex `/hooks` 신뢰 화면, 훅 실패 동작, linked 트리 `agy-run` 위반 탐지(`config`·`info/exclude`·`hooks`·`config.worktree`·`.git`·ref)와 `-Role fix`·`-Resume`, `guard.ps1` `Invoke-GitQuery` 타임아웃. `guard.ps1` `onFailure: block` 지원 여부·`unity-architect` `docs/RULES/` 금지 명시·재리뷰 6건/3차 대응 재리뷰. Tier 표 5~10건 적용 뒤 100줄 문턱·경로 재검토.
    - **검증·테스트 도구**: `VERIFICATION.md` §4-4 에 SO `OnValidate` 변경 시 `CreateInstance` 테스트 grep 규칙 추가 여부(보호 파일), `select-tests.ps1` 추가 후보(`LapCounter` `ChainRushBotRaceTests`, `TrackLook` `Race_SkywayHighway_...`), `Device` 테스트 미실행 원인(다음 마일스톤 XML 갱신 확인), 실제 AI 패키지 경고 발생 시 `TestLogs.AssertNoUnexpected()` 통과 확인.

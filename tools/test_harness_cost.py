@@ -1,0 +1,379 @@
+"""tools/harness-cost.py 회귀 테스트 (표준 라이브러리 unittest, 외부 의존 없음).
+
+실행:
+    python -I tools/test_harness_cost.py
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+
+def _load_module():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'harness-cost.py')
+    spec = importlib.util.spec_from_file_location('harness_cost', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+hc = _load_module()
+
+
+def _write_jsonl(path, rows):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as f:
+        for row in rows:
+            f.write(row if isinstance(row, str) else json.dumps(row, ensure_ascii=False))
+            f.write('\n')
+
+
+def _assistant(mid, ctx, content=None, ts='2026-11-30T00:00:00Z', entrypoint='cli', branch='feature/x', req_ref=None):
+    row = {
+        'type': 'assistant',
+        'timestamp': ts,
+        'entrypoint': entrypoint,
+        'gitBranch': branch,
+        'message': {
+            'id': mid,
+            'model': 'claude-opus',
+            'usage': {'input_tokens': ctx, 'output_tokens': 10},
+            'content': content if content is not None else [],
+        },
+    }
+    if req_ref is not None:
+        row['requestRef'] = req_ref
+    return row
+
+
+def _read_use(tid, file_path, offset=None, limit=None):
+    inp = {'file_path': file_path}
+    if offset is not None:
+        inp['offset'] = offset
+    if limit is not None:
+        inp['limit'] = limit
+    return {'type': 'tool_use', 'id': tid, 'name': 'Read', 'input': inp}
+
+
+def _tool_result(tuid, text='ok', is_error=False):
+    return {
+        'type': 'user',
+        'timestamp': '2026-11-30T00:00:01Z',
+        'message': {
+            'content': [{'type': 'tool_result', 'tool_use_id': tuid, 'content': text, 'is_error': is_error}],
+        },
+    }
+
+
+def _run_cli(argv):
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with mock.patch.object(sys, 'argv', ['harness-cost.py'] + argv):
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            try:
+                hc.main()
+                code = 0
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 1
+                if isinstance(exc.code, str):
+                    stderr.write(exc.code)
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+class MilestoneTests(unittest.TestCase):
+    def test_short_sessions_do_not_borrow_earlier_requests(self):
+        with tempfile.TemporaryDirectory() as td:
+            cases = [
+                ([10], 10, 0, 0),
+                ([10, 20], 10, 0, 0),
+                ([10, 20, 30], 10, 30, 0),
+                ([10, 20, 30, 40], 10, 30, 0),
+                ([10, 20, 30, 40, 50], 10, 30, 50),
+                ([0, 20, 30, 40, 50], 0, 30, 50),
+                ([10, 20, 0, 40, 50], 10, 0, 50),
+                ([10, 20, 30, 40, 0], 10, 30, 0),
+                ([10, 0, 30, 40], 10, 30, 0),
+            ]
+            for i, (ctxs, exp1, exp3, exp5) in enumerate(cases):
+                p = os.path.join(td, f's{i}.jsonl')
+                rows = [_assistant(f'm{j}', c) for j, c in enumerate(ctxs)]
+                _write_jsonl(p, rows)
+                st = hc.Stats()
+                info = hc.scan(p, st, set(), track_session=True)
+                self.assertEqual((info['first_ctx'], info['ctx_at_3'], info['ctx_at_5']), (exp1, exp3, exp5), f'case {i}: {ctxs}')
+
+    def test_cli_computes_each_milestone_median_independently(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_jsonl(os.path.join(td, 'a.jsonl'), [_assistant('a1', 100)])
+            _write_jsonl(os.path.join(td, 'b.jsonl'), [_assistant('b1', 200), _assistant('b2', 250), _assistant('b3', 300)])
+            _write_jsonl(os.path.join(td, 'c.jsonl'), [
+                _assistant('c1', 0), _assistant('c2', 400), _assistant('c3', 500),
+                _assistant('c4', 600), _assistant('c5', 700),
+            ])
+            code, out, err = _run_cli(['--root', td])
+            self.assertEqual(code, 0, err)
+            # first_ctx median([100, 200]) = 150; ctx_at_3 median([300, 500]) = 400; ctx_at_5 median([700]) = 700
+            self.assertIn('첫 요청 중앙값 150  3번째 400  5번째 700', out)
+
+
+class ReadAttributionTests(unittest.TestCase):
+    def test_parallel_and_replayed_and_failed_and_partial_reads(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, 's.jsonl')
+            rows = [
+                # Turn 0: parallel Reads A + B -> no delta
+                _assistant('m0', 1000, [_read_use('t1', '/repo/docs/A.md'), _read_use('t2', '/repo/docs/B.md')]),
+                # Replay of same message id with same tool id t1 should not double-count
+                _assistant('m0', 1000, [_read_use('t1', '/repo/docs/A.md')]),
+                _tool_result('t1'),
+                _tool_result('t2'),
+                # Turn 1: single whole Read but failed -> no delta
+                _assistant('m1', 2000, [_read_use('t3', '/repo/docs/FAIL.md')]),
+                _tool_result('t3', 'boom', is_error=True),
+                # Turn 2: single partial Read -> no delta
+                _assistant('m2', 2500, [_read_use('t4', '/repo/docs/PART.md', offset=1, limit=20)]),
+                _tool_result('t4'),
+                # Turn 3: single whole Read with intervening user text -> no delta
+                _assistant('m3', 3000, [_read_use('t5', '/repo/docs/TEXT.md')]),
+                {'type': 'user', 'timestamp': '2026-11-30T00:00:02Z', 'message': {'content': 'extra user prompt'}},
+                _tool_result('t5'),
+                # Turn 4: isolated successful whole Read -> delta = 4500 - 4000 = +500
+                _assistant('m4', 4000, [_read_use('t6', '/repo/docs/HANDOFF.md')]),
+                _tool_result('t6'),
+                _assistant('m5', 4500),
+            ]
+            _write_jsonl(p, rows)
+            info = hc.scan(p, hc.Stats(), set(), track_session=True)
+            self.assertEqual(info['early_reads'], ['docs/A.md', 'docs/B.md', 'docs/FAIL.md', 'docs/PART.md', 'docs/TEXT.md', 'docs/HANDOFF.md'])
+            self.assertEqual(info['read_deltas'], [('docs/HANDOFF.md', 500)])
+
+    def test_signed_deltas_and_zero_endpoint_guard(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, 's.jsonl')
+            rows = [
+                # Turn 0: zero delta (1000 -> 1000) retained
+                _assistant('m0', 1000, [_read_use('t0', '/repo/docs/ZERO.md')]),
+                _tool_result('t0'),
+                # Turn 1: negative delta (1000 -> 800) retained
+                _assistant('m1', 1000, [_read_use('t1', '/repo/docs/NEG.md')]),
+                _tool_result('t1'),
+                # Turn 2: next request has 0 ctx -> skipped
+                _assistant('m2', 800, [_read_use('t2', '/repo/docs/SKIP.md')]),
+                _tool_result('t2'),
+                _assistant('m3', 0),
+                # Turn 3: unconfirmed Read (no tool_result before next request) -> skipped
+                _assistant('m4', 900, [_read_use('t4', '/repo/docs/UNCONFIRMED.md')]),
+                _assistant('m5', 1000),
+            ]
+            _write_jsonl(p, rows)
+            info = hc.scan(p, hc.Stats(), set(), track_session=True)
+            self.assertEqual(info['read_deltas'], [('docs/ZERO.md', 0), ('docs/NEG.md', -200)])
+
+
+class BreakdownTests(unittest.TestCase):
+    def test_matches_request_ref_keep_prefix_and_repeated_and_lookalike_headings(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, 's.jsonl')
+            intro = (
+                'intro\n'
+                'Contents of /repo/CLAUDE.md.bak (ignored):\nfake\n'
+                '# Environment\nuser markdown\n'
+                '# Environment variables\nfake2\n'
+            )
+            claude_sec1 = 'Contents of /repo/CLAUDE.md (project instructions):\nAAA\n'
+            git_sec = '# gitStatus\nBBB\n'
+            claude_sec2 = 'Contents of /repo/CLAUDE.md:\nCCC\n'
+            text = intro + claude_sec1 + git_sec + claude_sec2
+            keep_text = 'keep-prefix\n'
+            rows = [
+                {'type': 'api-request-shape', 'shapeHash': 'sh1', 'shape': {'system': ['sys'], 'tools': [{'name': 'Read'}]}},
+                {'type': 'api-request-blob', 'hash': 'b_keep', 'message': {'content': keep_text}},
+                {'type': 'api-request-blob', 'hash': 'b_wrong', 'message': {'content': 'wrong'}},
+                {'type': 'api-request-blob', 'hash': 'b_right', 'message': {'content': [
+                    text,
+                    {'type': 'text', 'text': None},
+                    12345,
+                ]}},
+                {'type': 'api-request', 'id': 'r1', 'shapeHash': 'sh1', 'keep': 0, 'tail': ['b_keep', 'b_wrong']},
+                {'type': 'api-request', 'id': 'r2', 'shapeHash': 'sh1', 'keep': 1, 'tail': ['b_right']},
+                # Streaming first assistant: line 1 has 0 usage, line 2 (same mid) has final usage
+                _assistant('m1', 0, req_ref='r2'),
+                _assistant('m1', 10000, req_ref='r2'),
+            ]
+            _write_jsonl(p, rows)
+            bd = hc.first_request_breakdown(p)
+            self.assertIsNotNone(bd)
+            self.assertEqual(bd['first_ctx'], 10000)
+            self.assertEqual(bd['tool_count'], 1)
+            self.assertEqual(bd['parts']['CLAUDE.md'], len(claude_sec1) + len(claude_sec2))
+            self.assertEqual(bd['parts']['gitStatus'], len(git_sec))
+            self.assertEqual(bd['parts']['그 밖의 메시지(사용자 요청·알림)'], len(keep_text) + len(intro))
+            self.assertNotIn('Environment·지연 도구·에이전트 목록', bd['parts'])
+
+    def test_missing_blob_zero_total_zero_first_list_shapehash_and_ambiguous_legacy_return_none(self):
+        with tempfile.TemporaryDirectory() as td:
+            # Missing blob
+            p1 = os.path.join(td, 'missing.jsonl')
+            _write_jsonl(p1, [
+                {'type': 'api-request-shape', 'shapeHash': 'sh1', 'shape': {'system': ['s'], 'tools': []}},
+                {'type': 'api-request', 'id': 'r1', 'shapeHash': 'sh1', 'tail': ['absent']},
+                _assistant('m1', 1000, req_ref='r1'),
+            ])
+            self.assertIsNone(hc.first_request_breakdown(p1))
+
+            # Zero attributable chars
+            p2 = os.path.join(td, 'zero.jsonl')
+            _write_jsonl(p2, [
+                {'type': 'api-request-shape', 'shapeHash': 'sh1', 'shape': {'system': [], 'tools': []}},
+                {'type': 'api-request', 'id': 'r1', 'shapeHash': 'sh1', 'tail': []},
+                _assistant('m1', 1000, req_ref='r1'),
+            ])
+            self.assertIsNone(hc.first_request_breakdown(p2))
+
+            # Ambiguous legacy (2 requests, no requestRef)
+            p3 = os.path.join(td, 'ambig.jsonl')
+            _write_jsonl(p3, [
+                {'type': 'api-request-shape', 'shapeHash': 'sh1', 'shape': {'system': ['s'], 'tools': []}},
+                {'type': 'api-request', 'shapeHash': 'sh1', 'tail': []},
+                {'type': 'api-request', 'shapeHash': 'sh1', 'tail': []},
+                _assistant('m1', 1000),
+            ])
+            self.assertIsNone(hc.first_request_breakdown(p3))
+
+            # Zero-usage first request must NOT fall through to second request
+            p4 = os.path.join(td, 'zero_first.jsonl')
+            _write_jsonl(p4, [
+                {'type': 'api-request-shape', 'shapeHash': 'sh1', 'shape': {'system': ['s'], 'tools': []}},
+                {'type': 'api-request', 'id': 'r1', 'shapeHash': 'sh1', 'tail': []},
+                _assistant('m1', 0, req_ref='r1'),
+                {'type': 'api-request', 'id': 'r2', 'shapeHash': 'sh1', 'tail': []},
+                _assistant('m2', 2000, req_ref='r2'),
+            ])
+            self.assertIsNone(hc.first_request_breakdown(p4))
+
+            # Non-string shapeHash (list) must not raise TypeError
+            p5 = os.path.join(td, 'list_sh.jsonl')
+            _write_jsonl(p5, [
+                {'type': 'api-request-shape', 'shapeHash': 'sh1', 'shape': {'system': ['s'], 'tools': []}},
+                {'type': 'api-request', 'id': 'r1', 'shapeHash': ['sh1'], 'tail': []},
+                _assistant('m1', 1000, req_ref='r1'),
+            ])
+            self.assertIsNone(hc.first_request_breakdown(p5))
+
+            # ID-less zero-usage first response must NOT pair its requestRef with next response's usage
+            p6 = os.path.join(td, 'idless_first.jsonl')
+            _write_jsonl(p6, [
+                {'type': 'api-request-shape', 'shapeHash': 'sh1', 'shape': {'system': ['s1'], 'tools': []}},
+                {'type': 'api-request-shape', 'shapeHash': 'sh2', 'shape': {'system': ['s2'], 'tools': []}},
+                {'type': 'api-request', 'id': 'r1', 'shapeHash': 'sh1', 'tail': []},
+                {'type': 'assistant', 'timestamp': '2026-11-30T00:00:00Z', 'requestRef': 'r1',
+                 'message': {'model': 'claude-opus', 'usage': {'input_tokens': 0}, 'content': []}},
+                {'type': 'api-request', 'id': 'r2', 'shapeHash': 'sh2', 'tail': []},
+                _assistant('m2', 2000, req_ref='r2'),
+            ])
+            self.assertIsNone(hc.first_request_breakdown(p6))
+
+
+class RootResolutionTests(unittest.TestCase):
+    def test_linked_worktree_resolves_main_repo_with_spaces(self):
+        main_path = os.path.abspath(os.path.join('C:\\', 'My Projects', 'Proto Harness')) if os.name == 'nt' else '/tmp/My Projects/Proto Harness'
+        porcelain = f'worktree {main_path}\x00HEAD abc\x00branch refs/heads/dev\x00\x00worktree /other\x00'.encode('utf-8')
+        fake = mock.Mock(returncode=0, stdout=porcelain)
+        with mock.patch.object(hc.subprocess, 'run', return_value=fake) as mrun:
+            root = hc.default_root()
+        mrun.assert_called_once()
+        expected = os.path.join(os.path.expanduser('~'), '.claude', 'projects', re.sub(r'[:\\/]', '-', main_path))
+        self.assertEqual(root, expected)
+
+    def test_explicit_root_bypasses_git(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_jsonl(os.path.join(td, 's1.jsonl'), [_assistant('m1', 500)])
+            with mock.patch.object(hc.subprocess, 'run') as mrun:
+                code, _, err = _run_cli(['--root', td])
+            self.assertEqual(code, 0, err)
+            mrun.assert_not_called()
+
+
+class CliContractTests(unittest.TestCase):
+    def test_inactive_session_json_schema_and_no_path(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_jsonl(os.path.join(td, 'empty.jsonl'), [{'type': 'user', 'timestamp': '2026-11-30T00:00:00Z'}])
+            out_json = os.path.join(td, 'out.json')
+            code, _, err = _run_cli(['--root', td, '--json', out_json])
+            self.assertEqual(code, 0, err)
+            with open(out_json, encoding='utf-8') as f:
+                data = json.load(f)
+            self.assertEqual(len(data), 1)
+            row = data[0]
+            self.assertEqual(row['requests'], 0)
+            self.assertNotIn('path', row)
+            self.assertEqual(row['read_deltas'], [])
+            self.assertIsInstance(row['first_ctx'], int)
+            self.assertIsInstance(row['ctx_at_3'], int)
+            self.assertIsInstance(row['ctx_at_5'], int)
+
+    def test_no_matching_sessions_and_invalid_since_and_json_alias(self):
+        with tempfile.TemporaryDirectory() as td:
+            inp = os.path.join(td, 's1.jsonl')
+            _write_jsonl(inp, [_assistant('m1', 100, ts='2026-11-29T15:00:00+00:00')])
+
+            # No qualifying sessions
+            code, _, err = _run_cli(['--root', td, '--since', '2026-12-01'])
+            self.assertNotEqual(code, 0)
+            self.assertIn('조건에 맞는 세션이 없다', err)
+
+            # Invalid --since -> argparse error (exit 2)
+            code, _, err = _run_cli(['--root', td, '--since', 'not-a-date'])
+            self.assertEqual(code, 2)
+            self.assertIn('잘못된 날짜 형식', err)
+
+            # Overflowing --since UTC conversion -> argparse error (exit 2), not OverflowError
+            code, _, err = _run_cli(['--root', td, '--since', '9999-12-31T23:59:59-01:00'])
+            self.assertEqual(code, 2)
+            self.assertIn('잘못된 날짜 형식', err)
+
+            # --json aliases input file -> rejected before opening/truncating
+            with open(inp, encoding='utf-8') as f:
+                before = f.read()
+            code, _, err = _run_cli(['--root', td, '--json', inp])
+            self.assertNotEqual(code, 0)
+            self.assertIn('겹친다', err)
+            with open(inp, encoding='utf-8') as f:
+                self.assertEqual(f.read(), before)
+
+    def test_mixed_offsets_and_malformed_jsonl_and_meta(self):
+        with tempfile.TemporaryDirectory() as td:
+            # 2026-11-30T08:00:00+09:00 == 2026-11-29T23:00:00Z -> before 2026-11-30 UTC
+            _write_jsonl(os.path.join(td, 'early_kst.jsonl'), [_assistant('m0', 100, ts='2026-11-30T08:00:00+09:00')])
+            # Naive UTC + malformed JSONL lines + bad subagent meta
+            _write_jsonl(os.path.join(td, 'ok.jsonl'), [
+                '{bad json',
+                '123',
+                _assistant('m1', 500, ts='2026-11-30T01:00:00'),
+            ])
+            sub_dir = os.path.join(td, 'ok', 'subagents')
+            _write_jsonl(os.path.join(sub_dir, 'sub1.jsonl'), [_assistant('sm1', 200, ts='2026-11-30T01:01:00Z')])
+            with open(os.path.join(sub_dir, 'sub1.meta.json'), 'w', encoding='utf-8') as f:
+                f.write('[1, 2, 3]')
+            _write_jsonl(os.path.join(sub_dir, 'sub2.jsonl'), [_assistant('sm2', 200, ts='2026-11-30T01:02:00Z')])
+            with open(os.path.join(sub_dir, 'sub2.meta.json'), 'w', encoding='utf-8') as f:
+                f.write('{"agentType": ["bad"]}')
+            _write_jsonl(os.path.join(sub_dir, 'sub3.jsonl'), [_assistant('sm3', 200, ts='2026-11-30T01:03:00Z')])
+            with open(os.path.join(sub_dir, 'sub3.meta.json'), 'wb') as f:
+                f.write(b'\xff\xfe')
+            code, out, err = _run_cli(['--root', td, '--since', '2026-11-30'])
+            self.assertEqual(code, 0, err)
+            self.assertIn('세션 1개 (요청 있는 것 1, 건너뜀 1)', out)
+            self.assertIn('읽지 못한 줄: 메인 2, 서브 0', out)
+            self.assertIn('sub1.meta.json', err)
+            self.assertIn('sub2.meta.json', err)
+            self.assertIn('sub3.meta.json', err)
+
+
+if __name__ == '__main__':
+    unittest.main()
