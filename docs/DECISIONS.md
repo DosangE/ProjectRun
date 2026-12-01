@@ -10,6 +10,36 @@
 
 ---
 
+## 2026-12-01 · PALM 물가·파라솔 직각 해소 + 장식 저장을 메시·프리팹 한 묶음으로 (`feature/palm-shore-parasol`)
+
+- **결정 (사용자 2026-12-01 HANDOFF 2절 → "A ㄱㄱ" → 작업 중 "네 추천대로 B도 같이해도 좋아" → §3-2 요청서(대화)에 "없다 ㄱㄱ")**: A 는 2026-11-30 플레이 피드백("얕은물과 깊은물의 경계선이 너무 직각이다. 또한 파라솔도 너무 직각이다")을 고친다. B 는 같은 PALM 바닥 1단계 병합 전 Codex 리뷰가 지적한 공용 저장 문제(`ExteriorAssets.SavePrefab`)를 고친다. D:/PCUBE 에 같은 작업이 없다는 것은 사용자 확인.
+- **얕은 물** (`PalmCoastEnvironmentBuilder.cs` `ShallowMaterials`·`ShoreRound`·`Wander`):
+  - 단색 띠 1개를 4단 띠로 나눴다. 색은 얕은 물 `(0.38, 0.78, 0.78)` 에서 바다 `(0.22, 0.62, 0.72)` 쪽으로 ¼씩 옮기고(마지막 띠도 바다와 ¼ 차이), 모든 띠가 바다와 같은 `Water` 결·36 m 반복·반들거림 0.55 를 쓴다. 결 무늬는 경계를 넘어 이어지고 색만 한 단계씩 바뀐다. 얕은 물의 반복이 24 m 라 바다(36 m)와 무늬가 어긋나던 것도 이걸로 맞췄다.
+  - 띠마다 1.5 cm 씩 낮춘다(안쪽 띠가 위, 맨 안쪽 +0.065, 거품은 +0.1 그대로). 곡선 안쪽이나 이웃 구간에서 띠가 겹치면 물가에 가까운 띠가 보이고 깜빡이지 않는다.
+  - 바깥선은 해안 둘레 거리를 따라 부드러운 값 잡음(36 m·12 m 격자 두 겹, 둘레를 나누어 떨어지게 해 닫힌 곳에서 이어짐)으로 14~26 m 사이를 오간다(평균 20 m 는 그대로). 전에는 도로와 평행했다.
+  - 맨 안쪽 띠는 옛 `M_PalmShallows`·`PalmCoastGround_Shallows` 를 그대로 써서 GUID 를 지켰다. 새 재질 `M_PalmShallows1~3`, 새 메시 `PalmCoastGround_Shallows1~3`.
+- **바다로 튀어나온 모서리** (같은 `ShoreRound`): 땅 구간이 다리·바다 틈 앞에서 끝나는 곳은 띠가 90° 로 꺾였다. 그 모서리에서는 같은 점에 방향만 15° 이하씩 도는 점들을 늘어놓아, 비탈·거품·옹벽·얕은 물이 모두 호를 그린다. 옹벽의 부채꼴은 벽 쪽 폭이 0이라 그리지 않는다. 오목 모서리는 지금처럼 이어 붙인다.
+  - 처음 구현은 부호를 반대로 잡아 곡선 안쪽을 둥글리고 구간 끝은 직각으로 남겼다. 바다가 각 걸음의 오른쪽이면 둘레는 위에서 볼 때 반시계(x 오른쪽, z 위)이고, 바다로 튀어나온 모서리에서 법선은 음의 각도로 돈다. 기존 주석의 "clockwise" 도 반대였어서 함께 고쳤다.
+- **파라솔** (`Umbrellas`·`Canopy`): 원기둥 두 개(덮개 + 꼭지)를 코드로 만든 8각 덮개로 바꿨다. 가운데 3.6 m 가 솟고, 살 끝은 3.0 m 로 처지며, 살 사이 가장자리는 반경 0.9배·+0.08 m 로 오목하다. 지름 4.2 m 는 그대로다. 보라·흰 조각이 번갈아 나오고(메시 2개 `PalmCoastParasol_CanopyA/B`, 조각 4개씩, 양면 — 러너가 밑에서도 본다), 기둥은 원기둥이다. 파라솔마다 해시로 0~6° 기울이고 0~45° 돌린다. 파라솔 하나의 렌더러는 5개 그대로다(기둥·덮개 2·선베드 2).
+- **저장 원자화** (`ExteriorAssets.cs` `MeshSave`·`SavePrefab`·`RestoreMeshes`): 메시를 덮어쓰기 전에 기존 에셋의 사본을 메모리에 떠 둔다. 메시 저장이나 프리팹 저장(`SaveAsPrefabAsset`)이 예외로 끝나면 사본을 `CopySerialized` 로 되돌리고 원래 예외를 그대로 던진다. 이번 저장이 새로 만든 메시 에셋은 지우지 않고 경로를 `LogError` 로 알린다 — 옛 프리팹은 그 에셋을 참조하지 않고, 에셋 삭제는 승인 대상이다(CLAUDE.md §0). 되돌리기 자체가 실패하면 그 예외를 `LogException` 으로 남기고 원래 예외를 던진다. 프리팹 저장 뒤의 GUID 검사 실패는 되돌리지 않는다(프리팹이 이미 새 메시로 저장된 뒤라 되돌리면 어긋난다). 다섯 트랙 빌더 모두 이 경로를 탄다.
+- **측정**: 프리팹 렌더러 2,330 → **2,333** (그룹 `01` 8 → 11), 정점 815,959 → **822,955 (+0.9%)**. 그룹 `01` 21,124 → 27,776 정점(모서리 부채꼴·띠 4단), `07` 파라솔 22,080 → 18,492.
+- **검증 (에디터 6000.3.19f1, Unity MCP)**:
+  - 컴파일 `*** Tundra build success (48.09 seconds), 13 items updated, 1618 evaluated`, 부호 수정 뒤 `*** Tundra build success (3.84 seconds), 7 items updated, 1618 evaluated`.
+  - `Rebuild Palm Coast Exterior` 두 번 모두 침범 검사·장식 검사 통과(`PalmCoastExterior: 2333 renderers; physics=0; runtime scripts=0; road corridor clear.`), Console 에러 0(경고 5건은 리로드의 `Deleting invalid font reference.` 4건과 MCP 서명 수집 1건).
+  - 화면: 미리보기 씬 + 해 하나, 같은 카메라로 전후를 찍었다(`%TEMP%/PalmShore-*.png`). 두 번째 재빌드 뒤 렌더는 첫 재빌드 모양 그대로 나왔다. `CopySerialized` 로 덮어쓴 메시를 같은 세션에서 다시 올리지 않는 현상이다(HANDOFF 4절 "장식 재빌드" 의 "에디터부터 다시 켠다"). `ImportAsset(ForceUpdate)` 로도 안 풀렸다. 메시 데이터(바다로 튀어나온 모서리 둘레의 `Shallows3` 정점이 반경 14.5·17 m 호, `Foam` 6.4·8.2 m 호)를 읽어 확인했다. 그 뒤 미리보기 씬의 인스턴스만 메시 메모리 사본으로 바꿔 찍어 둥근 모서리·흔들리는 바깥선·4단 띠를 화면으로도 확인했다(`PalmShore-copy-*.png`).
+  - B 실패 경로 1회(`Unity_RunCommand`, 요청서 3번): `PalmCoastGround_Foam` 과 같은 이름의 삼각형 1개 메시로, 없는 폴더(`Assets/__NoSuchFolder__/ProbeExterior.prefab`)에 `SavePrefab`. 결과 `ArgumentException: Given path does not exist: 'Assets/__NoSuchFolder__/ProbeExterior.prefab'`, `Foam` 정점 7976 → 7976, 파일은 17:00:54 에 다시 쓰였고 `git hash-object` 가 전후 모두 `2d6968c6a29220dd4a77810b804b8291b657e5b7`, 폴더는 생기지 않았다. 새 메시를 고아로 남기는 경로는 실증하지 않았다.
+  - 영향 평가: 바뀐 것은 편집기 전용 장식 빌더 두 파일(`select-tests.ps1:63` "장식 빌더") → 읽는 곳은 다섯 트랙 장식 프리팹과 그 메시뿐 → 장식 전용 테스트가 없어 EditMode 전체를 돌렸다. 시뮬은 바뀌지 않아 Lap·지문은 돌리지 않았다(VERIFICATION §4-4 "장식 빌더").
+  - EditMode (`!Enemy`) `testcasecount="510" result="Passed" passed="510" failed="0" skipped="0"` (08:01:23Z~08:01:41Z, `test-runs.ps1 -Record`).
+  - 재질 `M_PalmSand`·`M_PalmSea`·`M_PalmWetSand` 의 diff 는 레거시 `_MainTex` 배율이 이미 쓰던 `_BaseMap` 배율(11-30 결 조정 값)을 따라간 것뿐이다. 재빌드가 맞춘 값이라 함께 커밋한다.
+- **레이스 시점 렌더 (사용자 원격이라 플레이 대신)**: 미리보기 씬에 `TrackLook_PalmCoast` 의 하늘(`Skybox`)·해 색·세기·트라이라이트 앰비언트·선형 안개를 입히고(전역 `RenderSettings` 는 try/finally 로 되돌림) 메시는 메모리 사본으로, 도로 위 2.2~4 m 에서 찍었다(`%TEMP%/PalmShore-race-*.png`). 해변 물가·파라솔·다리 뒤에서 본 둥근 구간 끝을 봤다. 띠 경계는 가까이에서 얇은 줄로 조금 보인다(`race-bridge-back`). 해 방향은 서킷 씬 값이 아니라 임의(50°, −30°)이고 도로는 없다(레이스가 만든다).
+- **병합 전 리뷰** (구현 claude → 검토 codex, §7-6. 리뷰 규모 Tier 1 ④ — 에디터 빌더 235+/32−):
+  - `unity-reviewer`: 치명·중대·보통 0, 제안 4건. ① 복원의 "그대로" 는 메시뿐이다(빌드가 재질을 이미 고친다) → 주석에 밝혔다 ② 복원 중 한 메시가 던지면 나머지 복원과 새 메시 경로 로그가 빠진다 → 새 메시 경로를 먼저 로그하고 메시마다 따로 복원, 실패한 것은 경로·문맥 객체와 함께 남기고 끝에 `IOException` ③ 복원 로그에 문맥 객체 → ② 에 넣었다 ④ 파라솔을 하나도 못 두면 덮개 메시가 저장도 파괴도 안 된다 → 첫 파라솔을 놓을 때 만든다. 리뷰어가 물은 `M_PalmSand`·`Sea`·`WetSand` diff 는 위 검증 줄(레거시 `_MainTex` 배율 동기화)이다.
+  - Codex `adversarial-review --base 37c80ef`: `needs-attention`. [high] `SaveAssets` 가 저장 대상에서 뺀 메시(버전 관리 체크아웃 실패·저장 확인 대화상자)를 감지하지 못하고, 복원 중 한 메시가 던지면 나머지가 빠진다 → 이 프로젝트는 버전 관리 연동이 없고(`VersionControlSettings.asset` `m_Mode: Visible Meta Files`) 저장 프로세서도 없지만(`AssetModificationProcessor`·`OnWillSaveAssets` grep 0건), 쓰기 전에 덮어쓸 메시 모두 `AssetDatabase.IsOpenForEdit` 를 보고 하나라도 안 되면 아무것도 쓰지 않고 던진다. 메시별 복원은 위 ②. 디스크 기록을 메시마다 다시 읽어 비교하는 것은 하지 않았다. [medium] 에셋 편집 배치 안에서는 `SaveAsPrefabAsset` 이 성공하고도 `null` 을 돌려줄 수 있는데 그걸 실패로 보고 메시를 되돌리면 새 프리팹이 옛 메시를 가리킨다 → 성공은 `success` 로만 판정하고, `null` 이면 되돌리지 않고 다시 읽어 보고 그래도 없으면 "새 메시는 남는다" 는 예외를 던진다(지금 호출부에 배치 래퍼는 없다).
+  - 대응 뒤: 컴파일 `*** Tundra build success (8.82 seconds), 7 items updated, 1618 evaluated`, 재빌드 렌더러 2,333·정점 822,955(전과 같음 — 프리팹 diff 는 fileID 만이라 되돌림), 실패 probe 다시 1회 같은 결과(`Foam` 해시 `2d6968c…` 그대로), EditMode (`!Enemy`) `testcasecount="510" result="Passed" passed="510" failed="0" skipped="0"` (08:19:36Z~08:19:51Z, `test-runs.ps1 -Record`). 대응 코드는 다시 리뷰받지 않았다.
+- **확인 못 한 것**: 실제 플레이 화면(사용자 원격 — 푸시 전에 확인받기로 함, 그 전에 에디터를 다시 켜야 새 메시가 보인다), 플레이어 빌드, 프레임(정점 +0.9% 라 재지 않았다), 새 메시 고아 경로, 메시 하나만 복원에 실패하는 경로.
+- **안 한 것**: 투명 물·정점 색 그라데이션(URP Lit 은 정점 색을 쓰지 않아 셰이더가 새로 필요하고, 투명이면 결 텍스처를 잃는다), 파라솔 Blender 킷, 선베드 모양, 다른 트랙 장식 재빌드, B 의 자동 테스트(EditMode 테스트 asmdef 가 Editor 어셈블리를 참조하지 않아 asmdef 참조를 새로 넣는 첫 사례가 된다).
+- **검토했으나 버린 대안**: 띠 색을 그대로 두고 바깥선만 흔들기(칼선은 남는다), 띠마다 높이를 같게(겹치는 곳에서 색이 다른 띠가 깜빡인다), 파라솔 덮개를 원뿔 원기둥으로(살·오목한 가장자리가 없으면 여전히 판처럼 보인다), 실패 때 새로 만든 메시 지우기(§0 삭제 승인).
+
 ## 2026-11-30 · PALM 바닥 1단계: 땅 상자를 이어진 바닥 메시로, 해안을 해변 비탈·옹벽 + 거품·얕은 물로, 모래·물결 결 추가 (`feature/palm-coast-ground`)
 
 - **결정 (사용자 2026-11-30 HANDOFF 2절 8번 "PALM·STADIUM 장식 보충" → 트랙 "PALM COAST (Recommended)" → 작업 중 "바다나 모래같은 바닥 재질같은것도 잘 표현해보자" → 화면 조사 뒤 질문 6개에 "모두 추천대로" → 요청서(대화) "ㄱㄱ")**: 1단계는 바닥만, 소품은 2단계. 움직이는 물 셰이더는 하지 않는다. 정점 상한 +30%. `BuildingKit` 5종은 미룬다. 땅 폭(도로 반폭 + 52 m)은 그대로다.

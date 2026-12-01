@@ -604,10 +604,59 @@ namespace ProtoHarness.Editor.ChainRush
             AssetDatabase.SaveAssets();
         }
 
+        // What saving the built meshes overwrote or made, so a failed save can put the old meshes back (MeshSave.Restore).
+        private sealed class MeshSave
+        {
+            // Each overwritten asset and an in-memory copy of it as it was.
+            private readonly List<(Mesh Asset, Mesh Before)> overwritten = new List<(Mesh, Mesh)>();
+            private readonly List<string> created = new List<string>();
+
+            internal void Overwriting(Mesh asset) => overwritten.Add((asset, UnityEngine.Object.Instantiate(asset)));
+
+            internal void Created(string path) => created.Add(path);
+
+            // The old prefab points at the overwritten meshes only, so putting them back leaves its meshes as they were.
+            // Only the meshes: the build has already set the materials' colours and textures (Palette, Surface), and
+            // those stay. A mesh made new is not deleted (deleting assets needs the user's approval, CLAUDE.md §0): it is
+            // named, unused, before anything else can fail. Each mesh is put back on its own, so one that fails is named
+            // and the rest still go back (review 2026-12-01).
+            internal void Restore()
+            {
+                foreach (string path in created)
+                    Debug.LogError($"Exterior save failed: {path} was made by it and is used by no prefab; delete it or rebuild.");
+                int failed = 0;
+                foreach ((Mesh asset, Mesh before) in overwritten)
+                {
+                    try
+                    {
+                        string name = asset.name;
+                        EditorUtility.CopySerialized(before, asset);
+                        asset.name = name;
+                        EditorUtility.SetDirty(asset);
+                    }
+                    catch (Exception e)
+                    {
+                        failed++;
+                        Debug.LogError($"Exterior save failed and {AssetDatabase.GetAssetPath(asset)} could not be put back; it holds the new mesh. Rebuild.", asset);
+                        Debug.LogException(e, asset);
+                    }
+                }
+                AssetDatabase.SaveAssets();
+                if (failed > 0) throw new IOException($"{failed} of {overwritten.Count} overwritten exterior meshes could not be put back (logged above).");
+            }
+
+            internal void Release()
+            {
+                foreach ((Mesh _, Mesh before) in overwritten) UnityEngine.Object.DestroyImmediate(before);
+                overwritten.Clear();
+            }
+        }
+
         // Every mesh the build made in memory goes to ModelFolder under its own name, and the filters then point at the
         // asset. Called only once all the checks have passed: saving during the build left new meshes under the old prefab
-        // whenever a later check failed (review 2026-11-03). Names are checked before anything is written.
-        private static void SaveBuiltMeshes(GameObject root)
+        // whenever a later check failed (review 2026-11-03). Names are checked before anything is written. What it
+        // overwrites or makes goes into save, for SavePrefab to undo if the prefab cannot be saved (review 2026-11-30).
+        private static void SaveBuiltMeshes(GameObject root, MeshSave save)
         {
             MeshFilter[] filters = root.GetComponentsInChildren<MeshFilter>(true);
             var assets = new Dictionary<Mesh, Mesh>();
@@ -620,7 +669,15 @@ namespace ProtoHarness.Editor.ChainRush
                 if (!names.Add(mesh.name)) throw new InvalidOperationException("Two built meshes share the name " + mesh.name);
                 assets.Add(mesh, null);
             }
-            foreach (Mesh mesh in new List<Mesh>(assets.Keys)) assets[mesh] = SaveMesh(mesh, ModelFolder + mesh.name + ".asset");
+            // A mesh that could not be written (checked out elsewhere under version control) would leave the new prefab
+            // on an old mesh: refuse before writing any.
+            foreach (Mesh mesh in assets.Keys)
+            {
+                string path = ModelFolder + mesh.name + ".asset";
+                if (File.Exists(path) && !AssetDatabase.IsOpenForEdit(path, out string why))
+                    throw new IOException($"Exterior mesh {path} cannot be written ({why}); nothing was saved.");
+            }
+            foreach (Mesh mesh in new List<Mesh>(assets.Keys)) assets[mesh] = SaveMesh(mesh, ModelFolder + mesh.name + ".asset", save);
             foreach (MeshFilter filter in filters)
                 if (assets.TryGetValue(filter.sharedMesh, out Mesh asset)) filter.sharedMesh = asset;
             foreach (Mesh mesh in assets.Keys) UnityEngine.Object.DestroyImmediate(mesh);
@@ -636,7 +693,7 @@ namespace ProtoHarness.Editor.ChainRush
         }
 
         // Saves mesh at path, or copies it over the mesh already there so the asset keeps its GUID; returns the asset.
-        private static Mesh SaveMesh(Mesh mesh, string path)
+        private static Mesh SaveMesh(Mesh mesh, string path, MeshSave save)
         {
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
             Mesh saved = AssetDatabase.LoadAssetAtPath<Mesh>(path);
@@ -644,8 +701,13 @@ namespace ProtoHarness.Editor.ChainRush
             {
                 saved = UnityEngine.Object.Instantiate(mesh);
                 AssetDatabase.CreateAsset(saved, path);
+                save.Created(path);
             }
-            else EditorUtility.CopySerialized(mesh, saved);
+            else
+            {
+                save.Overwriting(saved);
+                EditorUtility.CopySerialized(mesh, saved);
+            }
             saved.name = Path.GetFileNameWithoutExtension(path);
             EditorUtility.SetDirty(saved);
             AssetDatabase.SaveAssets();
@@ -672,21 +734,37 @@ namespace ProtoHarness.Editor.ChainRush
         // Builds the exterior in a preview scene (the open scenes are not touched), checks it is decoration only and clear
         // of the road (checkClearance), and saves it at prefabPath; a rebuild keeps the prefab's GUID, so the decoration
         // scene's instance stays. A mesh the build makes stays in memory, named for its asset: only here, after the checks,
-        // is it saved (SaveBuiltMeshes), and this destroys it.
+        // is it saved (SaveBuiltMeshes), and this destroys it. The meshes and the prefab are saved as one: if the prefab
+        // cannot be saved, the meshes it would have pointed at are put back as they were (review 2026-11-30: the old
+        // prefab was left showing the new meshes). The materials are not part of it: the build sets them as it goes.
         public static GameObject SavePrefab(string prefabPath, Func<Scene, GameObject> build, Action<GameObject> checkClearance)
         {
             if (build == null) throw new ArgumentNullException(nameof(build));
             if (checkClearance == null) throw new ArgumentNullException(nameof(checkClearance));
             string guid = AssetDatabase.AssetPathToGUID(prefabPath);
             Scene preview = EditorSceneManager.NewPreviewScene();
+            var meshSave = new MeshSave();
             try
             {
                 GameObject root = build(preview);
                 ValidateDecoration(root);
                 checkClearance(root);
-                SaveBuiltMeshes(root);
-                GameObject saved = PrefabUtility.SaveAsPrefabAsset(root, prefabPath, out bool success);
-                if (!success || saved == null) throw new IOException("Could not save the exterior prefab " + prefabPath);
+                GameObject saved;
+                try
+                {
+                    SaveBuiltMeshes(root, meshSave);
+                    saved = PrefabUtility.SaveAsPrefabAsset(root, prefabPath, out bool success);
+                    if (!success) throw new IOException("Could not save the exterior prefab " + prefabPath);
+                }
+                catch (Exception)
+                {
+                    RestoreMeshes(meshSave);
+                    throw;
+                }
+                // Written but not yet imported (Unity returns success with no object inside an asset editing batch): the
+                // prefab already points at the new meshes, so they stay; look it up once imported.
+                if (saved == null) saved = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+                if (saved == null) throw new IOException($"The exterior prefab {prefabPath} was written but could not be loaded; its new meshes stay. Refresh and check it.");
                 if (guid.Length != 0 && AssetDatabase.AssetPathToGUID(prefabPath) != guid)
                     throw new InvalidOperationException("Rebuilding changed the exterior prefab GUID: " + prefabPath);
                 AssetDatabase.SaveAssets();
@@ -695,8 +773,24 @@ namespace ProtoHarness.Editor.ChainRush
             }
             finally
             {
+                meshSave.Release();
                 DestroyBuiltMeshes(preview);
                 EditorSceneManager.ClosePreviewScene(preview);
+            }
+        }
+
+        // Puts the meshes back after a failed save. A failure to put them back is logged and the save's own exception
+        // still thrown, so neither is lost.
+        private static void RestoreMeshes(MeshSave meshSave)
+        {
+            try
+            {
+                meshSave.Restore();
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("Exterior save failed and its meshes could not be put back; the decoration prefab may show the new meshes. Rebuild it.");
+                Debug.LogException(e);
             }
         }
 
