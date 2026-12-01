@@ -14,7 +14,7 @@
 
 - **결정 (사용자 2026-12-01 "추천대로", 구현 Antigravity / Gemini 4 Neon)**: `docs/PROPOSAL_FIX_BATCH.md` 의 6개 코드·에디터 수정과 3개 테스트 보강을 한 브랜치로 묶어 처리했다.
   - `RaceAssembler.cs:165-166`: `TryDress` 실패 시에도 `setup.Mode == RaceMode.Tutorial && setup.Track != null` 이면 런타임 튜토리얼 링을 해제.
-  - `TutorialCourse.cs:161` (**F4=(a)**): 4번 스테이지 줄 5 m 감기 안내에 "봉에서 조금 떨어져 걸거나 먼저 늘린 뒤" 추가(목표 5 m 유지).
+  - `TutorialCourse.cs:161` (**F4=(a)**): 4번 스테이지 줄 5 m 감기 안내에 "봉에서 조금 떨어져 줄을 걸고" 추가(목표 5 m 유지; Codex P2 반영 — `TutorialDirector.Read` 가 초기 걸기 반경 `SwingHookRadius` 기준으로 측정하므로 "먼저 늘린 뒤" 문구 제거).
   - `TutorialDirector.cs:18,138-155` (**F2=(a)**) · `ChainRushHud.cs:86,439-455`: `TutorialDirector.GoalColor` 로 색상 상수 통합, `GoalKind.Release` 진입 시 `!player.IsSwinging` 이면 자동 통과, `DrawReady` 옛 직선 코스 문구(`496m`, `약 50초 · 체력 3칸`) 정리.
   - `ChainRushAudio.cs:152-158,173,406-425` (**F3=(a)**): `LoadTypeError` 헬퍼 통합, `Update()` `if (!initialized) return;` 가드 추가, `ReadRecording` 에서 `samples`/`channels` 캐시 후 `GetData` 완료 시 `UnloadAudioData()` 호출.
   - `ChainRushSceneBuilder.cs:281-289` (**F1=(b)**): 기존 단일 XML 경로(`ChainRush-PlayMode-results.xml`) 유지 + UTC 타임스탬프 사본(`ChainRush-PlayMode-results-<UTC>.xml`) 병행 저장.
@@ -25,6 +25,7 @@
   - EditMode (`!Enemy`): `testcasecount=510 result=Passed passed=510 failed=0 skipped=0` (2026-12-01 10:20:20Z~10:20:35Z).
   - PlayMode 1차 (`ChainRushTutorialTests`, `ChainRushPresentationTests`, `ChainRushFlowTests` 3건): `testcasecount=36 result=Failed(Child) passed=35 failed=1 skipped=0` (10:22:33Z~10:24:13Z). 실패 1건(`Audio_UnusableSwingRecording_TurnsOffWithItsName_AndLaterCallsDoNotThrow`)은 `UnloadAudioData()` 뒤 `recording.channels` 가 0이 되어 `ChainRushAudio.cs:424` 에서 `DivideByZeroException` 발생 — `LoadAudioData()` 직후 `sampleCount`/`channels` 를 로컬 변수로 캐시해 수정.
   - PlayMode 2차 (`ChainRushPresentationTests`, 수정된 `ChainRushAudio.cs` 대상): `testcasecount=13 result=Passed passed=13 failed=0 skipped=0` (10:26:44Z~10:27:06Z).
+  - 병합 전 독립 검토 (`codex review --base dev`, `gpt-6.2-sol`): P1(미커밋 PC 에디터 자동 변경 제외 유지), P2(`TutorialCourse.cs:161` "먼저 늘린 뒤" 제거 — 초기 걸기 반경 기준 측정), P3(`ChainRushSceneBuilder.cs:285` XML 사본 파일명에 밀리초+고유 ID 추가). P2·P3 반영 후 EditMode (`!Enemy`) 재실행: `testcasecount=510 result=Passed passed=510 failed=0 skipped=0` (10:36:45Z~10:36:57Z, 사본 `ChainRush-PlayMode-results-20261201T103658043Z-affc4c.xml` 확인).
 - **남은 것**: `HANDOFF.md` §2-6 중 범위 밖 2건(FBX 복사→임포트→확인→렌더 도구, `ShortcutSign.fbx` 트랙 배치) 및 튜토리얼 그림 2건.
 
 ---

@@ -133,7 +133,7 @@ namespace ProtoHarness.Tests.EditMode
             TutorialCourse.Goal goal = GoalOf(TutorialCourse.GoalKind.Rope);
             Assert.That(goal.Amount, Is.EqualTo(5f));
             Assert.That(goal.Text, Does.Contain("5 m"));
-            Assert.That(goal.Text, Does.Contain("늘린 뒤"));
+            Assert.That(goal.Text, Does.Contain("떨어져"));
         }
 
         [Test]
