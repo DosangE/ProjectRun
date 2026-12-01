@@ -100,8 +100,15 @@ namespace ProtoHarness.Editor.ChainRush
             // 2026-11-30 survey), so a paler stone of the same hue.
             private readonly Material townGround = TwoSided(ExteriorAssets.Surface("Palm", "TownGround", new Color(0.76f, 0.60f, 0.52f), ExteriorAssets.Grain.Concrete, 3f, 0.08f));
             private readonly Material pavingGround = TwoSided(Palette("PavingGround", new Color(0.74f, 0.74f, 0.72f)));
-            private readonly Material sea = ExteriorAssets.Surface("Palm", "Sea", new Color(0.22f, 0.62f, 0.72f), ExteriorAssets.Grain.Water, 36f, 0.55f);
-            private readonly Material shallows = ExteriorAssets.Surface("Palm", "Shallows", new Color(0.38f, 0.78f, 0.78f), ExteriorAssets.Grain.Water, 24f, 0.55f);
+            private static readonly Color SeaColor = new Color(0.22f, 0.62f, 0.72f);
+            private static readonly Color ShallowColor = new Color(0.38f, 0.78f, 0.78f);
+            private const float WaterTile = 36f;
+            private const float WaterSmoothness = 0.55f;
+            private readonly Material sea = ExteriorAssets.Surface("Palm", "Sea", SeaColor, ExteriorAssets.Grain.Water, WaterTile, WaterSmoothness);
+            // The shallows in ShallowBands bands, from the shallow colour toward the sea's, on the sea's own grain and
+            // tile so the water's pattern runs on across them and only the colour steps, each step under the grain's own
+            // light and dark (user 2026-11-30, "얕은물과 깊은물의 경계선이 너무 직각이다": one flat band ended on a hard line).
+            private readonly Material[] shallows = ShallowMaterials();
             private readonly Material foam = Palette("Foam", new Color(0.93f, 0.96f, 0.95f));
             private readonly Material paving = Palette("Paving", new Color(0.74f, 0.74f, 0.72f));
             private readonly Material trunk = Palette("Trunk", new Color(0.50f, 0.37f, 0.25f));
@@ -257,9 +264,29 @@ namespace ProtoHarness.Editor.ChainRush
             // down to.
             private const float SeaTop = Sea + 0.1f;
             private const float SeaBed = SeaTop - 0.6f;
-            // Foam just above the sea, the shallows between.
+            // Foam just above the sea, the shallows between, each band ShallowStep below the one inside it: where a bend's
+            // inside or a neighbouring run lays one band over another, the one nearer the shore shows, not a flicker.
             private const float FoamTop = SeaTop + 0.1f;
-            private const float ShallowsTop = SeaTop + 0.05f;
+            private const float ShallowsTop = SeaTop + 0.065f;
+            private const float ShallowStep = 0.015f;
+            private const int ShallowBands = 4;
+            // The shallows' outer edge wanders between ShallowsOut ± ShallowsWander along the shore (it ran parallel to the
+            // road before), and a corner jutting into the sea is rounded in steps of at most CornerStep degrees.
+            private const float ShallowsWander = 6f;
+            private const float CornerStep = 15f;
+
+            private static Material[] ShallowMaterials()
+            {
+                var bands = new Material[ShallowBands];
+                for (int k = 0; k < ShallowBands; k++)
+                {
+                    // The innermost band keeps the old material (M_PalmShallows) and its GUID.
+                    string name = k == 0 ? "Shallows" : "Shallows" + k;
+                    Color color = Color.Lerp(ShallowColor, SeaColor, (float)k / ShallowBands);
+                    bands[k] = ExteriorAssets.Surface("Palm", name, color, ExteriorAssets.Grain.Water, WaterTile, WaterSmoothness);
+                }
+                return bands;
+            }
 
             // The land's floors, each LandDrop lower than the one before, so two overlapping never share a plane and
             // flicker (user 2026-10-30).
@@ -336,20 +363,24 @@ namespace ProtoHarness.Editor.ChainRush
                     ground.For(floor + "Ground", FloorMaterial(floor)).Quad(At(left[i], y), At(left[i + 1], y), At(right[i + 1], y), At(right[i], y), Vector3.up);
                 }
 
-                // The outline, clockwise from above so the sea lies to the right of each step: up the right edge, across
+                // The outline, anticlockwise from above (x right, z up) so the sea lies to the right of each step: up the right edge, across
                 // the far end, back down the left edge, across the near end. A corner takes the higher floor beside it.
                 var outline = new List<(Vector3 Point, Floor Floor)>(2 * n);
                 for (int i = 0; i < n; i++) outline.Add((right[i], Higher(i)));
                 for (int i = n - 1; i >= 0; i--) outline.Add((left[i], Higher(i)));
                 Floor Higher(int i) => i == 0 ? floors[0] : i == n - 1 ? floors[n - 2] : (Floor)Math.Min((int)floors[i - 1], (int)floors[i]);
-                ShoreRound(outline, ground);
+                ShoreRound(outline, ground, (int)Math.Round(samples[0] / step));
             }
 
             private static Vector3 At(Vector3 flat, float y) => new Vector3(flat.x, y, flat.z);
 
             // The shore along a closed outline: the slope or wall (dry top in the floor's material, the rest wet sand or
-            // stone), the foam and the shallows, each offset out along the corner's mitred normal.
-            private void ShoreRound(List<(Vector3 Point, Floor Floor)> outline, GroundMeshes ground)
+            // stone), the foam and the shallows, each offset out along its rim point's outward direction. A corner jutting
+            // into the sea (a run's end at a bridge or the gap) turns into a fan of rim points at that one place, their
+            // directions turning CornerStep at most apart, so every band goes round it in an arc (user 2026-11-30: the
+            // bands met there at a right angle); the other corners keep the mitre. seed varies the shallows' edge from one
+            // run of land to the next.
+            private void ShoreRound(List<(Vector3 Point, Floor Floor)> outline, GroundMeshes ground, int seed)
             {
                 int count = outline.Count;
                 var normals = new Vector3[count];
@@ -361,33 +392,77 @@ namespace ProtoHarness.Editor.ChainRush
                     normals[i] = normal.sqrMagnitude > 1e-8f ? normal.normalized : normals[(i + count - 1) % count];
                 }
                 if (normals[0] == Vector3.zero) normals[0] = normals[count - 1];
-                var outward = new Vector3[count];
+                var rim = new List<(Vector3 Point, Floor Floor, Vector3 Out)>(count);
                 for (int i = 0; i < count; i++)
                 {
                     Vector3 before = normals[(i + count - 1) % count], after = normals[i];
+                    // The sea on the right of each step means the land on the left: the walk turns left at a corner into
+                    // the sea, and the normal with it, a negative angle about up (measured 2026-12-01: the fan on the
+                    // positive side rounded the bends' insides and left the runs' ends square).
+                    float turn = Vector3.SignedAngle(before, after, Vector3.up);
+                    if (turn < -CornerStep)
+                    {
+                        int steps = Mathf.CeilToInt(-turn / CornerStep);
+                        for (int k = 0; k <= steps; k++)
+                            rim.Add((outline[i].Point, outline[i].Floor, Quaternion.AngleAxis(turn * k / steps, Vector3.up) * before));
+                        continue;
+                    }
                     Vector3 mitre = before + after;
                     mitre = mitre.sqrMagnitude > 1e-4f ? mitre.normalized : after;
                     // The mitre keeps each side's band its width round a corner; a sharp corner is capped at about 3 times.
-                    outward[i] = mitre / Mathf.Max(0.35f, Vector3.Dot(mitre, after));
+                    rim.Add((outline[i].Point, outline[i].Floor, mitre / Mathf.Max(0.35f, Vector3.Dot(mitre, after))));
                 }
-                for (int i = 0; i < count; i++)
+                int n = rim.Count;
+                // The shallows' outer edge at each rim point, wandering with the distance round the shore.
+                var along = new float[n + 1];
+                for (int i = 0; i < n; i++) along[i + 1] = along[i] + Vector3.Distance(rim[i].Point, rim[(i + 1) % n].Point);
+                var reach = new float[n];
+                for (int i = 0; i < n; i++)
                 {
-                    int j = (i + 1) % count;
-                    Floor floor = outline[i].Floor;
-                    Shore a = ShoreOf(floor), b = ShoreOf(outline[j].Floor);
-                    float topA = FloorTop(floor), topB = FloorTop(outline[j].Floor);
-                    Vector3 pa = outline[i].Point, pb = outline[j].Point, oa = outward[i], ob = outward[j];
+                    Shore shore = ShoreOf(rim[i].Floor);
+                    reach[i] = shore.ShallowsOut > shore.ShallowsIn ? shore.ShallowsOut + ShallowsWander * Wander(along[i], along[n], seed) : shore.ShallowsOut;
+                }
+                for (int i = 0; i < n; i++)
+                {
+                    int j = (i + 1) % n;
+                    Floor floor = rim[i].Floor;
+                    Shore a = ShoreOf(floor), b = ShoreOf(rim[j].Floor);
+                    float topA = FloorTop(floor), topB = FloorTop(rim[j].Floor);
+                    Vector3 pa = rim[i].Point, pb = rim[j].Point, oa = rim[i].Out, ob = rim[j].Out;
                     Vector3 dryA = At(pa + oa * a.Dry, Slope(topA, a, a.Dry)), dryB = At(pb + ob * b.Dry, Slope(topB, b, b.Dry));
                     if (a.Dry > 0f || b.Dry > 0f)
                         ground.For(floor + "Ground", FloorMaterial(floor)).Quad(At(pa, topA), At(pb, topB), dryB, dryA, null);
                     if (floor == Floor.Sand) ground.For("WetSand", wetSand).Quad(dryA, dryB, At(pb + ob * b.Foot, SeaBed), At(pa + oa * a.Foot, SeaBed), null);
-                    else ground.For("Quay", stone).Quad(dryA, dryB, At(pb + ob * b.Foot, SeaBed), At(pa + oa * a.Foot, SeaBed), null);
+                    // A wall's fan has no width at the wall: nothing to draw there.
+                    else if (pa != pb) ground.For("Quay", stone).Quad(dryA, dryB, At(pb + ob * b.Foot, SeaBed), At(pa + oa * a.Foot, SeaBed), null);
                     ground.For("Foam", foam).Quad(At(pa + oa * a.FoamIn, FoamTop), At(pb + ob * b.FoamIn, FoamTop),
                         At(pb + ob * b.FoamOut, FoamTop), At(pa + oa * a.FoamOut, FoamTop), Vector3.up);
-                    if (a.ShallowsOut > a.ShallowsIn || b.ShallowsOut > b.ShallowsIn)
-                        ground.For("Shallows", shallows).Quad(At(pa + oa * a.ShallowsIn, ShallowsTop), At(pb + ob * b.ShallowsIn, ShallowsTop),
-                            At(pb + ob * b.ShallowsOut, ShallowsTop), At(pa + oa * a.ShallowsOut, ShallowsTop), Vector3.up);
+                    if (!(reach[i] > a.ShallowsIn || reach[j] > b.ShallowsIn)) continue;
+                    for (int k = 0; k < ShallowBands; k++)
+                    {
+                        float inner = (float)k / ShallowBands, outer = (float)(k + 1) / ShallowBands, y = ShallowsTop - k * ShallowStep;
+                        float inA = Mathf.Lerp(a.ShallowsIn, reach[i], inner), outA = Mathf.Lerp(a.ShallowsIn, reach[i], outer);
+                        float inB = Mathf.Lerp(b.ShallowsIn, reach[j], inner), outB = Mathf.Lerp(b.ShallowsIn, reach[j], outer);
+                        ground.For(k == 0 ? "Shallows" : "Shallows" + k, shallows[k]).Quad(At(pa + oa * inA, y), At(pb + ob * inB, y),
+                            At(pb + ob * outB, y), At(pa + oa * outA, y), Vector3.up);
+                    }
                 }
+            }
+
+            // Smooth noise in [-1, 1] round a closed shore perimeter long: two octaves of value noise on lattices that
+            // divide the perimeter, so the edge meets itself where the outline closes.
+            private static float Wander(float distance, float perimeter, int seed)
+                => 0.7f * Lattice(distance, perimeter, 36f, seed) + 0.3f * Lattice(distance, perimeter, 12f, seed + 7919);
+
+            private static float Lattice(float distance, float perimeter, float cell, int seed)
+            {
+                int cells = Mathf.Max(3, Mathf.RoundToInt(perimeter / cell));
+                float x = distance / perimeter * cells;
+                int k = Mathf.FloorToInt(x);
+                float t = x - k;
+                t = t * t * (3f - 2f * t);
+                float a = Hash(seed * 131 + k % cells), b = Hash(seed * 131 + (k + 1) % cells);
+                return Mathf.Lerp(a, b, t) * 2f - 1f;
             }
 
             // The shore's height out from the edge: straight from the floor's top down to the bed at its foot (a wall's foot
@@ -801,8 +876,19 @@ namespace ProtoHarness.Editor.ChainRush
                 }
             }
 
+            // A beach parasol (user 2026-11-30, "파라솔도 너무 직각이다": it was a flat cylinder with a smaller one on top):
+            // a round pole and an eight-panel canopy peaked at the pole, its ribs drooping to the rim and each panel's edge
+            // dipping in between them, the panels alternately violet and white (two meshes of four panels, one material
+            // each). Each stands tilted a little, turned its own way.
+            private const float CanopyRadius = 2.1f;
+            private const float CanopyRim = 3.0f;
+            private const float CanopyPeak = 3.6f;
+            private const float PoleTop = 3.7f;
+            private const float ParasolTilt = 6f;
+
             private void Umbrellas(Transform parent)
             {
+                Mesh canopyA = Canopy("PalmCoastParasol_CanopyA", 0), canopyB = Canopy("PalmCoastParasol_CanopyB", 1);
                 int index = 0;
                 for (double s = 3d; s < lap; s += 11d)
                 {
@@ -816,14 +902,63 @@ namespace ProtoHarness.Editor.ChainRush
                         if (!corridor.Available(position, 2.6f)) continue;
                         Transform spot = Group("Beach umbrella " + index, parent);
                         spot.SetPositionAndRotation(position, Flat(frame.Forward));
-                        Box("Umbrella pole", spot, new Vector3(0f, 1.6f, 0f), new Vector3(0.12f, 3.2f, 0.12f), white);
-                        Shape("Umbrella canopy", spot, new Vector3(0f, 3.3f, 0f), new Vector3(4.2f, 0.35f, 4.2f), index % 2 == 0 ? violet : white, Cylinder);
-                        Shape("Canopy crown", spot, new Vector3(0f, 3.55f, 0f), new Vector3(2.2f, 0.3f, 2.2f), index % 2 == 0 ? white : violet, Cylinder);
+                        Transform parasol = Group("Parasol", spot);
+                        Vector3 lean = Quaternion.Euler(0f, 360f * Hash(index * 3 + 1), 0f) * Vector3.right;
+                        parasol.localRotation = Quaternion.AngleAxis(ParasolTilt * Hash(index * 3 + 2), lean) * Quaternion.Euler(0f, 45f * Hash(index * 3 + 3), 0f);
+                        Shape("Umbrella pole", parasol, new Vector3(0f, PoleTop * 0.5f, 0f), new Vector3(0.1f, PoleTop, 0.1f), white, Cylinder);
+                        Piece("Umbrella canopy", parasol, Vector3.zero, violet, canopyA);
+                        Piece("Umbrella canopy white", parasol, Vector3.zero, white, canopyB);
                         Box("Sun lounger", spot, new Vector3(1.6f, 0.35f, 0.6f), new Vector3(0.9f, 0.25f, 2.2f), white);
                         Box("Lounger back", spot, new Vector3(1.6f, 0.65f, -0.4f), new Vector3(0.9f, 0.6f, 0.2f), white);
                         corridor.Reserve(position, 2.6f);
                         index++;
                     }
+                }
+            }
+
+            // Every other one of the canopy's eight panels, from first (0 or 1), both faces (seen from below by the runner
+            // too), flat-shaded; its origin at the pole's foot. Each panel is two triangles from the peak: to one rib's end,
+            // to the dip halfway along the rim, to the next rib's end.
+            private static Mesh Canopy(string name, int first)
+            {
+                const int panels = 8;
+                var vertices = new List<Vector3>();
+                var normals = new List<Vector3>();
+                var triangles = new List<int>();
+                var peak = new Vector3(0f, CanopyPeak, 0f);
+                for (int p = first; p < panels; p += 2)
+                {
+                    Vector3 rib0 = Rib(p), rib1 = Rib(p + 1);
+                    float middle = (p + 0.5f) / panels * 360f;
+                    // The cloth between two ribs sags in from the rim and up a little.
+                    Vector3 dip = Quaternion.Euler(0f, middle, 0f) * new Vector3(0f, CanopyRim + 0.08f, CanopyRadius * 0.9f);
+                    Face(peak, rib0, dip);
+                    Face(peak, dip, rib1);
+                }
+                var mesh = new Mesh { name = name };
+                mesh.SetVertices(vertices);
+                mesh.SetNormals(normals);
+                mesh.SetTriangles(triangles, 0);
+                mesh.RecalculateBounds();
+                return mesh;
+
+                Vector3 Rib(int r) => Quaternion.Euler(0f, (float)r / panels * 360f, 0f) * new Vector3(0f, CanopyRim, CanopyRadius);
+
+                // One triangle, its top clockwise seen from above (Unity's front face), and its underside.
+                void Face(Vector3 a, Vector3 b, Vector3 c)
+                {
+                    Vector3 up = Vector3.Cross(b - a, c - a).normalized;
+                    if (up.y < 0f) { (b, c) = (c, b); up = -up; }
+                    Add(a, b, c, up);
+                    Add(a, c, b, -up);
+                }
+
+                void Add(Vector3 a, Vector3 b, Vector3 c, Vector3 normal)
+                {
+                    int start = vertices.Count;
+                    vertices.Add(a); vertices.Add(b); vertices.Add(c);
+                    normals.Add(normal); normals.Add(normal); normals.Add(normal);
+                    triangles.Add(start); triangles.Add(start + 1); triangles.Add(start + 2);
                 }
             }
 
