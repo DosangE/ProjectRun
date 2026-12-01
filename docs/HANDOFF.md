@@ -4,14 +4,14 @@
 > 이 문서는 구현 승인이 아니다. 다음 작업도 §3-2 합의 요청서부터 시작한다. 갱신 절차(ⓐ~ⓓ)와 `HANDOFF:` 줄은 `CLAUDE.md` §9-2.
 > 옛 판 보관: 1차(2026-10-05~11-12) `docs/archive/HANDOFF-2026-11-12.md`, 2차(2026-11-12~11-30) `docs/archive/HANDOFF-2026-11-30.md`.
 
-## 1. 지금 상태 (2026-11-30)
+## 1. 지금 상태 (2026-12-01)
 
 - **마일스톤**: **v0.7 (M5)**·**v0.7.1**(`main` 태그 끝, `git log --merges -1 main`). **v1.0 = PC 싱글 + 봇전(M5 까지), 하네스 실험 공동 주목적** — UI 는 IMGUI 유지, `Runtime/Net/` 은 컴파일만, 멀티(M7)·모바일·아이템전은 v1.0 밖(`DECISIONS.md` 2026-11-12 "방향 재설정"). 다음 태그 **v0.8 = M7 멀티 재개**(열 때 v1.0 범위 재확인, `docs/DESIGN.md` §5-1).
-- **완료 상태 요약** (상세·수치·검증은 `DECISIONS.md` 와 `HANDOFF-2026-11-30.md`): 봇전(MP1~MP2·난이도 3단계·드래프트·추월 1차·견인·가속 조향 상한), 러너 캐릭터 1~4단계, 건물 킷 v2(K8~K11)·5트랙 자기 조명·장식 보충(SUMMIT·FINGER·SKYWAY), 로비 B 팔레트·후속 ①~⑤·타이틀 러너 색·부스터/봉 표시, 하네스(Codex 계약·agy 편입·`agent-relay`·sparse worktree·`unity-reviewer` 4단·`select-tests` 보강·보안/서킷 제작기 1단계 요청서).
+- **완료 상태 요약** (상세·수치·검증은 `DECISIONS.md` 와 `HANDOFF-2026-11-30.md`): 봇전(MP1~MP2·난이도 3단계·드래프트·추월 1차·견인·가속 조향 상한), 러너 캐릭터 1~4단계, 건물 킷 v2(K8~K11)·5트랙 자기 조명·장식 보충(SUMMIT·FINGER·SKYWAY·PALM 1~2단계), 로비 B 팔레트·후속 ①~⑤·타이틀 러너 색·부스터/봉 표시, 하네스(Codex 계약·agy 편입·`agent-relay`·sparse worktree·`unity-reviewer` 4단·`select-tests` 보강·보안/서킷 제작기 1단계 요청서).
 - **보존 브랜치·스태시**: origin 현황은 `git fetch --prune` 뒤 git 으로 구한다(§9-2 ⓓ). 미병합 보존: origin `docs/mp2-contact-brief`, 로컬 `spike/mp1-isolated-worlds`(8인·프레임 재측정용). D:/PCUBE `stash@{0}` "MP2a 중복 구현"(불필요 시 삭제). 큰 작업 전 다른 PC 에 미푸시 작업이 있는지 사용자에게 묻는다.
 - **플레이 확인 대기** (`gameplay-designer` 가 이 절을 읽는다):
   - 2026-11-17 일괄 확인 뒤 미답: SUMMIT 지름길 표지판 화살표 방향, 튜토리얼 그림 2건(2번 회전 호 시작점, 이동 스테이지 봉 표시) — 해당 작업 때 묻는다.
-  - 최근 기능 미확인: PALM 바닥 1단계(피드백: 얕은물 경계·파라솔 직각), 드래프트 추월 1차(`feature/bot-draft-pass`), 견인(부스터 없는 스윙·Easy 봇 따라붙기·같은 실력 추월), FINGER 1단계 주행 여부, PALM 트랙 조명 실제 레이스·마을 바닥 붉기.
+  - 최근 기능 미확인: 드래프트 추월 1차(`feature/bot-draft-pass`), 견인(부스터 없는 스윙·Easy 봇 따라붙기·같은 실력 추월), FINGER 1단계 주행 여부, PALM 트랙 조명 실제 레이스·마을 바닥 붉기.
   - 2026-10 미답(조작 변경 뒤 재질문은 사용자 몫): SKYWAY 2랩·고가 슬라럼, 코너 중간 Shift·후진 중 봉 걸림, ↓ 후진·스윙 중 ↑, 그래플 구간(`GrappleController.minHangHeight` 1.05), 다른 러너 매우빠름·STADIUM 고스트.
 
 ## 2. 다음 작업 (각각 §3-2 요청서부터, 사용자가 고른다)
@@ -44,9 +44,10 @@
    - **검증·테스트 도구**: `VERIFICATION.md` §4-4 에 SO `OnValidate` 변경 시 `CreateInstance` 테스트 grep 규칙 추가 여부(보호 파일), `select-tests.ps1` 추가 후보(`LapCounter` `ChainRushBotRaceTests`, `TrackLook` `Race_SkywayHighway_...`), `Device` 테스트 미실행 원인(다음 마일스톤 XML 갱신 확인), 실제 AI 패키지 경고 발생 시 `TestLogs.AssertNoUnexpected()` 통과 확인.
    - **Codex·기타 미확인**: `codex-unity.ps1` 10 뒤 `-ResumeLast`·사용량 소진 출력, `codex-wait.ps1` 10분 무활동(3)·자정 넘김, `codex -c mcp_servers.blender.enabled=true` 실호출, D:/PCUBE Unity relay 2개 해소 경위, `unity-reviewer` 작업 트리=HEAD 실제 파견 기록, SessionStart `resume` 트리거·서브에이전트 훅.
 8. **사용자가 적은 기능·콘텐츠 후보** (범위·순서는 각각 §3-2 요청서에서):
-   - **맵별 장식 보충**: SUMMIT(1~3단계)·FINGER(1단계)·SKYWAY(1단계)·**PALM 바닥 1단계**(`feature/palm-coast-ground`, `DECISIONS.md` 2026-11-30) 끝.
+   - **맵별 장식 보충**: SUMMIT(1~3단계)·FINGER(1단계)·SKYWAY(1단계)·**PALM 바닥 1단계**(`feature/palm-coast-ground`, `DECISIONS.md` 2026-11-30)·**PALM 물가·파라솔·2단계 소품**(`feature/palm-shore-parasol`·`feature/palm-coast-props`, 새 킷 K13 `CoastKit`, `DECISIONS.md` 2026-12-01 두 항목) 끝.
      - 앞 세 트랙 남은 것(상세·사후 리뷰는 `DECISIONS.md` 2026-11-21·22): SUMMIT(덤불 각·풀 색·소품 크기/밀도·이정표 방향), FINGER(s300 민벽 옆면·나무 고른 간격·2단계 안쪽 땅/잔디), SKYWAY(도로 옆 빈 포장·잔디 블록·고가 아파트 옆면 칸·바퀴 정점).
-     - PALM 남은 것: 피드백 2건(얕은물·깊은물 직각 경계 → 다단 띠/정점색/투명 재질, 파라솔 직각 → 경사 지붕·살 킷), `ExteriorAssets.SavePrefab` 메시 선덮어쓰기(Codex 지적, 전 트랙 공용), 미확인(플레이어 빌드·봇전 상대 월드·p99 25.83 ms), 2단계 소품(`Climb`·해변 바깥·다리 바다·`Harbour`·마을 뒤).
+     - PALM 남은 것(`DECISIONS.md` 2026-12-01 두 항목): 3단계 후보 마을 뒤 빈 바닥, 바위섬 2개뿐(열린 물 판정 여유가 커서 후보가 빠진다), 다리 2 위 코너 화살표판이 바다 위(`CornerBoards` 가 땅을 보지 않음, 이전부터), 항구 배는 타워에 가려 길에서 거의 안 보임. 미확인 — 플레이어 빌드·봇전 상대 월드·프레임(정점 855,540)·p99 25.83 ms. 두 브랜치 리뷰 대응 코드 재리뷰 안 함(선택).
+     - 장식 저장 묶음(`ExteriorAssets.SavePrefab`, 전 트랙 공용) 남은 것: 새 메시 고아 경로·메시 하나만 복원 실패 경로 미실증, 자동 테스트 없음(EditMode asmdef 가 Editor 어셈블리를 참조하지 않아 첫 사례), 재질이 0개가 되면 병합 메시가 참조 없이 남음(이전부터).
      - **남은 트랙: STADIUM** (agy 코드 조사 `decor-gap-ask1`: 직선 안쪽·인필드·화살표판·정점 548만 예산부터). 화면 조사는 출발 대기 타임어택(`RaceLaunch.Request` + `SceneManager.LoadScene(RaceLaunch.RaceScene)`) 임시 카메라 50 m 간격, 에디터 창 전면 필수.
    - **UI·이펙트 후속**: 로비 B 팔레트·후속 ①~⑤(사후 리뷰 선택)·타이틀 러너 색·부스터/봉 표시 끝. 남은 것: 타이틀 오른쪽 러너 그림·색 전환, 부스터 튜토리얼 게이지 배치·플레이어 빌드·프레임·몸 발광(선택), 봉 마름모(화면 밖 0.8배)·튜토리얼 그림 캡처 확인.
    - **보안(값 변조·치트 방지) 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_SECURITY.md`, 2026-11-30, 검토 `claude` PASS): 싱글 "어렵게 만들기"(HMAC-SHA256 + `BestRecords`/`GhostTrace` v2·타당성 검사·구형 초기화·격리), 멀티 M7 분리. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1).
@@ -65,7 +66,7 @@
 
 ## 4. 작업 흐름 메모
 
-- **장식 킷·재빌드**: `ExteriorKit.KitMesh` 는 슬롯 1개·원점 가운데를 검사. FBX 내보내기는 `use_selection=True, apply_scale_options='FBX_SCALE_ALL', bake_space_transform=True`(Blender −Y → Unity +Z)이며, 새 FBX 는 `.meta` 없이 복사해 Unity 가 GUID 를 발급하게 한다. 재빌드 시 프리팹 fileID·`TrackLook` 빈 줄 diff 가 생길 수 있어 내용 같으면 커밋하지 않고, 렌더 이상 시 에디터 재시작. 상세 레시피(킷 제작·새 트랙 장식)는 `docs/archive/HANDOFF-2026-11-30.md` 4절.
+- **장식 킷·재빌드**: `ExteriorKit.KitMesh` 는 슬롯 1개·원점 가운데를 검사. FBX 내보내기는 `use_selection=True, apply_scale_options='FBX_SCALE_ALL', bake_space_transform=True`(Blender −Y → Unity +Z)이며, 새 FBX 는 `.meta` 없이 복사해 Unity 가 GUID 를 발급하게 한다. 재빌드 시 프리팹 fileID·`TrackLook` 빈 줄 diff 가 생길 수 있어 내용 같으면 커밋하지 않고, 렌더 이상 시 에디터 재시작(재시작 없이 보려면 미리보기 씬 인스턴스만 메시 `Object.Instantiate` 사본으로 바꿔 찍는다). 레이스 모습으로 보려면 미리보기 씬에 `TrackLook` 의 하늘·해·앰비언트·안개를 입히고 `RenderSettings` 는 try/finally 로 되돌린다(`DECISIONS.md` 2026-12-01 "PALM 물가"). 상세 레시피(킷 제작·새 트랙 장식)는 `docs/archive/HANDOFF-2026-11-30.md` 4절.
 - **Codex·Antigravity·워크트리**: 절차 원본은 `docs/RULES/SUBAGENTS.md` §7-5·§7-6, `docs/RULES/BRANCHING.md` §9-4.
 - **마일스톤·패치 태그**: `TitleScreen.Version`·`README` 갱신, 절차는 마일스톤 조건 ③. GIF 캡처 뒤 봇 결승 임시 기록 확인.
 - **`dev` 병합**: 훅은 `dev`/`main` 의 `git commit` 만 막는다(`merge --no-ff -F` 허용). 충돌은 기능 브랜치에 `dev` 를 먼저 병합해 해결.
