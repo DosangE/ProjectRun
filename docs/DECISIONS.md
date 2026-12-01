@@ -10,6 +10,33 @@
 
 ---
 
+## 2026-12-01 · PALM 장식 보충 2단계: 새 킷 K13 `CoastKit`(요트·항구·감시탑) + 오르막 K12 소품·물가 K4 바위·다리 앞 바위섬 (`feature/palm-coast-props`)
+
+- **결정 (사용자 2026-12-01 "장식보충 가능하겟나" → 트랙 "PALM 2단계 (Recommended)", 소품 "새 킷도 만든다" → 대화 요청서(①요청서 ②시안 ③FBX ④Unity)에 "ㄱㄱ" → 시안 렌더 4장과 판단 5건 추천을 보고 "ㄱㄱ")**: 물가·파라솔 브랜치(`feature/palm-shore-parasol`, 아직 병합 안 함) 위에 쌓았다 — 같은 빌더 파일이라서. 병합은 그 브랜치 다음이다. 사용자가 원격이라 플레이 대신 레이스 시점 렌더로 봤고, 플레이 확인은 푸시 전에 물가 브랜치와 함께 받는다.
+- **화면 조사** (레이스 시점 렌더 14장 `%TEMP%/PalmSurvey-*.png`, 미리보기 씬 + 트랙 하늘·조명·안개 — 1단계 항목의 "레이스 시점 렌더" 방식): 오르막은 맨 모래에 야자 한 줄, 다리 주변은 교각만 있는 빈 바다, 항구는 시내와 같은 타워·차·깃대, 바다 틈 요트는 상자 더미.
+- **K13 `CoastKit`**: 요청서·시안·FBX 결과는 `docs/ART_REQUEST_PROPS.md` K13 절. 14개, 삼각형 합 702. K6 의 요트 줄을 K13 으로 옮겼다(K6 은 차만 남아 계속 보류).
+- **배치** (`PalmCoastEnvironmentBuilder.cs` — `LoadCoastKits`, `Yachts`·`Yacht`, 새 그룹 `10 Coast props` 의 `CoastProps`·`Harbour`·`Lifeguards`·`Climb`·`Islets`, 물 판정 `OpenSea`):
+  - 여러 조각 소품은 기준 조각을 `KitMesh`(원점 = bounds 가운데 검사), 나머지를 `KitPiece` 로 읽어 한 원점에 놓는다(K13 규칙).
+  - 열린 물 판정 `OpenSea`: 땅이 있는 2 m 표본마다 도로 반폭 + `LandReach` 원(`LandRun` 이 그 거리에 가장자리를 두고 끝을 둥글게 닫는다)에서 여유만큼 떨어졌는지 본다.
+  - 요트 20척: 바다 틈 주변 9척(자리는 전과 같음) + 다리·항구 앞바다 11척(땅에서 30~120 m, 해안 띠 30 m 밖). 잠김 0.3 m(띠가 보이게). 그룹 `04` 를 재질별 병합.
+  - 항구(랩의 0.53~0.60, 10 m 마다 양쪽): 옹벽에서 2~5 m 띄워 맨 작은 배 7척(잠김 0.45 m, 조타실 빨강·하늘색), 바로 바깥이 열린 물인 옹벽 가장자리에만 계류주 8개·상자 더미 2개(그 밖은 다른 구간 땅과 겹친 광장 안쪽이라 뺐다 — 첫 재빌드 렌더에서 광장 한가운데 계류주가 보였다), 앞바다 부표 2개.
+  - 해변·파라솔 구간 90 m 마다 감시탑 4개(도로에서 26~34 m, 물 쪽을 보게).
+  - 오르막: 6 m 마다 양쪽 1~3개 무더기로 K12 풀 29·덤불 28·돌 12(도로 끝 + 1.8 m 너머 22 m 안, 0.7~1.3배), 물가(땅 끝 + 6.5~8.5 m)에 K4 바위 17개. 색은 PALM 새 재질 `M_PalmDryGrass`·`M_PalmBushLeaf`(`Leaf` 결, 1 m — K12 덤불 UV 규칙)·`M_PalmBeachStone`·`M_PalmRock`.
+  - 다리 앞 바다에 K4 바위섬 2개(5~12배, 땅에서 90~210 m).
+  - 새 소품 그룹 `10` 도 재질별 병합. `ValidateClearance` 의 정점 검사 목록에 `04`·`10` 을 넣었다.
+  - `tools/select-tests.ps1:62` 장식 킷 FBX 줄에 `CoastKit` 을 더했다(킷 첫 등록).
+- **측정**: 렌더러 2,333 → **2,293**(요트가 54 → 4, 그룹 `10` 이 10), 정점 822,955 → **854,838 (+3.9%)** — 요청서 상한 +15% 안. 그룹 `04` 8,280·`10` 26,405 정점(계류주 게이트 전 값, 게이트 뒤 전체 854,838).
+- **검증 (에디터 6000.3.19f1, Unity MCP)**:
+  - 컴파일 `*** Tundra build success (12.91 seconds), 13 items updated, 1618 evaluated`(FBX 임포트 `Start importing Assets/_Project/Art/Models/CoastKit.fbx using Guid(d53f7d3d73c4f5840bd99378c6912274) (FBXImporter)`), 계류주 게이트 뒤 `*** Tundra build success (4.52 seconds), 7 items updated, 1618 evaluated`.
+  - 재빌드 두 번 모두 `PalmCoastExterior: 2293 renderers; physics=0; runtime scripts=0; road corridor clear.`, Console 에러 0.
+  - 레이스 시점 전후 렌더 `%TEMP%/PalmSurvey-*.png`(전)·`PalmProps-*.png`(후, 메시는 메모리 사본 — `CopySerialized` 뒤 낡은 화면 때문).
+  - 영향 평가: 장식 빌더·킷 FBX·`select-tests.ps1` 표 한 줄 → 읽는 곳은 PALM 장식 프리팹뿐 → EditMode 전체. 시뮬 무변경이라 Lap·지문은 돌리지 않았다(VERIFICATION §4-4 "장식 빌더").
+  - EditMode (`!Enemy`) `testcasecount="510" result="Passed" passed="510" failed="0" skipped="0"` (08:55:34Z~08:55:49Z, `test-runs.ps1 -Record`).
+- **본 것·남은 것**: 다리 앞 요트와 오르막 소품은 길에서 보인다. 항구 배는 타워가 막아 길에서 거의 안 보인다(물가 쪽에서만 — 위에서 찍어 자리를 확인했다). 바위섬 2개는 적다(열린 물 판정 여유가 커서 후보가 많이 빠진다). 다리 2 위 코너 화살표판이 바다 위에 서 있는 것은 이번 변경 전부터다(`CornerBoards` 가 땅 유무를 보지 않는다).
+- **확인 못 한 것**: 실제 플레이 화면(사용자 원격), 플레이어 빌드, 프레임(정점 +3.9%), 봇전 상대 월드.
+- **안 한 것**: 마을 뒤 빈 바닥(3단계 후보), `BuildingKit` 5종, 출발 아치·철교 문틀 킷, 다른 트랙, K6 차.
+- **검토했으나 버린 대안**: 항구 배를 옹벽에 바짝(시안 렌더에서 1.5 m 옹벽에 가려 조타실만 보였다), 요트를 1.0 m 잠기게(띠가 잠긴다), 소품을 병합하지 않고 두기(PALM 은 장식을 병합하지 않아 왔지만 — 1절 — 수백 개 소품의 렌더러를 늘리지 않으려고 FINGER·SKYWAY 장식 보충처럼 새 그룹만 병합).
+
 ## 2026-12-01 · PALM 물가·파라솔 직각 해소 + 장식 저장을 메시·프리팹 한 묶음으로 (`feature/palm-shore-parasol`)
 
 - **결정 (사용자 2026-12-01 HANDOFF 2절 → "A ㄱㄱ" → 작업 중 "네 추천대로 B도 같이해도 좋아" → §3-2 요청서(대화)에 "없다 ㄱㄱ")**: A 는 2026-11-30 플레이 피드백("얕은물과 깊은물의 경계선이 너무 직각이다. 또한 파라솔도 너무 직각이다")을 고친다. B 는 같은 PALM 바닥 1단계 병합 전 Codex 리뷰가 지적한 공용 저장 문제(`ExteriorAssets.SavePrefab`)를 고친다. D:/PCUBE 에 같은 작업이 없다는 것은 사용자 확인.

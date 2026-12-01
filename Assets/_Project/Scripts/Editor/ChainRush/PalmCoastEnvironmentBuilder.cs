@@ -134,6 +134,21 @@ namespace ProtoHarness.Editor.ChainRush
             // checks them vertex by vertex.
             private readonly List<Transform> townDistricts = new List<Transform>();
             private readonly List<Transform> towerDistricts = new List<Transform>();
+            // The coast kit (docs/ART_REQUEST_PROPS.md K13, user 2026-12-01 "PALM 2단계"): yachts, harbour boats and things,
+            // and a lifeguard tower, loaded when the build starts. A prop's pieces share its first piece's origin, the
+            // centre of that piece's bounds (K13), so the first is read by KitMesh and the rest by KitPiece, all placed at
+            // one origin. The roadside plants and stones (K12) and the rocks (K4) come from their own kits.
+            private const string CoastKitName = "CoastKit";
+            private Mesh yachtHull, yachtStripe, yachtCabin, yachtGlass, yachtMast, yachtSail, boatHull, boatCabin;
+            private Mesh bollard, crate, buoyFloat, buoyTop, lifeguardFrame, lifeguardCabin;
+            private Mesh[] bushes, tufts, stones, crags;
+            // The yachts and the coast props, each merged into one mesh per material once built: they spread round the
+            // road, so ValidateClearance checks them vertex by vertex like the districts.
+            private Transform yachtGroup, coastGroup;
+            private readonly Material bushLeaf = ExteriorAssets.Surface("Palm", "BushLeaf", new Color(0.30f, 0.50f, 0.28f), ExteriorAssets.Grain.Leaf, 1f, 0.05f);
+            private readonly Material dryGrass = Palette("DryGrass", new Color(0.66f, 0.64f, 0.40f));
+            private readonly Material beachStone = Palette("BeachStone", new Color(0.72f, 0.68f, 0.60f));
+            private readonly Material rock = Palette("Rock", new Color(0.52f, 0.50f, 0.46f));
             private const float FrondTilt = 10f;
             private static readonly Vector3 FrondSize = new Vector3(1.2f, 1.2f, 4f);
             private static readonly Vector3 FrondStalk = new Vector3(0f, 0.56f, -2f);
@@ -180,8 +195,11 @@ namespace ProtoHarness.Editor.ChainRush
             {
                 if (townDistricts.Count == 0) throw new InvalidOperationException("Palm Coast built no town houses; check the town's scenery shares.");
                 if (towerDistricts.Count == 0) throw new InvalidOperationException("Palm Coast built no city towers; check the city's scenery shares.");
+                if (yachtGroup == null || coastGroup == null) throw new InvalidOperationException("Palm Coast built no yachts or coast props group; Build makes both.");
                 var merged = new List<Transform>(townDistricts);
                 merged.AddRange(towerDistricts);
+                merged.Add(yachtGroup);
+                merged.Add(coastGroup);
                 corridor.ValidateClearance(root, Ground + 0.01f, null, merged);
             }
 
@@ -205,6 +223,7 @@ namespace ProtoHarness.Editor.ChainRush
                     throw new InvalidOperationException($"Kit mesh PalmFrond is {palmFrond.bounds.size}, not {FrondSize}; measure its stalk end again and update FrondSize and FrondStalk.");
                 townKit = TownHouseAssembly.Kit.Load();
                 towerKit = CityTowerAssembly.Kit.Load();
+                LoadCoastKits();
                 Land(Group("01 Sea and land below road", root.transform));
                 StartArch(Group("02 Start arch", root.transform));
                 Bridges(Group("03 Red steel bridges", root.transform));
@@ -216,7 +235,32 @@ namespace ProtoHarness.Editor.ChainRush
                 Umbrellas(Group("07 Beach umbrellas", root.transform));
                 Palms(Group("08 Palms", root.transform));
                 CornerBoards(Group("09 Corner chevrons", root.transform));
+                // Last: the coast props take what the buildings, street life, umbrellas, palms and boards left.
+                CoastProps(Group("10 Coast props", root.transform));
                 return root;
+            }
+
+            private void LoadCoastKits()
+            {
+                yachtHull = KitMesh(CoastKitName, "YachtHull");
+                yachtStripe = KitPiece(CoastKitName, "YachtStripe");
+                yachtCabin = KitPiece(CoastKitName, "YachtCabin");
+                yachtGlass = KitPiece(CoastKitName, "YachtGlass");
+                yachtMast = KitPiece(CoastKitName, "YachtMast");
+                yachtSail = KitPiece(CoastKitName, "YachtSail");
+                boatHull = KitMesh(CoastKitName, "BoatHull");
+                boatCabin = KitPiece(CoastKitName, "BoatCabin");
+                bollard = KitMesh(CoastKitName, "Bollard");
+                crate = KitMesh(CoastKitName, "Crate");
+                buoyFloat = KitMesh(CoastKitName, "BuoyFloat");
+                buoyTop = KitPiece(CoastKitName, "BuoyTop");
+                lifeguardFrame = KitMesh(CoastKitName, "LifeguardFrame");
+                lifeguardCabin = KitPiece(CoastKitName, "LifeguardCabin");
+                const string nature = "RoadsideNatureKit";
+                bushes = new[] { KitMesh(nature, "BushA"), KitMesh(nature, "BushB") };
+                tufts = new[] { KitMesh(nature, "GrassTuftA"), KitMesh(nature, "GrassTuftB") };
+                stones = new[] { KitMesh(nature, "StoneA"), KitMesh(nature, "StoneB"), KitMesh(nature, "StoneC") };
+                crags = new[] { KitMesh("RockKit", "CragA"), KitMesh("RockKit", "CragB"), KitMesh("RockKit", "CragC") };
             }
 
             // The sea and the land under the road as built meshes (user 2026-11-30): the 2026-11-30 survey found the old
@@ -611,28 +655,95 @@ namespace ProtoHarness.Editor.ChainRush
             }
 
             // Yachts out on the water beside the jump, both sides of the climb, clear of the road.
+            // The yachts (K13, user 2026-12-01): round the sea gap as before, and now also out on the open water off both
+            // bridges and the harbour, where the 2026-12-01 survey found only empty sea. One mesh per material.
             private void Yachts(Transform parent)
             {
+                yachtGroup = parent;
                 double gapMiddle = (gaps[0].Start + gaps[0].End) * 0.5d;
-                int index = 0;
+                int index = 0, offshore = 0;
                 for (int k = -2; k <= 2; k++)
                     for (int side = -1; side <= 1; side += 2)
                     {
                         TrackFrame frame = line.FrameAt(gapMiddle + k * 24d);
                         // Beyond the land under the road (its half width is the road's plus LandReach).
                         Vector3 position = frame.Position + frame.Right * side * (definition.HalfWidthAt(gapMiddle) + LandReach + 12f + (k + 2) % 3 * 14f);
-                        position.y = Sea;
-                        if (!corridor.Available(position, 8f)) continue;
-                        Transform yacht = Group("Yacht " + index++, parent);
-                        yacht.SetPositionAndRotation(position, Quaternion.Euler(0f, 30f * k + (side < 0 ? 0f : 180f), 0f));
-                        Box("Hull", yacht, new Vector3(0f, 0.9f, 0f), new Vector3(3.6f, 1.8f, 12f), white);
-                        Box("Hull stripe", yacht, new Vector3(0f, 0.7f, 0f), new Vector3(3.7f, 0.4f, 11.6f), cyan);
-                        Box("Cabin", yacht, new Vector3(0f, 2.4f, -1f), new Vector3(2.6f, 1.4f, 5f), white);
-                        Box("Cabin glass", yacht, new Vector3(0f, 2.5f, 1.55f), new Vector3(2.4f, 0.8f, 0.1f), glass);
-                        Box("Mast", yacht, new Vector3(0f, 7f, 0.5f), new Vector3(0.25f, 9.5f, 0.25f), white);
-                        Beam("Sail", yacht, new Vector3(0f, 3.4f, 1f), new Vector3(0f, 11f, 4.5f), 0.12f, white);
-                        corridor.Reserve(position, 8f);
+                        if (!corridor.Available(position, YachtRadius)) continue;
+                        Yacht(parent, position, Quaternion.Euler(0f, 30f * k + (side < 0 ? 0f : 180f), 0f), index++);
                     }
+                int seed = 300;
+                for (double s = 13d; s < lap; s += 26d)
+                {
+                    Scenery here = SceneryAt(s);
+                    if (here != Scenery.Bridge && here != Scenery.Harbour || NearGap(s, 40d)) continue;
+                    TrackFrame frame = line.FrameAt(s);
+                    for (int side = -1; side <= 1; side += 2, seed++)
+                    {
+                        float outward = definition.HalfWidthAt(s) + LandReach + 30f + Hash(seed * 7) * 90f;
+                        Vector3 position = frame.Position + Across(frame) * side * outward + Along(frame) * (Hash(seed * 11) - 0.5f) * 20f;
+                        if (!OpenSea(position, ShoreBand) || !corridor.Available(position, YachtRadius)) continue;
+                        Yacht(parent, position, Quaternion.Euler(0f, Hash(seed * 13) * 360f, 0f), index++);
+                        offshore++;
+                    }
+                }
+                MergeByMaterial(parent, MeshPrefix, "Yachts");
+                Debug.Log($"Palm Coast yachts ({CoastKitName}): {index - offshore} round the sea gap, {offshore} off the bridges and the harbour.", parent);
+            }
+
+            // K13: a yacht's hull goes this far under the water, so its stripe (0.5 .. 0.85 m up) shows (the kit's 1.0 m
+            // hid it); a harbour boat a little deeper, its deck lower.
+            private const float YachtSink = 0.3f, BoatSink = 0.45f;
+            private const float YachtRadius = 8f;
+            // How far past the land's edge the shore and its shallows reach (Beach: the shallows out to 26 m).
+            private const float ShoreBand = 30f;
+
+            private void Yacht(Transform parent, Vector3 position, Quaternion turn, int index)
+            {
+                position.y = SeaTop - YachtSink + yachtHull.bounds.extents.y;
+                Transform yacht = Group("Yacht " + index, parent);
+                yacht.SetPositionAndRotation(position, turn);
+                Piece("Hull", yacht, Vector3.zero, white, yachtHull);
+                Piece("Stripe", yacht, Vector3.zero, cyan, yachtStripe);
+                Piece("Cabin", yacht, Vector3.zero, white, yachtCabin);
+                Piece("Glass", yacht, Vector3.zero, glass, yachtGlass);
+                Piece("Mast", yacht, Vector3.zero, metal, yachtMast);
+                Piece("Sail", yacht, Vector3.zero, white, yachtSail);
+                corridor.Reserve(position, YachtRadius);
+            }
+
+            private static Vector3 Across(TrackFrame frame)
+            {
+                Vector3 across = frame.Right;
+                across.y = 0f;
+                return across.normalized;
+            }
+
+            private static Vector3 Along(TrackFrame frame)
+            {
+                Vector3 along = frame.Forward;
+                along.y = 0f;
+                return along.normalized;
+            }
+
+            // The land's sample points and reaches, made the first time: the land is every LandAt sample's disc of the
+            // road's half width plus LandReach (LandRun lays its edges that far out, and rounds its ends).
+            private List<(Vector3 Centre, float Reach)> landDiscs;
+
+            // Whether position (x, z) lies beyond every run of land by clearance: out on the water.
+            private bool OpenSea(Vector3 position, float clearance)
+            {
+                if (landDiscs == null)
+                {
+                    landDiscs = new List<(Vector3, float)>();
+                    for (double s = 0d; s < lap; s += LandStep)
+                        if (LandAt(s)) landDiscs.Add((line.FrameAt(s).Position, definition.HalfWidthAt(s) + LandReach));
+                }
+                foreach ((Vector3 centre, float reach) in landDiscs)
+                {
+                    float limit = reach + clearance, dx = position.x - centre.x, dz = position.z - centre.z;
+                    if (dx * dx + dz * dz < limit * limit) return false;
+                }
+                return true;
             }
 
             private void Buildings(Transform parent)
@@ -967,6 +1078,217 @@ namespace ProtoHarness.Editor.ChainRush
                     normals.Add(normal); normals.Add(normal); normals.Add(normal);
                     triangles.Add(start); triangles.Add(start + 1); triangles.Add(start + 2);
                 }
+            }
+
+            // PALM stage 2 (user 2026-12-01; the 2026-12-01 survey found the harbour no different from the city, the climb
+            // bare sand and the sea off the bridges empty): the harbour's boats, bollards, crates and buoys, lifeguard
+            // towers on the beaches, plants and stones on the climb's sand with rocks at its water line, and rock islets off
+            // the bridges. One mesh per material.
+            private void CoastProps(Transform parent)
+            {
+                coastGroup = parent;
+                Harbour(parent);
+                Lifeguards(parent);
+                Climb(parent);
+                Islets(parent);
+                MergeByMaterial(parent, MeshPrefix, "Coast");
+            }
+
+            // Along the harbour's quay walls: a boat moored a few metres off the wall every HarbourStep where open water
+            // lies beyond, a bollard on the wall's edge, and every third step a stack of crates set back from the edge and
+            // a buoy out in the basin.
+            private const double HarbourStep = 10d;
+
+            private void Harbour(Transform parent)
+            {
+                int boats = 0, bollards = 0, crates = 0, buoys = 0, seed = 700, step = 0;
+                float quay = FloorTop(Floor.Paving);
+                for (double s = 5d; s < lap; s += HarbourStep, step++)
+                {
+                    if (SceneryAt(s) != Scenery.Harbour || !LandAt(s)) continue;
+                    TrackFrame frame = line.FrameAt(s);
+                    Vector3 centre = new Vector3(frame.Position.x, 0f, frame.Position.z), across = Across(frame), along = Along(frame);
+                    float edge = definition.HalfWidthAt(s) + LandReach;
+                    for (int side = -1; side <= 1; side += 2, seed++)
+                    {
+                        Vector3 boat = centre + across * side * (edge + boatHull.bounds.extents.x + 2f + Hash(seed * 7) * 3f);
+                        if (OpenSea(boat, boatHull.bounds.extents.x) && corridor.Available(boat, boatHull.bounds.extents.z))
+                        {
+                            boat.y = SeaTop - BoatSink + boatHull.bounds.extents.y;
+                            Transform moored = Group("Moored boat " + seed, parent);
+                            moored.SetPositionAndRotation(boat, Flat(along * (Hash(seed * 11) < 0.5f ? 1f : -1f)));
+                            Piece("Hull", moored, Vector3.zero, white, boatHull);
+                            Piece("Cabin", moored, Vector3.zero, Hash(seed * 13) < 0.5f ? red : cyan, boatCabin);
+                            corridor.Reserve(boat, boatHull.bounds.extents.z);
+                            boats++;
+                        }
+                        // Bollards and crates only where water lies just past this edge: where the next run's land
+                        // overlaps it, the edge is inside a square, not on the water (2026-12-01 render).
+                        if (!OpenSea(centre + across * side * (edge + 1.5f) + along * 2f, 0.5f)) continue;
+                        Vector3 post = centre + across * side * (edge - 0.6f) + along * 2f;
+                        if (corridor.Available(post, 0.4f))
+                        {
+                            post.y = quay + bollard.bounds.extents.y - 0.02f;
+                            Piece("Bollard", Group("Bollard " + seed, parent), post, metal, bollard);
+                            corridor.Reserve(post, 0.4f);
+                            bollards++;
+                        }
+                        if (step % 3 != 0) continue;
+                        Vector3 stack = centre + across * side * (edge - 4f) - along * 3f;
+                        if (corridor.Available(stack, 2f))
+                        {
+                            Transform pile = Group("Crates " + seed, parent);
+                            pile.SetPositionAndRotation(new Vector3(stack.x, quay, stack.z), Flat(along));
+                            int count = 2 + (int)(Hash(seed * 17) * 3f);
+                            for (int c = 0; c < count; c++)
+                            {
+                                // Side by side along the quay, the last one on top of the first.
+                                bool top = c == count - 1 && count > 2;
+                                var at = new Vector3(top ? 0f : c * 1.05f - 0.5f, crate.bounds.extents.y + (top ? crate.bounds.size.y : 0f), (Hash(seed * 19 + c) - 0.5f) * 0.3f);
+                                Piece("Crate", pile, at, wood, crate).transform.localRotation = Quaternion.Euler(0f, (Hash(seed * 23 + c) - 0.5f) * 20f, 0f);
+                                crates++;
+                            }
+                            corridor.Reserve(stack, 2f);
+                        }
+                        Vector3 buoy = centre + across * side * (edge + 16f + Hash(seed * 29) * 12f);
+                        if (OpenSea(buoy, 3f) && corridor.Available(buoy, 1f))
+                        {
+                            // K13: the float's centre is its water line.
+                            buoy.y = SeaTop;
+                            Transform marker = Group("Buoy " + seed, parent);
+                            marker.SetPositionAndRotation(buoy, Quaternion.Euler(0f, Hash(seed * 31) * 360f, 0f));
+                            Piece("Float", marker, Vector3.zero, red, buoyFloat);
+                            Piece("Top", marker, Vector3.zero, yellow, buoyTop);
+                            corridor.Reserve(buoy, 1f);
+                            buoys++;
+                        }
+                    }
+                }
+                if (boats == 0) throw new InvalidOperationException("Palm Coast moored no boats along its harbour; check the harbour's share and the open-water test.");
+                Debug.Log($"Palm Coast harbour ({CoastKitName}): {boats} moored boats, {bollards} bollards, {crates} crates, {buoys} buoys.", parent);
+            }
+
+            // A lifeguard tower every LifeguardStep along the beaches, on alternate sides, out toward the water and facing
+            // it (its cabin's open front is the kit's +Z).
+            private const double LifeguardStep = 90d;
+
+            private void Lifeguards(Transform parent)
+            {
+                int placed = 0, side = 1, seed = 900;
+                float sand = FloorTop(Floor.Sand);
+                for (double s = 30d; s < lap; s += LifeguardStep, side = -side, seed++)
+                {
+                    Scenery here = SceneryAt(s);
+                    if (here != Scenery.Beach && here != Scenery.Umbrellas || !LandAt(s)) continue;
+                    TrackFrame frame = line.FrameAt(s);
+                    Vector3 across = Across(frame);
+                    Vector3 position = frame.Position + across * side * (definition.HalfWidthAt(s) + 26f + Hash(seed * 7) * 8f);
+                    float radius = lifeguardFrame.bounds.extents.x * 1.5f;
+                    if (!corridor.Available(position, radius)) continue;
+                    // The legs a little into the sand.
+                    position.y = sand + lifeguardFrame.bounds.extents.y - 0.15f;
+                    Transform tower = Group("Lifeguard tower " + seed, parent);
+                    tower.SetPositionAndRotation(position, Flat(across * side));
+                    Piece("Frame", tower, Vector3.zero, wood, lifeguardFrame);
+                    Piece("Cabin", tower, Vector3.zero, red, lifeguardCabin);
+                    corridor.Reserve(position, radius);
+                    placed++;
+                }
+                if (placed == 0) throw new InvalidOperationException("Palm Coast placed no lifeguard towers; check the beaches' shares.");
+                Debug.Log($"Palm Coast lifeguard towers ({CoastKitName}): {placed}.", parent);
+            }
+
+            // The climb's sand (user 2026-12-01; agy 2026-11-30: bare sand and one row of palms): clumps of grass, bushes
+            // and stones (K12) every ClimbStep on both sides out to ClimbSpread past the road's keep-out, and rocks (K4) at
+            // the water line, half in the sea.
+            private const double ClimbStep = 6d;
+            private const float ClimbSpread = 22f, CorridorKeepOut = 1.8f;
+            // K12: a plant's or stone's base this far into the sand (the bushes' bottoms are open).
+            private static readonly float[] ClimbSink = { 0.06f, 0.12f, 0.08f };
+
+            private void Climb(Transform parent)
+            {
+                var placed = new int[4];
+                int tried = 0, seed = 1100;
+                float sand = FloorTop(Floor.Sand);
+                for (double s = 0d; s < lap; s += ClimbStep)
+                {
+                    if (SceneryAt(s) != Scenery.Climb || !LandAt(s)) continue;
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        int clump = 1 + Mathf.Min(2, (int)(Hash(seed * 3) * 3f));
+                        for (int k = 0; k < clump; k++, seed++)
+                        {
+                            tried++;
+                            double at = s + (Hash(seed * 5) - 0.5f) * ClimbStep;
+                            TrackFrame frame = line.FrameAt(at);
+                            float pick = Hash(seed * 7);
+                            int kind = pick < 0.45f ? 0 : pick < 0.80f ? 1 : 2;
+                            Mesh[] choices = kind == 0 ? tufts : kind == 1 ? bushes : stones;
+                            Mesh mesh = choices[Mathf.Min(choices.Length - 1, (int)(Hash(seed * 11) * choices.Length))];
+                            float scale = 0.7f + Hash(seed * 13) * 0.6f;
+                            Vector3 size = mesh.bounds.size * scale;
+                            float radius = Mathf.Max(size.x, size.z) * 0.5f;
+                            float offset = definition.HalfWidthAt(at) + CorridorKeepOut + radius * 1.45f + 0.2f + Hash(seed * 17) * ClimbSpread;
+                            Vector3 position = frame.Position + Across(frame) * side * offset;
+                            if (!corridor.Available(position, radius)) continue;
+                            position.y = sand + size.y * 0.5f - ClimbSink[kind] * scale;
+                            Transform prop = Group((kind == 0 ? "Grass tuft " : kind == 1 ? "Bush " : "Stone ") + seed, parent);
+                            prop.SetPositionAndRotation(position, Quaternion.Euler(0f, Hash(seed * 19) * 360f, 0f));
+                            prop.localScale = Vector3.one * scale;
+                            Piece(kind == 0 ? "Tuft" : kind == 1 ? "Bush" : "Stone", prop, Vector3.zero, kind == 0 ? dryGrass : kind == 1 ? bushLeaf : beachStone, mesh);
+                            corridor.Reserve(position, radius);
+                            placed[kind]++;
+                        }
+                    }
+                    // A rock at the water line on each side every other step (Beach: the line about 7.1 m out).
+                    if ((int)(s / ClimbStep) % 2 != 0) continue;
+                    TrackFrame here = line.FrameAt(s);
+                    for (int side = -1; side <= 1; side += 2, seed++)
+                    {
+                        Mesh crag = crags[Mathf.Min(crags.Length - 1, (int)(Hash(seed * 23) * crags.Length))];
+                        float scale = 0.6f + Hash(seed * 29) * 0.8f;
+                        Vector3 position = here.Position + Across(here) * side * (definition.HalfWidthAt(s) + LandReach + 6.5f + Hash(seed * 31) * 2f);
+                        float radius = Mathf.Max(crag.bounds.size.x, crag.bounds.size.z) * scale * 0.5f;
+                        if (!corridor.Available(position, radius)) continue;
+                        position.y = SeaTop + crag.bounds.extents.y * scale * 0.3f;
+                        Transform stone = Group("Shore rock " + seed, parent);
+                        stone.SetPositionAndRotation(position, Quaternion.Euler((Hash(seed * 37) - 0.5f) * 20f, Hash(seed * 41) * 360f, 0f));
+                        stone.localScale = Vector3.one * scale;
+                        Piece("Rock", stone, Vector3.zero, rock, crag);
+                        corridor.Reserve(position, radius);
+                        placed[3]++;
+                    }
+                }
+                Debug.Log($"Palm Coast climb: {placed[0]} grass tufts, {placed[1]} bushes, {placed[2]} stones (RoadsideNatureKit), {placed[3]} shore rocks (RockKit) from {tried} plant tries.", parent);
+            }
+
+            // A few rock islets out on the water off each bridge (K4 crags at 5 .. 12 times), half sunk.
+            private void Islets(Transform parent)
+            {
+                int placed = 0, seed = 1500;
+                for (double s = 20d; s < lap; s += 40d)
+                {
+                    if (SceneryAt(s) != Scenery.Bridge || NearGap(s, 40d)) continue;
+                    TrackFrame frame = line.FrameAt(s);
+                    for (int side = -1; side <= 1; side += 2, seed++)
+                    {
+                        if (Hash(seed * 7) < 0.4f) continue;
+                        Mesh crag = crags[Mathf.Min(crags.Length - 1, (int)(Hash(seed * 11) * crags.Length))];
+                        float scale = 5f + Hash(seed * 13) * 7f;
+                        float radius = Mathf.Max(crag.bounds.size.x, crag.bounds.size.z) * scale * 0.5f;
+                        Vector3 position = frame.Position + Across(frame) * side * (definition.HalfWidthAt(s) + 90f + Hash(seed * 17) * 120f);
+                        if (!OpenSea(position, radius + ShoreBand) || !corridor.Available(position, radius)) continue;
+                        position.y = SeaTop + crag.bounds.extents.y * scale * 0.2f;
+                        Transform islet = Group("Rock islet " + seed, parent);
+                        islet.SetPositionAndRotation(position, Quaternion.Euler(0f, Hash(seed * 19) * 360f, 0f));
+                        islet.localScale = Vector3.one * scale;
+                        Piece("Rock", islet, Vector3.zero, rock, crag);
+                        corridor.Reserve(position, radius);
+                        placed++;
+                    }
+                }
+                Debug.Log($"Palm Coast rock islets (RockKit): {placed}.", parent);
             }
 
             // A yellow and dark chevron board on the outside of every corner, as on the reference's sharp turns.
