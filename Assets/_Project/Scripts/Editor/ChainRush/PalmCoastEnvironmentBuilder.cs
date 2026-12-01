@@ -4,6 +4,7 @@ using System.IO;
 using ProtoHarness.ChainRush.Track;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using static ProtoHarness.Editor.ChainRush.ExteriorKit;
 
@@ -89,10 +90,19 @@ namespace ProtoHarness.Editor.ChainRush
             private readonly double lap;
             private readonly List<(double Start, double End)> gaps;
             private readonly RoadCorridor corridor;
-            // Soft, sun-faded colours (user 2026-10-30): no glow except the sea's sparkle and the glass.
-            private readonly Material sand = Palette("Sand", new Color(0.90f, 0.82f, 0.64f));
-            private readonly Material sea = Palette("Sea", new Color(0.20f, 0.58f, 0.68f), 0.08f);
-            private readonly Material grass = Palette("Grass", new Color(0.45f, 0.62f, 0.36f));
+            // Soft, sun-faded colours (user 2026-10-30): no glow except the glass.
+            // The ground (user 2026-11-30, "바다나 모래같은 바닥 재질같은것도 잘 표현해보자"): grained on world metres like the
+            // road (RoadPiece). The land's floors are drawn on both faces: on a tight bend the land's inner edge folds back
+            // past the bend's centre, and the folded part faces down (Land).
+            private readonly Material sand = TwoSided(ExteriorAssets.Surface("Palm", "Sand", new Color(0.90f, 0.82f, 0.64f), ExteriorAssets.Grain.Sand, 10f, 0.05f));
+            private readonly Material wetSand = ExteriorAssets.Surface("Palm", "WetSand", new Color(0.70f, 0.62f, 0.47f), ExteriorAssets.Grain.Sand, 10f, 0.35f);
+            // The town's floor: the roofs' terracotta was too red on the ground (DECISIONS 2026-11-19, seen in the
+            // 2026-11-30 survey), so a paler stone of the same hue.
+            private readonly Material townGround = TwoSided(ExteriorAssets.Surface("Palm", "TownGround", new Color(0.76f, 0.60f, 0.52f), ExteriorAssets.Grain.Concrete, 3f, 0.08f));
+            private readonly Material pavingGround = TwoSided(Palette("PavingGround", new Color(0.74f, 0.74f, 0.72f)));
+            private readonly Material sea = ExteriorAssets.Surface("Palm", "Sea", new Color(0.22f, 0.62f, 0.72f), ExteriorAssets.Grain.Water, 36f, 0.55f);
+            private readonly Material shallows = ExteriorAssets.Surface("Palm", "Shallows", new Color(0.38f, 0.78f, 0.78f), ExteriorAssets.Grain.Water, 24f, 0.55f);
+            private readonly Material foam = Palette("Foam", new Color(0.93f, 0.96f, 0.95f));
             private readonly Material paving = Palette("Paving", new Color(0.74f, 0.74f, 0.72f));
             private readonly Material trunk = Palette("Trunk", new Color(0.50f, 0.37f, 0.25f));
             private readonly Material leaf = Palette("Leaf", new Color(0.27f, 0.52f, 0.30f));
@@ -202,8 +212,14 @@ namespace ProtoHarness.Editor.ChainRush
                 return root;
             }
 
+            // The sea and the land under the road as built meshes (user 2026-11-30): the 2026-11-30 survey found the old
+            // 8 m land boxes fanning into a comb on every bend's outside and floating over the sea with nothing down to
+            // the water. Now each run of land is one strip along the road, closed all round by a shore: a beach sloping
+            // into the sea from the sand, a quay wall from the town and the city, foam where it meets the water and a band
+            // of shallow water off a beach.
             private void Land(Transform parent)
             {
+                var ground = new GroundMeshes();
                 Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
                 for (double s = 0d; s <= lap; s += 0.5d)
                 {
@@ -211,23 +227,253 @@ namespace ProtoHarness.Editor.ChainRush
                     min = Vector3.Min(min, p);
                     max = Vector3.Max(max, p);
                 }
-                Vector3 middle = (min + max) * 0.5f;
-                Box("Sea", parent, new Vector3(middle.x, Sea, middle.z), new Vector3(max.x - min.x + 900f, 0.2f, max.z - min.z + 900f), sea);
-                // A strip of land under the road, left out over the sea gap so the jump flies over open water and under the
-                // bridges so they cross it. The strips overlap to close the curves; each kind of ground sits a little lower
-                // than the one before (LandDrop), so two kinds overlapping never share a plane and flicker (user 2026-10-30).
-                for (double s = 0d; s < lap; s += 8d)
+                // As far out as the old sea box (the track's bounds and 450 m), its top where the box's was.
+                min -= new Vector3(450f, 0f, 450f);
+                max += new Vector3(450f, 0f, 450f);
+                ground.For("Sea", sea).Quad(new Vector3(min.x, SeaTop, min.z), new Vector3(min.x, SeaTop, max.z),
+                    new Vector3(max.x, SeaTop, max.z), new Vector3(max.x, SeaTop, min.z), Vector3.up);
+                // Land is left out over the sea gap so the jump flies over open water, and under the bridges so they cross
+                // it. Samples LandStep apart, the lap split evenly; the walk starts at a sample without land so every run
+                // has two ends.
+                int count = (int)Math.Ceiling(lap / LandStep);
+                double step = lap / count;
+                int first = -1;
+                for (int k = 0; k < count && first < 0; k++)
+                    if (!LandAt(k * step)) first = k;
+                if (first < 0) throw new InvalidOperationException("Palm Coast's land runs round the whole lap; its shore needs an end (a bridge or the sea gap).");
+                var run = new List<double>();
+                for (int j = 1; j <= count; j++)
                 {
-                    Scenery here = SceneryAt(s);
-                    if (NearGap(s, 14d) || here == Scenery.Bridge) continue;
-                    TrackFrame frame = line.FrameAt(s);
-                    (Material top, int layer) = here == Scenery.Beach || here == Scenery.Umbrellas || here == Scenery.Climb ? (sand, 0)
-                        : here == Scenery.Town || here == Scenery.Stairs ? (terracotta, 1)
-                        : here == Scenery.City || here == Scenery.Harbour ? (paving, 2) : (grass, 3);
-                    GameObject strip = Box("Land under road", parent, new Vector3(frame.Position.x, Ground - 0.5f - layer * LandDrop, frame.Position.z),
-                        new Vector3((definition.HalfWidthAt(s) + LandReach) * 2f, 1f, 11f), top);
-                    strip.transform.localRotation = Flat(frame.Forward);
+                    double s = (first + j) % count * step;
+                    if (LandAt(s)) { run.Add(s); continue; }
+                    if (run.Count > 0) LandRun(run, step, ground);
+                    run.Clear();
                 }
+                ground.Build(parent);
+            }
+
+            private const double LandStep = 2d;
+            // The old sea box's top, which the yachts and the bridge piers were set by, and the sea bed the shore runs
+            // down to.
+            private const float SeaTop = Sea + 0.1f;
+            private const float SeaBed = SeaTop - 0.6f;
+            // Foam just above the sea, the shallows between.
+            private const float FoamTop = SeaTop + 0.1f;
+            private const float ShallowsTop = SeaTop + 0.05f;
+
+            // The land's floors, each LandDrop lower than the one before, so two overlapping never share a plane and
+            // flicker (user 2026-10-30).
+            private enum Floor { Sand, Town, Paving }
+
+            private Floor FloorAt(double s)
+            {
+                Scenery here = SceneryAt(s);
+                switch (here)
+                {
+                    case Scenery.Climb: case Scenery.Beach: case Scenery.Umbrellas: return Floor.Sand;
+                    case Scenery.Town: case Scenery.Stairs: return Floor.Town;
+                    case Scenery.City: case Scenery.Harbour: return Floor.Paving;
+                    default: throw new InvalidOperationException($"Palm Coast has no land at S {s:F1} ({here}).");
+                }
+            }
+
+            private static float FloorTop(Floor floor) => Ground - (int)floor * LandDrop;
+
+            private Material FloorMaterial(Floor floor) => floor == Floor.Sand ? sand : floor == Floor.Town ? townGround : pavingGround;
+
+            private bool LandAt(double s) => !NearGap(s, 14d) && SceneryAt(s) != Scenery.Bridge;
+
+            // How a floor meets the sea, in metres out from the land's edge: the shore's foot (0: a wall), how far its
+            // top stays dry, the foam band, and the shallows beyond.
+            private readonly struct Shore
+            {
+                internal readonly float Foot, Dry, FoamIn, FoamOut, ShallowsIn, ShallowsOut;
+
+                internal Shore(float foot, float dry, float foamIn, float foamOut, float shallowsIn, float shallowsOut)
+                {
+                    Foot = foot; Dry = dry; FoamIn = foamIn; FoamOut = foamOut; ShallowsIn = shallowsIn; ShallowsOut = shallowsOut;
+                }
+            }
+
+            // A beach: 10 m down to the bed, the first 4 m dry; the water line (SeaTop) about 7.1 m out, the foam over it.
+            private static readonly Shore Beach = new Shore(10f, 4f, 6.4f, 8.2f, 7f, 20f);
+            private static readonly Shore Quay = new Shore(0f, 0f, 0f, 0.9f, 0f, 0f);
+
+            private static Shore ShoreOf(Floor floor) => floor == Floor.Sand ? Beach : Quay;
+
+            // One run of land (samples in order along the lap): its floors, then its shore all the way round.
+            private void LandRun(List<double> samples, double step, GroundMeshes ground)
+            {
+                int n = samples.Count;
+                if (n < 2) throw new InvalidOperationException($"Palm Coast has a run of land one sample long at S {samples[0]:F1}; check the land's ends.");
+                var left = new Vector3[n];
+                var right = new Vector3[n];
+                for (int i = 0; i < n; i++)
+                {
+                    TrackFrame frame = line.FrameAt(samples[i]);
+                    Vector3 across = frame.Right;
+                    across.y = 0f;
+                    across.Normalize();
+                    float reach = definition.HalfWidthAt(samples[i]) + LandReach;
+                    Vector3 centre = new Vector3(frame.Position.x, 0f, frame.Position.z);
+                    left[i] = centre - across * reach;
+                    right[i] = centre + across * reach;
+                }
+                // Each stretch between two samples takes the floor at its middle; a lower floor runs one stretch on under
+                // a higher one beside it, so no slit opens where they meet.
+                var floors = new Floor[n - 1];
+                for (int i = 0; i < n - 1; i++) floors[i] = FloorAt((samples[i] + step * 0.5d) % lap);
+                for (int i = 0; i < n - 1; i++)
+                {
+                    DrawFloor(floors[i], i);
+                    if (i > 0 && floors[i - 1] > floors[i]) DrawFloor(floors[i - 1], i);
+                    if (i < n - 2 && floors[i + 1] > floors[i]) DrawFloor(floors[i + 1], i);
+                }
+
+                void DrawFloor(Floor floor, int i)
+                {
+                    float y = FloorTop(floor);
+                    ground.For(floor + "Ground", FloorMaterial(floor)).Quad(At(left[i], y), At(left[i + 1], y), At(right[i + 1], y), At(right[i], y), Vector3.up);
+                }
+
+                // The outline, clockwise from above so the sea lies to the right of each step: up the right edge, across
+                // the far end, back down the left edge, across the near end. A corner takes the higher floor beside it.
+                var outline = new List<(Vector3 Point, Floor Floor)>(2 * n);
+                for (int i = 0; i < n; i++) outline.Add((right[i], Higher(i)));
+                for (int i = n - 1; i >= 0; i--) outline.Add((left[i], Higher(i)));
+                Floor Higher(int i) => i == 0 ? floors[0] : i == n - 1 ? floors[n - 2] : (Floor)Math.Min((int)floors[i - 1], (int)floors[i]);
+                ShoreRound(outline, ground);
+            }
+
+            private static Vector3 At(Vector3 flat, float y) => new Vector3(flat.x, y, flat.z);
+
+            // The shore along a closed outline: the slope or wall (dry top in the floor's material, the rest wet sand or
+            // stone), the foam and the shallows, each offset out along the corner's mitred normal.
+            private void ShoreRound(List<(Vector3 Point, Floor Floor)> outline, GroundMeshes ground)
+            {
+                int count = outline.Count;
+                var normals = new Vector3[count];
+                for (int i = 0; i < count; i++)
+                {
+                    Vector3 d = outline[(i + 1) % count].Point - outline[i].Point;
+                    var normal = new Vector3(d.z, 0f, -d.x);
+                    // Two samples at one place (a fold on a tight bend's inside) keep the step before's normal.
+                    normals[i] = normal.sqrMagnitude > 1e-8f ? normal.normalized : normals[(i + count - 1) % count];
+                }
+                if (normals[0] == Vector3.zero) normals[0] = normals[count - 1];
+                var outward = new Vector3[count];
+                for (int i = 0; i < count; i++)
+                {
+                    Vector3 before = normals[(i + count - 1) % count], after = normals[i];
+                    Vector3 mitre = before + after;
+                    mitre = mitre.sqrMagnitude > 1e-4f ? mitre.normalized : after;
+                    // The mitre keeps each side's band its width round a corner; a sharp corner is capped at about 3 times.
+                    outward[i] = mitre / Mathf.Max(0.35f, Vector3.Dot(mitre, after));
+                }
+                for (int i = 0; i < count; i++)
+                {
+                    int j = (i + 1) % count;
+                    Floor floor = outline[i].Floor;
+                    Shore a = ShoreOf(floor), b = ShoreOf(outline[j].Floor);
+                    float topA = FloorTop(floor), topB = FloorTop(outline[j].Floor);
+                    Vector3 pa = outline[i].Point, pb = outline[j].Point, oa = outward[i], ob = outward[j];
+                    Vector3 dryA = At(pa + oa * a.Dry, Slope(topA, a, a.Dry)), dryB = At(pb + ob * b.Dry, Slope(topB, b, b.Dry));
+                    if (a.Dry > 0f || b.Dry > 0f)
+                        ground.For(floor + "Ground", FloorMaterial(floor)).Quad(At(pa, topA), At(pb, topB), dryB, dryA, null);
+                    if (floor == Floor.Sand) ground.For("WetSand", wetSand).Quad(dryA, dryB, At(pb + ob * b.Foot, SeaBed), At(pa + oa * a.Foot, SeaBed), null);
+                    else ground.For("Quay", stone).Quad(dryA, dryB, At(pb + ob * b.Foot, SeaBed), At(pa + oa * a.Foot, SeaBed), null);
+                    ground.For("Foam", foam).Quad(At(pa + oa * a.FoamIn, FoamTop), At(pb + ob * b.FoamIn, FoamTop),
+                        At(pb + ob * b.FoamOut, FoamTop), At(pa + oa * a.FoamOut, FoamTop), Vector3.up);
+                    if (a.ShallowsOut > a.ShallowsIn || b.ShallowsOut > b.ShallowsIn)
+                        ground.For("Shallows", shallows).Quad(At(pa + oa * a.ShallowsIn, ShallowsTop), At(pb + ob * b.ShallowsIn, ShallowsTop),
+                            At(pb + ob * b.ShallowsOut, ShallowsTop), At(pa + oa * a.ShallowsOut, ShallowsTop), Vector3.up);
+                }
+            }
+
+            // The shore's height out from the edge: straight from the floor's top down to the bed at its foot (a wall's foot
+            // is at the edge, so its dry top stays at the floor).
+            private static float Slope(float top, Shore shore, float distance) => shore.Foot > 0f ? Mathf.Lerp(top, SeaBed, distance / shore.Foot) : top;
+
+            // Built ground meshes by name (PalmCoastGround_<name>, saved by ExteriorAssets.SavePrefab), in the order first
+            // asked for so a rebuild makes the same objects.
+            private sealed class GroundMeshes
+            {
+                private readonly List<(string Name, Material Material, GroundMesh Mesh)> meshes = new List<(string, Material, GroundMesh)>();
+
+                internal GroundMesh For(string name, Material material)
+                {
+                    foreach ((string Name, Material Material, GroundMesh Mesh) entry in meshes)
+                        if (entry.Name == name)
+                        {
+                            if (entry.Material != material) throw new InvalidOperationException($"Ground mesh {name} asked for with two materials.");
+                            return entry.Mesh;
+                        }
+                    var mesh = new GroundMesh();
+                    meshes.Add((name, material, mesh));
+                    return mesh;
+                }
+
+                internal void Build(Transform parent)
+                {
+                    foreach ((string name, Material material, GroundMesh mesh) in meshes)
+                    {
+                        var part = new GameObject(name);
+                        part.transform.SetParent(parent, false);
+                        part.AddComponent<MeshFilter>().sharedMesh = mesh.ToMesh("PalmCoastGround_" + name);
+                        MeshRenderer renderer = part.AddComponent<MeshRenderer>();
+                        renderer.sharedMaterial = material;
+                        renderer.shadowCastingMode = ShadowCastingMode.Off;
+                        renderer.receiveShadows = false;
+                        GameObjectUtility.SetStaticEditorFlags(part, StaticEditorFlags.BatchingStatic);
+                    }
+                }
+            }
+
+            // Quads with world-metre UVs (x, z), as the road's grain is laid; a quad's corners go clockwise seen from its
+            // front, and a quad without a normal takes its face's.
+            private sealed class GroundMesh
+            {
+                private readonly List<Vector3> vertices = new List<Vector3>();
+                private readonly List<Vector3> normals = new List<Vector3>();
+                private readonly List<Vector2> uvs = new List<Vector2>();
+                private readonly List<int> triangles = new List<int>();
+
+                internal void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3? normal)
+                {
+                    Vector3 face = Vector3.Cross(b - a, c - a);
+                    if (face.sqrMagnitude < 1e-10f) face = Vector3.Cross(c - a, d - a);
+                    Vector3 n = normal ?? (face.sqrMagnitude > 1e-10f ? face.normalized : Vector3.up);
+                    int first = vertices.Count;
+                    foreach (Vector3 corner in new[] { a, b, c, d })
+                    {
+                        vertices.Add(corner);
+                        normals.Add(n);
+                        uvs.Add(new Vector2(corner.x, corner.z));
+                    }
+                    triangles.Add(first); triangles.Add(first + 1); triangles.Add(first + 2);
+                    triangles.Add(first); triangles.Add(first + 2); triangles.Add(first + 3);
+                }
+
+                internal Mesh ToMesh(string name)
+                {
+                    if (vertices.Count == 0) throw new InvalidOperationException($"Ground mesh {name} is empty.");
+                    var mesh = new Mesh { name = name, indexFormat = IndexFormat.UInt32 };
+                    mesh.SetVertices(vertices);
+                    mesh.SetNormals(normals);
+                    mesh.SetUVs(0, uvs);
+                    mesh.SetTriangles(triangles, 0);
+                    mesh.RecalculateTangents();
+                    mesh.RecalculateBounds();
+                    return mesh;
+                }
+            }
+
+            // Both faces drawn (URP Lit's Render Face: Both); the builder's normals face up either way.
+            private static Material TwoSided(Material material)
+            {
+                material.SetFloat("_Cull", (float)CullMode.Off);
+                EditorUtility.SetDirty(material);
+                return material;
             }
 
             private bool NearGap(double s, double margin)
