@@ -158,7 +158,7 @@ namespace ProtoHarness.ChainRush.Tutorial
                     new Page("줄 길이를 조절하고 놓기", "스윙 중 ← / → 는 줄 길이를 조절합니다.\n봉 쪽으로 감고 반대쪽으로 늘립니다.\nSHIFT 를 놓으면 그 속도로 곧장 나갑니다.", TutorialFigures.Kind.Rope),
                 },
                 Action(GoalKind.Swing, 180f, "바닥 어디서나 왼쪽 SHIFT 를 누르고 유지하면\n줄이 걸립니다. ↑ 를 누른 채 반 바퀴 도세요."),
-                Action(GoalKind.Rope, 5f, "스윙 중에는 ← / → 가 줄 길이입니다.\n봉 쪽 방향키로 줄을 5 m 감으세요."),
+                Action(GoalKind.Rope, 5f, "스윙 중에는 ← / → 가 줄 길이입니다.\n봉에서 조금 떨어져 걸거나 먼저 늘린 뒤 봉 쪽으로 줄을 5 m 감으세요."),
                 Action(GoalKind.Release, 0f, "SHIFT 를 떼면 그 속도로 곧장 나갑니다.\n놓아 보세요.")),
             new Stage("부스터", "게이지는 스윙으로 채웁니다.\n한 칸을 모아 부스터로 가속하세요.", new[]
                 {

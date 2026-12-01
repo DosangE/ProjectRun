@@ -30,13 +30,8 @@
    - 출발선 5트랙 끝(3.4~5.3 ms). 남은 것: 주행 중·이펙트 화면, 봇전 4명(MP1 복사본) 프레임, 플레이어 빌드, D:/PCUBE PC, SKYWAY 출발선 프레임 저하 원인(`4.43 → 9.40 ms`). 탐침은 플레이 진입 뒤 로비에서 붙인다.
 5. **서킷에서 쓰지 않는 코드 정리**:
    - 공격 입력(Space 입력 여전히 읽음)·체력·`CourseTarget`·`RunRules` 공격 값·`Enemy` 테스트 — 아이템전이 v1.0 밖이라 쓸 곳 없음(삭제 합의 대상, `DECISIONS.md` 2026-11-18 "화면 텍스트 정리").
-6. **작은 후속 (`fix/` 묶음, 테스트 필요)** — **요청서 초안 작성** (`docs/PROPOSAL_FIX_BATCH.md`, 2026-12-01 줄 번호 재대조 끝, F1~F4 확인 후 착수):
-   - SUMMIT 틈 건너편 낙하 복귀 테스트(`DECISIONS.md` 2026-11-20 "PALM 복귀 지점이 바다 위" 후속; 테스트 중 `M_PalmTower*.mat` 7개 자동 변경 커밋 금지).
-   - 튜토리얼 리뷰 후속 ①~⑦ (`TutorialCourse.cs` 6번 Release/줄 5 m, `RaceAssembler` `TryDress` 고리 해제, 주석·상수·`GoalColor`/`Part` 중복·테스트 이름 3단 — 2026-11-06 줄 번호 재대조 필요).
-   - 녹음 리뷰 제안 4건(`DECISIONS.md` 2026-11-09: `loadType` 중복, `Update` `initialized` 가드, `UnloadAudioData` 5 MB, WebGL `GetData`).
-   - `TestCallbacks` 가 실행마다 다른 XML 경로에 쓰기(`ChainRushSceneBuilder.cs`).
+6. **작은 후속 (`fix/` 묶음)** — `docs/PROPOSAL_FIX_BATCH.md` 6건(튜토리얼 링 누수·Release 막힘·줄 감기 안내·3단 테스트명, Audio 가드/중복/`UnloadAudioData`, `DrawReady` 옛 문구, SUMMIT 틈 건너편 복귀 테스트, `TestCallbacks` XML 타임스탬프 사본) **완료**(`fix/small-followup-batch`, `DECISIONS.md` 2026-12-01). 남은 것:
    - FBX 복사→임포트→확인→렌더 도구, `ShortcutSign.fbx` 트랙 배치.
-   - `ChainRushHud.DrawReady`(씬 직접 열 때) 상단 여백·옛 직선 코스 안내(`496m`, `체력 3칸`) 정리.
 7. **하네스·규칙 후보 (`.claude/`·`tools/` 별도 합의)**:
    - **비용·에이전트** (`DECISIONS.md` 2026-11-13 항목의 11-27 정식 재측정·11-30 고정 비용 분해; 2026-12-01 `tools/harness-cost.py` 마일스톤·`read_deltas`·`--breakdown`·sparse `default_root`·CLI 계약 보강 및 `tools/test_harness_cost.py` 11건 추가): 대화형 첫 요청 `68.1k` 중 75%+ 가 Claude Code 고정분이고 초반 `HANDOFF.md` Read(`+22~33k`)가 최대 절감원 → 이번 2차 다이어트 반영. 남은 후속: 76세션 파견 0회 `.claude/agents/` 5종(`unity-explorer`·`unity-architect`·`unity-verifier`·`unity-implementer`·`gameplay-designer`, `first_ctx` 몫 ~0.6k·주 비용은 규칙 동기화 유지보수) 정리 여부(보호 파일 합의), `CLAUDE.md` 축소 여부(보호 파일), PC 미사용 MCP·`MEMORY.md` 정리(사용자 PC 설정).
    - **Antigravity·중계** (`SUBAGENTS.md` §7-6): 시범 ②(다음 아트 킷 렌더 검수 1건), `.agents/` 정의(시범 뒤), `agent-relay.ps1` 실제 `claude` CLI 실패 경로 확인·`SUBAGENTS.md:163` 계약 문구 정합화(보호 파일), `AGENTS.md` 미확인(`allow`·`ask`·훅 실패).
@@ -48,8 +43,8 @@
      - 앞 세 트랙 남은 것(상세·사후 리뷰는 `DECISIONS.md` 2026-11-21·22): SUMMIT(덤불 각·풀 색·소품 크기/밀도·이정표 방향), FINGER(s300 민벽 옆면·나무 고른 간격·2단계 안쪽 땅/잔디), SKYWAY(도로 옆 빈 포장·잔디 블록·고가 아파트 옆면 칸·바퀴 정점).
      - PALM 남은 것(`DECISIONS.md` 2026-12-01 두 항목): 3단계 후보 마을 뒤 빈 바닥, 바위섬 2개뿐(열린 물 판정 여유가 커서 후보가 빠진다), 다리 2 위 코너 화살표판이 바다 위(`CornerBoards` 가 땅을 보지 않음, 이전부터), 항구 배는 타워에 가려 길에서 거의 안 보임. 미확인 — 플레이어 빌드·봇전 상대 월드·프레임(정점 855,540)·p99 25.83 ms. 두 브랜치 리뷰 대응 코드 재리뷰 안 함(선택).
      - 장식 저장 묶음(`ExteriorAssets.SavePrefab`, 전 트랙 공용) 남은 것: 새 메시 고아 경로·메시 하나만 복원 실패 경로 미실증, 자동 테스트 없음(EditMode asmdef 가 Editor 어셈블리를 참조하지 않아 첫 사례), 재질이 0개가 되면 병합 메시가 참조 없이 남음(이전부터).
-     - **남은 트랙: STADIUM** (agy 코드 조사 `decor-gap-ask1`: 직선 안쪽·인필드·화살표판·정점 548만 예산부터). 화면 조사는 출발 대기 타임어택(`RaceLaunch.Request` + `SceneManager.LoadScene(RaceLaunch.RaceScene)`) 임시 카메라 50 m 간격, 에디터 창 전면 필수.
-   - **UI·이펙트 후속**: 로비 B 팔레트·후속 ①~⑤(사후 리뷰 선택)·타이틀 러너 색·부스터/봉 표시 끝. 남은 것: 타이틀 오른쪽 러너 그림·색 전환, 부스터 튜토리얼 게이지 배치·플레이어 빌드·프레임·몸 발광(선택), 봉 마름모(화면 밖 0.8배)·튜토리얼 그림 캡처 확인.
+     - **남은 트랙: STADIUM** (agy 코드 조사 `decor-gap-ask1` + 2026-12-01 agy 화면 조사 14장 끝: 출발선 `verts 5,423,388`·`drawCalls 1,051`, `08 Upper bowl` 이 정점 70.2%·비병합 소품 1,030개가 렌더러 98.0% 차지; 직선 4곳 안쪽·인필드 네 귀퉁이·코너 화살표판 부재 + 코너 바깥 어두운 틈/출입구 노출·갭 2곳 주변 빈약 확인 → 보충 요청서 작성 대기).
+   - **UI·이펙트 후속**: 로비 B 팔레트·후속 ①~⑤(사후 리뷰 선택)·타이틀 러너 색·부스터/봉 표시 끝. 2026-12-01 agy 시각 검수 확인: 중앙 프리뷰(960² MSAA 4x) 양호·하단 5인 초상 축소 계단·OMEGA 우측 어깨 관통, 2번 회전 호 방향 어긋남·캡션 치우침, **화면 밖 봉 마름모 우측 화살표 화면 끝 잘림**, PALM 밝은 배경 위 드래프트 바람 선(`DraftBlue`→흰색 45~95%) 대비 약함·작은 텍스트(`SINGLE RACE`/`KM/H`) 저대비. 남은 것: 타이틀 오른쪽 러너 그림·색 전환, 위 UI/시각 결함 수정, 플레이어 빌드·프레임·몸 발광(선택).
    - **보안(값 변조·치트 방지) 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_SECURITY.md`, 2026-11-30, 검토 `claude` PASS): 싱글 "어렵게 만들기"(HMAC-SHA256 + `BestRecords`/`GhostTrace` v2·타당성 검사·구형 초기화·격리), 멀티 M7 분리. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1).
    - **서킷 제작기 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_CIRCUIT_MAKER.md`, 2026-11-30, 검토 `claude` PASS): 공용 JSON+해시·자동 닫힘 솔버·에디터 시각 도구(`EditorWindow`·`SceneView Handles`), 2단계(인게임)는 1단계 뒤. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1).
 9. **M7 (v1.0 밖, 다시 열 때 볼 것)**: R2 예측기 고장 기록, P3 C1 마무리 측정(3인+·100 ms·유실·모바일/IL2CPP), 롤백 재실행 중 효과음(`docs/NEXT_REQUESTS.md` RF2 2-1), `NetEndReplay` 탐색 재작성(`CLAUDE.md` §9-2), C1c 따라잡기 S+L 상한, 스냅샷 코덱 버전·`FindDrafts` 롤백 순서·멀티 드래프트/견인·`Runtime/Net/` 수신 경계 5건(`docs/PROPOSAL_SECURITY.md`). MP1 이 격리 월드라 서버 공유 월드 재작성 불필요.

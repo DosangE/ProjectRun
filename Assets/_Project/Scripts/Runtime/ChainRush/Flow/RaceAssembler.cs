@@ -162,8 +162,8 @@ namespace ProtoHarness.ChainRush.Flow
             SceneManager.sceneLoaded -= OpponentLoaded;
             // A copy that was being loaded when the race was left will not take its request; the next race must not find it.
             if (requestedWorld) RaceLaunch.Clear();
-            // The ring was made for this tutorial (TutorialCourse.Setup), so it goes with it.
-            if (tutorial != null) Destroy(setup.Track);
+            // The ring was made for this tutorial (TutorialCourse.Setup), so it goes with it — even if TryDress stopped Awake before TutorialDirector was added.
+            if (setup.Mode == RaceMode.Tutorial && setup.Track != null) Destroy(setup.Track);
         }
 
         // Tick 1 is a new run (a restart starts over). Ticks arrive in order in a single race; if one does not, this run

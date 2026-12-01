@@ -83,7 +83,7 @@ namespace ProtoHarness.ChainRush
         private static readonly Color Muted = NightUi.Muted;
         private static readonly Color Coral = new Color(1f, 0.36f, 0.3f);
         // The tutorial's goal, the same colour as its beacon in the world (TutorialDirector).
-        private static readonly Color GoalColor = new Color(1f, 0.78f, 0.22f);
+        private static readonly Color GoalColor = TutorialDirector.GoalColor;
         // Over the game while paused: dims it without hiding it.
         private static readonly Color Dim = new Color(0f, 0f, 0f, 0.72f);
         private static readonly Color Row = NightUi.Border;
@@ -436,7 +436,7 @@ namespace ProtoHarness.ChainRush
         {
             NightUi.Block(new Rect(32, 178, 750, height - 298), Ink);
             NightUi.Block(new Rect(70, 470, 65, 4), Mint);
-            GUI.Label(new Rect(70, 551, 655, 35), game.IsCircuit ? "서킷을 " + game.Circuit.LapCount + "랩 달려 가장 빠른 기록을 세우세요." : "공중의 앵커를 이어 타고 496m 결승선에 도달하세요.", body);
+            GUI.Label(new Rect(70, 551, 655, 35), game.IsCircuit ? "서킷을 " + game.Circuit.LapCount + "랩 달려 가장 빠른 기록을 세우세요." : "코스를 달려 결승선에 도달하세요.", body);
             GUI.Label(new Rect(70, 590, 655, 30), "노란 선에서 ALT 점프 → 공중에서 다시 ALT 누르고 유지", body);
             Rect start = new Rect(70, height - 240, 370, 68);
             if (game.ManualStart)
@@ -452,7 +452,7 @@ namespace ProtoHarness.ChainRush
                 NightUi.Block(start, new Color(0.2f, 0.3f, 0.33f));
                 GUI.Label(start, "출발 신호를 기다리는 중", waiting);
             }
-            GUI.Label(new Rect(470, height - 218, 240, 24), game.IsCircuit ? game.Circuit.LapCount + "랩  ·  타임어택" : "약 50초  ·  체력 3칸", small);
+            GUI.Label(new Rect(470, height - 218, 240, 24), game.IsCircuit ? game.Circuit.LapCount + "랩  ·  타임어택" : "타임어택", small);
         }
 
         private void DrawPlay(float width, float height, float scale)

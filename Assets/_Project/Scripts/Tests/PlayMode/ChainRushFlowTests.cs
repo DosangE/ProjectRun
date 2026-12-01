@@ -2461,6 +2461,49 @@ namespace ProtoHarness.Tests.PlayMode
             finally { Time.timeScale = scale; }
         }
 
+        // Regression test (HANDOFF 2-6): landing just past SummitDrop's gap and falling into it must still recover before the pad.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator SummitDrop_FallJustPastTheGap_ComesBackBeforeThePad(
+            [Values(SpeedClass.Normal, SpeedClass.Fast, SpeedClass.VeryFast)] SpeedClass speed)
+        {
+            TrackDefinition summit = SummitDrop();
+            RaceLaunch.Request(new RaceSetup(summit, "SUMMIT DROP", "", RaceMode.Single, speed, runner));
+            RaceAssembler assembler = null;
+            yield return Load(RacePath, scene => assembler = Find<RaceAssembler>(scene));
+            assembler.Records = TestRecords();
+            assembler.Ghosts = ghosts;
+            Scene scene = assembler.gameObject.scene;
+            ChainRushGame game = Find<ChainRushGame>(scene);
+            RunnerMotor player = Find<RunnerMotor>(scene);
+            CircuitRace circuit = Find<CircuitRace>(scene);
+            var pads = new System.Collections.Generic.List<double>();
+            game.Track.GetBoostZones(pads);
+            (double gapStart, double gapEnd) = summit.Gaps()[0];
+            const double backoff = 4d;
+            float scale = Time.timeScale;
+            try
+            {
+                Time.timeScale = 0f;
+                game.StartRun();
+                var bot = new CircuitBot(game, player, player.GetComponent<GrappleController>(), circuit);
+                SimSnapshot now = game.CaptureSnapshot();
+                RacerState.Snapshot racer = now.Racer;
+                racer.LastGroundedS = gapEnd + 1d;
+                racer.Grounded = false;
+                racer.Velocity = Vector3.zero;
+                Assert.That(racer.LastGroundedS - backoff, Is.InRange(gapStart, gapEnd), "precondition: the backoff lands inside the gap.");
+                CircuitRace.Snapshot past = now.Circuit;
+                past.LastS = gapEnd + 1d;
+                TrackFrame overGap = game.Track.FrameAt((gapStart + gapEnd) * 0.5d);
+                game.RestoreSnapshot(new SimSnapshot(now.Tick, racer, overGap.Position + Vector3.down * 40f, past));
+                game.StepTick(bot);
+                Assert.That(player.IsRespawning, Is.True, "The runner in the gap comes back.");
+                double back = game.Track.Project(player.transform.position).S;
+                Assert.That(back, Is.EqualTo(pads[0] - backoff).Within(0.5d), "Back before the pad, not over the gap.");
+            }
+            finally { Time.timeScale = scale; }
+        }
+
         [UnityTest, Timeout(120000)]
         public IEnumerator SummitDrop_RollbackAcrossShortcut_RepeatsEveryTickBitForBit()
         {

@@ -165,6 +165,23 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Finale_GaugeAlreadyFullWhileNotSwinging_SkipsReleaseToBoost()
+        {
+            Race race = null;
+            yield return Start(5, made => race = made);
+            yield return StartStage(race);
+            Time.timeScale = 0f;
+            race.Game.Racer.AddGauge(1f);
+            Assert.That(race.Player.IsSwinging, Is.False);
+            race.Player.SetPosition(race.Director.CurrentGoal.Point + Vector3.up * RunnerHeight);
+            race.Game.StepTick(new Throttle());
+            Assert.That(race.Director.CurrentGoal.Kind, Is.EqualTo(TutorialCourse.GoalKind.Gauge));
+            race.Game.StepTick(new Throttle());
+            Assert.That(race.Director.CurrentGoal.Kind, Is.EqualTo(TutorialCourse.GoalKind.Boost),
+                "Release must auto-pass when the swing had already ended before Gauge completed.");
+        }
+
+        [UnityTest]
         public IEnumerator Briefing_WaitsAtTheStartWithoutTicks_ThenRunsImmediatelyFromTheFirstGoal()
         {
             Race race = null;

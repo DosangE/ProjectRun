@@ -28,7 +28,7 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
-        public void Stages_EachHaveANameASummaryAndGoalsWithText()
+        public void Stages_AllDefined_HaveUniqueNameSummaryAndGoalText()
         {
             Assert.That(TutorialCourse.Stages.Count, Is.GreaterThan(0));
             var names = new HashSet<string>();
@@ -43,7 +43,7 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
-        public void Stages_EveryZoneLiesWhollyOnTheFloor()
+        public void Stages_ZoneGoals_LieWhollyOnTheFloor()
         {
             int zones = 0;
             foreach (TutorialCourse.Stage stage in TutorialCourse.Stages)
@@ -60,7 +60,7 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
-        public void Stages_EachHasBriefingPagesWithATitleAndBody()
+        public void Stages_BriefingPages_HaveTitleBodyAndValidFigure()
         {
             foreach (TutorialCourse.Stage stage in TutorialCourse.Stages)
             {
@@ -76,7 +76,7 @@ namespace ProtoHarness.Tests.EditMode
 
         // A booster must be earned first: only a swing fills the gauge.
         [Test]
-        public void Stages_ABoosterAlwaysHasAGaugeSlotToSpend()
+        public void Stages_BoostGoal_FollowsAGaugeSlotGoal()
         {
             foreach (TutorialCourse.Stage stage in TutorialCourse.Stages)
             {
@@ -90,7 +90,7 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
-        public void Stages_BoosterAndFinaleHaveDistinctOrderedGoals()
+        public void Stages_BoosterAndFinale_HaveDistinctOrderedGoals()
         {
             var booster = TutorialCourse.Stages[4].Goals;
             var finale = TutorialCourse.Stages[5].Goals;
@@ -119,7 +119,7 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
-        public void GoalText_OtherGoalsKeepTheirInstructionsEvenWithNoGauge()
+        public void GoalText_NonBoostWithEmptyGauge_KeepsOriginalInstruction()
         {
             foreach (TutorialCourse.Stage stage in TutorialCourse.Stages)
                 foreach (TutorialCourse.Goal goal in stage.Goals)
@@ -128,11 +128,12 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
-        public void Stages_RopeGoalAsksForFiveMetres()
+        public void Stages_RopeGoal_AsksForFiveMetresAndExplainsClearance()
         {
             TutorialCourse.Goal goal = GoalOf(TutorialCourse.GoalKind.Rope);
             Assert.That(goal.Amount, Is.EqualTo(5f));
             Assert.That(goal.Text, Does.Contain("5 m"));
+            Assert.That(goal.Text, Does.Contain("늘린 뒤"));
         }
 
         [Test]
@@ -181,7 +182,7 @@ namespace ProtoHarness.Tests.EditMode
         // The ring is why the swing works on open floor: the pole is square to the track everywhere, so it can be hooked
         // from all round it, up to the ring's radius plus the reach, and from nowhere farther.
         [Test]
-        public void Ring_ItsPoleHooksFromTheWholeFloorWithAdditionalReach()
+        public void Ring_WithAdditionalReach_HooksPoleFromWholeFloor()
         {
             TrackDefinition ring = TrackDefinition.Ring(TutorialCourse.TrackName, TutorialCourse.RingRadius);
             try
@@ -212,7 +213,7 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
-        public void Setup_NamesTheTutorialAndRefusesAStageThatIsNotThere()
+        public void Setup_ValidAndInvalidStage_NamesTutorialAndRefusesOutOfRange()
         {
             var runner = ScriptableObject.CreateInstance<RunnerProfile>();
             RaceSetup setup = TutorialCourse.Setup(runner, null, 2);

@@ -10,6 +10,25 @@
 
 ---
 
+## 2026-12-01 · 작은 후속 묶음 (`fix/small-followup-batch`, `PROPOSAL_FIX_BATCH.md` F1=(b)·F2=(a)·F3=(a)·F4=(a))
+
+- **결정 (사용자 2026-12-01 "추천대로", 구현 Antigravity / Gemini 4 Neon)**: `docs/PROPOSAL_FIX_BATCH.md` 의 6개 코드·에디터 수정과 3개 테스트 보강을 한 브랜치로 묶어 처리했다.
+  - `RaceAssembler.cs:165-166`: `TryDress` 실패 시에도 `setup.Mode == RaceMode.Tutorial && setup.Track != null` 이면 런타임 튜토리얼 링을 해제.
+  - `TutorialCourse.cs:161` (**F4=(a)**): 4번 스테이지 줄 5 m 감기 안내에 "봉에서 조금 떨어져 걸거나 먼저 늘린 뒤" 추가(목표 5 m 유지).
+  - `TutorialDirector.cs:18,138-155` (**F2=(a)**) · `ChainRushHud.cs:86,439-455`: `TutorialDirector.GoalColor` 로 색상 상수 통합, `GoalKind.Release` 진입 시 `!player.IsSwinging` 이면 자동 통과, `DrawReady` 옛 직선 코스 문구(`496m`, `약 50초 · 체력 3칸`) 정리.
+  - `ChainRushAudio.cs:152-158,173,406-425` (**F3=(a)**): `LoadTypeError` 헬퍼 통합, `Update()` `if (!initialized) return;` 가드 추가, `ReadRecording` 에서 `samples`/`channels` 캐시 후 `GetData` 완료 시 `UnloadAudioData()` 호출.
+  - `ChainRushSceneBuilder.cs:281-289` (**F1=(b)**): 기존 단일 XML 경로(`ChainRush-PlayMode-results.xml`) 유지 + UTC 타임스탬프 사본(`ChainRush-PlayMode-results-<UTC>.xml`) 병행 저장.
+  - 테스트: `TutorialCourseTests.cs` 3단 이름 정리 + F4 단언, `ChainRushTutorialTests.cs` `Finale_GaugeAlreadyFullWhileNotSwinging_SkipsReleaseToBoost` 추가, `ChainRushFlowTests.cs` `SummitDrop_FallJustPastTheGap_ComesBackBeforeThePad`(Normal/Fast/VeryFast) 추가.
+- **검증 (에디터 6000.3.19f1, Unity MCP, `test-runs.ps1 -Record`)**:
+  - 컴파일: `AssetDatabase.Refresh()` + `Unity_GetConsoleLogs` 에러 0건. 타임스탬프 XML 사본 생성 확인.
+  - 영향 평가: 주행 물리·트랙 좌표 변경 없음 → `Lap` 제외.
+  - EditMode (`!Enemy`): `testcasecount=510 result=Passed passed=510 failed=0 skipped=0` (2026-12-01 10:20:20Z~10:20:35Z).
+  - PlayMode 1차 (`ChainRushTutorialTests`, `ChainRushPresentationTests`, `ChainRushFlowTests` 3건): `testcasecount=36 result=Failed(Child) passed=35 failed=1 skipped=0` (10:22:33Z~10:24:13Z). 실패 1건(`Audio_UnusableSwingRecording_TurnsOffWithItsName_AndLaterCallsDoNotThrow`)은 `UnloadAudioData()` 뒤 `recording.channels` 가 0이 되어 `ChainRushAudio.cs:424` 에서 `DivideByZeroException` 발생 — `LoadAudioData()` 직후 `sampleCount`/`channels` 를 로컬 변수로 캐시해 수정.
+  - PlayMode 2차 (`ChainRushPresentationTests`, 수정된 `ChainRushAudio.cs` 대상): `testcasecount=13 result=Passed passed=13 failed=0 skipped=0` (10:26:44Z~10:27:06Z).
+- **남은 것**: `HANDOFF.md` §2-6 중 범위 밖 2건(FBX 복사→임포트→확인→렌더 도구, `ShortcutSign.fbx` 트랙 배치) 및 튜토리얼 그림 2건.
+
+---
+
 ## 2026-12-01 · PALM 장식 보충 2단계: 새 킷 K13 `CoastKit`(요트·항구·감시탑) + 오르막 K12 소품·물가 K4 바위·다리 앞 바위섬 (`feature/palm-coast-props`)
 
 - **결정 (사용자 2026-12-01 "장식보충 가능하겟나" → 트랙 "PALM 2단계 (Recommended)", 소품 "새 킷도 만든다" → 대화 요청서(①요청서 ②시안 ③FBX ④Unity)에 "ㄱㄱ" → 시안 렌더 4장과 판단 5건 추천을 보고 "ㄱㄱ")**: 물가·파라솔 브랜치(`feature/palm-shore-parasol`, 아직 병합 안 함) 위에 쌓았다 — 같은 빌더 파일이라서. 병합은 그 브랜치 다음이다. 사용자가 원격이라 플레이 대신 레이스 시점 렌더로 봤고, 플레이 확인은 푸시 전에 물가 브랜치와 함께 받는다.
