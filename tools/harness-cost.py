@@ -4,6 +4,7 @@
     python -I tools/harness-cost.py                       # 전체 기간
     python -I tools/harness-cost.py --since 2026-11-13    # 그 날짜 이후 시작한 세션만
     python -I tools/harness-cost.py --root <기록 폴더> --json <출력.json>
+    python -I tools/harness-cost.py --since 2026-11-13 --breakdown   # 최신 대화형 세션의 첫 요청 구성도
 
 기록 폴더는 실행할 때 구한다 (CLAUDE.md §4-3): ~/.claude/projects/<리포 절대 경로의 : \\ / 를 - 로 바꾼 이름>.
 다른 PC 의 세션은 그 PC 에서만 잴 수 있다.
@@ -16,6 +17,12 @@
   · 권한 결정(훅 차단은 reject/hook), 사용자 거절 문구, 도구 오류.
   · 세션 경계(CLAUDE.md §8): 보고 줄 `새 세션 권장:` 횟수(줄 시작 정규식 근사)와 권고 뒤 남은 요청 수 분포·종료 시각 이후 새 세션 존재 여부(종료 뒤 어느 시점이든 다른 활성 세션이 시작됐는지만 보며, 바로 다음 작업인지까지는 판별하지 않는다).
   · 작업 종류별(art / code / docs / dev-only): 메인 요청 시점 gitBranch 최빈값(dev·main 제외)으로 분류한 요청·컨텍스트 중앙값.
+  · 대화형/비대화형 분리 (2026-11-30): 기록의 entrypoint 가 `cli` 면 대화형, `sdk-cli`(claude -p — agent-relay 등)면 비대화형.
+    비대화형은 첫 요청이 약 8k 라 섞으면 고정 비용 중앙값이 내려간다. 대화형의 첫·3번째·5번째 요청 컨텍스트를 따로 낸다.
+  · 세션 초반 문서 Read (대화형, 처음 5요청): 파일별 횟수와, 오프셋 없이 통째로 읽은 턴의 다음 요청 컨텍스트 증가 중앙값.
+    증가에는 같은 턴의 다른 도구 결과도 섞일 수 있다(근사).
+  · --breakdown: 최신 대화형 세션 첫 요청의 구성(system·도구 스키마·CLAUDE.md·MEMORY.md·Environment·MCP 지침·Skill 목록 등)을
+    기록의 api-request-shape / api-request-blob 에서 글자 수로 나누고, 실측 토큰을 글자 비율로 나눠 붙인다(항목별 토큰은 근사).
 안 나오는 것: 달러 비용(토큰 종류별 단가를 반영하지 않는다), Codex 사용량(리뷰는 사용량을 남기지 않는다).
 """
 import argparse, collections, glob, json, os, re, statistics, sys
@@ -136,6 +143,17 @@ def first_timestamp(path):
     return None
 
 
+def early_read_key(path):
+    """세션 초반 Read 를 묶는 이름: docs/RULES/<f>, docs/<f>, memory/<f>, 그 밖은 파일 이름."""
+    p = (path or '').replace('\\', '/')
+    base = p.rsplit('/', 1)[-1]
+    low = p.lower()
+    if '/docs/rules/' in low: return 'docs/RULES/' + base
+    if '/docs/' in low: return 'docs/' + base
+    if '/memory/' in low: return 'memory/' + base
+    return base
+
+
 def scan(path, st, seen, track_session=False):
     """한 jsonl 을 읽어 st 에 더한다. track_session=True 이면 메인 세션별 브랜치·세션 경계 정보도 모은다."""
     id2tool = {}
@@ -145,6 +163,9 @@ def scan(path, st, seen, track_session=False):
     branch_counts = collections.Counter()
     req_count = 0
     last_ts = None
+    entrypoint = ''
+    req_ctx = []          # 요청 순서대로 컨텍스트 (요청 번호 = mid_to_idx)
+    early_reads = []      # (요청 번호, 묶은 이름, 통째로 읽었나)
     with open(path, encoding='utf-8') as f:
         for line in f:
             try:
@@ -153,6 +174,8 @@ def scan(path, st, seen, track_session=False):
                 st.bad_lines += 1
                 continue
             if track_session:
+                if not entrypoint and isinstance(d.get('entrypoint'), str):
+                    entrypoint = d['entrypoint']
                 ts_raw = d.get('timestamp')
                 if isinstance(ts_raw, str) and ts_raw:
                     try:
@@ -180,6 +203,7 @@ def scan(path, st, seen, track_session=False):
                     ctx = sum(u.get(k) or 0 for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'))
                     if ctx:
                         st.ctx.append(ctx)
+                    req_ctx.append(ctx)
                 for b in m.get('content') or []:
                     if not isinstance(b, dict):
                         continue
@@ -202,6 +226,9 @@ def scan(path, st, seen, track_session=False):
                         k = read_kind(inp.get('file_path'))
                         st.reads[k] += 1
                         if k == 'index': st.lookup['index'] += 1
+                        if track_session and mid in mid_to_idx and mid_to_idx[mid] < 5:
+                            whole = not inp.get('offset') and not inp.get('limit')
+                            early_reads.append((mid_to_idx[mid], early_read_key(inp.get('file_path')), whole))
                     elif name == 'Grep':
                         where = f"{inp.get('path', '')} {inp.get('glob', '')}"
                         st.lookup['index' if 'symbols.tsv' in where else 'code:Grep'] += 1
@@ -225,8 +252,75 @@ def scan(path, st, seen, track_session=False):
                             elif b.get('is_error'):
                                 st.tool_err[id2tool.get(b.get('tool_use_id'), '?')] += 1
     if track_session:
-        return dict(req_count=req_count, branch_counts=branch_counts, notice_indices=notice_indices, last_ts=last_ts)
+        def ctx_at(i):
+            nz = [c for c in req_ctx if c]
+            return nz[min(i, len(nz) - 1)] if nz else 0
+        read_deltas = []  # (묶은 이름, 다음 요청 컨텍스트 - 이 요청 컨텍스트), 통째로 읽은 것만
+        for idx, key, whole in early_reads:
+            if whole and idx + 1 < len(req_ctx) and req_ctx[idx] and req_ctx[idx + 1] > req_ctx[idx]:
+                read_deltas.append((key, req_ctx[idx + 1] - req_ctx[idx]))
+        return dict(req_count=req_count, branch_counts=branch_counts, notice_indices=notice_indices, last_ts=last_ts,
+                    entrypoint=entrypoint, ctx_at_3=ctx_at(2), ctx_at_5=ctx_at(4),
+                    early_reads=[key for _, key, _ in early_reads], read_deltas=read_deltas)
     return None
+
+
+# --breakdown: 첫 요청의 메시지 블록 안에서 이 머리말이 나오면 그 자리부터 다음 머리말까지를 그 항목으로 센다.
+SECTION_HEADS = [
+    (re.compile(r'Contents of [^\n]*CLAUDE\.md'), 'CLAUDE.md'),
+    (re.compile(r'Contents of [^\n]*MEMORY\.md'), 'memory/MEMORY.md'),
+    (re.compile(r'(?m)^# gitStatus'), 'gitStatus'),
+    (re.compile(r'SessionStart:[^\n]*hook success'), 'SessionStart 훅'),
+    (re.compile(r'(?m)^# Environment'), 'Environment·지연 도구·에이전트 목록'),
+    (re.compile(r'(?m)^# MCP Server Instructions'), 'MCP 서버 지침'),
+    (re.compile(r'The following skills are available'), 'Skill 목록'),
+]
+
+
+def first_request_breakdown(path):
+    """대화형 세션 첫 API 요청의 구성. 기록에 api-request-shape/blob 이 없으면 None."""
+    shapes, blobs, req, first_ctx = {}, {}, None, 0
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            t = d.get('type')
+            if t == 'api-request-shape':
+                shapes[d.get('shapeHash')] = d.get('shape') or {}
+            elif t == 'api-request-blob':
+                blobs[d.get('hash')] = d.get('message') or {}
+            elif t == 'api-request' and req is None:
+                req = d
+            elif t == 'assistant':
+                m = d.get('message') or {}
+                if m.get('model') == '<synthetic>':
+                    continue
+                u = m.get('usage') or {}
+                first_ctx = sum(u.get(k) or 0 for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'))
+                if first_ctx:
+                    break
+    if not req or not first_ctx or req.get('shapeHash') not in shapes:
+        return None
+    shape = shapes[req['shapeHash']]
+    parts = collections.Counter()
+    parts['system prompt'] = sum(len(json.dumps(b, ensure_ascii=False)) for b in shape.get('system') or [])
+    parts['도구 스키마'] = sum(len(json.dumps(t, ensure_ascii=False)) for t in shape.get('tools') or [])
+    tool_count = len(shape.get('tools') or [])
+    for h in req.get('tail') or []:
+        content = (blobs.get(h) or {}).get('content')
+        blocks = content if isinstance(content, list) else [{'text': content or ''}]
+        for b in blocks:
+            txt = b.get('text', '') if isinstance(b, dict) else str(b)
+            hits = sorted((m.start(), name) for rx, name in SECTION_HEADS for m in [rx.search(txt)] if m)
+            covered = 0
+            for i, (pos, name) in enumerate(hits):
+                end = hits[i + 1][0] if i + 1 < len(hits) else len(txt)
+                parts[name] += end - pos
+                covered += end - pos
+            parts['그 밖의 메시지(사용자 요청·알림)'] += len(txt) - covered
+    return dict(first_ctx=first_ctx, parts=parts, tool_count=tool_count)
 
 
 def main():
@@ -234,6 +328,7 @@ def main():
     ap.add_argument('--root', default=None, help='세션 기록 폴더 (기본: 이 리포의 ~/.claude/projects 폴더)')
     ap.add_argument('--since', default=None, help='YYYY-MM-DD — 그 날짜(UTC) 이후 시작한 세션만')
     ap.add_argument('--json', default=None, help='세션별 원자료를 이 경로에 쓴다')
+    ap.add_argument('--breakdown', action='store_true', help='최신 대화형 세션 첫 요청의 구성을 나눠 보인다')
     a = ap.parse_args()
 
     root = a.root or default_root()
@@ -289,6 +384,13 @@ def main():
             last_notice_remaining=rems[-1] if rems else None,
             subagents=len(subs),
             subagent_input=sub_in,
+            entrypoint=sinfo['entrypoint'] or 'unknown',
+            first_ctx=sess_ctx[0] if sess_ctx else 0,
+            ctx_at_3=sinfo['ctx_at_3'],
+            ctx_at_5=sinfo['ctx_at_5'],
+            early_reads=sinfo['early_reads'],
+            read_deltas=sinfo['read_deltas'],
+            path=f,
         ))
 
     if not per_session:
@@ -310,6 +412,15 @@ def main():
     if allc:
         print(f'  중앙값 {int(statistics.median(allc)):,}  평균 {int(statistics.mean(allc)):,}  최대 {max(allc):,}')
         print(f'  세션 첫 요청 중앙값 {int(statistics.median(first_ctx)):,} (서브 {int(statistics.median(sub_first_ctx)) if sub_first_ctx else 0:,})')
+        groups = collections.defaultdict(list)
+        for s in active:
+            if s['first_ctx']:
+                groups[s['entrypoint']].append(s)
+        for ep in sorted(groups):
+            g = groups[ep]
+            label = {'cli': '대화형', 'sdk-cli': '비대화형(claude -p)'}.get(ep, ep)
+            print(f'    {label:18} 세션 {len(g):3}개  첫 요청 중앙값 {int(statistics.median(s["first_ctx"] for s in g)):,}'
+                  f'  3번째 {int(statistics.median(s["ctx_at_3"] for s in g)):,}  5번째 {int(statistics.median(s["ctx_at_5"] for s in g)):,}')
         bn, bt = collections.Counter(), collections.Counter()
         for c in allc:
             bn[band(c)] += 1
@@ -368,9 +479,41 @@ def main():
         med_ctx = int(statistics.median(ctxs)) if ctxs else 0
         print(f'  {k:9} 세션 {len(items):3}개  요청 중앙값 {med_req:5.1f}  컨텍스트 중앙값 {med_ctx:,}')
 
+    print('\n[세션 초반 문서 Read — 대화형, 처음 5요청]')
+    inter = [s for s in active if s['entrypoint'] == 'cli']
+    reads = collections.Counter(k for s in inter for k in s['early_reads'])
+    deltas = collections.defaultdict(list)
+    for s in inter:
+        for k, dv in s['read_deltas']:
+            deltas[k].append(dv)
+    if reads:
+        for k, n in reads.most_common(8):
+            dv = deltas.get(k)
+            extra = f'  통째로 읽은 뒤 증가 중앙값 {int(statistics.median(dv)):,} (n={len(dv)})' if dv else ''
+            print(f'  {k:32} {n:3}회 / 대화형 {len(inter)}세션{extra}')
+    else:
+        print('  기록 없음')
+
+    if a.breakdown:
+        print('\n[첫 요청 구성 — 최신 대화형 세션]')
+        bd = None
+        for s in reversed(inter):
+            bd = first_request_breakdown(s['path'])
+            if bd:
+                print(f'  세션 {s["session"][:8]} ({s["start"][:10]})  실측 {bd["first_ctx"]:,} 토큰')
+                break
+        if not bd:
+            print('  api-request-shape 기록이 있는 대화형 세션이 없다')
+        else:
+            total = sum(bd['parts'].values())
+            for name, c in bd['parts'].most_common():
+                extra = f' ({bd["tool_count"]}개)' if name == '도구 스키마' else ''
+                print(f'  {name + extra:34} {c:7,} 자 {c * 100 / total:5.1f}%  ≈{int(bd["first_ctx"] * c / total):6,} 토큰')
+            print('  (토큰은 글자 비율로 나눈 근사다 — 한글이 많은 CLAUDE.md·MEMORY.md 는 실제 몫이 이보다 크다)')
+
     if a.json:
         with open(a.json, 'w', encoding='utf-8') as out:
-            json.dump(per_session, out, ensure_ascii=False, indent=1)
+            json.dump([{k: v for k, v in s.items() if k != 'path'} for s in per_session], out, ensure_ascii=False, indent=1)
         print(f'\n세션별 원자료: {a.json}')
 
 
