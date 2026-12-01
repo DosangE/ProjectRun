@@ -152,8 +152,11 @@ namespace ProtoHarness.ChainRush.Audio
             AudioClip[] recordings = { poleHookRecording, grappleRecording, swingRecording };
             foreach (AudioClip recording in recordings)
                 if (recording != null && recording.loadType != AudioClipLoadType.DecompressOnLoad)
-                    Debug.LogError($"ChainRushAudio: {recording.name} must be imported as Decompress On Load to be read (it is {recording.loadType}).", this);
+                    Debug.LogError($"ChainRushAudio: {LoadTypeError(recording.name, recording)}", this);
         }
+
+        private static string LoadTypeError(string subject, AudioClip recording)
+            => $"{subject} must be imported as Decompress On Load to be read (it is {recording.loadType}).";
 
         // Off since Awake: nothing is built, so cues, resets and mute do nothing. The first call says so (Awake said why).
         private bool IsOff()
@@ -169,6 +172,7 @@ namespace ProtoHarness.ChainRush.Audio
 
         private void Update()
         {
+            if (!initialized) return;
             if (Keyboard.current != null && Keyboard.current.mKey.wasPressedThisFrame) SetMuted(!Muted);
             // Settings also apply while paused, before the sources resume. The wind counts as an effect.
             music.volume = Muted ? 0f : musicVolume * settings.Master * settings.Music;
@@ -400,16 +404,26 @@ namespace ProtoHarness.ChainRush.Audio
             mono = null;
             if (recording == null) return field + " is empty. Connect it in the inspector.";
             if (recording.loadType != AudioClipLoadType.DecompressOnLoad)
-                return $"{field} ({recording.name}) must be imported as Decompress On Load to be read (it is {recording.loadType}).";
+                return LoadTypeError($"{field} ({recording.name})", recording);
             // Asks one sample more than the loop cuts (4 s + a rounded quarter second), so the cut never runs off the end.
             if (recording.samples < Mathf.CeilToInt(minimumSeconds * recording.frequency) + 1)
                 return $"{field} ({recording.name}) is {recording.length:F2} s; it needs {minimumSeconds:F2} s.";
             if (!recording.LoadAudioData()) return $"{field} ({recording.name}) could not be loaded.";
-            var interleaved = new float[recording.samples * recording.channels];
-            if (!recording.GetData(interleaved, 0)) return $"{field} ({recording.name}) could not be read.";
-            var samples = new double[recording.samples];
+            int sampleCount = recording.samples;
+            int channels = recording.channels;
+            var interleaved = new float[sampleCount * channels];
+            try
+            {
+                if (!recording.GetData(interleaved, 0)) return $"{field} ({recording.name}) could not be read.";
+            }
+            finally
+            {
+                // PCM has been copied into interleaved; drop the source clip's decompressed buffer.
+                recording.UnloadAudioData();
+            }
+            var samples = new double[sampleCount];
             double peak = 0d;
-            for (int i = 0; i < interleaved.Length; i++) samples[i / recording.channels] += interleaved[i] / (double)recording.channels;
+            for (int i = 0; i < interleaved.Length; i++) samples[i / channels] += interleaved[i] / (double)channels;
             foreach (double sample in samples) peak = Math.Max(peak, Math.Abs(sample));
             if (peak <= 0d) return $"{field} ({recording.name}) is silent.";
             mono = samples;

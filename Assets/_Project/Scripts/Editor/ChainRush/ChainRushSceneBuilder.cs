@@ -280,9 +280,12 @@ namespace ProtoHarness.Editor.ChainRush
             public void TestFinished(ITestResultAdaptor result) { }
             public void RunFinished(ITestResultAdaptor result)
             {
-                string path = Path.Combine(Path.GetTempPath(), "ChainRush-PlayMode-results.xml");
+                string dir = Path.GetTempPath();
+                string path = Path.Combine(dir, "ChainRush-PlayMode-results.xml");
+                string stamped = Path.Combine(dir, $"ChainRush-PlayMode-results-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}-{Guid.NewGuid().ToString("N").Substring(0, 6)}.xml");
                 TestRunnerApi.SaveResultToFile(result, path);
-                Debug.Log("ChainRush tests: " + result.ResultState + "; passed=" + result.PassCount + "; failed=" + result.FailCount + "; XML=" + path);
+                TestRunnerApi.SaveResultToFile(result, stamped);
+                Debug.Log("ChainRush tests: " + result.ResultState + "; passed=" + result.PassCount + "; failed=" + result.FailCount + "; XML=" + path + "; copy=" + stamped);
             }
         }
 

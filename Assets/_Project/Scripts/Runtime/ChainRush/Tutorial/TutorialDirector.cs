@@ -15,7 +15,7 @@ namespace ProtoHarness.ChainRush.Tutorial
         private const float BeaconHeight = 30f;
         private const float BeaconThickness = 0.7f;
         private const float ZoneHeight = 0.04f;
-        private static readonly Color BeaconColor = new Color(1f, 0.78f, 0.22f);
+        public static readonly Color GoalColor = new Color(1f, 0.78f, 0.22f);
 
         private ChainRushGame game;
         private RunnerMotor player;
@@ -141,9 +141,11 @@ namespace ProtoHarness.ChainRush.Tutorial
             TutorialCourse.Reading now = Read();
             if (cleared || !TutorialCourse.IsMet(CurrentGoal, now)) return;
             game.PlayCue(RaceCue.Finish);
-            if (goal + 1 < CurrentStage.Goals.Count)
+            while (goal + 1 < CurrentStage.Goals.Count)
             {
                 goal++;
+                // If the previous goal (e.g. Gauge) completed after the swing had already ended, skip Release rather than trapping the runner.
+                if (CurrentGoal.Kind == TutorialCourse.GoalKind.Release && !player.IsSwinging) continue;
                 ShowGoal();
                 return;
             }
@@ -181,8 +183,8 @@ namespace ProtoHarness.ChainRush.Tutorial
         // A tall column to steer by and a flat disc the size of the zone, visual only like the corner poles.
         private void MakeBeacon(Material light)
         {
-            beaconMaterial = new Material(light) { name = "Tutorial beacon", color = BeaconColor };
-            if (beaconMaterial.HasProperty("_EmissionColor")) beaconMaterial.SetColor("_EmissionColor", BeaconColor);
+            beaconMaterial = new Material(light) { name = "Tutorial beacon", color = GoalColor };
+            if (beaconMaterial.HasProperty("_EmissionColor")) beaconMaterial.SetColor("_EmissionColor", GoalColor);
             beacon = new GameObject("Tutorial beacon").transform;
             beacon.SetParent(transform, false);
             Transform column = Part("Column");
