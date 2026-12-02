@@ -10,7 +10,8 @@
 - **완료 상태 요약** (상세·수치·검증은 `DECISIONS.md` 와 `HANDOFF-2026-11-30.md`): 봇전(MP1~MP2·난이도 3단계·드래프트·추월 1차·견인·가속 조향 상한), 러너 캐릭터 1~4단계, 건물 킷 v2(K8~K11)·5트랙 자기 조명·장식 보충(SUMMIT·FINGER·SKYWAY·PALM 1~2단계), 로비 B 팔레트·후속 ①~⑤·타이틀 러너 색·부스터/봉 표시, 하네스(Codex 계약·agy 편입·`agent-relay`·sparse worktree·`unity-reviewer` 4단·`select-tests` 보강·보안/서킷 제작기 1단계 요청서).
 - **보존 브랜치·스태시**: origin 현황은 `git fetch --prune` 뒤 git 으로 구한다(§9-2 ⓓ). 미병합 보존: origin `docs/mp2-contact-brief`, 로컬 `spike/mp1-isolated-worlds`(8인·프레임 재측정용). D:/PCUBE `stash@{0}` "MP2a 중복 구현"(불필요 시 삭제). 큰 작업 전 다른 PC 에 미푸시 작업이 있는지 사용자에게 묻는다.
 - **플레이 확인 대기** (`gameplay-designer` 가 이 절을 읽는다):
-  - 2026-11-17 일괄 확인 뒤 미답: SUMMIT 지름길 표지판 화살표 방향, 튜토리얼 그림 2건(2번 회전 호 시작점, 이동 스테이지 봉 표시) — 해당 작업 때 묻는다.
+  - 2026-11-17 일괄 확인 뒤 미답: SUMMIT 지름길 표지판 화살표 방향 — 해당 작업 때 묻는다. (튜토리얼 그림 2건은 2026-12-02 U2a·U2b 로 답해 반영, `DECISIONS.md` 2026-12-02 "UI 시각 결함 1단계")
+  - 2026-12-02 UI 1단계 미확인: PALM 드래프트 바람 선(흰색 줄이고 테두리), 레이스 HUD 작은 글씨 그림자, 튜토리얼 회전 그림·이동 단계 봉 표시 숨김, 로비 초상 MipMap.
   - 최근 기능 미확인: 드래프트 추월 1차(`feature/bot-draft-pass`), 견인(부스터 없는 스윙·Easy 봇 따라붙기·같은 실력 추월), FINGER 1단계 주행 여부, PALM 트랙 조명 실제 레이스·마을 바닥 붉기.
   - 2026-10 미답(조작 변경 뒤 재질문은 사용자 몫): SKYWAY 2랩·고가 슬라럼, 코너 중간 Shift·후진 중 봉 걸림, ↓ 후진·스윙 중 ↑, 그래플 구간(`GrappleController.minHangHeight` 1.05), 다른 러너 매우빠름·STADIUM 고스트.
 
@@ -20,9 +21,9 @@
 1. **봇전·드래프트·견인·조향 후속 (시뮬/봇)** — **요청서 초안 작성·Codex PASS** (`docs/PROPOSAL_BOT_BALANCE_FOLLOWUP.md`, 2026-12-01, Phase A 무동작 정비·테스트 공백 → Phase B 기준선·진단 → Phase C 개선, B1~B3 확인 후 착수):
    - **난이도 디벨롭·기준선 재측정**: 드래프트·견인·회전 상한 반영 뒤 `docs/BOT_TUNING_LOG.tsv` 기준선 재측정과 난이도 폭·트랙별 차이·봇 성향 디벨롭(요청서 필요). 측정·루프 절차는 `DECISIONS.md` 2026-11-15 "MP2 ④ 봇 난이도"·`HANDOFF-2026-11-30.md` 2절 1번.
    - **미해결 이상치·진단**: SUMMIT Normal 시드 4(`90.38 s`, 지름길 이탈 여부), 드래프트 끊김 98·회전 상한 뒤 스윙 끊김 `86→118` 원인 분리, SUMMIT Hard 선두–꼴찌 격차(233 m) 원인, Hard 봇 STADIUM 코너 진입, Normal PALM 감속 뒤 빨라짐, 부스터 끝 단계 점프(`36.7→59.6`), 부스터 22~24 m/s 64~66 °/s 출처(`SUMMIT s452·s708`, `PALM s1775`).
-   - **표시·규칙·테스트 공백**: 견인 화면 표시 없음, 드래프트 수치(12 m·쿨타임 표시·이탈 0)·PALM 틈 점프/SKYWAY 겹침 실주행·밝은 트랙 바람 선 구분·agy 시각 검수·소리 청취·OnGUI 프레임, 스윙 쿨타임 후속(모든 시도 쿨타임 재검토·`BotTuning.ContactRehookTicks` 중복·사후 리뷰), `RaceField.Initialize` 견인 배율 거부 PlayMode 테스트, 추월 훅 연기·지름길 반폭 단위 테스트, 테스트 헬퍼 `Place` 3곳 통합, 리뷰 두고 온 제안(`RaceBot.cs`·`RaceField`·`GuardContact.TurnOut` 60 °/s·`FindDrafts` 투영 3→1 — `DECISIONS.md` 각 항목).
+   - **표시·규칙·테스트 공백**: 견인 화면 표시 없음, 드래프트 수치(12 m·쿨타임 표시·이탈 0)·PALM 틈 점프/SKYWAY 겹침 실주행·밝은 트랙 바람 선 구분(2026-12-02 흰색 줄이고 테두리, 화면 미확인)·agy 시각 검수·소리 청취·OnGUI 프레임, 스윙 쿨타임 후속(모든 시도 쿨타임 재검토·`BotTuning.ContactRehookTicks` 중복·사후 리뷰), `RaceField.Initialize` 견인 배율 거부 PlayMode 테스트, 추월 훅 연기·지름길 반폭 단위 테스트, 테스트 헬퍼 `Place` 3곳 통합, 리뷰 두고 온 제안(`RaceBot.cs`·`RaceField`·`GuardContact.TurnOut` 60 °/s·`FindDrafts` 투영 3→1 — `DECISIONS.md` 각 항목).
 2. **러너 캐릭터 Unity 반영 — 미확인·후속** — **요청서 작성·Codex 반박 반영** (`docs/PROPOSAL_RUNNER_FOLLOWUP.md`, 2026-12-01, N1~N4 확인 후 착수; `DECISIONS.md` 2026-11-16·17):
-   - 미확인: URP 바이저 광택(`Complex Lit` 전환 필요), 키 보간 접지·발 미끄럼·OMEGA 어깨 관통(`Idle 0초` 포함), Animator→줄 갱신 순서, 왼쪽 봉 포즈·`PoleSwingEdge`, 열린 얼굴(`RaceAssembler.openFace`) 로비 UI. 중앙 프리뷰는 12-01 검수 양호, 하단 초상은 UI 요청서로 이관. `feature/runner-unity-bump` 사후 리뷰(선택).
+   - 미확인: URP 바이저 광택(`Complex Lit` 전환 필요), 키 보간 접지·발 미끄럼·OMEGA 어깨 관통(`Idle 0초` 포함), Animator→줄 갱신 순서, 왼쪽 봉 포즈·`PoleSwingEdge`, 열린 얼굴(`RaceAssembler.openFace`) 로비 UI. 중앙 프리뷰는 12-01 검수 양호, 하단 초상 계단은 2026-12-02 MipMap 으로 해소(UI 1단계). `feature/runner-unity-bump` 사후 리뷰(선택).
 3. **아트·조명 후속** — **요청서 작성·Codex 반박 반영** (`docs/PROPOSAL_ART_LIGHTING_FOLLOWUP.md`, 2026-12-01, A1~A5 확인 후 착수; `docs/ART_REQUEST_PROPS.md`, `DECISIONS.md` 2026-11-16·19·20·30):
    - 소품·킷: SUMMIT 지름길 표지판 `Beam("Arrow")` 킷 교체(화살표 방향 확인과 함께), `FacadeKit` 차양·발코니 미연결, `BuildingKit` 5종 처분, K8~K10 사후 Codex 리뷰(선택), K2·K7·K6 보류. K10(`SkywayEnvironmentBuilder` 리뷰 제안 3건)·K11(오두막 옆 창/장작 분포·디딤단) 두고 온 항목은 `DECISIONS.md` 2026-11-20.
    - 트랙 조명(5트랙 완료): agy 검수 지적 — STADIUM 그늘 관중석 뭉개짐·해 방향(`TrackLook` 해 방향 또는 수평 앰비언트), 상대 월드 `Light` `Awake` 에서 끄기(`RaceAssembler.cs:112-117`, 가설), FINGER=PALM 동일값. STADIUM·SUMMIT `UseLight` 조명값 단언 부재, `ChainRushSceneBuilder.cs:185`(TestBench) 앰비언트, PALM 타워 벽 질감.
@@ -44,7 +45,12 @@
      - PALM 남은 것(`DECISIONS.md` 2026-12-01 두 항목): 3단계 후보 마을 뒤 빈 바닥, 바위섬 2개뿐(열린 물 판정 여유가 커서 후보가 빠진다), 다리 2 위 코너 화살표판이 바다 위(`CornerBoards` 가 땅을 보지 않음, 이전부터), 항구 배는 타워에 가려 길에서 거의 안 보임. 미확인 — 플레이어 빌드·봇전 상대 월드·프레임(정점 855,540)·p99 25.83 ms. 두 브랜치 리뷰 대응 코드 재리뷰 안 함(선택).
      - 장식 저장 묶음(`ExteriorAssets.SavePrefab`, 전 트랙 공용) 남은 것: 새 메시 고아 경로·메시 하나만 복원 실패 경로 미실증, 자동 테스트 없음(EditMode asmdef 가 Editor 어셈블리를 참조하지 않아 첫 사례), 재질이 0개가 되면 병합 메시가 참조 없이 남음(이전부터).
      - **남은 트랙: STADIUM — 요청서 작성·Codex 반박 반영** (`docs/PROPOSAL_STADIUM_DECOR.md`, 2026-12-01, S1~S4 확인 후 착수; agy 코드 조사 `decor-gap-ask1` + 2026-12-01 agy 화면 조사 14장 끝: 출발선 `verts 5,423,388`·`drawCalls 1,051`, `08 Upper bowl` 이 정점 70.2%·비병합 소품 1,030개가 렌더러 98.0% 차지; 직선 4곳 안쪽·인필드 네 귀퉁이·코너 화살표판 부재 + 코너 바깥 어두운 틈/출입구 노출·갭 2곳 주변 빈약 확인).
-   - **UI·이펙트 후속 — 요청서 작성·Codex 반박 반영** (`docs/PROPOSAL_UI_VISUAL_FIXES.md`, 2026-12-01, U1~U4 확인 후 착수): 로비 B 팔레트·후속 ①~⑤(사후 리뷰 선택)·타이틀 러너 색·부스터/봉 표시 끝. 2026-12-01 agy 시각 검수 확인: 중앙 프리뷰(960² MSAA 4x) 양호·하단 5인 초상 축소 계단·OMEGA 우측 어깨 관통, 2번 회전 호 방향 어긋남·캡션 치우침, **화면 밖 봉 마름모 우측 화살표 화면 끝 잘림**, PALM 밝은 배경 위 드래프트 바람 선(`DraftBlue`→흰색 45~95%) 대비 약함·작은 텍스트(`SINGLE RACE`/`KM/H`) 저대비. 남은 것: 타이틀 오른쪽 러너 그림·색 전환, 위 UI/시각 결함 수정, 플레이어 빌드·프레임·몸 발광(선택).
+   - **UI·이펙트 후속** (`docs/PROPOSAL_UI_VISUAL_FIXES.md`): **Phase A 끝**(`feature/ui-visual-fixes`, `DECISIONS.md` 2026-12-02 "UI 시각 결함 1단계" — 화면 밖 봉 화살표 잘림·바람 선·작은 글씨·튜토리얼 회전 그림/봉 표시·초상 MipMap). 남은 것:
+     - Phase B: 타이틀 오른쪽 러너 그림·색 전환(전환 시점·그림 소스 합의부터, U4).
+     - 3D 봉 준비 링(`ControlFeedback.cs:278`)을 튜토리얼 이동 단계(1~3번)에서도 끌지 — 사용자 확인.
+     - 다른 튜토리얼 그림(Drive·Reverse·Boost·스윙)의 러너 앞코가 몸 쪽(`TutorialFigures.Runner(at)` 의 `Vector2.up`, 이전부터) — 고칠지 확인.
+     - OnGUI 문자열 `GUI.Label` 할당(`ShadowLabel` 은 두 번 부름)·HUD `GUIContent` 캐시(Codex 2026-12-02, 엔진 소스라 확인 못 함), `DrawDraftWind` 블록 182→364 의 프레임 영향 — 4번 프레임 측정과 함께.
+     - 플레이어 빌드·프레임·몸 발광(선택). OMEGA 어깨 관통은 2번 러너 요청서.
    - **보안(값 변조·치트 방지) 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_SECURITY.md`, 2026-11-30, 검토 `claude` PASS): 싱글 "어렵게 만들기"(HMAC-SHA256 + `BestRecords`/`GhostTrace` v2·타당성 검사·구형 초기화·격리), 멀티 M7 분리. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1).
    - **서킷 제작기 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_CIRCUIT_MAKER.md`, 2026-11-30, 검토 `claude` PASS): 공용 JSON+해시·자동 닫힘 솔버·에디터 시각 도구(`EditorWindow`·`SceneView Handles`), 2단계(인게임)는 1단계 뒤. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1).
 9. **M7 (v1.0 밖, 다시 열 때 볼 것)**: R2 예측기 고장 기록, P3 C1 마무리 측정(3인+·100 ms·유실·모바일/IL2CPP), 롤백 재실행 중 효과음(`docs/NEXT_REQUESTS.md` RF2 2-1), `NetEndReplay` 탐색 재작성(`CLAUDE.md` §9-2), C1c 따라잡기 S+L 상한, 스냅샷 코덱 버전·`FindDrafts` 롤백 순서·멀티 드래프트/견인·`Runtime/Net/` 수신 경계 5건(`docs/PROPOSAL_SECURITY.md`). MP1 이 격리 월드라 서버 공유 월드 재작성 불필요.
