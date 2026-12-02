@@ -48,7 +48,9 @@
    - **UI·이펙트 후속** (`docs/PROPOSAL_UI_VISUAL_FIXES.md`): **Phase A 끝**(`feature/ui-visual-fixes`, `DECISIONS.md` 2026-12-02 "UI 시각 결함 1단계" — 화면 밖 봉 화살표 잘림·바람 선·작은 글씨·튜토리얼 회전 그림/봉 표시·초상 MipMap). 남은 것:
      - Phase B: 타이틀 오른쪽 러너 그림·색 전환(전환 시점·그림 소스 합의부터, U4).
      - 3D 봉 준비 링(`ControlFeedback.cs:278`)을 튜토리얼 이동 단계(1~3번)에서도 끌지 — 사용자 확인.
-     - 다른 튜토리얼 그림(Drive·Reverse·Boost·스윙)의 러너 앞코가 몸 쪽(`TutorialFigures.Runner(at)` 의 `Vector2.up`, 이전부터) — 고칠지 확인.
+     - **튜토리얼 표시 개선 (요청서 필요, 사용자 2026-12-02)**:
+       - 설명 그림: 러너가 20×30 파란 사각형 + 앞코 삼각형이라 러너로 읽히지 않는다(Drive 그림을 보고 "러너 이미지가 없다"). 앞코는 회전 그림만 고쳤고 Drive·Reverse·Boost·스윙은 몸 쪽(`TutorialFigures.Runner(at)` 의 `Vector2.up` = y 아래, 이전부터). Drive 의 노란 막대 두 개(정지 표시)도 실제 목표(빛기둥·원)로 읽히지 않는다. 후보: 러너를 알아볼 수 있게(로비 초상 아틀라스 또는 위에서 본 러너 아이콘), 앞코를 그림마다 진행 방향으로, 정지 표시를 빛기둥·원 모양으로.
+       - 봉 표시와 목표 표시 구분: 모양은 마름모(+`SHIFT`) 대 꺾쇠로 다르지만 색이 레몬 노랑 `NightUi.Action` (243,223,83) 대 금색 `TutorialDirector.GoalColor` (255,199,56) 로 거의 같고 화면 밖 화살표가 같아, 끝에 붙으면 둘 다 "노란 표시 + 화살표"로 보인다(사용자가 목표 표시를 봉 표시로 읽음). 목표 색은 월드 빛기둥(`ChainRushHud.cs:85`), 봉 색은 3D 준비 링(`ControlFeedback.cs:288`)과 짝이라 색을 바꾸면 월드 쪽도 같이 바꾼다. 후보: (a) 목표 색 변경(빛기둥 포함) (b) 색 유지, 목표 표시에 `GOAL`·거리 등 구분 요소 (c) 둘 다.
      - OnGUI 문자열 `GUI.Label` 할당(`ShadowLabel` 은 두 번 부름)·HUD `GUIContent` 캐시(Codex 2026-12-02, 엔진 소스라 확인 못 함), `DrawDraftWind` 블록 182→364 의 프레임 영향 — 4번 프레임 측정과 함께.
      - 플레이어 빌드·프레임·몸 발광(선택). OMEGA 어깨 관통은 2번 러너 요청서.
    - **보안(값 변조·치트 방지) 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_SECURITY.md`, 2026-11-30, 검토 `claude` PASS): 싱글 "어렵게 만들기"(HMAC-SHA256 + `BestRecords`/`GhostTrace` v2·타당성 검사·구형 초기화·격리), 멀티 M7 분리. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1).
