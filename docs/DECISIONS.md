@@ -10,6 +10,25 @@
 
 ---
 
+## 2026-12-02 · UI 시각 결함 1단계: 화면 밖 봉 화살표 잘림·바람 선·작은 글씨·튜토리얼 회전 그림/봉 표시·초상 MipMap (`feature/ui-visual-fixes`, `PROPOSAL_UI_VISUAL_FIXES.md` U1=(a)·U2a=(a)·U2b=(a)·U3=(a)·U4=(a))
+
+- **결정 (사용자 2026-12-02 U2a "러너에서 출발", U2b "이동 단계에선 숨김", U1·U3·U4 "권고대로", 합의 "진행", 구현 Claude)**:
+  - 화면 밖 표식은 **가장 클 때의 표식 + 화살표 전체**가 화면 안에 드는 자리에 고정한다(`FeedbackLook.PinToEdge`, `PoleEdgeRoom`·`GoalEdgeRoom`). 크기마다 자리를 다시 잡지 않는 것은 맥동 중 표식이 흔들리지 않게 하려는 것이다. 그리는 크기가 그 여유를 넘으면 던진다. 화살표·표식 크기 상수는 `ChainRushHud` 에서 `FeedbackLook` 으로 옮겨 계산과 그리기가 같은 값을 쓴다. 원인: 중심만 `EdgeInset 60` 안에 두어 화살표 끝이 최대 94 px(진입 플래시)까지 나갔다.
+  - 튜토리얼에서 봉을 쓰는 목표(Swing·Rope·Release·Gauge·Boost)가 없는 스테이지(전진·회전·후진)는 HUD 봉 후보 마름모·화살표를 숨긴다(`Stage.UsesThePole`, `ChainRushHud.OffersPole`). 스테이지 번호가 아니라 목표 종류로 판정해 스테이지를 바꿔도 따라간다. 스윙 중 표시와 3D 준비 링(`ControlFeedback.cs:278`)은 그대로다(아래 남은 것).
+  - 회전 그림: 두 경로가 러너 앞(앞코 끝)에서 시작해 좌·우 앞쪽으로 65° 휘고, 화살표는 경로 끝 접선. 러너 앞코는 위(`(0,-1)`)를 향한다. 캡션 가운데 정렬.
+  - 바람 선 흰색 혼합 0.45~0.95 → 0.15~0.55 + 1 px 어두운 테두리. 레이스 HUD 작은 글씨 7곳 `ShadowLabel`(2 px). `DrawReady` 의 "N랩 · 타임어택"(`:457`)은 어두운 판 위라 그대로.
+  - `T_RunnerNightAtlas` `mipmapEnabled=true`(TextureImporter). 셀 좌우 투명 여백 ≥ 93 px·상하 ≥ 18 px 라 84 px 표시(밉 텍셀 ≈ 원본 6 px)에서 옆 칸 번짐이 생길 수 없고, 렌더 비교에서 계단이 사라지고 번짐·어두운 테두리가 없었다 → U3 (b) 패딩 불필요.
+- **버린 대안**: 화살표 길이만 줄이기(U1 (b), 진입 플래시에서는 표식 자체가 60 px 를 넘는다), 스테이지 번호 상수로 봉 숨김(스테이지 순서를 바꾸면 조용히 틀린다), 아틀라스 패딩·UV 변경(U3 (b), 번짐이 없어 불필요).
+- **검증 (에디터 6000.3.19f1, Unity MCP, `test-runs.ps1 -Record`)**:
+  - 컴파일: `Tundra build success` 3회, `error CS` 0. 경고 `RaceServer.cs(7,7) CS0105` 는 기존.
+  - 고치기 전 실패: 새 API 에 옛 배치 계산을 둔 상태로 `FeedbackLookTests` `testcasecount=5 result=Failed(Child) passed=3 failed=2` (04:57:39Z) — `Diamond of half 37.44 toward (5800.00, 450.00) on 1600 x 900: drawn over (x:1499.73, ... width:104.71 ...)`(가장 작은 봉도 오른쪽 4.4 px 넘침). 고친 뒤 `5/5 Passed` (05:02:16Z).
+  - 영향 평가: `FeedbackLook`(Visuals) → `ChainRushPresentationTests`·`ChainRushInputSourceTests`; `ChainRushHud` → `ChainRushBotRaceTests` + Flow HUD 6종; `Tutorial/` → `ChainRushTutorialTests`; 아틀라스 `.png.meta` → 프로필 외형·Flow 러너 4종·RaceField·Contact Bump·서킷 지문(`select-tests.ps1 -Range dev...HEAD` 출력과 같다). 시뮬 무변경, `Lap` 없음.
+  - `b4bde50` 기준: PlayMode `testcasecount=90 result=Passed passed=90 failed=0 skipped=0` (05:04:44Z, 190 s), EditMode `!Enemy` `515/515 Passed` (05:12:47Z), 지문 `Replay_CircuitBotRun_RepeatsEveryTickBitForBit` `1/1 Passed` (05:13:34Z).
+  - 리뷰 반영 뒤(`b698828`, 바뀐 파일을 읽는 테스트만): EditMode `!Enemy` `testcasecount=517 result=Passed passed=517 failed=0 skipped=0` (05:22:26Z), PlayMode(Presentation·InputSource·BotRace·Tutorial + Flow HUD 6종) `testcasecount=81 result=Passed passed=81 failed=0 skipped=0` (05:23:24Z, 170 s). 아틀라스·지문은 그 뒤 바뀐 파일이 읽지 않아 앞 실행을 쓴다.
+  - 화면: 튜토리얼 2번 그림(수정 전후), 튜토리얼 봉 스테이지에서 봉이 화면 오른쪽 밖일 때 진입 플래시 표식·화살표가 화면 안, `KM / H` 그림자 확인. 초상 MipMap 전후 84 px 확대 렌더 비교.
+- **리뷰**: `unity-reviewer`(Tier 2) 치명·중대·보통 0, 제안 4 — ① 그리는 크기 ≤ 여유 미검사 ② `UsesThePole` 제외 목록식 ③ 테스트 전제가 `TryFindPole` ④ 3D 준비 링 범위 질문. ①~③ 반영. Codex `adversarial-review --base dev`(needs-attention, medium 3) — 회전 그림 러너 화살표가 몸 쪽(`Vector2.up` = y 아래) → 반영; 경계 테스트가 `EdgePinExtent` 끼리 비교 → HUD 그리기 기하로 따로 계산하는 검사로 반영; `ShadowLabel` 이 `GUI.Label` 을 두 번 불러 할당이 는다 → 미반영(기존 HUD 숫자도 같은 방식, 엔진 소스라 확인 못 함, HUD 전체 `GUIContent` 캐시는 별도 후보).
+- **남은 것**: PALM 드래프트 바람 선 실제 화면 미확인(드래프트 상황을 만들지 못함), 3D 봉 준비 링을 튜토리얼 이동 단계에서도 끌지(사용자 확인), 다른 튜토리얼 그림(Drive·Reverse·Boost·스윙)의 러너 앞코가 몸 쪽을 향함(이전부터, `TutorialFigures.Runner(at)`), OnGUI 문자열 할당·`GUIContent` 캐시(Codex), `DrawDraftWind` 블록 호출 182 → 364(할당 없음, 프레임 미측정), Phase B 타이틀 러너 그림·색 전환.
+
 ## 2026-12-01 · 작은 후속 묶음 (`fix/small-followup-batch`, `PROPOSAL_FIX_BATCH.md` F1=(b)·F2=(a)·F3=(a)·F4=(a))
 
 - **결정 (사용자 2026-12-01 "추천대로", 구현 Antigravity / Gemini 4 Neon)**: `docs/PROPOSAL_FIX_BATCH.md` 의 6개 코드·에디터 수정과 3개 테스트 보강을 한 브랜치로 묶어 처리했다.

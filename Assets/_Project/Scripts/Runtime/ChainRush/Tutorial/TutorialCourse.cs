@@ -96,12 +96,35 @@ namespace ProtoHarness.ChainRush.Tutorial
                 Summary = summary;
                 Pages = pages;
                 Goals = goals;
+                UsesThePole = false;
+                foreach (Goal goal in goals) UsesThePole |= NeedsThePole(goal.Kind);
+            }
+
+            private static bool NeedsThePole(GoalKind kind)
+            {
+                switch (kind)
+                {
+                    case GoalKind.Reach:
+                    case GoalKind.Stop:
+                    case GoalKind.Reverse:
+                        return false;
+                    case GoalKind.Swing:
+                    case GoalKind.Rope:
+                    case GoalKind.Release:
+                    case GoalKind.Gauge:
+                    case GoalKind.Boost:
+                        return true;
+                    default: throw new ArgumentOutOfRangeException(nameof(kind), kind, "TutorialCourse: unknown goal kind.");
+                }
             }
 
             public string Name { get; }
             public string Summary { get; }
             public IReadOnlyList<Page> Pages { get; }
             public IReadOnlyList<Goal> Goals { get; }
+            // Whether a goal needs the pole (a swing, the rope, a release, gauge or a booster). The driving stages before
+            // the pole is taught leave its mark off the HUD (user 2026-12-02, U2b).
+            public bool UsesThePole { get; }
         }
 
         // What a goal is judged on, read from the race once a tick (TutorialDirector).
