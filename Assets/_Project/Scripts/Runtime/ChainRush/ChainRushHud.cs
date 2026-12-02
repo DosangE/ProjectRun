@@ -227,6 +227,8 @@ namespace ProtoHarness.ChainRush
             FeedbackLook.PadShare(game.Racer.BoostZoneCarrySpeed, player.RunSpeed, player.BoostZoneSpeed)) : 0f;
         // How open the air parting for a draft is, 0 without one and 1 under its boost.
         public float DraftWind => game.IsRunning ? feedback.DraftWind : 0f;
+        // Whether the HUD marks a pole to hook: one is in reach, unless a tutorial stage before the pole is taught.
+        public bool OffersPole => grapple.HasPoleCandidate && (Tutorial == null || Tutorial.CurrentStage.UsesThePole);
         // 1 the moment a grapple misses, 0 once the shake is over.
         public float MissShake => game.IsRunning ? FeedbackLook.Fade(feedback.SinceMiss(Time.time), FeedbackLook.MissShakeTime) : 0f;
 
@@ -398,29 +400,33 @@ namespace ProtoHarness.ChainRush
             GUI.matrix = previous;
         }
 
+        // The race HUD's small captions sit over bright scenery too (agy 2026-12-01: SINGLE RACE, KM / H hard to read), so
+        // they get a shadow like the numbers beside them, smaller as they are.
+        private const float SmallShadow = 2f;
+
         private void DrawHeader(float width)
         {
             NightUi.ShadowLabel(new Rect(64, 38, 410, 54), Heading, heading);
             if (IsBotRace)
             {
-                GUI.Label(new Rect(66, 97, 350, 28), "BOT RACE / CIRCUIT", small);
+                NightUi.ShadowLabel(new Rect(66, 97, 350, 28), "BOT RACE / CIRCUIT", small, SmallShadow);
                 NightUi.ShadowLabel(new Rect(width - 330, 31, 266, 72), botLap, number);
-                GUI.Label(new Rect(width - 330, 118, 100, 26), "TIME", small);
+                NightUi.ShadowLabel(new Rect(width - 330, 118, 100, 26), "TIME", small, SmallShadow);
                 NightUi.ShadowLabel(new Rect(width - 226, 100, 190, 58), botTime, heading);
                 return;
             }
             // A mission map: no health, laps or clock to show.
             if (Tutorial != null)
             {
-                GUI.Label(new Rect(66, 97, 350, 28), "STAGE " + (Tutorial.StageIndex + 1) + " / " + Tutorial.StageCount, small);
+                NightUi.ShadowLabel(new Rect(66, 97, 350, 28), "STAGE " + (Tutorial.StageIndex + 1) + " / " + Tutorial.StageCount, small, SmallShadow);
                 return;
             }
-            GUI.Label(new Rect(66, 97, 350, 28), game.IsCircuit ? "SINGLE RACE / CIRCUIT" : "SKYLINE TRIAL", small);
+            NightUi.ShadowLabel(new Rect(66, 97, 350, 28), game.IsCircuit ? "SINGLE RACE / CIRCUIT" : "SKYLINE TRIAL", small, SmallShadow);
             for (int i = 0; i < 3; i++)
                 NightUi.Block(new Rect(66 + i * 39, 138, 30, 5), i < game.Health ? Mint : Row);
             if (game.IsCircuit && game.Circuit.Laps != null)
                 NightUi.ShadowLabel(new Rect(width - 330, 31, 266, 72), game.Circuit.Laps.CurrentLap + " / " + game.Circuit.Laps.LapCount + " LAP", number);
-            GUI.Label(new Rect(width - 330, 118, 100, 26), "TIME", small);
+            NightUi.ShadowLabel(new Rect(width - 330, 118, 100, 26), "TIME", small, SmallShadow);
             NightUi.ShadowLabel(new Rect(width - 226, 100, 190, 58), FormatTime(game.Elapsed), heading);
         }
 
@@ -468,9 +474,9 @@ namespace ProtoHarness.ChainRush
             }
             NightUi.Block(new Rect(66, 163, 300, 4), Row);
             NightUi.Block(new Rect(66, 163, 300 * (Tutorial != null ? Tutorial.StageProgress : game.Progress), 4), Mint);
-            if (!game.IsCircuit) GUI.Label(new Rect(66, 185, 460, 26), "ROUTE / " + Mathf.FloorToInt(game.Progress * 496f) + " M", small);
+            if (!game.IsCircuit) NightUi.ShadowLabel(new Rect(66, 185, 460, 26), "ROUTE / " + Mathf.FloorToInt(game.Progress * 496f) + " M", small, SmallShadow);
             NightUi.ShadowLabel(new Rect(width - 346, height - 302, 274, 124), IsBotRace ? botSpeed : SpeedText, speedNumber);
-            GUI.Label(new Rect(width - 150, height - 169, 90, 26), "KM / H", small);
+            NightUi.ShadowLabel(new Rect(width - 150, height - 169, 90, 26), "KM / H", small, SmallShadow);
             int speedMarks = Mathf.CeilToInt(20 * Mathf.Clamp01(player.HorizontalSpeed / Mathf.Max(player.RunSpeed, player.SlingTopSpeed)));
             for (int i = 0; i < 20; i++) NightUi.Block(new Rect(width - 332 + i * 13, height - 125, 9, 5), i < speedMarks ? Mint : Row);
             DrawBoost(width, height);
@@ -482,7 +488,8 @@ namespace ProtoHarness.ChainRush
                 Color color = Color.Lerp(Mint, Color.white, FeedbackLook.Fade(sinceHook, FeedbackLook.HookRingTime));
                 DrawWorldBracket(point, scale, FeedbackLook.BracketScale(sinceHook), color);
             }
-            if (player.IsSwinging || grapple.HasPoleCandidate) DrawPoleCandidate(width, height, scale);
+            // A swing always shows its bracket.
+            if (player.IsSwinging || OffersPole) DrawPoleCandidate(width, height, scale);
             DrawMiss(scale);
             if (Tutorial != null) DrawTutorial(Tutorial, width, height, scale);
             DrawPadWind(width, height);
@@ -608,15 +615,24 @@ namespace ProtoHarness.ChainRush
                 DrawMark(mark, point.x, point.y, size, color);
                 return;
             }
-            Vector2 pinned = FeedbackLook.PinToEdge(point, width, height, out Vector2 direction);
             float edgeSize = size * FeedbackLook.EdgeTargetScale;
+            FeedbackLook.EdgeShape shape;
+            float half, room;
+            if (mark == Mark.Goal)
+            {
+                shape = FeedbackLook.EdgeShape.Square;
+                half = FeedbackLook.TargetHalf * edgeSize;
+                room = FeedbackLook.GoalEdgeRoom;
+            }
+            else
+            {
+                shape = FeedbackLook.EdgeShape.Diamond;
+                half = FeedbackLook.PoleMarkHalf * edgeSize;
+                room = FeedbackLook.PoleEdgeRoom;
+            }
+            Vector2 pinned = FeedbackLook.PinToEdge(point, width, height, shape, room, out Vector2 direction);
             DrawMark(mark, pinned.x, pinned.y, edgeSize, color);
-            // Past the mark's side in that direction, so the arrow never overlaps it: a square's side, or a diamond's.
-            float dx = Mathf.Abs(direction.x), dy = Mathf.Abs(direction.y);
-            float reach = mark == Mark.Goal
-                ? PoleTargetHalf * edgeSize / Mathf.Max(dx, dy)
-                : PoleMarkHalf * edgeSize / (dx + dy);
-            DrawArrow(pinned + direction * (reach + FeedbackLook.ArrowGap), direction, color);
+            DrawArrow(FeedbackLook.EdgeArrowAt(pinned, direction, shape, half), direction, color);
         }
 
         // What a pinned target draws: the tutorial's goal square, the pole offered to hook, or the pole hooked.
@@ -628,9 +644,7 @@ namespace ProtoHarness.ChainRush
             else DrawPoleMark(x, y, size, color, mark == Mark.Pole ? poleKey : null);
         }
 
-        private const float PoleTargetHalf = 30f;
-        // Half the pole mark's diagonal at size 1, and the key it names (KeyboardMouseInputSource: left shift swings).
-        private const float PoleMarkHalf = 36f;
+        // The key the pole's mark names (KeyboardMouseInputSource: left shift swings).
         private const string PoleKeyLabel = "SHIFT";
 
         // The pole's mark (user 2026-11-23 "봉 표시가 제대로 안보이는거같다"): a solid diamond in the action yellow, apart from
@@ -638,8 +652,8 @@ namespace ProtoHarness.ChainRush
         // same diamond's outline only, tightening round the swing's center.
         internal static void DrawPoleMark(float x, float y, float size, Color color, GUIStyle key)
         {
-            const float Thick = 6f, Edge = 2f;
-            float half = PoleMarkHalf * size;
+            const float Thick = 6f, Edge = FeedbackLook.MarkEdge;
+            float half = FeedbackLook.PoleMarkHalf * size;
             float side = half * Mathf.Sqrt(2f);
             Matrix4x4 previous = GUI.matrix;
             GUI.matrix = previous * Matrix4x4.TRS(new Vector3(x, y, 0f), Quaternion.Euler(0f, 0f, 45f), Vector3.one);
@@ -672,8 +686,8 @@ namespace ProtoHarness.ChainRush
         // ring on the pole.
         internal static void DrawTarget(float x, float y, float size, Color color, float fill)
         {
-            const float Arm = 18f, Thick = 5f, Edge = 2f;
-            float half = PoleTargetHalf * size, arm = Arm * size;
+            const float Arm = 18f, Thick = 5f, Edge = FeedbackLook.MarkEdge;
+            float half = FeedbackLook.TargetHalf * size, arm = Arm * size;
             Color inside = color;
             inside.a = fill;
             if (fill > 0f) NightUi.Block(new Rect(x - half, y - half, half * 2f, half * 2f), inside);
@@ -700,8 +714,8 @@ namespace ProtoHarness.ChainRush
         // GUI matrix and put back after.
         internal static void DrawArrow(Vector2 at, Vector2 direction, Color color)
         {
-            const int Columns = 6;
-            const float Column = 3f, Base = 26f, Step = 4f, Edge = 2f;
+            const int Columns = FeedbackLook.ArrowColumns;
+            const float Column = FeedbackLook.ArrowColumn, Base = FeedbackLook.ArrowBase, Step = FeedbackLook.ArrowStep, Edge = FeedbackLook.ArrowEdge;
             Matrix4x4 previous = GUI.matrix;
             float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
             GUI.matrix = previous * Matrix4x4.TRS(new Vector3(at.x, at.y, 0f), Quaternion.Euler(0f, 0f, angle), Vector3.one);
@@ -830,8 +844,11 @@ namespace ProtoHarness.ChainRush
             {
                 float around = (i + 0.4f * Mathf.Sin(i * 12.9898f)) * (Mathf.PI * 2f / FeedbackLook.DraftWindStreaks);
                 float phase = Mathf.Repeat(Time.time / FeedbackLook.DraftWindCycle + i * 0.618f, 1f);
-                Color color = Color.Lerp(FeedbackLook.DraftBlue, Color.white, 0.45f + 0.5f * Mathf.Repeat(i * 0.37f, 1f));
+                Color color = Color.Lerp(FeedbackLook.DraftBlue, Color.white, FeedbackLook.DraftWindWhiteMin
+                    + (FeedbackLook.DraftWindWhiteMax - FeedbackLook.DraftWindWhiteMin) * Mathf.Repeat(i * 0.37f, 1f));
                 color.a = Mathf.Lerp(FeedbackLook.DraftWindAlphaMin, FeedbackLook.DraftWindAlphaMax, wind) * Mathf.Min(1f, wind * 8f) * Mathf.Sin(phase * Mathf.PI);
+                Color edge = Ink;
+                edge.a = color.a * FeedbackLook.DraftWindEdgeAlpha;
                 // One straight line out from the middle, drawn in pieces that are fullest in the middle, pointed at both ends.
                 var out01 = new Vector2(Mathf.Cos(around) * middle.x, Mathf.Sin(around) * middle.y);
                 float start = Mathf.Lerp(FeedbackLook.DraftWindInner, reach, phase);
@@ -843,6 +860,9 @@ namespace ProtoHarness.ChainRush
                 for (int part = 0; part < FeedbackLook.DraftWindSegments; part++)
                 {
                     float body = Mathf.Max(1f, thick * Mathf.Sin((part + 0.5f) / FeedbackLook.DraftWindSegments * Mathf.PI));
+                    // A thin dark rim under the streak keeps it apart from a bright sky or road (agy 2026-12-01, PALM).
+                    float rim = body + FeedbackLook.DraftWindEdge * 2f;
+                    NightUi.Block(new Rect(part * piece, -rim * 0.5f, piece, rim), edge);
                     NightUi.Block(new Rect(part * piece, -body * 0.5f, piece, body), color);
                 }
             }

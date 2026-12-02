@@ -356,6 +356,21 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(race.Player.IsGrounded, Is.True, "It stands on the floor.");
         }
 
+        // The driving stages (forward, turns, reverse) come before the pole is taught: its mark stays off the HUD there
+        // although the floor offers it everywhere (user 2026-12-02, U2b). From the swing stage on it shows.
+        [UnityTest]
+        public IEnumerator Hud_PoleMark_ShowsFromTheSwingStageOn([Values(0, 1, 2, 3, 4, 5)] int stage)
+        {
+            Race race = null;
+            yield return Start(stage, made => race = made);
+            yield return StartStage(race);
+            for (int frame = 0; frame < 3; frame++) yield return null;
+            Assert.That(race.Player.TryFindPole(out _), Is.True, "The floor offers the pole here.");
+            bool taught = stage >= 3;
+            Assert.That(race.Director.CurrentStage.UsesThePole, Is.EqualTo(taught));
+            Assert.That(race.Hud.OffersPole, Is.EqualTo(taught), $"stage {stage}");
+        }
+
         // ---- helpers -------------------------------------------------------------------------------------
 
         [UnityTest]

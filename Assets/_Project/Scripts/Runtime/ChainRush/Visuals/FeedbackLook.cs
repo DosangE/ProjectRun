@@ -14,11 +14,30 @@ namespace ProtoHarness.ChainRush.Visuals
         // The pole's screen target, and the bracket it tightens into on the hook, drawn this much larger than DrawTarget's
         // own size (user 2026-11-22 "스윙 가능할 때의 사각형 조금 더 크게"); the tutorial's figures keep that size.
         public const float PoleTargetScale = 1.3f;
-        // An off-screen pole's target is pinned this far inside the screen's edge, this much smaller, with an arrow this
-        // far beyond it pointing at the pole (user 2026-10-29 "화면 밖에 있어도 그 방향에 있다고").
+        // An off-screen pole's target is pinned at least this far inside the screen's edge, this much smaller, with an arrow
+        // this far beyond it pointing at the pole (user 2026-10-29 "화면 밖에 있어도 그 방향에 있다고"); further in when the
+        // mark at its largest and its arrow would not fit (agy 2026-12-01: the arrow ran off the right edge).
         public const float EdgeInset = 60f;
         public const float EdgeTargetScale = 0.8f;
         public const float ArrowGap = 8f;
+        // ChainRushHud.DrawArrow's triangle: ArrowColumns columns ArrowColumn wide, the first ArrowBase tall and each next
+        // ArrowStep shorter, over one more column in ink ArrowEdge larger on every side.
+        public const int ArrowColumns = 6;
+        public const float ArrowColumn = 3f, ArrowBase = 26f, ArrowStep = 4f, ArrowEdge = 2f;
+        // The marks at size 1: half the side of DrawTarget's square, half the diagonal of DrawPoleMark's diamond, and the
+        // ink outline both draw round them.
+        public const float TargetHalf = 30f;
+        public const float PoleMarkHalf = 36f;
+        public const float MarkEdge = 2f;
+        // The largest half each pinned mark is drawn at: the pole's (PoleScale's entry or BracketScale's start, times
+        // PoleTargetScale) and the tutorial goal's square (always size 1), at the edge's scale. A pin leaves room for it, so
+        // the mark stays put while it pulses.
+        public static readonly float PoleEdgeRoom =
+            PoleMarkHalf * PoleTargetScale * Mathf.Max(PolePulseMax, Mathf.Max(PoleEnterScale, BracketStartScale)) * EdgeTargetScale;
+        public static readonly float GoalEdgeRoom = TargetHalf * EdgeTargetScale;
+
+        // What a target pinned at the screen's edge looks like: the tutorial goal's square or the pole's diamond.
+        public enum EdgeShape { Square, Diamond }
         public const float BoostRingTime = 0.3f;
         // The screen's mint edges (user 2026-11-22 "보이는 시간을 좀 더 늘리고 화면상 더 잘보이게"): a burst over BoostFlashTime
         // when a booster fires, then held at BoostEdgeHold of it while the booster lasts, gone BoostEdgeFadeTime after it.
@@ -129,6 +148,12 @@ namespace ProtoHarness.ChainRush.Visuals
         public const float DraftWindThickMax = 7f;
         public const float DraftWindAlphaMin = 0.35f;
         public const float DraftWindAlphaMax = 0.8f;
+        // Each streak is DraftBlue mixed this far toward white (was 0.45 .. 0.95, washed out over PALM's bright sky and road,
+        // agy 2026-12-01), over a dark rim DraftWindEdge px wide each side, DraftWindEdgeAlpha as strong as the streak.
+        public const float DraftWindWhiteMin = 0.15f;
+        public const float DraftWindWhiteMax = 0.55f;
+        public const float DraftWindEdge = 1f;
+        public const float DraftWindEdgeAlpha = 0.6f;
         public const float DraftPulseTime = 0.35f;
         public const float DraftPulseAlpha = 0.35f;
         public const int DraftPulseLayers = 3;
@@ -198,18 +223,74 @@ namespace ProtoHarness.ChainRush.Visuals
         public static bool IsOnScreen(Vector2 point, float width, float height)
             => point.x >= 0f && point.x <= width && point.y >= 0f && point.y <= height;
 
-        // Where an off-screen target is pinned: where the line from the screen's center toward point leaves the screen
-        // inset by EdgeInset, and that line's unit direction. A point at the center itself points right.
-        public static Vector2 PinToEdge(Vector2 point, float width, float height, out Vector2 direction)
+        // Where an off-screen target is pinned, and the unit direction from the screen's center toward point: on that line,
+        // as far out as keeps the mark EdgeInset inside the screen's edge and keeps it and its arrow, drawn at up to room
+        // (its largest half: PoleEdgeRoom, GoalEdgeRoom), wholly on the screen. A point at the center itself points right.
+        public static Vector2 PinToEdge(Vector2 point, float width, float height, EdgeShape shape, float room, out Vector2 direction)
         {
             if (!(width > EdgeInset * 2f) || !(height > EdgeInset * 2f))
                 throw new ArgumentOutOfRangeException(nameof(width), $"The screen ({width} x {height}) must be wider and higher than twice EdgeInset.");
+            RequireFinite(room, nameof(room));
+            if (room < 0f) throw new ArgumentOutOfRangeException(nameof(room), room, "A mark's half cannot be negative.");
             var center = new Vector2(width * 0.5f, height * 0.5f);
             Vector2 offset = point - center;
             direction = offset.sqrMagnitude > 1e-6f ? offset.normalized : Vector2.right;
-            float across = direction.x != 0f ? (center.x - EdgeInset) / Mathf.Abs(direction.x) : float.PositiveInfinity;
-            float down = direction.y != 0f ? (center.y - EdgeInset) / Mathf.Abs(direction.y) : float.PositiveInfinity;
+            EdgePinExtent(direction, shape, room, out Vector2 min, out Vector2 max);
+            if (-min.x > center.x || max.x > center.x || -min.y > center.y || max.y > center.y)
+                throw new ArgumentOutOfRangeException(nameof(room), room,
+                    $"A {shape} of half {room} and its arrow do not fit on a {width} x {height} screen.");
+            // Each axis allows going out until the mark reaches EdgeInset from that edge or what is drawn reaches the edge.
+            float across = direction.x != 0f
+                ? (center.x - Mathf.Max(EdgeInset, direction.x > 0f ? max.x : -min.x)) / Mathf.Abs(direction.x)
+                : float.PositiveInfinity;
+            float down = direction.y != 0f
+                ? (center.y - Mathf.Max(EdgeInset, direction.y > 0f ? max.y : -min.y)) / Mathf.Abs(direction.y)
+                : float.PositiveInfinity;
             return center + direction * Mathf.Min(across, down);
+        }
+
+        // How far past a mark's center its side is toward direction (unit), so an arrow there never overlaps it. half is
+        // the square's half side or the diamond's half diagonal, as drawn.
+        public static float MarkReach(EdgeShape shape, float half, Vector2 direction)
+        {
+            float dx = Mathf.Abs(direction.x), dy = Mathf.Abs(direction.y);
+            return shape == EdgeShape.Square ? half / Mathf.Max(dx, dy) : half / (dx + dy);
+        }
+
+        // Where the arrow's base goes beside a mark of this half pinned at pinned.
+        public static Vector2 EdgeArrowAt(Vector2 pinned, Vector2 direction, EdgeShape shape, float half)
+            => pinned + direction * (MarkReach(shape, half, direction) + ArrowGap);
+
+        // All that a pinned mark of this half and its arrow cover, outlines included, in HUD coordinates.
+        public static Rect EdgePinBounds(Vector2 pinned, Vector2 direction, EdgeShape shape, float half)
+        {
+            EdgePinExtent(direction, shape, half, out Vector2 min, out Vector2 max);
+            return Rect.MinMaxRect(pinned.x + min.x, pinned.y + min.y, pinned.x + max.x, pinned.y + max.y);
+        }
+
+        // EdgePinBounds around a mark pinned at the origin.
+        private static void EdgePinExtent(Vector2 direction, EdgeShape shape, float half, out Vector2 min, out Vector2 max)
+        {
+            // The square's outline grows its half side by MarkEdge; the diamond's grows its half diagonal by MarkEdge * √2.
+            float mark = shape == EdgeShape.Square ? half + MarkEdge : half + MarkEdge * Mathf.Sqrt(2f);
+            min = new Vector2(-mark, -mark);
+            max = new Vector2(mark, mark);
+            // The arrow, turned to direction: from ArrowEdge behind its base to the ink tip, ArrowBase / 2 + ArrowEdge to
+            // each side.
+            Vector2 at = EdgeArrowAt(Vector2.zero, direction, shape, half);
+            var side = new Vector2(-direction.y, direction.x) * (ArrowBase * 0.5f + ArrowEdge);
+            Vector2 back = at - direction * ArrowEdge;
+            Vector2 tip = at + direction * (ArrowColumns * ArrowColumn + ArrowColumn - ArrowEdge);
+            Grow(ref min, ref max, back + side);
+            Grow(ref min, ref max, back - side);
+            Grow(ref min, ref max, tip + side);
+            Grow(ref min, ref max, tip - side);
+        }
+
+        private static void Grow(ref Vector2 min, ref Vector2 max, Vector2 point)
+        {
+            min = Vector2.Min(min, point);
+            max = Vector2.Max(max, point);
         }
 
         // How much of a boost pad's speed above running speed its carry still holds: 1 at the pad, 0 once it is gone.

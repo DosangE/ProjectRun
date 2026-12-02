@@ -44,13 +44,15 @@ namespace ProtoHarness.ChainRush.Tutorial
                 case Kind.Turn:
                     Key(130, 110, 72, "←", keys);
                     Key(800, 110, 72, "→", keys);
-                    Ellipse(new Vector2(500, 210), 180, 150, 190, 270, NightUi.Accent);
-                    Ellipse(new Vector2(500, 210), 180, 150, 270, 350, NightUi.Accent);
-                    ChainRushHud.DrawArrow(new Vector2(322, 175), Vector2.down, NightUi.Accent);
-                    ChainRushHud.DrawArrow(new Vector2(678, 175), Vector2.down, NightUi.Accent);
+                    // Seen from above, the runner heads up the canvas: both paths leave its front and bend forward to
+                    // the left and to the right, each arrow along its path's end (user 2026-12-02, U2a).
+                    Line(new Vector2(500, TurnStartY), new Vector2(500, 40), NightUi.Border);
+                    Ellipse(new Vector2(500 - TurnRadius, TurnStartY), TurnRadius, TurnRadius, 360, 360 - TurnSweep, NightUi.Accent);
+                    Ellipse(new Vector2(500 + TurnRadius, TurnStartY), TurnRadius, TurnRadius, 180, 180 + TurnSweep, NightUi.Accent);
+                    TurnArrow(-1f);
+                    TurnArrow(1f);
                     Runner(new Vector2(500, 202));
-                    Line(new Vector2(500, 180), new Vector2(500, 70), NightUi.Border);
-                    GUI.Label(new Rect(365, 230, 420, 28), "위에서 본 회전 경로", small);
+                    CenteredLabel(new Rect(290, 230, 420, 28), "위에서 본 회전 경로", small);
                     break;
                 case Kind.Reverse:
                     Key(150, 110, 72, "↓", keys);
@@ -108,6 +110,26 @@ namespace ProtoHarness.ChainRush.Tutorial
             NightUi.Block(new Rect(x, y, width, 60), NightUi.Selected);
             NightUi.Block(new Rect(x, y + 57, width, 3), NightUi.Accent);
             GUI.Label(new Rect(x, y, width, 60), text, style);
+        }
+
+        // The turn figure's paths: circles of TurnRadius, beside the runner's front at TurnStartY, TurnSweep degrees long.
+        private const float TurnStartY = 165f, TurnRadius = 160f, TurnSweep = 65f;
+
+        // The arrow at the end of the turn to side (-1 left, 1 right), along the path there.
+        private static void TurnArrow(float side)
+        {
+            float end = TurnSweep * Mathf.Deg2Rad;
+            var at = new Vector2(500f + side * TurnRadius * (1f - Mathf.Cos(end)), TurnStartY - TurnRadius * Mathf.Sin(end));
+            ChainRushHud.DrawArrow(at, new Vector2(side * Mathf.Sin(end), -Mathf.Cos(end)), NightUi.Accent);
+        }
+
+        // A label centered in rect with the caller's cached style, its alignment put back after.
+        private static void CenteredLabel(Rect rect, string text, GUIStyle style)
+        {
+            TextAnchor alignment = style.alignment;
+            style.alignment = TextAnchor.MiddleCenter;
+            GUI.Label(rect, text, style);
+            style.alignment = alignment;
         }
 
         private static void Runner(Vector2 at)

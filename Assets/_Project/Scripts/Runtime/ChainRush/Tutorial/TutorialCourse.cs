@@ -96,12 +96,18 @@ namespace ProtoHarness.ChainRush.Tutorial
                 Summary = summary;
                 Pages = pages;
                 Goals = goals;
+                UsesThePole = false;
+                foreach (Goal goal in goals)
+                    if (goal.Kind != GoalKind.Reach && goal.Kind != GoalKind.Stop && goal.Kind != GoalKind.Reverse) UsesThePole = true;
             }
 
             public string Name { get; }
             public string Summary { get; }
             public IReadOnlyList<Page> Pages { get; }
             public IReadOnlyList<Goal> Goals { get; }
+            // Whether a goal needs the pole (a swing, the rope, a release, gauge or a booster). The driving stages before
+            // the pole is taught leave its mark off the HUD (user 2026-12-02, U2b).
+            public bool UsesThePole { get; }
         }
 
         // What a goal is judged on, read from the race once a tick (TutorialDirector).
