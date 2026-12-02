@@ -630,7 +630,7 @@ namespace ProtoHarness.ChainRush
                 half = FeedbackLook.PoleMarkHalf * edgeSize;
                 room = FeedbackLook.PoleEdgeRoom;
             }
-            Vector2 pinned = FeedbackLook.PinToEdge(point, width, height, shape, room, out Vector2 direction);
+            Vector2 pinned = FeedbackLook.PinToEdge(point, width, height, shape, room, half, out Vector2 direction);
             DrawMark(mark, pinned.x, pinned.y, edgeSize, color);
             DrawArrow(FeedbackLook.EdgeArrowAt(pinned, direction, shape, half), direction, color);
         }

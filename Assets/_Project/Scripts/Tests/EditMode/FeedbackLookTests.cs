@@ -62,7 +62,7 @@ namespace ProtoHarness.Tests.EditMode
             var screen = new Vector2(1600f, 900f);
             foreach (Vector2 point in OffScreenPoints(screen))
             {
-                Vector2 pinned = FeedbackLook.PinToEdge(point, screen.x, screen.y, FeedbackLook.EdgeShape.Square, 0f, out _);
+                Vector2 pinned = FeedbackLook.PinToEdge(point, screen.x, screen.y, FeedbackLook.EdgeShape.Square, 0f, 0f, out _);
                 Assert.That(pinned.x, Is.InRange(FeedbackLook.EdgeInset - 0.01f, screen.x - FeedbackLook.EdgeInset + 0.01f), $"toward {point}");
                 Assert.That(pinned.y, Is.InRange(FeedbackLook.EdgeInset - 0.01f, screen.y - FeedbackLook.EdgeInset + 0.01f), $"toward {point}");
             }
@@ -82,15 +82,63 @@ namespace ProtoHarness.Tests.EditMode
         [Test]
         public void PinToEdge_MarkTooLargeForTheScreen_Throws()
             => Assert.Throws<ArgumentOutOfRangeException>(() =>
-                FeedbackLook.PinToEdge(new Vector2(5000f, 450f), 1600f, 900f, FeedbackLook.EdgeShape.Square, 500f, out _));
+                FeedbackLook.PinToEdge(new Vector2(5000f, 450f), 1600f, 900f, FeedbackLook.EdgeShape.Square, 500f, 500f, out _));
+
+        [Test]
+        public void PinToEdge_DrawnLargerThanItsRoom_Throws()
+            => Assert.Throws<ArgumentOutOfRangeException>(() =>
+                FeedbackLook.PinToEdge(new Vector2(5000f, 450f), 1600f, 900f, FeedbackLook.EdgeShape.Diamond,
+                    FeedbackLook.PoleEdgeRoom, FeedbackLook.PoleEdgeRoom + 1f, out _));
+
+        // The bounds PinToEdge plans with must cover what is drawn, worked out here from the drawing itself.
+        [Test]
+        public void EdgePinBounds_CoversWhatTheHudDraws()
+        {
+            var screen = new Vector2(1600f, 900f);
+            foreach (Vector2 point in OffScreenPoints(screen))
+                foreach (float half in PoleHalves())
+                {
+                    Vector2 pinned = FeedbackLook.PinToEdge(point, screen.x, screen.y, FeedbackLook.EdgeShape.Diamond, FeedbackLook.PoleEdgeRoom, half, out Vector2 direction);
+                    Rect planned = FeedbackLook.EdgePinBounds(pinned, direction, FeedbackLook.EdgeShape.Diamond, half);
+                    Rect drawn = Drawn(pinned, direction, FeedbackLook.EdgeShape.Diamond, half);
+                    Assert.That(planned.xMin <= drawn.xMin + 0.01f && planned.yMin <= drawn.yMin + 0.01f
+                        && planned.xMax >= drawn.xMax - 0.01f && planned.yMax >= drawn.yMax - 0.01f, $"planned {planned}, drawn {drawn}");
+                }
+        }
 
         private static void AssertOnScreen(Vector2 screen, Vector2 point, FeedbackLook.EdgeShape shape, float room, float half)
         {
-            Vector2 pinned = FeedbackLook.PinToEdge(point, screen.x, screen.y, shape, room, out Vector2 direction);
-            Rect bounds = FeedbackLook.EdgePinBounds(pinned, direction, shape, half);
+            Vector2 pinned = FeedbackLook.PinToEdge(point, screen.x, screen.y, shape, room, half, out Vector2 direction);
+            Rect bounds = Drawn(pinned, direction, shape, half);
             const float Slack = 0.01f;
             Assert.That(bounds.xMin >= -Slack && bounds.yMin >= -Slack && bounds.xMax <= screen.x + Slack && bounds.yMax <= screen.y + Slack,
                 $"{shape} of half {half:F2} toward {point} on {screen.x} x {screen.y}: drawn over {bounds}");
+        }
+
+        // What ChainRushHud draws for a pinned mark, from its drawing code rather than FeedbackLook's own extent: the
+        // mark's ink outline (DrawTarget's corners MarkEdge outside the square, DrawPoleMark's square turned 45° with
+        // MarkEdge round each side) and every ink column of DrawArrow, turned to direction at EdgeArrowAt.
+        private static Rect Drawn(Vector2 pinned, Vector2 direction, FeedbackLook.EdgeShape shape, float half)
+        {
+            float mark = shape == FeedbackLook.EdgeShape.Square
+                ? half + FeedbackLook.MarkEdge
+                : (half * Mathf.Sqrt(2f) * 0.5f + FeedbackLook.MarkEdge) * Mathf.Sqrt(2f);
+            Vector2 min = pinned - new Vector2(mark, mark), max = pinned + new Vector2(mark, mark);
+            Vector2 at = FeedbackLook.EdgeArrowAt(pinned, direction, shape, half);
+            var across = new Vector2(-direction.y, direction.x);
+            for (int i = 0; i <= FeedbackLook.ArrowColumns; i++)
+            {
+                float tall = FeedbackLook.ArrowBase + FeedbackLook.ArrowEdge * 2f - i * FeedbackLook.ArrowStep;
+                float left = i * FeedbackLook.ArrowColumn - FeedbackLook.ArrowEdge;
+                foreach (float along in new[] { left, left + FeedbackLook.ArrowColumn })
+                    foreach (float side in new[] { -tall * 0.5f, tall * 0.5f })
+                    {
+                        Vector2 corner = at + direction * along + across * side;
+                        min = Vector2.Min(min, corner);
+                        max = Vector2.Max(max, corner);
+                    }
+            }
+            return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
         }
     }
 }

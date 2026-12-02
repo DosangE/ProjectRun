@@ -365,7 +365,7 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Start(stage, made => race = made);
             yield return StartStage(race);
             for (int frame = 0; frame < 3; frame++) yield return null;
-            Assert.That(race.Player.TryFindPole(out _), Is.True, "The floor offers the pole here.");
+            Assert.That(race.Grapple.HasPoleCandidate, Is.True, "The floor offers the pole here.");
             bool taught = stage >= 3;
             Assert.That(race.Director.CurrentStage.UsesThePole, Is.EqualTo(taught));
             Assert.That(race.Hud.OffersPole, Is.EqualTo(taught), $"stage {stage}");
@@ -491,6 +491,7 @@ namespace ProtoHarness.Tests.PlayMode
             public RunnerMotor Player;
             public CircuitRace Circuit;
             public ChainRushHud Hud;
+            public GrappleController Grapple;
             public TutorialDirector Director => Assembler.Tutorial;
         }
 
@@ -504,6 +505,7 @@ namespace ProtoHarness.Tests.PlayMode
                 Player = Find<RunnerMotor>(scene),
                 Circuit = Find<CircuitRace>(scene),
                 Hud = Find<ChainRushHud>(scene),
+                Grapple = Find<GrappleController>(scene),
             }));
         }
 

@@ -97,8 +97,25 @@ namespace ProtoHarness.ChainRush.Tutorial
                 Pages = pages;
                 Goals = goals;
                 UsesThePole = false;
-                foreach (Goal goal in goals)
-                    if (goal.Kind != GoalKind.Reach && goal.Kind != GoalKind.Stop && goal.Kind != GoalKind.Reverse) UsesThePole = true;
+                foreach (Goal goal in goals) UsesThePole |= NeedsThePole(goal.Kind);
+            }
+
+            private static bool NeedsThePole(GoalKind kind)
+            {
+                switch (kind)
+                {
+                    case GoalKind.Reach:
+                    case GoalKind.Stop:
+                    case GoalKind.Reverse:
+                        return false;
+                    case GoalKind.Swing:
+                    case GoalKind.Rope:
+                    case GoalKind.Release:
+                    case GoalKind.Gauge:
+                    case GoalKind.Boost:
+                        return true;
+                    default: throw new ArgumentOutOfRangeException(nameof(kind), kind, "TutorialCourse: unknown goal kind.");
+                }
             }
 
             public string Name { get; }

@@ -225,13 +225,17 @@ namespace ProtoHarness.ChainRush.Visuals
 
         // Where an off-screen target is pinned, and the unit direction from the screen's center toward point: on that line,
         // as far out as keeps the mark EdgeInset inside the screen's edge and keeps it and its arrow, drawn at up to room
-        // (its largest half: PoleEdgeRoom, GoalEdgeRoom), wholly on the screen. A point at the center itself points right.
-        public static Vector2 PinToEdge(Vector2 point, float width, float height, EdgeShape shape, float room, out Vector2 direction)
+        // (its largest half: PoleEdgeRoom, GoalEdgeRoom), wholly on the screen. half is the size it is drawn at now, which
+        // must not pass room or its arrow could leave the screen again. A point at the center itself points right.
+        public static Vector2 PinToEdge(Vector2 point, float width, float height, EdgeShape shape, float room, float half, out Vector2 direction)
         {
             if (!(width > EdgeInset * 2f) || !(height > EdgeInset * 2f))
                 throw new ArgumentOutOfRangeException(nameof(width), $"The screen ({width} x {height}) must be wider and higher than twice EdgeInset.");
             RequireFinite(room, nameof(room));
+            RequireFinite(half, nameof(half));
             if (room < 0f) throw new ArgumentOutOfRangeException(nameof(room), room, "A mark's half cannot be negative.");
+            if (half < 0f || half > room + 1e-4f)
+                throw new ArgumentOutOfRangeException(nameof(half), half, $"A pinned mark is drawn between 0 and the room left for it ({room}).");
             var center = new Vector2(width * 0.5f, height * 0.5f);
             Vector2 offset = point - center;
             direction = offset.sqrMagnitude > 1e-6f ? offset.normalized : Vector2.right;

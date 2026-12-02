@@ -51,7 +51,8 @@ namespace ProtoHarness.ChainRush.Tutorial
                     Ellipse(new Vector2(500 + TurnRadius, TurnStartY), TurnRadius, TurnRadius, 180, 180 + TurnSweep, NightUi.Accent);
                     TurnArrow(-1f);
                     TurnArrow(1f);
-                    Runner(new Vector2(500, 202));
+                    // Its nose points up the canvas (y down), its tip where the paths fork (Codex review 2026-12-02).
+                    Runner(new Vector2(500, 210), new Vector2(0f, -1f));
                     CenteredLabel(new Rect(290, 230, 420, 28), "위에서 본 회전 경로", small);
                     break;
                 case Kind.Reverse:
@@ -132,10 +133,15 @@ namespace ProtoHarness.ChainRush.Tutorial
             style.alignment = alignment;
         }
 
-        private static void Runner(Vector2 at)
+        // The other figures keep their arrow as it was: Vector2.up is (0, 1), down the canvas toward the body. Whether they
+        // should turn too is left open (Codex review 2026-12-02, HANDOFF).
+        private static void Runner(Vector2 at) => Runner(at, Vector2.up);
+
+        // A runner seen from above, its nose an arrow 25 px from its center toward heading (HUD coordinates, y down).
+        private static void Runner(Vector2 at, Vector2 heading)
         {
             NightUi.Block(new Rect(at.x - 10, at.y - 15, 20, 30), NightUi.Accent);
-            ChainRushHud.DrawArrow(new Vector2(at.x, at.y - 25), Vector2.up, NightUi.Accent);
+            ChainRushHud.DrawArrow(new Vector2(at.x, at.y - 25), heading, NightUi.Accent);
         }
 
         private static void Swing(Vector2 center)
