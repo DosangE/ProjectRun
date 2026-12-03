@@ -38,8 +38,8 @@ namespace ProtoHarness.ChainRush.Visuals
             if (material == null) throw new ArgumentNullException(nameof(material));
             root = new GameObject("Swing effects");
             root.transform.SetParent(parent, false);
-            // The band's edge (CircuitScenery.PlacePoles: 1.6 times the pole's thickness across).
-            bandSparks = MakeSparks("Band sparks", material, SwingLook.PoleThickness * 0.8f, FeedbackLook.SparkRate, 4f, 10f, 0.12f, 0.3f);
+            // The band's edge (SwingLook.BiteBandRadius).
+            bandSparks = MakeSparks("Band sparks", material, SwingLook.BiteBandRadius, FeedbackLook.SparkRate, 4f, 10f, 0.12f, 0.3f);
             handSparks = MakeSparks("Hand sparks", material, 0.15f, FeedbackLook.HandSparkRate, 2f, 6f, 0.05f, 0.13f);
             poleHalf = MakeHalf("Chain snap, pole half", material);
             runnerHalf = MakeHalf("Chain snap, runner half", material);

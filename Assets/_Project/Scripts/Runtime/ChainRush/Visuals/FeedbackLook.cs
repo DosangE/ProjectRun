@@ -11,6 +11,11 @@ namespace ProtoHarness.ChainRush.Visuals
         public const float PolePulseMax = 1.3f;
         public const float PoleEnterTime = 0.3f;
         public const float PoleEnterScale = 1.8f;
+        // The 3D ready ring around a pole sits outside its opaque bite band (SwingLook.BiteBandRadius, 1.28 m) even at
+        // its smallest pulse (PROPOSAL_TUTORIAL_VISUALS T1a: 1.60 m min, 2.08 m pulse max, 2.88 m entry) and uses a
+        // thicker stroke so it reads from down the straight.
+        public const float PoleReadyClearance = 0.32f;
+        public const float PoleReadyWidth = 0.15f;
         // The pole's screen target, and the bracket it tightens into on the hook, drawn this much larger than DrawTarget's
         // own size (user 2026-11-22 "스윙 가능할 때의 사각형 조금 더 크게"); the tutorial's figures keep that size.
         public const float PoleTargetScale = 1.3f;
@@ -188,6 +193,10 @@ namespace ProtoHarness.ChainRush.Visuals
             float pulse = Mathf.Lerp(PolePulseMin, PolePulseMax, Pulse(since));
             return Mathf.Lerp(pulse, PoleEnterScale, Fade(since, PoleEnterTime));
         }
+
+        // World radius of the 3D ready ring around a pole's bite band, always clear of SwingLook.BiteBandRadius.
+        public static float PoleReadyRadius(float since)
+            => (SwingLook.BiteBandRadius + PoleReadyClearance) * PoleScale(since);
 
         public static float BracketScale(float since)
             => Mathf.Lerp(1f, BracketStartScale, Fade(since, BracketTightenTime));

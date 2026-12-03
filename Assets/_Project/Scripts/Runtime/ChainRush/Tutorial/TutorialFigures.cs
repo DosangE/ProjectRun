@@ -26,7 +26,9 @@ namespace ProtoHarness.ChainRush.Tutorial
                     NightUi.Block(new Rect(258, 45, 12, 155), goalColor);
                     Ellipse(new Vector2(264, 204), 80, 20, 0, 360, goalColor);
                     ChainRushHud.DrawTarget(264, 112, 1.5f, goalColor, 0f);
+                    CenteredLabel(new Rect(219, 67, 90, 90), "GOAL", small);
                     ChainRushHud.DrawTarget(704, 128, 1f, goalColor, 0f);
+                    CenteredLabel(new Rect(674, 98, 60, 60), "GOAL", small);
                     ChainRushHud.DrawArrow(new Vector2(754, 128), Vector2.right, goalColor);
                     GUI.Label(new Rect(170, 226, 280, 28), "빛기둥 · 목표 표시", small);
                     GUI.Label(new Rect(600, 200, 330, 28), "화면 밖 목표의 방향", small);
@@ -34,10 +36,10 @@ namespace ProtoHarness.ChainRush.Tutorial
                 case Kind.Drive:
                     Key(220, 100, 72, "↑", keys);
                     ChainRushHud.DrawArrow(new Vector2(348, 136), Vector2.right, NightUi.Accent);
-                    Runner(new Vector2(450, 136));
+                    Runner(new Vector2(450, 136), Vector2.right);
                     Key(640, 100, 72, "↓", keys);
-                    NightUi.Block(new Rect(770, 104, 8, 64), goalColor);
-                    NightUi.Block(new Rect(794, 104, 8, 64), goalColor);
+                    NightUi.Block(new Rect(784, 72, 10, 96), goalColor);
+                    Ellipse(new Vector2(789, 170), 46, 13, 0, 360, goalColor);
                     GUI.Label(new Rect(220, 200, 250, 28), "누르고 달리기", small);
                     GUI.Label(new Rect(640, 200, 250, 28), "속도 줄이기", small);
                     break;
@@ -57,7 +59,8 @@ namespace ProtoHarness.ChainRush.Tutorial
                     break;
                 case Kind.Reverse:
                     Key(150, 110, 72, "↓", keys);
-                    Runner(new Vector2(470, 70));
+                    // Faces up the canvas while backing down along the path.
+                    Runner(new Vector2(470, 70), new Vector2(0f, -1f));
                     Line(new Vector2(470, 95), new Vector2(470, 150), NightUi.Accent);
                     Ellipse(new Vector2(580, 150), 110, 80, 90, 180, NightUi.Accent);
                     ChainRushHud.DrawArrow(new Vector2(580, 230), Vector2.right, NightUi.Accent);
@@ -94,7 +97,7 @@ namespace ProtoHarness.ChainRush.Tutorial
                     GUI.Label(new Rect(196, 100, 36, 40), "+", keys);
                     Key(252, 80, 130, "CTRL", keys);
                     ChainRushHud.DrawArrow(new Vector2(435, 116), Vector2.right, NightUi.Accent);
-                    Runner(new Vector2(630, 100));
+                    Runner(new Vector2(630, 100), Vector2.right);
                     for (int i = 0; i < 4; i++)
                         NightUi.Block(new Rect(540, 70 + i * 20, 65, 3), NightUi.Accent);
                     ChainRushHud.DrawBoostGauge(510, 180, 1f, 0f, -1, 0f, -1, breath, small);
@@ -133,15 +136,24 @@ namespace ProtoHarness.ChainRush.Tutorial
             style.alignment = alignment;
         }
 
-        // The other figures keep their arrow as it was: Vector2.up is (0, 1), down the canvas toward the body. Whether they
-        // should turn too is left open (Codex review 2026-12-02, HANDOFF).
-        private static void Runner(Vector2 at) => Runner(at, Vector2.up);
-
-        // A runner seen from above, its nose an arrow 25 px from its center toward heading (HUD coordinates, y down).
+        // A runner seen from above (shoulders, torso, helmet, dark visor) turned toward heading, with its nose arrow
+        // 24 px ahead along heading (HUD coordinates, y down; PROPOSAL_TUTORIAL_VISUALS T2a).
         private static void Runner(Vector2 at, Vector2 heading)
         {
-            NightUi.Block(new Rect(at.x - 10, at.y - 15, 20, 30), NightUi.Accent);
-            ChainRushHud.DrawArrow(new Vector2(at.x, at.y - 25), heading, NightUi.Accent);
+            Vector2 dir = heading.sqrMagnitude > 1e-6f ? heading.normalized : Vector2.right;
+            Matrix4x4 previous = GUI.matrix;
+            float angle = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+            GUI.matrix = previous * Matrix4x4.TRS(new Vector3(at.x, at.y, 0f), Quaternion.Euler(0f, 0f, angle), Vector3.one);
+            // Ink outline behind the silhouette so it reads cleanly against the dark figure canvas.
+            NightUi.Block(new Rect(-14f, -17f, 24f, 34f), NightUi.Panel);
+            // Shoulders and tapered torso along +X (heading).
+            NightUi.Block(new Rect(-10f, -15f, 14f, 30f), NightUi.Accent);
+            NightUi.Block(new Rect(-13f, -10f, 22f, 20f), NightUi.Accent);
+            // Helmet and front visor facing +X.
+            NightUi.Block(new Rect(-2f, -7f, 13f, 14f), Color.white);
+            NightUi.Block(new Rect(6f, -5f, 5f, 10f), NightUi.Panel);
+            GUI.matrix = previous;
+            ChainRushHud.DrawArrow(at + dir * 24f, dir, NightUi.Accent);
         }
 
         private static void Swing(Vector2 center)
@@ -150,7 +162,8 @@ namespace ProtoHarness.ChainRush.Tutorial
             Ellipse(center, 60, 60, 0, 270, NightUi.Accent);
             NightUi.Block(new Rect(center.x - 7, center.y - 7, 14, 14), NightUi.Muted);
             Line(center, center + new Vector2(90, 0), NightUi.Accent);
-            Runner(center + new Vector2(90, 0));
+            // Clockwise orbit: at the rightmost point the runner travels down the canvas (+Y).
+            Runner(center + new Vector2(90, 0), Vector2.up);
             ChainRushHud.DrawPoleMark(center.x, center.y, 0.6f, NightUi.Action, null);
             ChainRushHud.DrawArrow(center + new Vector2(0, -60), Vector2.right, NightUi.Accent);
         }

@@ -152,7 +152,7 @@ namespace ProtoHarness.ChainRush.Tutorial
         {
             new Stage("전진 · 정지", "↑ 로 달리고 ↓ 로 멈춥니다.\n목표 지점 안에 정확히 멈춰 보세요.", new[]
                 {
-                    new Page("빛기둥이 목표입니다", "금색 빛기둥과 사각형 표시가 목표 지점을 알려줍니다.\n화면 밖에 있으면 화살표가 그 방향을 가리킵니다.", TutorialFigures.Kind.Goal),
+                    new Page("빛기둥이 목표입니다", "보라색 빛기둥과 GOAL 꺾쇠 표시가 목표 지점을 알려줍니다.\n화면 밖에 있으면 화살표가 그 방향을 가리킵니다.", TutorialFigures.Kind.Goal),
                     new Page("달리고, 멈추기", "↑ 를 누르고 있으면 앞으로 달립니다.\n↑ 를 떼고 ↓ 로 브레이크를 걸어 목표 원 안에 멈추세요.", TutorialFigures.Kind.Drive),
                 },
                 Zone(GoalKind.Reach, 0f, 60f, 10f, "↑ 를 누르고 있으면 달립니다.\n앞에 보이는 빛기둥까지 달리세요."),

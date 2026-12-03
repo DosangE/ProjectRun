@@ -5,6 +5,7 @@ using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Track;
 using ProtoHarness.ChainRush.Tutorial;
+using ProtoHarness.ChainRush.Visuals;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -231,6 +232,21 @@ namespace ProtoHarness.Tests.EditMode
                 Object.DestroyImmediate(setup.Track);
                 Object.DestroyImmediate(runner);
             }
+        }
+
+        [Test]
+        public void GoalColor_IsWellSeparatedInHueFromPoleYellowAndBoostMint()
+        {
+            Assert.That(HueDistanceDegrees(TutorialDirector.GoalColor, NightUi.Action), Is.GreaterThanOrEqualTo(60f), "Goal vs pole yellow");
+            Assert.That(HueDistanceDegrees(TutorialDirector.GoalColor, NightUi.Accent), Is.GreaterThanOrEqualTo(60f), "Goal vs boost mint");
+        }
+
+        private static float HueDistanceDegrees(Color a, Color b)
+        {
+            Color.RGBToHSV(a, out float ha, out _, out _);
+            Color.RGBToHSV(b, out float hb, out _, out _);
+            float diff = Mathf.Abs(ha - hb) * 360f;
+            return Mathf.Min(diff, 360f - diff);
         }
     }
 }
