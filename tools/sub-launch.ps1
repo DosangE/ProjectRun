@@ -153,7 +153,8 @@ if ($allow -ne '없음') {
 if ($commit -eq '허용' -and $allowList.Count -eq 0) { Exit-Refuse '허용 경로가 없음인데 커밋을 허용했다.' }
 
 # --- 5. 띄우기 ---
-$orcaArgs = @('agent', 'launch', '--agent', $Agent, '--worktree', "path:$g", '--model', $Model)
+# 터미널로 띄운다: 메인이 `orca terminal read`·`wait` 로 결과를 읽고 끝났는지 확인한다(chat 탭은 읽을 수 없다).
+$orcaArgs = @('agent', 'launch', '--agent', $Agent, '--worktree', "path:$g", '--surface', 'terminal', '--model', $Model)
 if ($Effort -ne '') { $orcaArgs += @('--effort', $Effort) }
 $orcaArgs += @('--prompt', $prompt, '--json')
 if ($DryRun) {
