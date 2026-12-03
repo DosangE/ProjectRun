@@ -28,6 +28,11 @@
 - **Unity 작업은 메인 트리 하나에서 직렬**이다(CLAUDE.md §9-2). 서브 세션은 Unity 경로를 쓰지 않고 Unity·Blender MCP 를 부르지 않는다 — 구현·컴파일·테스트는 메인 세션 몫이다. 병렬로 넘길 수 있는 일이면 착수 줄에 `병렬 후보: <에이전트>` 를 붙인다.
 - **자동 파견** — 승인된 `배정:` 에 따라 메인이 `tools/sub-launch.ps1` 로 서브 세션을 띄우는 것은 `docs/RULES/BRANCHING.md` §9-4 6 의 시범을 통과한 뒤에 켠다. 그 전에는 사용자가 지시할 때만 띄운다. `tools/agy-run.ps1` 은 자동으로 부르지 않는다(아래 §7-6, 실행하는 동안 모든 트리가 멈춘다).
 - **사용자가 Orca 에서 직접 연 Codex·Antigravity 세션**도 같은 표를 따른다. 입구는 `AGENTS.md` 다.
+- **Antigravity 가 메인 세션일 때** (사용자 2026-12-03, `docs/DECISIONS.md` 2026-12-03 "Orca Antigravity 메인 세팅"):
+  - Unity 전체 메인 작업(탐색·설계·구현·Unity MCP 검증)을 메인 트리에서 직렬로 직접 한다. 표의 `unity-*` Agent 행은 메인 직접으로 읽는다. 할 수 있는 일의 범위는 §7-6 "쓰는 곳" 표의 구현 행이다.
+  - `.claude/agents/` 서브에이전트는 Claude 전용이다. 비-Unity 병렬 작업은 `tools/sub-launch.ps1` 로 Claude·Antigravity Orca 서브 세션에 맡긴다(`docs/RULES/BRANCHING.md` §9-4 6).
+  - 병합 전 자동 검토(사용자 지시 없이 1회): ① Claude 독립 검토·체크리스트 — `tools/agent-relay.ps1 -Target claude -Role review -Base dev -RunId <고유ID> -PromptFile <지시서> -Model claude-opus-5-5 -Effort high`, 방식은 §7-5 "리뷰 규모" ② Codex 리뷰는 메인 세션이 아니라 `구현:` 기준으로 정한다 — `구현: antigravity` 의 §7-5 "리뷰 규모" Tier 1~3 `Assets/` 변경이거나, Antigravity 메인에서 Claude 서브에 위임해 `구현: claude` 인 변경(하네스 파일 포함) 등 §7-6 교차 검토 표에서 Codex 검토가 필요하면 `codex --sandbox read-only review --base dev`(§7-5 "쓰는 곳")를 1회 지시 없이 부른다. 누가 `검토:` 가 되는지는 §7-6 교차 검토 표다.
+  - Antigravity 세션에서 `git` 쓰기, `tools/sub-launch.ps1`·`orca` CLI, `tools/agent-relay.ps1`, `codex --sandbox read-only review` 는 샌드박스 밖(`BypassSandbox: true`)에서 실행해야 한다.
 - 하네스 파일(§7-6 목록)을 바꾸는 배정은 어느 행이든 구현하지 않은 모델의 검토와 **사용자 승인**이 함께 필요하다(§7-6 교차 검토 표).
 
 **모델·노력을 넘기는 곳**
@@ -78,12 +83,13 @@
 
 `codex` 플러그인(`/codex:*`)은 다른 모델 계열의 에이전트를 부른다. 구현자(Claude)와 다른 눈이 필요한 곳에만 쓴다 (`docs/DECISIONS.md` 2026-10-26 "Codex 역할"). Codex 쪽 설정·훅 사실은 `AGENTS.md` 에 있다.
 
-**쓰는 곳** — 넷 다 읽기 전용이다.
+**쓰는 곳** — 모두 읽기 전용이다.
 
 | 용도 | 명령 (`<cc>` = 플러그인의 `scripts/codex-companion.mjs`) | 언제 | 에이전트가 스스로 부르나 |
 |---|---|---|---|
 | 계획 반박 | `node <cc> adversarial-review --wait <초점>` | §3-2 합의 요청서를 `docs/` 파일로 둔 뒤, 승인 **전에**. 반박과 그에 대한 답을 요청서에 붙여 승인을 받는다 | 사용자가 지시할 때만 |
 | 설계·정합성 리뷰 | `node <cc> adversarial-review --wait --base dev <초점>` | `feature → dev` 병합 전. §0/§1/§5/§4-4 체크리스트는 아래 "리뷰 규모" 대로 맡는다 | **`구현:` 에 `codex` 가 없는 브랜치는 1회 지시 없이 부른다**(시각 작업을 사용자가 `antigravity` 검수 하나로 독립 검토하게 정했으면 생략해도 된다). 다시 부르는 것은 지시가 있을 때만 |
+| ↳ Antigravity 메인 세션 | 네이티브 `codex --sandbox read-only review --base dev` (플러그인 `<cc>` 는 Claude 세션 것이다. 옵션 없이 실행하면 기본 프로필의 `workspace-write` 로 돌아 읽기 전용 리뷰 규칙에 어긋난다 — 2026-12-03 실측) | `구현:` 에 `codex` 가 없고 §7-6 교차 검토 표(예: `구현: antigravity` 의 아래 "리뷰 규모" Tier 1~3 `Assets/` 변경, 또는 Antigravity 메인에서 Claude 서브에 위임한 `구현: claude` 변경)에 따라 Codex 검토가 필요할 때 `feature → dev` 병합 전 (§7-0 "Antigravity 가 메인 세션일 때") | 1회 지시 없이 부른다. 다시 부르는 것은 지시가 있을 때만 |
 | 넓은 탐색 | `node <cc> task --wait "<읽기 전용 …>"` | §7-3 "파견한다" 에 해당할 때(독립 영역 3개 이상 등). 1–2 파일은 직접 읽는다 — Codex 는 호출 한 번의 고정비가 크다(2026-10-26 T1: 파일 2개에 입력 407k) | 사용자가 지시할 때만 (§7-3) |
 | 막혔을 때 진단 | `node <cc> task --wait "<읽기 전용 …>"` | §4-5 에서 3번 실패한 뒤, 보고하는 다음 후보 중 하나로 | 사용자가 지시할 때만 |
 
@@ -152,12 +158,15 @@ Antigravity(`agy`)는 세 번째 모델 계열(Gemini)이다 (`docs/DECISIONS.md
 | 조사 (외부 API·패키지 문서·레퍼런스가 필요한 작업) | ❌ | 출처 URL 을 붙인다. 코드에 대한 말은 `경로:줄` (§7-4) |
 | 시각 검수 (렌더·스크린샷) | ❌ | 지적만 한다. 채택은 사용자가 정한다 |
 | 막혔을 때 진단 (§4-5 에서 3번 실패한 뒤) | ❌ | 가설과 확인 방법을 나눠 적는다 |
-| 작은 구현 (UI·`tools/`·`fix/`) | ✅ | §3 합의와 §9 브랜치. 시뮬·씬·프리팹·에셋은 맡기지 않는다 |
+| 작은 구현 (UI·`tools/`·`fix/`) — `tools/agy-run.ps1`(`-Role fix`)·Orca 서브 세션 | ✅ | §3 합의와 §9 브랜치. 서브 세션은 비-Unity sparse 트리만(`docs/RULES/BRANCHING.md` §9-4). 시뮬·씬·프리팹·에셋은 맡기지 않는다 |
+| Unity 전체 메인 작업 — **Antigravity 가 메인 세션일 때** | ✅ | 메인 트리에서 직렬로, 시뮬·씬·프리팹·에셋 포함. §3 합의·CLAUDE.md §0·§9 를 지킨다. 병합 전 검토는 §7-0 "Antigravity 가 메인 세션일 때" |
 
 - 무인 실행(`/goal`·`/schedule`)과 같은 작업 트리의 병렬 쓰기는 하지 않는다. 예외는 아래 "Claude 가 agy 를 부를 때" 하나다. `--dangerously-skip-permissions`·Turbo·`always-proceed` 로 돌리지 않는다.
 - 검토·검수는 **Gemini 모델로** 한다. Antigravity 안에서 Claude 모델을 고르면 다른 계열이 아니다.
 - Antigravity 가 만든 커밋에는 `Assisted-by: Antigravity (<모델 이름>)` 줄을 붙인다. git 작성자가 사용자와 같아 이 줄이 없으면 누가 썼는지 남지 않는다.
 - Unity·Blender MCP 는 사용자가 그 작업에서 허락할 때만 쓴다. 에디터와 Blender 는 한 번에 한쪽만 쓴다 (CLAUDE.md §7 병렬 절대 금지).
+- **Antigravity 의 Blender MCP** — 사용자 머신 로컬 `~/.gemini/config/mcp_config.json` 에 `blender`(`uvx mcp-for-blender@2.2.7`, env `BLENDER_MCP_SAFE_MODE=1`·`DISABLE_TELEMETRY=true`)를 등록해 둔다(사용자 설정이라 PC 마다). 메인 트리에서만 사용자 허락 아래 쓴다 — 서브 트리에서는 `guard.ps1` 이 막는다(`docs/RULES/BRANCHING.md` §9-4 6). 외부 에셋·생성형 도구(`search_assets`·`import_asset`·`generate_3d`)는 쓰지 않는다(`.claude/agents/blender-artist.md` 와 같은 제약). 이 금지는 메인 트리에서 **규칙으로만 지킨다** — `guard.ps1` 은 메인 트리의 MCP 호출을 통과시키므로 기계로 막지 않는다. 다른 도구와 동시에 쓰지 않는다.
+- **Antigravity 메인에서 하네스 파일을 고칠 때** — 아래 `guard.ps1` 이 Antigravity 의 편집을 deny 한다. 우회하지 않고 승인된 Claude 서브 세션(sparse 트리, `docs/RULES/BRANCHING.md` §9-4 6)이나 사용자에게 맡긴다.
 - 작업 트리 하나에 쓰는 도구는 한 번에 하나다. 다른 도구로 넘길 때는 쓰던 쪽이 커밋하거나 남은 변경을 보고한 뒤 넘긴다. 비-Unity sparse worktree(`docs/RULES/BRANCHING.md` §9-4)는 별도 작업 트리로 본다.
 
 **교차 검토** — 구현한 모델 계열은 그 변경의 검토자가 될 수 없다. 병합 메시지에 `구현:`·`검토:` 를 적는다 (CLAUDE.md §9-2).
