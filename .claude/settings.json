@@ -47,6 +47,17 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "mcp__unity-mcp__.*|mcp__UnityMCP__.*|mcp__blender__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${CLAUDE_PROJECT_DIR}/tools/hooks/guard.ps1"],
+            "timeout": 15
+          }
+        ]
       }
     ],
     "PostToolUse": [

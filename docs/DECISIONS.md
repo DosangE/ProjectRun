@@ -10,6 +10,37 @@
 
 ---
 
+## 2026-12-02 · 작업별 모델 배정과 Orca 서브 세션 1단계 (`docs/orca-model-routing`, `PROPOSAL_ORCA_MODEL_ROUTING.md` v4, D1~D7·Q0~Q6)
+
+**결정** (사용자 2026-12-02 "추천대로", "'나'를 원한다", "추천대로 가+나 / 1~5 ㅇㅇ", "추천대로 받아들이겠다. 진행해봐")
+- **배정표** — 요청마다 착수 한 줄(`분류 → 대상 → 에이전트 / 모델 / 노력`)을 쓰고, 파견·서브 세션은 §3-2 요청서의 새 `배정:` 줄로 계획과 함께 승인받는다(CLAUDE.md §3-2·§7-3, `SUBAGENTS.md` §7-0). 고르는 것은 자동, 부르는 것은 기존 승인 관문 그대로.
+- **노력** — `unity-explorer`·`unity-implementer`·`unity-verifier` 를 high → **medium**. 구현 대상이 §7-5 Tier 1 경로에 닿거나 공개 API 를 바꾸면 호출 때 `effort: high`. 2026-10-10 "서브에이전트 모델·노력 고정"(`docs/archive/DECISIONS-2026-10.md`)을 이 세 에이전트에 대해 개정한다 — 그때 걱정한 "넘기기를 빠뜨리면 조용히 기본값"은 착수 줄로 드러나고, Tier 1 변경은 병합 전 `unity-reviewer`(high)·Codex 가 받친다. 호출 `effort` 가 frontmatter 를 이기는 것은 공식 문서(`code.claude.com/docs/en/sub-agents`, v2.1.292+; 이 PC 2.1.334, `CLAUDE_CODE_EFFORT_LEVEL`·`CLAUDE_CODE_SUBAGENT_EFFORT` 미설정)로 확인했다.
+- **병렬 방식** — Claude 가 메인이고, 토큰을 나누려고 **Orca 서브 세션**을 쓴다: 메인 트리(Unity 에디터 하나)에서 메인 세션이 Unity 작업을 직렬로 하는 동안, Unity 폴더가 없는 sparse 트리(§9-4)에 claude·antigravity 세션을 띄워 조사·설계·문서·도구 일을 맡긴다(`BRANCHING.md` §9-4 6). Codex 서브는 companion 읽기 전용만. 서브는 `tools/sub-launch.ps1` 로만 띄운다(파견문 `승인:`·`브랜치:`·`대상 SHA:`·`허용 경로:`·`커밋:` 검사 + 파견 기록).
+- **차단** — `guard.ps1` 이 메인이 아닌 트리에서 연 세션의 Unity·Blender MCP(`unity-mcp`·`UnityMCP`·`blender`), 다른 트리·허용 범위 밖 파일 편집, `git commit` 의 `-n`·`--no-verify`·범위 밖 경로·파견 기록과 어긋난 커밋을 막는다. 허용 범위 목록은 `tools/hooks/sparse-cone.ps1` 하나로 모았다.
+- **Orca 새 워크트리(가)와 직접 만들기(나)** — 지금은 (나)(§9-4 3 절차)만. (가)는 Orca 설정 스크립트 `tools/hooks/orca-setup.ps1` 이 만든 직후 sparse 로 바꾸는 경로이고, 시범(실패·취소·재시도에서 에이전트가 시작되지 않는지) 통과 뒤에 켠다. 자동 파견도 시범 뒤.
+- **Orca 설정** — 새 워크트리 기준 브랜치 `dev`(`orca repo set-base-ref`), git 으로 만든 트리 표시 `show`. 트리 목록은 `git worktree list` 를 믿는다. 다 쓴 서브 트리는 바로 지운다.
+- **남는 위험 수용(Q6)** — 서브의 셸·자식 프로세스가 메인 트리에 쓰는 것은 기계로 막지 못한다. 파견문에서 금지하고 메인은 자기가 만들지 않은 변경을 보면 멈춘다.
+
+**이유** — 지시서(`docs/projectrun_model_routing_task.md`, 메인 체크아웃 미추적)는 단계별 자동 배정을 원했지만, 현행 규칙은 파견·Antigravity 를 사용자 지시로만 열어 둔다. `agy-run` 은 실행하는 동안 모든 트리를 멈춰야 해(2026-12-02 계획 실행이 다른 트리의 커밋으로 exit 12) 병렬과 맞지 않는다. Unity 는 폴더마다 별도 프로젝트(`Library/` 재생성, 에디터 둘이면 MCP 대상이 갈림)라 서브 트리에 Unity 폴더를 두지 않는 것이 가장 단순한 격리다.
+
+**검토했으나 버린 대안**
+- ⓑ Orca 전체 체크아웃 트리를 허용하고 훅으로 `Assets/` 쓰기만 막기 — Codex v1 반박: 셸 쓰기·`UnityMCP` 이름·Codex/agy 훅의 MCP 미탐지·§0 Git 위반. ⓑ' `.cs` 쓰기 허용 — `[InitializeOnLoad]` 에디터 자동 실행 코드(`ChainRushSceneBuilder.cs:15`), 통합 검증·테스트 증거 절차 부재. 구현 병렬은 쓰기 격리·병합 절차를 해결한 다음 요청서로.
+- `unity-mcp`·`blender` 를 사용자 전역에서 빼고 메인 경로에만 등록 — 같은 서버를 다른 Unity 프로젝트들이 써서 버림. 저장소 훅으로 막는다.
+- Claude 가 `agy-run` 으로 agy 를 자동 호출(가) — 위 전역 정지 문제. 사용자가 연 agy 세션(나)과 서브 세션으로 대신한다.
+
+**교차 검토** — Codex `adversarial-review` 계획 반박 2회(v1 needs-attention 높음 7·중간 1, v3 needs-attention 높음 5·중간 3, 근거 줄 대조 일치). 구현 후 리뷰 1회(working tree, needs-attention 높음 6·중간 5, 근거 줄 대조 일치) → 전부 반영: 파견별 `허용 경로` 를 편집·커밋에 집행, 커밋 후보를 스테이지(`--cached --no-renames`)로 보고 `-a`·`-i`·`-o`·`--amend`·경로 인자 거부, 8.3·junction 경로 거부, 세션 트리 불명이면 MCP 거부, 래퍼가 대상 트리의 정책 파일 해시 대조·원자적 예약(`CreateNew`)·`-Close -Ended`·파견문 머리 블록·키 중복·큰따옴표·길이 검사·`startHead` 기록, `orca-setup` 에 트리 관리 폴더 생성 10분 이내·하위 폴더 거부·단계별 실패 보고, PS 5.1 네이티브 stderr 예외(`Stop`+`2>&1`) 회피, `tools/select-tests.ps1`·`reindex.ps1`·`test-runs.ps1` 서브 편집 거부, §7-0 승인 열을 §7-3·§7-6 원본 조항에 연결. 재리뷰 1회(사용자 2026-12-03 "리뷰진행", needs-attention 높음 3·중간 3; 앞 11건 중 5건 해소·6건 부분, 근거 줄 대조 일치) → 반영: 서브 커밋 옵션을 허용 목록으로(`--interactive`·`-p`·`--dry-run` 등 거부, `-uall`·`-S`·`--gpg-sign` 통과), 대상 경로에 변수가 있거나 `--git-dir`·`--work-tree`·`GIT_*` 가 있는 `git commit` 은 어느 트리든 거부(cwd 대체 제거), 파견 기록을 한 번만 완성해 쓰고 orca 실패 때도 남김(결과는 `.launch.txt`), 빈·깨진 기록은 편집·커밋 거부, 8.3 별칭은 `GetFullPath` 펼침에 맡기고 `~숫자` 검사 제거, 재분석 지점 검사는 세션 트리(래퍼는 메인 트리)의 상위 폴더를 빼고, `orca-setup` 나이 한도 고정·바꾼 뒤 확인도 단계별 실패 처리, §7-0 에 `Assets/` 밖 구현 행과 설계 행 승인 조건, §9-4 7 에 나이 조건·남는 한계·시범 조건 추가. 두 번째 재리뷰는 하지 않았다.
+
+**검증** (2026-12-02, sparse 트리 `ProtoHarness-wt/orca-model-routing`)
+- `guard.ps1` 판정표 59건 모두 기대값(재리뷰 대응 11건: 커밋 `-uall`·`-S --signoff -q`·`--gpg-sign` 통과, `--interactive`·`-p`·`--dry-run`·`-C "$X"`(메인)·`--work-tree=`(메인) 거부, `~2` 든 새 파일 통과, 빈 기록에서 편집·커밋 거부; 45c 는 디스크에 없는 `~숫자` 이름이라 통과로 바뀜). 그 전 48건(첫 29건 + 리뷰 대응 19건: 메인 전용 도구 편집, 트리 밖 세션 MCP, 커밋 `-a`·`-am`·`--amend`·경로 인자·`--` 경로·`-m -nope` 값 통과·`-c` 재지정, 파견 `허용 경로` 편집 통과/거부·`없음`·스테이지한 범위 밖 파일, junction·8.3 별칭으로 메인 `Assets/`, 자기 트리 8.3 별칭 통과, 없는 8.3 이름). 메인 트리가 그사이 `dev` 로 바뀌어 `git -c … commit` (메인) 경우는 기존 main/dev 거부로 나왔다. 첫 29건: 메인/서브/Orca 전체 트리 × MCP 3종, Claude Edit/Write·agy `edit_file`/`write_file`·Codex `apply_patch` 경로, 서브 커밋 `-n`·`--no-verify`·`git -C <서브> commit -n`, 파견 기록 브랜치 불일치·`커밋: 금지`·일치, 회귀(`git clean -n`, sparse `set` 정·오, 메인 `ProjectSettings/` ask).
+- `sub-launch.ps1` 거부: codex, antigravity+Claude 모델, 메인 트리, 비-sparse Orca 트리, 깨끗하지 않은 서브 트리(모두 exit 2). `orca-setup.ps1` 거부: 메인 트리, 이미 sparse, HEAD≠dev(`nautilus`), `GIT_DIR` 설정(모두 exit 2, 대상 상태 불변 확인). 리뷰 반영 뒤 재실행: 위 거부 모두 유지, `-Close` 에 `-Ended` 없으면 거부, `orca-setup` 이 이 sparse 트리(1,243분)·`nautilus`(1,344분)를 '방금 만든 트리가 아니다' 로, 하위 폴더 입력을 거부. 처음 실행에서 `GIT_*` 전부를 막아 Git Bash 의 `GIT_ASKPASS` 로 모두 거부됐다 → 대상을 바꾸는 변수 목록(`sparse-cone.ps1` `gitRedirectVars`)으로 좁혔다.
+- `tools/sync-agents.ps1` "이미 일치", `git diff -- .codex` 0줄.
+
+**남은 것** — 시범(§9-4 6: claude·antigravity 서브 각 1회, 실제 모델·노력 대조, MCP·범위 밖 편집 거부, 메인 무중단), (가) 시범(§9-4 7), Orca 앱의 설정 스크립트를 `pnpm install` → `orca-setup.ps1` 로 바꾸기(사용자, CLI 불가), 묶음 B(`agent-relay.ps1` 리뷰 노력 기본값·`result.json` 노력 기록, `agy-run.ps1 -Resume` 모델 대조, `harness-cost.py` 워크트리 세션 합산), 구현 병렬(2단계 요청서), 비-sparse Orca 트리 `nautilus`·`ridgehead` 정리(현행 §0 위반 상태, 사용자 승인 뒤).
+
+**확인 못 한 것** — Orca 설정 스크립트가 에이전트 시작 전에 끝나는지·어느 폴더·셸에서 도는지, `orca agent launch` 실제 실행(이번엔 DryRun 만), Antigravity·Codex 세션의 MCP 를 런처에서 숨길 수 있는지, Claude 서브에이전트의 실제 노력을 기록으로 확인할 수 있는지, 래퍼의 파견문 검사(트리가 깨끗해야 그 단계에 닿는다 — 커밋 뒤 DryRun 으로 확인할 것)·정책 해시 불일치 거부·동시 실행 예약, `orca-setup` 성공 경로(새 트리가 없어 돌리지 않음).
+
+---
+
 ## 2026-12-02 · UI 시각 결함 1단계: 화면 밖 봉 화살표 잘림·바람 선·작은 글씨·튜토리얼 회전 그림/봉 표시·초상 MipMap (`feature/ui-visual-fixes`, `PROPOSAL_UI_VISUAL_FIXES.md` U1=(a)·U2a=(a)·U2b=(a)·U3=(a)·U4=(a))
 
 - **결정 (사용자 2026-12-02 U2a "러너에서 출발", U2b "이동 단계에선 숨김", U1·U3·U4 "권고대로", 합의 "진행", 구현 Claude)**:

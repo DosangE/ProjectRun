@@ -15,6 +15,11 @@
            (Codex 는 ask 미지원. Antigravity 의 ask·force_ask 가 확인 창을 띄우는지는 확인 못 함 —
             2026-11-24 시험은 없는 파일이 대상이라 "파일 없음" 오류가 먼저 났을 수 있다)
     deny : 경로나 명령이 비어 판정할 수 없는 Antigravity 호출, 읽다가 오류가 난 git 명령
+    deny : 서브 트리(메인이 아닌 등록 워크트리)의 세션에서 (docs/RULES/BRANCHING.md §9-4 6)
+           - Unity·Blender MCP 호출 (mcp__unity-mcp__*, mcp__UnityMCP__*, mcp__blender__*)
+           - 다른 등록 트리 안의 파일 편집, 자기 트리의 허용 목록(sparse-cone.ps1) 밖 파일 편집
+           - git commit 의 --no-verify·-n, 허용 목록 밖 경로가 있는 커밋,
+             파견 기록(tools/sub-launch.ps1)과 브랜치가 다르거나 커밋을 허용하지 않은 파견의 커밋
   해당 없으면 Claude/Codex 는 아무것도 출력하지 않고 exit 0 (= 판정 없음, 평소 권한 흐름),
   Antigravity 는 {"decision":"allow"} 를 출력하고 exit 0.
 
@@ -107,7 +112,7 @@ function Get-ProtectedReason([string]$path, [string]$root) {
     elseif ($p -match '^ProjectSettings/')                          { return "ProjectSettings/ 변경은 승인 후에만 한다. 대상: $p (CLAUDE.md §0)" }
     elseif ($p -match '^Packages/manifest\.json$')                  { return "Packages/manifest.json 변경은 승인 후에만 한다. 대상: $p (CLAUDE.md §0)" }
     elseif ($p -match '\.(unity|prefab|asset|inputactions)$')       { return "씬·프리팹·에셋·입력 YAML 은 텍스트로 수정하지 않는다. 에디터에서 한다. 대상: $p (CLAUDE.md §0)" }
-    elseif ($p -match '^((CLAUDE|AGENTS)\.md$|\.claude/(settings[^/]*\.json$|agents/)|\.codex/|\.agents/|tools/hooks/|docs/RULES/)') {
+    elseif ($p -match '^((CLAUDE|AGENTS)\.md$|\.claude/(settings[^/]*\.json$|agents/)|\.codex/|\.agents/|tools/hooks/|tools/sub-launch\.ps1$|docs/RULES/)') {
         return "하네스 파일은 승인 후에만 고치고, 구현하지 않은 모델이 검토한다. 대상: $p (CLAUDE.md §3-1, SUBAGENTS.md §7-6)"
     }
     return $null
@@ -412,8 +417,98 @@ function Get-WorktreeRoots() {
     return $script:worktreeRoots
 }
 
-# 비-Unity sparse worktree 의 승인 목록 (docs/RULES/BRANCHING.md §9-4, Q1 (a) --cone). 순서는 보지 않고 집합이 정확히 같아야 한다.
-$script:sparseSet = @('.agents', '.claude', '.codex', 'docs', 'tools')
+# 비-Unity sparse worktree 의 승인 목록·서브 트리 허용 경로·파견 기록 경로 (docs/RULES/BRANCHING.md §9-4 1). 원본은 sparse-cone.ps1 하나다.
+. (Join-Path $PSScriptRoot 'sparse-cone.ps1')
+
+# 세션(또는 대상) 폴더가 속한 등록 워크트리. @{ Root; IsMain } 또는 등록 트리 밖이면 $null. 목록을 못 읽으면 던진다.
+function Get-TreeOf([string]$dir) {
+    $roots = @(Get-WorktreeRoots)
+    try { $full = [System.IO.Path]::GetFullPath($dir).TrimEnd([char]92, [char]47) } catch { throw "폴더를 판정할 수 없다: $dir" }
+    $ic = [System.StringComparison]::OrdinalIgnoreCase
+    $best = $null
+    foreach ($r in $roots) {
+        if ([string]::Equals($full, $r, $ic) -or $full.StartsWith($r + [char]92, $ic)) {
+            if ($null -eq $best -or $r.Length -gt $best.Length) { $best = $r }
+        }
+    }
+    if ($null -eq $best) { return $null }
+    return @{ Root = $best; IsMain = [string]::Equals($best, $roots[0], $ic) }
+}
+
+# 메인이 아닌 트리(서브 트리)의 세션이 파일을 고칠 때의 판정 (docs/RULES/BRANCHING.md §9-4 6).
+# - 8.3 짧은 이름·재분석 지점을 지나는 경로는 판정할 수 없어 막는다.
+# - 다른 등록 트리 안의 경로는 막는다. 등록 트리 밖(%TEMP%·scratchpad 등)은 통과.
+# - 자기 트리 안에서는 Get-SubPathAllowed 경로만, 파견 기록이 있으면 그 허용 경로(allow) 안만 받는다(allow 가 비면 모두 막는다).
+# 메인 세션이면 $null. 셸로 쓰는 것은 여전히 판정하지 못한다 (§9-4 5).
+function Get-SubTreeWriteReason([string]$path, [string]$base, [string]$sessionDir) {
+    $doc = '(docs/RULES/BRANCHING.md §9-4 6)'
+    try {
+        $session = Get-TreeOf $sessionDir
+        if ($null -ne $session -and $session.IsMain) { return $null }
+        $full = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine([System.IO.Path]::GetFullPath($base), $path.Trim())).TrimEnd([char]92, [char]47)
+        if ($null -eq $session) { return $null }   # 이 저장소의 어느 트리도 아닌 세션 — 이 훅의 대상이 아니다
+        $alias = Get-AliasPathReason $full $session.Root
+        if ($alias) { return "서브 트리 세션의 쓰기 대상을 판정할 수 없어 막는다: $alias. 대상: $path $doc" }
+        $target = Get-TreeOf $full
+        if ($null -eq $target) { return $null }
+        if (-not [string]::Equals($target.Root, $session.Root, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return "서브 트리($($session.Root))의 세션은 다른 워크트리($($target.Root))의 파일을 고치지 않는다. 대상: $path $doc"
+        }
+        $rel = if ($full.Length -gt $target.Root.Length) { $full.Substring($target.Root.Length + 1) } else { '' }
+        if (-not (Get-SubPathAllowed $rel)) {
+            return "서브 트리에서는 $($script:sparseSet -join ', ') 아래(메인 전용 $($script:subMainOnlyFiles -join ', ') 제외)와 $($script:sparseRootFiles -join ', ') 만 고친다. 대상: $rel (docs/RULES/BRANCHING.md §9-4 1·6)"
+        }
+        $rec = Read-DispatchRecord $target.Root
+        if ($null -ne $rec -and -not (Test-DispatchAllow $rel $rec.allow)) {
+            return "이 서브 트리의 파견이 허용한 경로(허용 경로: $(if (@($rec.allow).Count) { @($rec.allow) -join ', ' } else { '없음' })) 밖이다. 대상: $rel $doc"
+        }
+    }
+    catch { return "서브 트리 쓰기를 판정하지 못해 막는다: $($_.Exception.Message). 대상: $path $doc" }
+    return $null
+}
+
+# 서브 트리에서의 git commit 판정 (docs/RULES/BRANCHING.md §9-4 6). $tgt 는 커밋할 트리 루트, $rest 는 commit 뒤 인자 전부.
+# 커밋 후보가 호출 전 인덱스로 확정되는 옵션만 허용 목록으로 받는다. 그 밖(-a·-i·-o·-p·--interactive·--amend·경로 인자 등)은 막는다.
+function Get-SubCommitReason([string]$tgt, [string[]]$rest, [string]$branch) {
+    $doc = '(docs/RULES/BRANCHING.md §9-4 6)'
+    $deny = "서브 트리 커밋은 스테이지한 것만 새 커밋으로 한다. 허용 옵션: -m -F -C -c -t -s -e -v -q -u -S, --message --file --author --date --cleanup --trailer --template --signoff --no-signoff --edit --no-edit --verbose --quiet --untracked-files --allow-empty --allow-empty-message --gpg-sign --no-gpg-sign --status --no-status"
+    $valueLong = '^--(message|file|author|date|cleanup|trailer|template|reuse-message|reedit-message)$'           # 다음 인자가 값
+    $valueLongEq = '^--(message|file|author|date|cleanup|trailer|template|reuse-message|reedit-message|untracked-files|gpg-sign)='  # =값
+    $flagLong = '^--(signoff|no-signoff|edit|no-edit|verbose|quiet|untracked-files|allow-empty|allow-empty-message|gpg-sign|no-gpg-sign|status|no-status)$'
+    for ($i = 0; $i -lt $rest.Count; $i++) {
+        $o = $rest[$i]
+        if ($o -ceq '--') { if ($i + 1 -lt $rest.Count) { return "서브 트리 커밋에 경로 인자를 주지 않는다. $deny $doc" }; break }
+        if ($o -cmatch $valueLong) { $i++; continue }
+        if ($o -cmatch $valueLongEq -or $o -cmatch $flagLong) { continue }
+        if ($o.StartsWith('--')) { return "서브 트리 커밋에서 $o 는 받지 않는다. $deny $doc" }
+        if ($o.StartsWith('-') -and $o.Length -gt 1) {
+            # 짧은 옵션 묶음. 값을 반드시 받는 글자(m F C c t)는 나머지 또는 다음 인자가 값, 선택 값(u S)은 나머지만 값이다.
+            for ($j = 1; $j -lt $o.Length; $j++) {
+                $ch = $o[$j]
+                if ('mFCct'.IndexOf($ch) -ge 0) { if ($j -eq $o.Length - 1) { $i++ }; break }
+                if ('uS'.IndexOf($ch) -ge 0) { break }
+                if ('sevq'.IndexOf($ch) -ge 0) { continue }
+                return "서브 트리 커밋에서 -$ch 는 받지 않는다(받은 인자 $o). $deny $doc"
+            }
+            continue
+        }
+        return "서브 트리 커밋에 경로 인자($o)를 주지 않는다. $deny $doc"
+    }
+    $d = Invoke-GitQuery @('-C', $tgt.Replace('\', '/'), 'diff', '--cached', '--name-only', '--no-renames', '-z', 'HEAD')
+    if ($d.Code -ne 0) { return "서브 트리의 스테이지 목록을 읽지 못해 커밋을 막는다: $($d.Err) $doc" }
+    try { $rec = Read-DispatchRecord $tgt } catch { return "파견 기록을 읽지 못해 커밋을 막는다: $($_.Exception.Message) (tools/sub-launch.ps1)" }
+    foreach ($f in @($d.Out.Split([char]0) | Where-Object { $_ -ne '' })) {
+        if (-not (Get-SubPathAllowed $f)) {
+            return "서브 트리 커밋에 허용 목록 밖 경로가 있다: $f (docs/RULES/BRANCHING.md §9-4 1·6)"
+        }
+        if ($null -ne $rec -and -not (Test-DispatchAllow $f $rec.allow)) { return "서브 트리 커밋에 파견이 허용하지 않은 경로가 있다: $f $doc" }
+    }
+    if ($null -ne $rec) {
+        if ([string]$rec.branch -ne $branch) { return "파견 기록의 브랜치($($rec.branch))와 커밋할 브랜치($branch)가 다르다 (tools/sub-launch.ps1) $doc" }
+        if ([string]$rec.commit -ne '허용') { return "이 서브 트리의 파견은 커밋을 허용하지 않았다(커밋: $($rec.commit)). 메인이 검토한 뒤 파견을 닫고(tools/sub-launch.ps1 -Close) 사용자 지시로 커밋한다 $doc" }
+    }
+    return $null
+}
 
 # sparse-checkout 이 바꿀 작업 트리가 등록된 linked 워크트리의 루트인가.
 # 메인이면 'main', 판정할 수 없거나 조건에 안 맞으면 사유 문자열, 맞으면 $null 을 돌려준다.
@@ -630,10 +725,36 @@ function Get-GitReason([string[]]$a, [string]$cwd, [string]$gitDir, [bool]$plain
     }
     elseif ($sub -eq 'commit') {
         # -C 나 --git-dir 이 가리키는 곳의 브랜치를 본다. 변수가 들어 있으면 훅이 풀 수 없어 cwd 로 판정한다.
-        if (($where -join ' ') -match '[$%]') { $where.Clear() }
+        $unresolved = ($where -join ' ') -match '[$%]'
+        # 대상을 풀 수 없으면 cwd 로 대체하지 않고 막는다 — 다른 트리(서브 트리 포함)를 가리킬 수 있다.
+        if ($unresolved) { return "git commit 의 대상 경로에 변수가 있어 어느 트리에 커밋하는지 판정할 수 없다. 경로를 글자 그대로 적는다 (docs/RULES/BRANCHING.md §9-4 6)." }
+        # 작업 트리·메타데이터를 따로 주는 형태(--work-tree·--git-dir·--bare·GIT_DIR=·GIT_* 재지정)는 인덱스와 트리를 짝지어 판정할 수 없다.
+        $pre = @(if ($k -gt 0) { $a[0..($k - 1)] })
+        if ([bool]$gitDir -or $script:GitEnvInCommand -or ($pre -cmatch '^--(git-dir|work-tree|bare)(=|$)')) {
+            return "git commit 에 --git-dir·--work-tree·--bare·GIT_* 재지정을 쓰지 않는다. 그 트리로 -C <경로> 를 주거나 그 폴더에서 부른다 (docs/RULES/BRANCHING.md §9-4 6)."
+        }
         $branch = Get-Branch (@('-C', $cwd.Replace('\', '/')) + $where.ToArray())
         if ($branch -eq 'main' -or $branch -eq 'dev') {
             return "커밋할 브랜치가 $branch 이다. main/dev 에 직접 커밋하지 않는다. 브랜치부터 만든다 (CLAUDE.md §0 Git, §9-2)."
+        }
+        if ($null -ne $branch) {
+            # 커밋할 트리가 서브 트리(메인이 아닌 등록 트리)면 경로·브랜치·파견 기록을 본다.
+            $top = Invoke-GitQuery (@('-C', $cwd.Replace('\', '/')) + $where.ToArray() + @('rev-parse', '--show-toplevel'))
+            if ($top.Code -ne 0) { return "커밋할 트리를 읽지 못해 막는다: $($top.Err) (docs/RULES/BRANCHING.md §9-4 6)" }
+            try {
+                $tree = Get-TreeOf $top.Out.Trim()
+                $cwdTree = Get-TreeOf $cwd
+            }
+            catch { return "커밋할 트리를 판정하지 못해 막는다: $($_.Exception.Message) (docs/RULES/BRANCHING.md §9-4 6)" }
+            $touchesSub = ($null -ne $tree -and -not $tree.IsMain) -or ($null -ne $cwdTree -and -not $cwdTree.IsMain)
+            # -c 는 core.worktree·core.hooksPath 같은 대상·훅 설정을 바꿀 수 있다. 서브 트리가 끼면 막는다.
+            if ($touchesSub -and $override) {
+                return "서브 트리가 걸린 git commit 에 -c·--config-env 를 쓰지 않는다. 대상·훅 설정을 바꿀 수 있다 (docs/RULES/BRANCHING.md §9-4 6)."
+            }
+            if ($null -ne $tree -and -not $tree.IsMain) {
+                $r = Get-SubCommitReason $tree.Root ([string[]]$rest) $branch
+                if ($r) { return $r }
+            }
         }
     }
     return $null
@@ -726,6 +847,24 @@ try {
         $cwd = [string]$in.workspacePaths[0]
     }
     if ([string]::IsNullOrWhiteSpace($cwd)) { $cwd = (Get-Location).Path }
+    $sessionDir = if (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_PROJECT_DIR)) { $env:CLAUDE_PROJECT_DIR } else { $cwd }
+
+    # Unity·Blender MCP 는 메인 트리의 에디터·Blender 하나에 붙는다. 서브 트리 세션이 부르면 다른 브랜치의 에디터를
+    # 자기 브랜치로 알고 검증·조작한다 (docs/RULES/BRANCHING.md §9-4 6). 서버 이름은 둘 다 있다(unity-mcp, UnityMCP).
+    if ($tool -match '^mcp__(unity-mcp|UnityMCP|blender)__') {
+        try { $tree = Get-TreeOf $sessionDir }
+        catch { Write-Decision 'deny' "Unity·Blender MCP 호출을 판정하지 못해 막는다: $($_.Exception.Message) (tools/hooks/guard.ps1)."; exit 0 }
+        if ($null -eq $tree) {
+            Write-Decision 'deny' "세션 폴더($sessionDir)가 이 저장소의 등록 워크트리 안이 아니라 메인 트리 세션인지 판정할 수 없다. Unity·Blender MCP 는 메인 트리 세션에서만 부른다 (docs/RULES/BRANCHING.md §9-4 6)."
+            exit 0
+        }
+        if (-not $tree.IsMain) {
+            Write-Decision 'deny' "서브 트리($($tree.Root))의 세션은 Unity·Blender MCP 를 부르지 않는다. 에디터는 메인 트리(다른 브랜치)에 붙어 있다. Unity 작업은 메인 세션에 넘긴다 (docs/RULES/BRANCHING.md §9-4 6)."
+            exit 0
+        }
+        Write-PassThrough
+        exit 0
+    }
 
     if ($tool -eq 'Bash' -or $tool -eq 'PowerShell' -or ($script:IsAntigravity -and $tool -eq 'run_command')) {
         $cmd = if ($script:IsAntigravity) { [string]$in.toolCall.args.CommandLine } else { [string]$in.tool_input.command }
@@ -765,6 +904,8 @@ try {
             Write-Decision 'deny' "$tool 인데 Path 가 비어 판정할 수 없다. 입력 형식을 확인하라 (tools/hooks/guard.ps1)."; exit 0
         }
 
+        $sub = Get-SubTreeWriteReason $path $cwd $cwd
+        if ($sub) { Write-Decision 'deny' $sub; exit 0 }
         $reason = Get-ProtectedReason $path $cwd
         if ($reason) {
             Write-Decision 'deny' "$reason. 승인이 있으면 사용자에게 에디터에서 하거나 직접 고치도록 청한다."
@@ -782,6 +923,8 @@ try {
         $root = $env:CLAUDE_PROJECT_DIR
         if ([string]::IsNullOrWhiteSpace($root)) { $root = $cwd }
 
+        $sub = Get-SubTreeWriteReason $path $root $sessionDir
+        if ($sub) { Write-Decision 'deny' $sub; exit 0 }
         $reason = Get-ProtectedReason $path $root
         if ($reason) {
             $decision = if ($script:MustDeny) { 'deny' } else { 'ask' }
@@ -803,6 +946,8 @@ try {
         }
 
         foreach ($path in $paths) {
+            $sub = Get-SubTreeWriteReason $path $cwd $cwd
+            if ($sub) { Write-Decision 'deny' $sub; exit 0 }
             $reason = Get-ProtectedReason $path $cwd
             if ($reason) {
                 Write-Decision 'deny' "$reason. 승인이 있으면 사용자에게 에디터에서 하거나 직접 고치도록 청한다."; exit 0

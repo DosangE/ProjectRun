@@ -1,0 +1,198 @@
+﻿<#
+.SYNOPSIS
+  Orca 서브 세션 파견 래퍼 (docs/RULES/BRANCHING.md §9-4 6, docs/RULES/SUBAGENTS.md §7-0).
+  파견문과 서브 트리를 검사한 뒤에만 `orca agent launch` 로 세션을 띄우고, 파견 기록을 남긴다.
+  guard.ps1 은 서브 트리의 파일 편집과 git commit 때 이 기록(허용 경로·브랜치·커밋 허용)을 본다.
+
+.USAGE
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/sub-launch.ps1 -Worktree <서브 트리> -PromptFile <파견문> -Agent claude|antigravity -Model <모델> [-Effort <수준>] [-DryRun]
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/sub-launch.ps1 -Status -Worktree <서브 트리>
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/sub-launch.ps1 -Close -Ended -Worktree <서브 트리>
+
+  파견문 맨 앞 머리 블록(빈 줄 전까지)에 아래 다섯 줄이 각각 정확히 한 번, 값과 함께 있어야 한다:
+    승인: <언제, 무엇이>            (CLAUDE.md §3-4)
+    브랜치: <서브 트리의 브랜치>     (§9-2)
+    대상 SHA: <40자리 커밋>          (코드를 읽는 기준. 검토 범위의 시작은 기록의 startHead)
+    허용 경로: <경로, 경로 …>        (sparse-cone.ps1 의 허용 목록 안. 읽기 전용이면 "없음")
+    커밋: 허용|금지
+  파견문 전체에서도 다섯 키의 줄은 각각 한 번만 나온다. 큰따옴표(")는 넣지 않는다, 8000자 이하
+  (Windows PowerShell 5.1 이 네이티브 인자 안의 큰따옴표를 그대로 넘기지 못한다).
+
+  -Close 는 메인이 서브 세션이 끝난 것을 확인한 뒤 -Ended 와 함께 부른다(기록 내용을 출력하고 지운다).
+  종료 코드: 0 띄움(또는 -DryRun 통과·-Close·-Status) / 2 거부 / 13 orca 실행 실패
+  Codex 는 받지 않는다 — 기존 companion(읽기 전용 샌드박스)으로 부른다 (SUBAGENTS.md §7-5).
+
+  주의: UTF-8 with BOM 으로 저장한다.
+#>
+param(
+    [string]$Worktree = '',
+    [string]$PromptFile = '',
+    [string]$Agent = '',
+    [string]$Model = '',
+    [ValidateSet('', 'low', 'medium', 'high', 'xhigh', 'max')]
+    [string]$Effort = '',
+    [switch]$DryRun,
+    [switch]$Close,
+    [switch]$Ended,
+    [switch]$Status
+)
+
+$ErrorActionPreference = 'Stop'
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[Console]::OutputEncoding = $utf8
+. (Join-Path $PSScriptRoot 'hooks\sparse-cone.ps1')
+
+function Exit-Refuse([string]$msg) { [Console]::Error.WriteLine("sub-launch: 거부 — $msg"); exit 2 }
+# 네이티브 명령. Windows PowerShell 5.1 은 Stop 에서 stderr 줄을 예외로 던지므로 이 함수 안에서만 Continue 로 둔다.
+function Invoke-Native([string]$exe, [string[]]$a) {
+    $ErrorActionPreference = 'Continue'
+    $out = & $exe @a 2>&1
+    return @{ Code = $LASTEXITCODE; Out = (@($out | ForEach-Object { "$_" }) -join "`n") }
+}
+function Invoke-Git([string[]]$a) { return (Invoke-Native 'git' $a) }
+
+if ([string]::IsNullOrWhiteSpace($Worktree)) { Exit-Refuse '-Worktree 가 없다.' }
+try { $wt = [System.IO.Path]::GetFullPath($Worktree).TrimEnd([char]92, [char]47) } catch { Exit-Refuse "경로를 읽지 못했다: $Worktree" }
+$g = $wt.Replace('\', '/')
+$record = Get-DispatchRecordPath $wt
+
+if ($Status) {
+    if (Test-Path -LiteralPath $record) { Write-Output ([System.IO.File]::ReadAllText($record, $utf8)) } else { Write-Output "파견 기록 없음: $wt" }
+    exit 0
+}
+if ($Close) {
+    if (-not $Ended) { Exit-Refuse '-Close 는 서브 세션이 끝난 것을 확인한 뒤 -Ended 와 함께 부른다. 열린 세션의 기록을 지우면 guard.ps1 이 그 세션의 허용 경로·커밋 금지를 더 보지 못한다.' }
+    if (-not (Test-Path -LiteralPath $record)) { Write-Output "파견 기록 없음: $wt"; exit 0 }
+    Write-Output ([System.IO.File]::ReadAllText($record, $utf8))
+    Remove-Item -LiteralPath $record
+    if (Test-Path -LiteralPath ($record + '.launch.txt')) { Remove-Item -LiteralPath ($record + '.launch.txt') }
+    Write-Output "파견 기록을 닫았다: $wt"
+    exit 0
+}
+
+# --- 1. 실행 환경 ---
+if (-not [string]::IsNullOrEmpty($env:PROTOHARNESS_AGENT_RUN)) { Exit-Refuse '다른 에이전트 실행 안에서 부르지 않는다 (연쇄 호출 금지).' }
+$gv = Get-GitRedirectVar
+if ($gv) { Exit-Refuse "git 대상을 바꾸는 환경 변수 $gv 가 있다. 대상 트리를 판정할 수 없다." }
+$m = $null
+if ([System.Threading.Mutex]::TryOpenExisting('Local\protoharness-agent-relay', [ref]$m)) {
+    $m.Dispose()
+    Exit-Refuse 'agy-run 또는 agent-relay 가 실행 중이다. 그 실행은 모든 트리의 변경을 막는다 (SUBAGENTS.md §7-6).'
+}
+
+# --- 2. 에이전트·모델 ---
+switch ($Agent) {
+    'antigravity' { if ($Model -notmatch '^gemini-') { Exit-Refuse "antigravity 에는 Gemini 모델만 준다(교차 검토 계열, SUBAGENTS.md §7-6). 입력: '$Model'" } }
+    'claude'      { if ($Model -notmatch '^claude-') { Exit-Refuse "claude 에는 claude-* 전체 ID 를 준다. 입력: '$Model'" } }
+    'codex'       { Exit-Refuse 'Codex 서브는 Orca 로 띄우지 않는다. companion(읽기 전용)으로 부른다 (SUBAGENTS.md §7-5).' }
+    default       { Exit-Refuse "-Agent 는 claude 또는 antigravity. 입력: '$Agent'" }
+}
+
+# --- 3. 서브 트리 ---
+$list = Invoke-Git @('-C', $g, 'worktree', 'list', '--porcelain')
+if ($list.Code -ne 0) { Exit-Refuse "git worktree list 실패: $($list.Out)" }
+$roots = @($list.Out -split "`n" | Where-Object { $_ -like 'worktree *' } | ForEach-Object { [System.IO.Path]::GetFullPath($_.Substring(9)).TrimEnd([char]92, [char]47) })
+$ic = [System.StringComparison]::OrdinalIgnoreCase
+if ($roots.Count -eq 0) { Exit-Refuse '워크트리 목록이 비었다.' }
+if ([string]::Equals($wt, $roots[0], $ic)) { Exit-Refuse "메인 트리에는 서브 세션을 띄우지 않는다: $wt" }
+if (-not (@($roots | Select-Object -Skip 1) | Where-Object { [string]::Equals($_, $wt, $ic) })) { Exit-Refuse "등록된 linked 워크트리의 루트가 아니다: $wt" }
+$alias = Get-AliasPathReason $wt $roots[0]
+if ($alias) { Exit-Refuse "서브 트리 경로를 판정할 수 없다: $alias" }
+$cone = Invoke-Git @('-C', $g, 'config', '--get', 'core.sparseCheckoutCone')
+if ($cone.Out.Trim() -ne 'true') { Exit-Refuse "cone 모드 sparse 트리가 아니다(core.sparseCheckoutCone='$($cone.Out.Trim())'). §9-4 3 또는 orca-setup.ps1 로 만든 트리만 받는다." }
+$sl = Invoke-Git @('-C', $g, 'sparse-checkout', 'list')
+$got = [string[]]@($sl.Out -split "`n" | Where-Object { $_ -ne '' }); [Array]::Sort($got, [System.StringComparer]::Ordinal)
+$want = [string[]]@($script:sparseSet); [Array]::Sort($want, [System.StringComparer]::Ordinal)
+if ($sl.Code -ne 0 -or ($got -join ',') -cne ($want -join ',')) { Exit-Refuse "sparse 목록이 승인 목록과 다르다: $($got -join ',')" }
+foreach ($d in $script:unityDirs) { if (Test-Path -LiteralPath (Join-Path $wt $d)) { Exit-Refuse "서브 트리에 $d 가 있다." } }
+$st = Invoke-Git @('-C', $g, 'status', '--porcelain=v1', '-uall')
+if ($st.Code -ne 0 -or $st.Out.Trim() -ne '') { Exit-Refuse "서브 트리가 깨끗하지 않다(파견 전에 커밋하거나 보고한다): $($st.Out.Trim())" }
+$br = (Invoke-Git @('-C', $g, 'branch', '--show-current')).Out.Trim()
+if ($br -eq '' -or $br -eq 'main' -or $br -eq 'dev') { Exit-Refuse "서브 트리의 브랜치가 '$br' 다. main·dev·detached 에서는 띄우지 않는다 (§9-2)." }
+$startHead = (Invoke-Git @('-C', $g, 'rev-parse', 'HEAD')).Out.Trim()
+
+# 서브 트리가 이 래퍼와 같은 차단 정책(훅·매처)을 갖고 있어야 한다. 옛 dev 에서 만든 트리에는 MCP 거부가 없다.
+$myRoot = Split-Path -Parent $PSScriptRoot
+foreach ($f in @('.claude/settings.json', 'tools/hooks/guard.ps1', 'tools/hooks/sparse-cone.ps1', '.codex/hooks.json', '.agents/hooks.json')) {
+    $a = Join-Path $myRoot $f; $b = Join-Path $wt $f
+    if (-not (Test-Path -LiteralPath $b -PathType Leaf)) { Exit-Refuse "서브 트리에 $f 가 없다." }
+    if ((Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $b -Algorithm SHA256).Hash) {
+        Exit-Refuse "서브 트리의 $f 가 이 래퍼($myRoot)의 것과 다르다. 서브 트리에 최신 dev 를 병합하거나 같은 정책의 트리에서 래퍼를 부른다."
+    }
+}
+
+# --- 4. 파견문 ---
+if ([string]::IsNullOrWhiteSpace($PromptFile) -or -not (Test-Path -LiteralPath $PromptFile -PathType Leaf)) { Exit-Refuse "-PromptFile 이 없다: '$PromptFile'" }
+$prompt = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $PromptFile).Path, $utf8).TrimStart([char]0xFEFF)
+if ($prompt.Contains('"')) { Exit-Refuse '파견문에 큰따옴표(")가 있다. 네이티브 인자로 그대로 넘어가지 않는다 — 다른 따옴표로 바꾼다.' }
+if ($prompt.Length -gt 8000) { Exit-Refuse "파견문이 8000자를 넘는다($($prompt.Length)). 줄이거나 자세한 내용은 트리 안 문서를 가리킨다." }
+$head = ($prompt -split "\r?\n\s*\r?\n", 2)[0]
+$keys = @('승인', '브랜치', '대상 SHA', '허용 경로', '커밋')
+$vals = @{}
+foreach ($k in $keys) {
+    $all = [regex]::Matches($prompt, '(?m)^[ \t]*' + [regex]::Escape($k) + '[ \t]*:')
+    if ($all.Count -ne 1) { Exit-Refuse "파견문에 '$($k):' 줄이 정확히 한 번 있어야 한다(찾은 수 $($all.Count))." }
+    $mm = [regex]::Match($head, '(?m)^' + [regex]::Escape($k) + ':[ \t]*(?<v>\S[^\r\n]*?)[ \t]*\r?$')
+    if (-not $mm.Success) { Exit-Refuse "'$($k): <값>' 줄이 파견문 맨 앞 머리 블록(첫 빈 줄 전)에 값과 함께 있어야 한다." }
+    $vals[$k] = $mm.Groups['v'].Value
+}
+$approval = $vals['승인']; $pBranch = $vals['브랜치']; $sha = $vals['대상 SHA']; $allow = $vals['허용 경로']; $commit = $vals['커밋']
+if ($pBranch -cne $br) { Exit-Refuse "파견문의 브랜치($pBranch)와 서브 트리의 브랜치($br)가 다르다." }
+if ($sha -notmatch '^[0-9a-f]{40}$') { Exit-Refuse "대상 SHA 는 40자리 소문자 16진수로 적는다: $sha" }
+if ((Invoke-Git @('-C', $g, 'cat-file', '-e', "$sha^{commit}")).Code -ne 0) { Exit-Refuse "대상 SHA 가 이 저장소의 커밋이 아니다: $sha" }
+if ($commit -ne '허용' -and $commit -ne '금지') { Exit-Refuse "커밋 줄은 '허용' 또는 '금지': $commit" }
+$allowList = @()
+if ($allow -ne '없음') {
+    $allowList = @($allow -split '[,，]' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+    foreach ($a in $allowList) {
+        # 폴더로 적은 것(끝이 / 이거나 cone 폴더 이름 그대로)은 그 아래 파일 하나로 바꿔 본다.
+        $probe = if ($a.EndsWith('/') -or $script:sparseSet -ccontains $a) { $a.TrimEnd('/') + '/x' } else { $a }
+        if (-not (Get-SubPathAllowed $probe)) { Exit-Refuse "허용 경로가 서브 트리 허용 목록 밖이다: $a" }
+    }
+}
+if ($commit -eq '허용' -and $allowList.Count -eq 0) { Exit-Refuse '허용 경로가 없음인데 커밋을 허용했다.' }
+
+# --- 5. 띄우기 ---
+$orcaArgs = @('agent', 'launch', '--agent', $Agent, '--worktree', "path:$g", '--model', $Model)
+if ($Effort -ne '') { $orcaArgs += @('--effort', $Effort) }
+$orcaArgs += @('--prompt', $prompt, '--json')
+if ($DryRun) {
+    Write-Output "sub-launch: 검사 통과 (DryRun — 띄우지 않고 기록하지 않음)"
+    Write-Output "  트리 $wt / 브랜치 $br / 시작 HEAD $startHead / 에이전트 $Agent / 모델 $Model / 노력 $(if ($Effort) { $Effort } else { '(기본)' }) / 커밋 $commit / 허용 $(if ($allowList.Count) { $allowList -join ',' } else { '없음' })"
+    exit 0
+}
+
+# 트리별 파견을 원자적으로 예약한다(CreateNew). 이미 있으면 다른 파견이 열려 있다.
+$recDir = Split-Path -Parent $record
+if (-not (Test-Path -LiteralPath $recDir)) { New-Item -ItemType Directory -Path $recDir -Force | Out-Null }
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+$promptHash = -join ($sha256.ComputeHash($utf8.GetBytes($prompt)) | ForEach-Object { $_.ToString('x2') })
+$rec = [ordered]@{
+    worktree = $g; branch = $br; sha = $sha; startHead = $startHead; commit = $commit; allow = $allowList
+    agent = $Agent; model = $Model; effort = $Effort; approval = $approval
+    promptSha256 = $promptHash; prompt = $prompt; startedAt = (Get-Date).ToString('o')
+}
+# 기록은 한 번만 완성된 내용으로 쓰고 다시 쓰지 않는다(guard.ps1 이 쓰는 중이나 빈 기록을 보면 막는다). orca 결과는 옆 파일에 둔다.
+$launchFile = $record + '.launch.txt'
+try {
+    $fs = [System.IO.File]::Open($record, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+}
+catch [System.IO.IOException] { Exit-Refuse "이 트리에 열린 파견이 있다(한 트리에 세션 하나). 끝났으면 -Close -Ended 로 닫는다: $record" }
+$wrote = $false
+try { $bytes = $utf8.GetBytes(($rec | ConvertTo-Json -Depth 5)); $fs.Write($bytes, 0, $bytes.Length); $fs.Flush(); $wrote = $true }
+catch { [Console]::Error.WriteLine("sub-launch: 파견 기록을 쓰지 못했다: $($_.Exception.Message)") }
+finally { $fs.Dispose() }
+if (-not $wrote) { Remove-Item -LiteralPath $record; Exit-Refuse "파견 기록을 쓰지 못해 이 실행이 만든 예약을 지웠다: $record" }
+
+$res = $null
+try { $res = Invoke-Native 'orca' $orcaArgs }
+catch { $res = @{ Code = -1; Out = "orca 를 실행하지 못했다: $($_.Exception.Message)" } }
+[System.IO.File]::WriteAllText($launchFile, ("exit $($res.Code)`n" + $res.Out), $utf8)
+if ($res.Code -ne 0) {
+    # 세션이 일부 떴을 수 있으므로 기록(허용 경로·커밋 금지·한 트리 한 세션)을 그대로 둔다.
+    [Console]::Error.WriteLine("sub-launch: orca agent launch 실패 (exit $($res.Code)). 파견 기록은 남겨 두었다 — Orca 에서 이 트리에 세션이 없는 것을 확인한 뒤 -Close -Ended 로 닫는다.`n$($res.Out)")
+    exit 13
+}
+Write-Output "sub-launch: 띄움 — 트리 $wt / 브랜치 $br / 시작 HEAD $startHead / $Agent $Model / 기록 $record"
+Write-Output $res.Out
+exit 0
