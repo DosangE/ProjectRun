@@ -12,8 +12,8 @@ Unity 6 (6000.3.25f1) / URP 3D 하네싱 연습용 프로젝트.
 | 파일·폴더를 새로 만들 때 (스크립트·SO·프리팹·씬·테스트) | `docs/RULES/CONVENTIONS.md` | §1-2 폴더 지도, §1-3 형태 규칙 |
 | 컴파일·테스트를 돌리거나, "된다"·"통과"를 보고하기 전 | `docs/RULES/VERIFICATION.md` | §4-2 확정 사실, §4-2b Unity MCP, §4-3 컴파일, §4-4 테스트 |
 | `index/symbols.tsv` 를 쓰기 전, C모드 질문이 왔을 때 | `docs/RULES/LOOKUP.md` | §6-2 인덱스(선택 도구), §6-3 C모드 보류 |
-| 서브에이전트를 파견하거나 Codex·Antigravity 를 부르기 전, 그 둘로 작업하거나 교차 검토하기 전 | `docs/RULES/SUBAGENTS.md` | §7-1 7종, §7-2 병렬 OK·직렬 필수, §7-4 파견할 때, §7-5 Codex, §7-6 Antigravity·교차 검토 |
-| 브랜치를 만들거나 병합하기 전, 워크트리를 만들거나 지우기 전 | `docs/RULES/BRANCHING.md` | §9-1 이름, §9-3 알아둘 것, §9-4 비-Unity sparse worktree |
+| 서브에이전트·Orca 서브 세션을 파견하거나 Codex·Antigravity 를 부르기 전, 그 둘로 작업하거나 교차 검토하기 전, 단계별 에이전트·모델·노력을 고를 때 | `docs/RULES/SUBAGENTS.md` | §7-0 작업별 배정·모델·노력, §7-1 7종, §7-2 병렬 OK·직렬 필수, §7-4 파견할 때, §7-5 Codex, §7-6 Antigravity·교차 검토 |
+| 브랜치를 만들거나 병합하기 전, 워크트리를 만들거나 지우기 전, Orca 서브 세션을 띄우기 전 | `docs/RULES/BRANCHING.md` | §9-1 이름, §9-3 알아둘 것, §9-4 비-Unity sparse worktree (6 Orca 서브 세션, 7 Orca 로 만든 트리) |
 
 - § 번호는 옮겨도 바뀌지 않는다. 옮긴 절은 본문 자리에 `→` 한 줄로 남는다.
 - 같은 규칙을 두 곳에 쓰지 않는다. 규칙을 고칠 때는 그 규칙이 있는 **한 곳만** 고친다. (`docs/DECISIONS.md` 2026-08-25 "단일 진실 원천")
@@ -40,7 +40,7 @@ Unity 6 (6000.3.25f1) / URP 3D 하네싱 연습용 프로젝트.
 - 커밋·푸시는 사용자가 시킬 때만.
 - `git reset --hard`, `git checkout -- .`, `git restore .`(작업 트리 되돌리기), `git clean`, 강제 푸시 금지.
 - `main`, `dev` 에 직접 커밋하지 않는다. 브랜치는 `dev` 에서 분기한다. → §9
-- 워크트리 우회 금지: `--no-checkout` 없는 `git worktree add`, `-f`·`--force` 를 붙인 `git worktree add`·`remove`, `git checkout`·`switch` 의 `--ignore-other-worktrees`, `git sparse-checkout disable`·`add`·`set --stdin`, 메인 작업 트리에서의 `git sparse-checkout`. 허용하는 절차는 §9-4 하나다.
+- 워크트리 우회 금지: `--no-checkout` 없는 `git worktree add`, `-f`·`--force` 를 붙인 `git worktree add`·`remove`, `git checkout`·`switch` 의 `--ignore-other-worktrees`, `git sparse-checkout disable`·`add`·`set --stdin`, 메인 작업 트리에서의 `git sparse-checkout`. 허용하는 절차는 §9-4 하나다(Orca 새 워크트리는 §9-4 7 의 설정 스크립트가 바로 sparse 로 바꾸는 경로만, 시범 통과 뒤).
 
 **코드**
 - 빈 `catch {}`, 로그 없는 `catch`, 예외를 기본값으로 갈아치우는 fallback 금지. → §5
@@ -58,7 +58,7 @@ Unity 6 (6000.3.25f1) / URP 3D 하네싱 연습용 프로젝트.
 
 **실행**
 - Unity Editor가 열려 있는 상태에서 batch mode 실행 금지. 프로젝트 락이 충돌한다. → §4
-- 비-Unity sparse worktree 경로를 Unity Hub·Editor·batch mode·IDE 솔루션(`ProtoHarness.slnx`)으로 열지 않는다. → §9-4
+- 메인이 아닌 워크트리(sparse 서브 트리, Orca 가 만든 트리) 경로를 Unity Hub·Editor·batch mode·IDE 솔루션(`ProtoHarness.slnx`)으로 열지 않는다. 그 세션은 Unity·Blender MCP 를 부르지 않는다. → §9-4
 
 ---
 
@@ -133,6 +133,7 @@ Unity 6 (6000.3.25f1) / URP 3D 하네싱 연습용 프로젝트.
 새로 만들 것: 목적 / 경로 / 형태 (§1-1 세 줄)
 검증 방법:  무엇을 어떻게 돌려서 확인할 것인가 (§4)
 안 하는 것:  이번에 손대지 않는 범위
+배정:      (파견·서브 세션이 있을 때) 단계마다 에이전트 / 모델 / 노력 / 브랜치 / 쓰기 범위 / 커밋 허용 — `docs/RULES/SUBAGENTS.md` §7-0
 ```
 
 ### 3-3. 승인 규칙
@@ -257,7 +258,9 @@ private void Awake()
 **직접 한다**
 - 1–2 파일이면 그냥 읽는다
 - 이미 이 대화에서 읽은 것
-- **사용자가 파견을 지시하지 않았을 때** ← 현재 기본값. 예외는 병합 전 리뷰 둘뿐이다 — `docs/RULES/SUBAGENTS.md` §7-5 "리뷰 규모" Tier 1~3 의 `unity-reviewer` 1회, 같은 절 표의 Codex 설계 리뷰 1회.
+- **사용자가 파견을 지시하지 않았을 때** ← 현재 기본값. 예외는 병합 전 리뷰 둘과 승인된 `배정:` 줄이다 — `docs/RULES/SUBAGENTS.md` §7-5 "리뷰 규모" Tier 1~3 의 `unity-reviewer` 1회, 같은 절 표의 Codex 설계 리뷰 1회, §3-2 요청서의 `배정:` 줄에 적어 승인받은 파견·Orca 서브 세션.
+
+**착수 한 줄** — 요청을 받으면 작업을 시작할 때 `분류 → 대상 → 에이전트 / 모델 / 노력` 을 한 줄로 알린다(High 면 이유 한 줄, 병렬로 넘길 수 있으면 `병렬 후보: <에이전트>`). 배정 기준과 High 올림 기준은 `docs/RULES/SUBAGENTS.md` §7-0. 메인 세션의 모델·노력은 사용자의 세션 설정이고 규칙이 바꾸지 않는다.
 
 ---
 
@@ -324,4 +327,4 @@ main    안정 기준선. 마일스톤마다만 갱신하고 태그(v0.1 ...)를
 - `Packages/manifest.json`, `ProjectSettings/` 변경은 **그것만 담은 브랜치**로 분리한다. Unity 가 자동으로 바꾼 파일은 그렇게 기록한다.
 - **서브에이전트 파견 프롬프트에 `브랜치: <이름>` 줄을 `승인:` 줄과 함께 적는다** (§3-4). `unity-implementer` 는 `main`/`dev` 이거나 이름이 다르면 거부한다.
 - Unity·Blender 작업(`Assets/`·`Packages/`·`ProjectSettings/`·`art-src/`)과 `Assets/` 를 읽는 도구(`tools/select-tests.ps1`·`tools/reindex.ps1`·`tools/test-runs.ps1`)는 워크트리를 쓰지 않고 메인 작업 트리에서 직렬로 진행한다. (Unity 프로젝트가 둘이 되면 `Library/` 를 따로 만들고, 에디터가 둘이면 MCP 대상이 갈린다.)
-- 그 밖의 비-Unity 작업만 `docs/RULES/BRANCHING.md` §9-4 조건을 지키는 sparse worktree 를 쓸 수 있다. 금지 명령·실행 제한은 §0 을 따른다.
+- 그 밖의 비-Unity 작업만 `docs/RULES/BRANCHING.md` §9-4 조건을 지키는 sparse worktree 를 쓸 수 있다. Orca 로 그 트리에 서브 세션을 띄우는 것은 §9-4 6. 금지 명령·실행 제한은 §0 을 따른다.

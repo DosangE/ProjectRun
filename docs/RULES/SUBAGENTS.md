@@ -1,19 +1,51 @@
-# 서브에이전트 운영 — CLAUDE.md §7-1 · §7-2 · §7-4 · §7-5 · §7-6
+# 서브에이전트 운영 — CLAUDE.md §7-0 · §7-1 · §7-2 · §7-4 · §7-5 · §7-6
 
 > **CLAUDE.md 의 일부다. 구속력은 CLAUDE.md 와 같다.** § 번호는 CLAUDE.md 의 번호를 그대로 쓴다.
-> **읽는 시점**: 서브에이전트를 파견하거나 Codex·Antigravity 를 부르기 전, 그 둘로 작업하거나 교차 검토하기 전.
+> **읽는 시점**: 서브에이전트·Orca 서브 세션을 파견하거나 Codex·Antigravity 를 부르기 전, 그 둘로 작업하거나 교차 검토하기 전, 단계별 에이전트·모델·노력을 고를 때.
 > 파견할지 말지(§7-3 파견 기준)와 **병렬 절대 금지**는 CLAUDE.md §7 에 있다. 파견 여부는 그쪽에서 먼저 판단한다.
 > 이 내용을 고칠 때는 이 파일만 고친다. CLAUDE.md 에 사본을 두지 않는다.
+
+### 7-0. 작업별 배정·모델·노력
+
+요청을 받으면 착수 한 줄(CLAUDE.md §7-3)로 `분류 → 대상 → 에이전트 / 모델 / 노력` 을 알린다. 파견·서브 세션이 있으면 §3-2 요청서의 `배정:` 줄에 적고 계획 승인과 함께 받는다. 단계마다 따로 묻지 않는다 (`docs/DECISIONS.md` 2026-12-02 "작업별 모델 배정과 Orca 서브 세션").
+
+| 분류 | 기본 배정 | 모델 / 노력 | 부르는 방법 | 승인 |
+|---|---|---|---|---|
+| 소규모 조회 (1–2 파일, 위치 찾기) | 메인 직접 | 세션 설정 | — | 불필요 |
+| 대량 탐색 (독립 영역 3개 이상, CLAUDE.md §7-3) | `unity-explorer` | opus / medium | Agent | `배정:` 또는 사용자 지시 |
+| 설계 (시뮬 규칙·공개 API·새 시스템) | 메인, 또는 `unity-architect`·`gameplay-designer` | opus / high | 메인 직접 또는 Agent | 메인이면 §3 합의, Agent 면 §3 합의 + `배정:` |
+| 구현 (`Assets/` 의 표현·흐름, §7-5 Tier 2·4) | `unity-implementer` | opus / medium | Agent | §3 합의 + `배정:` |
+| 구현 (`Assets/` 의 §7-5 Tier 1 경로·공개 API) | `unity-implementer` | opus / **high** (호출 때 `effort: high`) | Agent | §3 합의 + `배정:` |
+| 구현 (`tools/`·`docs/`·하네스 — `Assets/` 밖) | 메인 직접, 또는 Orca 서브 세션 | 세션 설정 / `claude-opus-5-5` medium·`gemini-4-neon-medium` | 메인 또는 `tools/sub-launch.ps1` | §3 합의 (+ 서브면 `배정:`) |
+| 검증 (Unity MCP) | `unity-verifier` | opus / medium | Agent | `배정:` |
+| 체크리스트 리뷰 | `unity-reviewer` | opus / high | Agent | §7-5 "리뷰 규모" Tier 1~3 은 병합 전 1회 지시 없이(CLAUDE.md §7-3 예외) |
+| 독립 교차 검토 — claude 구현 | Codex `adversarial-review` | `gpt-6.2-sol` / config 의 `model_reasoning_effort` | companion (§7-5) | §7-5 표대로 병합 전 1회 지시 없이(CLAUDE.md §7-3 예외) |
+| 독립 교차 검토 — antigravity·codex 구현 | Claude | `claude-opus-5-5` / high | `unity-reviewer` 또는 `agent-relay.ps1 -Target claude -Role review -Model claude-opus-5-5 -Effort high` | 병합 조건(§7-6 교차 검토 표, CLAUDE.md §9-2 `검토:`). 방식은 §7-5 "리뷰 규모" |
+| 외부 조사·시각 검수 | Antigravity 서브 세션 | `gemini-4-neon-medium` (시각 검수는 `gemini-4-neon-high`) | `tools/sub-launch.ps1` (`docs/RULES/BRANCHING.md` §9-4 6) | `배정:` |
+| 비-Unity 조사·설계 초안 (병렬, 쓰기 없음) | Claude 또는 Antigravity 서브 세션 | `claude-opus-5-5` medium / `gemini-4-neon-medium` | `tools/sub-launch.ps1` | `배정:` |
+
+- **High 올림 기준** — 사전에 기계적으로 판정한다. 구현 대상이 §7-5 Tier 1 경로에 닿거나 공개 API(다른 스크립트가 부르는 시그니처)를 바꾸면 high. Tier 판정의 30줄 문턱은 여기서 쓰지 않는다. Medium 으로 시작했다가 작업 중 닿으면 CLAUDE.md §3-3 대로 멈추고 배정을 다시 올린다. High 로 올릴 때는 착수 줄에 이유 한 줄을 붙인다.
+- **Unity 작업은 메인 트리 하나에서 직렬**이다(CLAUDE.md §9-2). 서브 세션은 Unity 경로를 쓰지 않고 Unity·Blender MCP 를 부르지 않는다 — 구현·컴파일·테스트는 메인 세션 몫이다. 병렬로 넘길 수 있는 일이면 착수 줄에 `병렬 후보: <에이전트>` 를 붙인다.
+- **자동 파견** — 승인된 `배정:` 에 따라 메인이 `tools/sub-launch.ps1` 로 서브 세션을 띄우는 것은 `docs/RULES/BRANCHING.md` §9-4 6 의 시범을 통과한 뒤에 켠다. 그 전에는 사용자가 지시할 때만 띄운다. `tools/agy-run.ps1` 은 자동으로 부르지 않는다(아래 §7-6, 실행하는 동안 모든 트리가 멈춘다).
+- **사용자가 Orca 에서 직접 연 Codex·Antigravity 세션**도 같은 표를 따른다. 입구는 `AGENTS.md` 다.
+- 하네스 파일(§7-6 목록)을 바꾸는 배정은 어느 행이든 구현하지 않은 모델의 검토와 **사용자 승인**이 함께 필요하다(§7-6 교차 검토 표).
+
+**모델·노력을 넘기는 곳**
+- Claude 서브에이전트: frontmatter(`.claude/agents/<이름>.md`)가 기본값이다. 호출 때 넘긴 `effort` 가 frontmatter 를 이긴다(Claude Code v2.1.292 이상, 공식 문서 sub-agents). 환경 변수 `CLAUDE_CODE_EFFORT_LEVEL`·`CLAUDE_CODE_SUBAGENT_EFFORT` 는 둘 다 이기므로 설정하지 않는다. 호출 때 `model` 은 별칭만 받으므로 모델은 frontmatter 의 전체 ID 로 둔다.
+- Codex companion: `--model` 만 받는다. 노력은 `~/.codex/config.toml` 의 `model_reasoning_effort` 이고, 보고에는 "노력: config `<값>`" 으로 적는다.
+- `tools/agy-run.ps1`: `-Model`(기본 `gemini-4-neon-high`). `tools/agent-relay.ps1`: `-Model`·`-Effort`(기본 `medium` — 독립 리뷰면 `-Effort high` 를 적는다).
+- Orca 서브 세션: `tools/sub-launch.ps1 -Model -Effort`. 실제로 돈 모델·노력이 요청값과 같은지는 시범에서 대조한다. 확인하기 전에는 보고에 "요청값만 확인" 이라고 적는다.
+- 메인 세션의 모델·노력은 사용자의 세션 설정(`/model`)이다. 규칙은 바꾸지 않는다.
 
 ### 7-1. 7종
 
 | 에이전트 | 작업 | 쓰기 | 모델 | 노력 |
 |---|---|---|---|---|
-| `unity-explorer` | 탐색 | ❌ | `claude-opus-5-5` | high |
+| `unity-explorer` | 탐색 | ❌ | `claude-opus-5-5` | medium |
 | `unity-architect` | 구조 분석 | `docs/` 만 | `claude-opus-5-5` | high |
 | `unity-reviewer` | 리뷰 (§0/§1/§5/§4-4 체크리스트) | ❌ | `claude-opus-5-5` | high |
-| `unity-implementer` | 생성 | `Assets/` | `claude-opus-5-5` | high |
-| `unity-verifier` | 검증 (Unity MCP) | ❌ | `claude-opus-5-5` | high |
+| `unity-implementer` | 생성 | `Assets/` | `claude-opus-5-5` | medium (§7-0 기준이면 호출 때 high) |
+| `unity-verifier` | 검증 (Unity MCP) | ❌ | `claude-opus-5-5` | medium |
 | `blender-artist` | 모델링 (Blender MCP) | `art-src/` 만 | `claude-opus-5-5` | high |
 | `gameplay-designer` | 기획 (피드백 → 가설·변경안·플레이테스트 설계·요청서 초안) | ❌ | `claude-opus-5-5` | high |
 
@@ -25,7 +57,7 @@
   - `unity-reviewer`: 메인이 `git diff <base>...HEAD` 를 scratchpad 파일로 저장하고, 파견문에 그 **파일 경로와 base·HEAD 해시**, 작업 트리가 HEAD 와 같은지, **전체 `git diff --name-status <base>...HEAD` 출력**(그리고 `tools/select-tests.ps1` 변경이나 새 PlayMode 테스트가 있으면 `tools/select-tests.ps1 -Range <base>...HEAD` 실행 출력)을 적는다. 없으면 리뷰어는 리뷰하지 않고 되묻는다. 병합 전 리뷰(§7-5 "리뷰 규모")는 그 브랜치를 체크아웃하고 `Assets/` 에 커밋 안 한 변경이 없는 상태에서 파견한다 — 작업 트리가 HEAD 와 다르면 리뷰어가 `리뷰 미완료` 로 답하고, 그 결과는 병합 리뷰로 세지 않는다.
   - `unity-explorer`: 인덱스(`index/symbols.tsv`)를 쓰게 할 때만 `git rev-parse HEAD` 값을 적는다. 없으면 코드 `Grep` 으로 찾는다.
 
-- 모델·노력은 `.claude/agents/<이름>.md` frontmatter 의 `model`·`effort` 가 원본이고 이 표는 그 요약이다. 별칭(`opus`) 대신 전체 ID 로 고정해 별칭이 가리키는 모델이 바뀌어도 따라가지 않는다 (`docs/DECISIONS.md` 2026-10-10 "서브에이전트 모델·노력 고정").
+- 모델·노력은 `.claude/agents/<이름>.md` frontmatter 의 `model`·`effort` 가 원본이고 이 표는 그 요약이다. 별칭(`opus`) 대신 전체 ID 로 고정해 별칭이 가리키는 모델이 바뀌어도 따라가지 않는다 (`docs/DECISIONS.md` 2026-10-10 "서브에이전트 모델·노력 고정"). `unity-explorer`·`unity-implementer`·`unity-verifier` 의 노력은 2026-12-02 에 medium 으로 내렸고, 올리는 기준은 §7-0 이다 (`docs/DECISIONS.md` 2026-12-02 "작업별 모델 배정과 Orca 서브 세션").
 
 ### 7-2. 병렬 / 직렬
 
@@ -113,7 +145,7 @@
 
 Antigravity(`agy`)는 세 번째 모델 계열(Gemini)이다 (`docs/DECISIONS.md` 2026-11-25 "Antigravity 편입과 교차 검토"). 설정·훅 사실은 `AGENTS.md` 에 있다. Claude·Codex 와 같은 규칙(`CLAUDE.md`, `docs/RULES/`)을 따르고 사본을 만들지 않는다.
 
-**쓰는 곳** — 모두 사용자가 지시할 때만 쓴다.
+**쓰는 곳** — 사용자가 지시하거나, 승인된 `배정:` 줄(§7-0)에 있을 때만 쓴다.
 
 | 용도 | 쓰기 | 지키는 것 |
 |---|---|---|
@@ -137,10 +169,19 @@ Antigravity(`agy`)는 세 번째 모델 계열(Gemini)이다 (`docs/DECISIONS.md
 | codex | claude |
 | 하네스 파일 | 구현하지 않은 모델 **+ 사용자 승인** |
 
-- 하네스 파일: `CLAUDE.md`, `AGENTS.md`, `.claude/settings*.json`, `.claude/agents/`, `.codex/`, `.agents/`, `tools/hooks/`, `docs/RULES/`. `tools/hooks/guard.ps1` 이 파일 편집 도구로 고치는 것을 Claude 는 ask, Codex·Antigravity 는 deny 로 잡는다. 셸로 쓰는 것은 잡지 못한다 — 셸로 돌아가지 않는다 (CLAUDE.md §3-4).
+- 하네스 파일: `CLAUDE.md`, `AGENTS.md`, `.claude/settings*.json`, `.claude/agents/`, `.codex/`, `.agents/`, `tools/hooks/`, `tools/sub-launch.ps1`, `docs/RULES/`. `tools/hooks/guard.ps1` 이 파일 편집 도구로 고치는 것을 Claude 는 ask, Codex·Antigravity 는 deny 로 잡는다. 셸로 쓰는 것은 잡지 못한다 — 셸로 돌아가지 않는다 (CLAUDE.md §3-4).
 - codex 가 구현한 브랜치에서는 §7-5 의 병합 전 Codex 리뷰가 같은 계열이라 부르지 않고 `검토:` 로도 세지 않는다. Claude 검토는 §7-5 "리뷰 규모" 표를 따른다(사용자가 Codex 를 직접 쓰는 세션이면 relay 또는 Claude 세션 대조).
 - 혼합 구현(예: `구현: claude, codex`)의 독립 검토자는 `구현:` 에 없는 모델 계열이다. 혼합에서 `unity-reviewer`·Codex 리뷰는 체크리스트·설계 보조일 뿐 `검토:` 로 세지 않는다. 혼합 구현이 하네스 파일을 바꿨으면 사용자 한 사람이 모델 검토와 승인을 겸하지 않는다 — 구현하지 않은 모델이 없을 때(세 계열 모두 구현)만 사용자가 `검토: 없음 — <사용자 말>` 로 면제한다(CLAUDE.md §9-2).
 - 검토자는 지적만 하고 고치지 않는다. 고치는 것은 구현한 쪽이거나 사용자가 정한다.
+
+**Orca 서브 세션과 `agy-run` 의 차이** — 병렬로 일 하나를 통째로 넘길 때는 Orca 서브 세션(`tools/sub-launch.ps1`, `docs/RULES/BRANCHING.md` §9-4 6)을 쓴다. `agy-run` 은 Claude 작업 도중의 짧은 질문·검수용이다.
+
+| | `agy-run` | Orca 서브 세션 |
+|---|---|---|
+| 형태 | 비대화형 한 번, 왕복 최대 2번 | 자기 sparse 트리의 일반 세션 |
+| 다른 트리 | 실행하는 동안 모든 트리가 멈춘다 | 멈추지 않는다 |
+| 쓰기 | `-Allow` 파일만, 셸·MCP 닫힘 | 자기 트리의 허용 경로만(`guard.ps1`), Unity·Blender MCP 거부 |
+| Claude 토큰 | 지시서·결과 읽기·검증까지 | 파견문과 최종 검토 |
 
 **Claude 가 agy 를 부를 때 (`tools/agy-run.ps1`)** — 사용자가 agy 에 맡기라고 지시한 작업만 (`docs/DECISIONS.md` 2026-11-25 "Claude 가 agy 를 부르는 실행"). 사용자의 agy 창이 아니라 새 대화에서 돈다.
 - 실행: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/agy-run.ps1 -Role ask|fix -PromptFile <지시서> -RunId <이름> [-Allow "<고쳐도 되는 파일,…>"] [-Resume <앞 RunId>]`. 오래 걸리므로 `run_in_background` 로 띄운다.
