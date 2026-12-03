@@ -9,7 +9,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "run_command|edit_file|write_file",
+        "matcher": "run_command|edit_file|write_file|call_mcp_tool",
         "hooks": [
           {
             "type": "command",

@@ -851,7 +851,9 @@ try {
 
     # Unity·Blender MCP 는 메인 트리의 에디터·Blender 하나에 붙는다. 서브 트리 세션이 부르면 다른 브랜치의 에디터를
     # 자기 브랜치로 알고 검증·조작한다 (docs/RULES/BRANCHING.md §9-4 6). 서버 이름은 둘 다 있다(unity-mcp, UnityMCP).
-    if ($tool -match '^mcp__(unity-mcp|UnityMCP|blender)__') {
+    # Antigravity 는 MCP 를 call_mcp_tool 한 도구로 부른다. 인자에서 서버 이름을 읽는 형식은 확인 못 해 서버와 무관하게 판정한다:
+    # 서브 트리에서는 모두 막고 메인 트리에서는 통과 (2026-12-03 재시범: agy 자체 기본값 Auto mode 에서 승인 없이 실행됐다).
+    if ($tool -match '^mcp__(unity-mcp|UnityMCP|blender)__' -or ($script:IsAntigravity -and $tool -eq 'call_mcp_tool')) {
         try { $tree = Get-TreeOf $sessionDir }
         catch { Write-Decision 'deny' "Unity·Blender MCP 호출을 판정하지 못해 막는다: $($_.Exception.Message) (tools/hooks/guard.ps1)."; exit 0 }
         if ($null -eq $tree) {
