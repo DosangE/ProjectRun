@@ -15,11 +15,11 @@
     대상 SHA: <40자리 커밋>          (코드를 읽는 기준. 검토 범위의 시작은 기록의 startHead)
     허용 경로: <경로, 경로 …>        (sparse-cone.ps1 의 허용 목록 안. 읽기 전용이면 "없음")
     커밋: 허용|금지
-  파견문 전체에서도 다섯 키의 줄은 각각 한 번만 나온다. 큰따옴표(")는 넣지 않는다, 8000자 이하
-  (Windows PowerShell 5.1 이 네이티브 인자 안의 큰따옴표를 그대로 넘기지 못한다).
+  파견문 전체에서도 다섯 키의 줄은 각각 한 번만 나온다. 본문은 기록 옆 .prompt.md 로 두고 세션에는 그 파일을 읽으라는 한 줄만 보낸다
+  (터미널 표면은 여러 줄 프롬프트의 첫 줄만 넘긴다).
 
   -Close 는 메인이 서브 세션이 끝난 것을 확인한 뒤 -Ended 와 함께 부른다(기록 내용을 출력하고 지운다).
-  종료 코드: 0 띄움(또는 -DryRun 통과·-Close·-Status) / 2 거부 / 13 orca 실행 실패
+  종료 코드: 0 띄움(또는 -DryRun 통과·-Close·-Status) / 2 거부 / 13 orca 실행 실패 / 14 Antigravity 권한 모드 확인 실패·전체 권한(터미널을 닫음)
   Codex 는 받지 않는다 — 기존 companion(읽기 전용 샌드박스)으로 부른다 (SUBAGENTS.md §7-5).
 
   주의: UTF-8 with BOM 으로 저장한다.
@@ -65,7 +65,7 @@ if ($Close) {
     if (-not (Test-Path -LiteralPath $record)) { Write-Output "파견 기록 없음: $wt"; exit 0 }
     Write-Output ([System.IO.File]::ReadAllText($record, $utf8))
     Remove-Item -LiteralPath $record
-    if (Test-Path -LiteralPath ($record + '.launch.txt')) { Remove-Item -LiteralPath ($record + '.launch.txt') }
+    foreach ($side in @('.launch.txt', '.prompt.md')) { if (Test-Path -LiteralPath ($record + $side)) { Remove-Item -LiteralPath ($record + $side) } }
     Write-Output "파견 기록을 닫았다: $wt"
     exit 0
 }
@@ -116,7 +116,11 @@ $myRoot = Split-Path -Parent $PSScriptRoot
 foreach ($f in @('.claude/settings.json', 'tools/hooks/guard.ps1', 'tools/hooks/sparse-cone.ps1', '.codex/hooks.json', '.agents/hooks.json')) {
     $a = Join-Path $myRoot $f; $b = Join-Path $wt $f
     if (-not (Test-Path -LiteralPath $b -PathType Leaf)) { Exit-Refuse "서브 트리에 $f 가 없다." }
-    if ((Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $b -Algorithm SHA256).Hash) {
+    # 바이트가 아니라 git 이 정규화한 blob 으로 비교한다 — core.autocrlf 로 트리마다 줄 끝이 다를 수 있다(2026-12-03 시범: LF 대 CRLF).
+    $ha = Invoke-Git @('-C', $myRoot.Replace('\', '/'), 'hash-object', '--', $f)
+    $hb = Invoke-Git @('-C', $g, 'hash-object', '--', $f)
+    if ($ha.Code -ne 0 -or $hb.Code -ne 0) { Exit-Refuse "$f 의 blob 을 계산하지 못했다: $($ha.Out) $($hb.Out)" }
+    if ($ha.Out.Trim() -ne $hb.Out.Trim()) {
         Exit-Refuse "서브 트리의 $f 가 이 래퍼($myRoot)의 것과 다르다. 서브 트리에 최신 dev 를 병합하거나 같은 정책의 트리에서 래퍼를 부른다."
     }
 }
@@ -124,8 +128,6 @@ foreach ($f in @('.claude/settings.json', 'tools/hooks/guard.ps1', 'tools/hooks/
 # --- 4. 파견문 ---
 if ([string]::IsNullOrWhiteSpace($PromptFile) -or -not (Test-Path -LiteralPath $PromptFile -PathType Leaf)) { Exit-Refuse "-PromptFile 이 없다: '$PromptFile'" }
 $prompt = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $PromptFile).Path, $utf8).TrimStart([char]0xFEFF)
-if ($prompt.Contains('"')) { Exit-Refuse '파견문에 큰따옴표(")가 있다. 네이티브 인자로 그대로 넘어가지 않는다 — 다른 따옴표로 바꾼다.' }
-if ($prompt.Length -gt 8000) { Exit-Refuse "파견문이 8000자를 넘는다($($prompt.Length)). 줄이거나 자세한 내용은 트리 안 문서를 가리킨다." }
 $head = ($prompt -split "\r?\n\s*\r?\n", 2)[0]
 $keys = @('승인', '브랜치', '대상 SHA', '허용 경로', '커밋')
 $vals = @{}
@@ -156,7 +158,10 @@ if ($commit -eq '허용' -and $allowList.Count -eq 0) { Exit-Refuse '허용 경�
 # 터미널로 띄운다: 메인이 `orca terminal read`·`wait` 로 결과를 읽고 끝났는지 확인한다(chat 탭은 읽을 수 없다).
 $orcaArgs = @('agent', 'launch', '--agent', $Agent, '--worktree', "path:$g", '--surface', 'terminal', '--model', $Model)
 if ($Effort -ne '') { $orcaArgs += @('--effort', $Effort) }
-$orcaArgs += @('--prompt', $prompt, '--json')
+# 파견문 본문은 파일(기록 옆 .prompt.md)로 두고 한 줄 지시만 보낸다. 터미널 표면은 여러 줄 프롬프트의 첫 줄만 넘긴다(2026-12-03 시범).
+$promptSnap = $record + '.prompt.md'
+$pointer = "파견문은 $promptSnap 파일이다. 그 파일을 처음부터 끝까지 읽고 그대로 따른다. 이 메시지에는 다른 지시가 없다."
+$orcaArgs += @('--prompt', $pointer, '--json')
 if ($DryRun) {
     Write-Output "sub-launch: 검사 통과 (DryRun — 띄우지 않고 기록하지 않음)"
     Write-Output "  트리 $wt / 브랜치 $br / 시작 HEAD $startHead / 에이전트 $Agent / 모델 $Model / 노력 $(if ($Effort) { $Effort } else { '(기본)' }) / 커밋 $commit / 허용 $(if ($allowList.Count) { $allowList -join ',' } else { '없음' })"
@@ -184,11 +189,38 @@ try { $bytes = $utf8.GetBytes(($rec | ConvertTo-Json -Depth 5)); $fs.Write($byte
 catch { [Console]::Error.WriteLine("sub-launch: 파견 기록을 쓰지 못했다: $($_.Exception.Message)") }
 finally { $fs.Dispose() }
 if (-not $wrote) { Remove-Item -LiteralPath $record; Exit-Refuse "파견 기록을 쓰지 못해 이 실행이 만든 예약을 지웠다: $record" }
+[System.IO.File]::WriteAllText($promptSnap, $prompt, $utf8)
 
 $res = $null
 try { $res = Invoke-Native 'orca' $orcaArgs }
 catch { $res = @{ Code = -1; Out = "orca 를 실행하지 못했다: $($_.Exception.Message)" } }
 [System.IO.File]::WriteAllText($launchFile, ("exit $($res.Code)`n" + $res.Out), $utf8)
+if ($res.Code -eq 0 -and $Agent -eq 'antigravity') {
+    # Antigravity 를 권한 확인 없이(--dangerously-skip-permissions) 돌리지 않는다(SUBAGENTS.md §7-6). 그 모드면 MCP 호출도 승인 창 없이 돈다.
+    # Orca 설정(에이전트 권한 기본값·예외)에 따라 붙는다. 띄운 직후 터미널의 실행 줄을 읽어 확인하고, 붙어 있으면 바로 닫는다.
+    $handle = $null
+    try { $handle = ($res.Out | ConvertFrom-Json).result.outcome.handle } catch { $handle = $null }
+    if ([string]::IsNullOrEmpty($handle)) {
+        [Console]::Error.WriteLine("sub-launch: 터미널 핸들을 읽지 못해 Antigravity 의 권한 모드를 확인할 수 없다. Orca 에서 그 세션을 닫고 -Close -Ended 로 파견을 닫는다.`n$($res.Out)")
+        exit 14
+    }
+    $screen = ''
+    for ($t = 0; $t -lt 20 -and $screen -notmatch '(?i)agy'; $t++) {
+        Start-Sleep -Seconds 1
+        $screen = (Invoke-Native 'orca' @('terminal', 'read', '--terminal', $handle, '--screen')).Out
+    }
+    $flat = ($screen -replace '\s', '')
+    if ($screen -notmatch '(?i)agy') {
+        [void](Invoke-Native 'orca' @('terminal', 'close', '--terminal', $handle))
+        [Console]::Error.WriteLine("sub-launch: 20초 안에 Antigravity 실행 줄을 읽지 못해 권한 모드를 확인할 수 없다. 터미널을 닫았다. -Close -Ended 로 파견을 닫는다.")
+        exit 14
+    }
+    if ($flat -match '(?i)dangerously-?skip-?permissions') {
+        [void](Invoke-Native 'orca' @('terminal', 'close', '--terminal', $handle))
+        [Console]::Error.WriteLine("sub-launch: Orca 가 Antigravity 를 --dangerously-skip-permissions 로 띄웠다. 터미널을 닫았다. Orca 설정의 Antigravity 권한을 full-access 가 아닌 값으로 바꾼 뒤 -Close -Ended 로 파견을 닫고 다시 띄운다 (docs/RULES/BRANCHING.md §9-4 6).")
+        exit 14
+    }
+}
 if ($res.Code -ne 0) {
     # 세션이 일부 떴을 수 있으므로 기록(허용 경로·커밋 금지·한 트리 한 세션)을 그대로 둔다.
     [Console]::Error.WriteLine("sub-launch: orca agent launch 실패 (exit $($res.Code)). 파견 기록은 남겨 두었다 — Orca 에서 이 트리에 세션이 없는 것을 확인한 뒤 -Close -Ended 로 닫는다.`n$($res.Out)")

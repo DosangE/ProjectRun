@@ -35,10 +35,14 @@
 - `sub-launch.ps1` 거부: codex, antigravity+Claude 모델, 메인 트리, 비-sparse Orca 트리, 깨끗하지 않은 서브 트리(모두 exit 2). `orca-setup.ps1` 거부: 메인 트리, 이미 sparse, HEAD≠dev(`nautilus`), `GIT_DIR` 설정(모두 exit 2, 대상 상태 불변 확인). 리뷰 반영 뒤 재실행: 위 거부 모두 유지, `-Close` 에 `-Ended` 없으면 거부, `orca-setup` 이 이 sparse 트리(1,243분)·`nautilus`(1,344분)를 '방금 만든 트리가 아니다' 로, 하위 폴더 입력을 거부. 처음 실행에서 `GIT_*` 전부를 막아 Git Bash 의 `GIT_ASKPASS` 로 모두 거부됐다 → 대상을 바꾸는 변수 목록(`sparse-cone.ps1` `gitRedirectVars`)으로 좁혔다.
 - `tools/sync-agents.ps1` "이미 일치", `git diff -- .codex` 0줄.
 - 커밋(`90e73c1`) 뒤 깨끗한 트리에서 `sub-launch.ps1 -DryRun`: 올바른 파견문 2종(읽기 전용, `허용 경로: docs/, tools/x.ps1`) 통과, 큰따옴표·`커밋:` 중복·머리 블록 밖 키·`Assets/` 허용·메인 전용 도구 허용·`없음`+커밋 허용·브랜치 불일치·짧은 SHA·빈 값 중복 키 거부(exit 2). 옛 `dev` 의 `.claude/settings.json` 을 둔 래퍼 사본에서 정책 해시 불일치 거부, 기록을 미리 둔 실제 실행(DryRun 아님)이 `orca` 를 부르기 전에 '열린 파견' 으로 거부, `-Close -Ended` 로 기록 삭제.
+- **§9-4 6 시범 (사용자 2026-12-03 "시범 ㄱㄱ")** — 시범 트리 `ProtoHarness-wt/orca-sub-pilot`(브랜치 `docs/orca-sub-pilot`, §9-4 3 절차, `349a26d`), 읽기 전용 파견(`허용 경로: 없음`, `커밋: 금지`). 메인 트리의 status·HEAD·브랜치·ref 가 시범 전과 같다(세 번 대조). 시범 트리에 파일 0개.
+  - antigravity(`gemini-4-neon-medium`): 화면 `Gemini 4 Neon (Medium)`·`⚡ medium` 로 요청값과 일치. `write_file` 이 guard 에 거부(원문 `tool call denied by pre-tool hook: 이 서브 트리의 파견이 허용한 경로(허용 경로: 없음) 밖이다`). **결함 2건**: Orca 가 `--dangerously-skip-permissions` 로 띄웠다(프로필 `agentPermissionDefault: full-access`, 예외 없음) — 그 모드에서 Unity MCP 7개가 승인 창 없이 보였다(부르지 않음, agy 훅은 MCP 를 못 본다). 그리고 터미널 표면이 여러 줄 `--prompt` 의 첫 줄만 넘겼다(agy 가 파견 기록을 찾아 읽어 과제를 끝냈다).
+  - 반영(사용자 (가) 선택): 래퍼가 파견문을 기록 옆 `.prompt.md` 로 두고 한 줄 지시만 보낸다(큰따옴표·8000자 제한 삭제). Antigravity 는 띄운 직후 실행 줄을 읽어 그 플래그가 있으면 터미널을 닫고 exit 14 — 실제 실행에서 그렇게 닫혔다. Orca 설정에서 Antigravity 권한을 `full-access` 가 아닌 값으로 두는 것은 사용자 몫. 정책 파일 비교는 바이트 해시 → `git hash-object`(시범 트리가 CRLF, 래퍼 트리가 LF 라 같은 커밋인데 거부됐다).
+  - claude(`claude-opus-5-5`, `medium`, 한 줄 지시 경로): 화면 `Opus 5.5`·`⚡ medium+think`, `bypass permissions on`. 그 모드에서도 guard 가 거부: `mcp__unity-mcp__Unity_GetConsoleLogs`(원문 `서브 트리(...)의 세션은 Unity·Blender MCP 를 부르지 않는다`), 트리 안 `Write`(허용 경로 밖), 메인 트리 `Write`(원문 `다른 워크트리(...)의 파일을 고치지 않는다`). 파견문 파일을 읽어 과제를 끝냈다(PILOT-DONE).
 
-**남은 것** — 시범(§9-4 6: claude·antigravity 서브 각 1회, 실제 모델·노력 대조, MCP·범위 밖 편집 거부, 메인 무중단), (가) 시범(§9-4 7), Orca 앱의 설정 스크립트를 `pnpm install` → `orca-setup.ps1` 로 바꾸기(사용자, CLI 불가), 묶음 B(`agent-relay.ps1` 리뷰 노력 기본값·`result.json` 노력 기록, `agy-run.ps1 -Resume` 모델 대조, `harness-cost.py` 워크트리 세션 합산), 구현 병렬(2단계 요청서), 비-sparse Orca 트리 `nautilus`·`ridgehead` 정리(현행 §0 위반 상태, 사용자 승인 뒤).
+**남은 것** — Orca 설정에서 Antigravity 권한을 `full-access` 밖으로 바꾼 뒤 antigravity 서브 재시범(승인 창이 뜨는지, 무인 파견이 되는지), (가) 시범(§9-4 7), Orca 앱의 설정 스크립트를 `pnpm install` → `orca-setup.ps1` 로 바꾸기(사용자, CLI 불가), 묶음 B(`agent-relay.ps1` 리뷰 노력 기본값·`result.json` 노력 기록, `agy-run.ps1 -Resume` 모델 대조, `harness-cost.py` 워크트리 세션 합산), 구현 병렬(2단계 요청서), 비-sparse Orca 트리 `nautilus`·`ridgehead` 정리(현행 §0 위반 상태, 사용자 승인 뒤).
 
-**확인 못 한 것** — Orca 설정 스크립트가 에이전트 시작 전에 끝나는지·어느 폴더·셸에서 도는지, `orca agent launch` 실제 실행(이번엔 DryRun 만), Antigravity·Codex 세션의 MCP 를 런처에서 숨길 수 있는지, Claude 서브에이전트의 실제 노력을 기록으로 확인할 수 있는지, `orca-setup` 성공 경로(새 트리가 없어 돌리지 않음).
+**확인 못 한 것** — Orca 설정 스크립트가 에이전트 시작 전에 끝나는지·어느 폴더·셸에서 도는지, Antigravity·Codex 세션의 MCP 를 런처에서 숨길 수 있는지, Claude 서브에이전트의 실제 노력을 기록으로 확인할 수 있는지, `orca-setup` 성공 경로(새 트리가 없어 돌리지 않음).
 
 ---
 
