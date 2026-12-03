@@ -2954,6 +2954,23 @@ namespace ProtoHarness.Tests.PlayMode
 #endif
         }
 
+        [UnityTest]
+        public IEnumerator Race_Stadium_LoadsDecorationAndStartsCountdown()
+        {
+            Scene lobby = default;
+            yield return Load(LobbyPath, s => lobby = s);
+            RaceSetup setup = LobbyLapSetup(Find<LobbyMenu>(lobby), "STADIUM", SpeedClass.Fast, runner);
+            RaceAssembler assembler = null;
+            yield return LoadLapRace(setup, TestRecords(), ghosts, found => assembler = found);
+            Scene environment = SceneManager.GetSceneByName(setup.EnvironmentScene);
+            GameObject exterior = environment.GetRootGameObjects()[0];
+            Assert.That(exterior.transform.Find("05 Trackside boards"), Is.Not.Null);
+            Assert.That(exterior.transform.Find("07 Corners and infield"), Is.Not.Null);
+            Assert.That(exterior.transform.Find("08 Upper bowl"), Is.Not.Null);
+            Assert.That(exterior.GetComponentsInChildren<Renderer>(true).Length, Is.LessThanOrEqualTo(300));
+            yield return LeaveLapRace(assembler, setup.EnvironmentScene);
+        }
+
         private static TrackDefinition Stadium()
         {
 #if UNITY_EDITOR

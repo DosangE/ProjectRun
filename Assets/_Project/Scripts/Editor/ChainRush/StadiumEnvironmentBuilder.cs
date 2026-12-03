@@ -49,6 +49,15 @@ namespace ProtoHarness.Editor.ChainRush
             BuildPrefab();
         }
 
+        // Decoration prefab and meshes only, leaving TrackLook_Stadium and sky/road materials untouched.
+        [MenuItem("ProtoHarness/Chain Rush/Rebuild Stadium Decoration")]
+        public static void RebuildDecoration()
+        {
+            ExteriorAssets.RequireIdle();
+            if (!File.Exists(PrefabPath)) throw new InvalidOperationException("Create Stadium Exterior first.");
+            BuildPrefab();
+        }
+
         // A running track (user 2026-11-02, "계주용 (레인이 많은) 디자인"): red rubber with solid white lines 1.22 m apart
         // and no middle line, pale walls that read under the floodlights, yellow take-off boards at the water jumps. The
         // sky stays the race scene's night (the title's "AFTER DARK"; user 2026-11-02, night for the stadium only) with
@@ -79,6 +88,8 @@ namespace ProtoHarness.Editor.ChainRush
         private sealed class Layout
         {
             private const string ComplexGroup = "01 Sports complex";
+            private const string FieldGroup = "02 Football field", GapGroup = "03 Water jump and pole vault";
+            private const string BoardsGroup = "05 Trackside boards", FinishGroup = "06 Finish gantry", FurnitureGroup = "07 Corners and infield";
             private const string BowlGroup = "08 Upper bowl", RoofGroup = "09 Roof", ArchGroup = "10 Arch", ScreensGroup = "11 Big screens";
             // Offsets are measured OUTSIDE the road edge (negative D), never from the centre of the pitch.
             private const float BowlInner = 36f, Overhang = 6f, SeatBack = 72f, BowlBack = 76f;
@@ -87,9 +98,9 @@ namespace ProtoHarness.Editor.ChainRush
             // 42 / 1.3 rounds to 32 rows, each 1.3125 m deep. Saddle risers are (36..44 - 14) / 32
             // = 0.6875..0.9375 m; keep the saddle rather than imposing the lower tier's 0.65 m rise.
             private const int SeatRows = 32;
-            private const float SeatPitch = 1.65f, SeatWidth = 0.78f, SeatDepth = 0.68f, SeatThickness = 0.16f;
+            private const float SeatPitch = 1.65f, SeatDepth = 0.68f, SeatThickness = 0.16f;
             private const float SeatTop = 0.47f, BackDepth = 0.13f, BackHeight = 0.64f, BackOffset = 0.32f;
-            private const int SeatsPerBlock = 12, AisleSeats = 2, UpperVertexLimit = 700000;
+            private const int SeatsPerBlock = 12, AisleSeats = 2, SeatVertexLimit = 52500, UpperVertexLimit = 207000;
             // Flaring skin, roof rise, inward roof reach, vertical thickness and front-edge fall, all in metres.
             private const float WallFlare = 6f, RoofRise = 8f, RoofFront = 24f, RoofThickness = 1.2f, RoofFall = 4f;
             // Centreline station limits; offset curves use the same stations and close with the first station itself.
@@ -172,6 +183,12 @@ namespace ProtoHarness.Editor.ChainRush
             private readonly Material bowlWhite = Palette("BowlWhite", new Color(0.89f, 0.90f, 0.87f));
             private readonly Material bowlEntry = Palette("BowlEntry", new Color(1f, 0.72f, 0.40f), 1.5f);
             private readonly Material screenNavy = Palette("ScreenNavy", new Color(0.025f, 0.055f, 0.14f), 0.6f);
+            private readonly Mesh chevronPanel = KitMesh("RoadsideKit", "ChevronPanel");
+            private readonly Mesh chevronArrow = KitMesh("RoadsideKit", "ChevronArrow");
+            private readonly Mesh mediaDesk = KitMesh("StadiumKit", "MediaDesk");
+            private readonly Mesh equipRack = KitMesh("StadiumKit", "EquipRack");
+            private readonly Mesh safetyBollard = KitMesh("StadiumKit", "SafetyBollard");
+            private readonly Mesh cornerMarker = KitMesh("StadiumKit", "CornerMarker");
 
             internal Layout(TrackDefinition definition)
             {
@@ -199,11 +216,11 @@ namespace ProtoHarness.Editor.ChainRush
                 if (bowlStations.Count < 3) throw new InvalidOperationException("Stadium bowl has no closed outline.");
             }
 
-            // The baked complex surrounds the road, so its world bounds always hold it: it is checked vertex by vertex.
+            // Baked and merged groups surround the road, so their world bounds always hold it: check them vertex by vertex.
             internal void ValidateClearance(GameObject root)
             {
                 var byVertex = new List<Transform>();
-                foreach (string name in new[] { ComplexGroup, BowlGroup, RoofGroup, ArchGroup, ScreensGroup })
+                foreach (string name in new[] { ComplexGroup, FieldGroup, GapGroup, FinishGroup, FurnitureGroup, BowlGroup, RoofGroup, ArchGroup, ScreensGroup })
                 {
                     Transform group = root.transform.Find(name);
                     if (group == null) throw new InvalidOperationException("Stadium group is missing: " + name);
@@ -217,20 +234,40 @@ namespace ProtoHarness.Editor.ChainRush
                 var root = new GameObject("Stadium Exterior");
                 SceneManager.MoveGameObjectToScene(root, scene);
                 SportsComplex(Group(ComplexGroup, root.transform));
-                FootballField(Group("02 Football field", root.transform));
-                GapEvents(Group("03 Water jump and pole vault", root.transform));
-                Transform boards = Group("05 Trackside boards", root.transform);
-                Transform finish = Group("06 Finish gantry", root.transform);
-                Transform furniture = Group("07 Corners and infield", root.transform);
+                Transform field = Group(FieldGroup, root.transform);
+                Transform gaps = Group(GapGroup, root.transform);
+                Transform boards = Group(BoardsGroup, root.transform);
+                Transform finish = Group(FinishGroup, root.transform);
+                Transform furniture = Group(FurnitureGroup, root.transform);
+                Transform screens = Group(ScreensGroup, root.transform);
+                FootballField(field);
+                GapEvents(gaps);
                 // Reserve fixed furniture before filling the straights; the removed tower group leaves 04 unused.
                 FinishGantry(finish);
                 ReserveGapEvents();
+                GapApproachProps(gaps);
                 TracksideBoards(boards);
                 CornersAndInfield(furniture);
+                CornerBoards(furniture);
+                CornerOuterFrames(furniture);
+                InnerStraightProps(furniture);
                 UpperBowl(Group(BowlGroup, root.transform));
                 Roof(Group(RoofGroup, root.transform));
                 Arch(Group(ArchGroup, root.transform));
-                BigScreens(Group(ScreensGroup, root.transform));
+                BigScreens(screens);
+                // Preserve per-renderer bounds clearance check BEFORE merging (PROPOSAL_STADIUM_DECOR.md:41),
+                // then ValidateClearance checks all merged groups vertex by vertex after merging.
+                corridor.ValidateClearance(root, Ground, null, new[]
+                {
+                    root.transform.Find(ComplexGroup), root.transform.Find(BowlGroup),
+                    root.transform.Find(RoofGroup), root.transform.Find(ArchGroup)
+                });
+                // Merge non-board groups by material (05 Trackside boards keeps LED hierarchy for EditMode contract).
+                MergeByMaterial(field, "StadiumExterior", "Field");
+                MergeByMaterial(gaps, "StadiumExterior", "GapEvents");
+                MergeByMaterial(finish, "StadiumExterior", "Finish");
+                MergeByMaterial(furniture, "StadiumExterior", "Furniture");
+                MergeByMaterial(screens, "StadiumExterior", "Screens");
                 return root;
             }
 
@@ -373,12 +410,13 @@ namespace ProtoHarness.Editor.ChainRush
                     }
                 }
                 Dictionary<Material, Surface> seats = UpperSeats();
-                // Current 400 m straights + four R22 quarter-turns, 6 m road half-width: ~14,880 chairs.
-                // 9 quads * 4 vertices = 36/chair (~535,680), plus ~154,540 steps/walls/ribs/portals:
-                // ~690,220 vertices for ALL of 08, in 4 structure + 4 seat renderers. Check before saving assets.
-                int vertices = 0;
+                // Continuous block-level bench strips keep aisles, rows and saddle colour mix under SeatVertexLimit.
+                int seatVertices = 0;
+                foreach (Surface surface in seats.Values) seatVertices += surface.VertexCount;
+                if (seatVertices > SeatVertexLimit)
+                    throw new InvalidOperationException("Stadium upper seats exceed " + SeatVertexLimit + " vertices: " + seatVertices);
+                int vertices = seatVertices;
                 foreach (Surface surface in surfaces.Values) vertices += surface.VertexCount;
-                foreach (Surface surface in seats.Values) vertices += surface.VertexCount;
                 if (vertices > UpperVertexLimit)
                     throw new InvalidOperationException("Stadium upper bowl exceeds " + UpperVertexLimit + " vertices: " + vertices);
                 SaveSurfaces(parent, "Bowl", surfaces);
@@ -388,63 +426,110 @@ namespace ProtoHarness.Editor.ChainRush
             private Dictionary<Material, Surface> UpperSeats()
             {
                 var seats = new Dictionary<Material, Surface>();
+                int period = SeatsPerBlock + AisleSeats;
                 for (int row = 0; row < SeatRows; row++)
                 {
                     float fraction = (float)row / SeatRows;
                     // Pan's front edge is 8 cm behind the tread's front; backrest remains within this tread.
                     float outside = Mathf.Lerp(BowlInner - Overhang, SeatBack, fraction) + SeatDepth * 0.5f + 0.08f;
-                    double length = 0d;
+                    var cumLen = new double[bowlStations.Count + 1];
                     for (int i = 0; i < bowlStations.Count; i++)
                     {
                         double a = bowlStations[i], b = i + 1 < bowlStations.Count ? bowlStations[i + 1] : definition.LapLength;
-                        length += (b - a) * OffsetStretch((a + b) * 0.5d, outside);
+                        cumLen[i + 1] = cumLen[i] + (b - a) * OffsetStretch((a + b) * 0.5d, outside);
                     }
-                    // Whole 1.65 m slots leave at least a full pitch across the closing seam too.
-                    int slots = (int)Math.Floor(length / SeatPitch), slot = 0;
-                    double distance = SeatPitch * 0.5d;
-                    for (int i = 0; i < bowlStations.Count; i++)
+                    double length = cumLen[bowlStations.Count];
+                    int slots = (int)Math.Floor(length / SeatPitch);
+                    int blockCount = (slots + period - 1) / period;
+                    for (int block = 0; block < blockCount; block++)
                     {
-                        double a = bowlStations[i], b = i + 1 < bowlStations.Count ? bowlStations[i + 1] : definition.LapLength;
-                        float stretch = OffsetStretch((a + b) * 0.5d, outside);
-                        double span = (b - a) * stretch;
-                        while (distance < span && slot < slots)
+                        int firstSlot = block * period;
+                        int lastSlot = Mathf.Min(firstSlot + SeatsPerBlock - 1, slots - 1);
+                        if (lastSlot < firstSlot) continue;
+                        double d0 = firstSlot * SeatPitch;
+                        double d1 = (lastSlot + 1) * SeatPitch;
+                        float color = Hash(row * 65537 + block);
+                        Material material = color < 0.75f ? seatBlue : color < 0.90f ? seatMuted : color < 0.95f ? flagAmber : seatWhite;
+                        Surface surface = ForMaterial(seats, material);
+                        // Subdivide curved corners (3 pieces on tighter inner rows, 2 on outer rows) so the bench stays behind the tread edge.
+                        double s0 = StationAtDistance(cumLen, d0, outside, out _);
+                        double s1 = StationAtDistance(cumLen, d1, outside, out _);
+                        bool curved = Mathf.Abs(line.FrameAt(s0).Curvature) > 1e-5f || Mathf.Abs(line.FrameAt(s1).Curvature) > 1e-5f;
+                        int pieces = curved ? (row < 16 ? 3 : 2) : 1;
+                        var pts = new Vector3[pieces + 1];
+                        var backs = new Vector3[pieces + 1];
+                        for (int p = 0; p <= pieces; p++)
                         {
-                            if (slot % (SeatsPerBlock + AisleSeats) < SeatsPerBlock)
-                            {
-                                double s = a + distance / stretch;
-                                // Match the actual tread's station interpolation rather than floating over its saddle.
-                                float tread = Mathf.Lerp(SeatFront, Mathf.Lerp(BowlTop(a), BowlTop(b), (float)(distance / span)), fraction);
-                                TrackFrame frame = line.FrameAt(s);
-                                Vector3 centre = BowlPoint(s, outside, tread + SeatTop - SeatThickness * 0.5f);
-                                float color = Hash(row * 65537 + slot);
-                                Material material = color < 0.75f ? seatBlue : color < 0.90f ? seatMuted : color < 0.95f ? flagAmber : seatWhite;
-                                Surface surface = ForMaterial(seats, material);
-                                Vector3 back = -frame.Right, along = frame.Forward;
-                                SeatBox(surface, centre, along, back, SeatDepth, SeatThickness, false);
-                                SeatBox(surface, centre + back * BackOffset + Vector3.up * (SeatThickness + BackHeight) * 0.5f,
-                                    along, back, BackDepth, BackHeight, true);
-                            }
-                            slot++;
-                            distance += SeatPitch;
+                            double d = d0 + (d1 - d0) * p / pieces;
+                            double s = StationAtDistance(cumLen, d, outside, out float treadTop);
+                            float tread = Mathf.Lerp(SeatFront, treadTop, fraction);
+                            TrackFrame frame = line.FrameAt(s);
+                            pts[p] = BowlPoint(s, outside, tread + SeatTop - SeatThickness * 0.5f);
+                            backs[p] = -frame.Right;
                         }
-                        distance -= span;
+                        SeatBenchStrip(surface, pts, backs);
                     }
                 }
                 return seats;
             }
 
-            // Measured StadiumSports_SeatBlue boxes (user 2026-11-03). Independent vertices give each face a hard normal.
-            // No bottoms; the pan also omits its field-hidden rear face. Pan 4 faces + backrest 5 = 36 vertices.
-            private static void SeatBox(Surface surface, Vector3 centre, Vector3 along, Vector3 back, float depth, float height, bool rear)
+            private double StationAtDistance(double[] cumLen, double distance, float outside, out float bowlTop)
             {
-                Vector3 x = along * (SeatWidth * 0.5f), z = back * (depth * 0.5f), y = Vector3.up * (height * 0.5f);
-                Vector3 a = centre - x - y - z, b = centre + x - y - z;
-                Vector3 c = centre + x - y + z, d = centre - x - y + z;
-                surface.Quad(a + 2f * y, b + 2f * y, c + 2f * y, d + 2f * y, Vector3.up);
-                surface.Quad(a, b, b + 2f * y, a + 2f * y, -back);
-                surface.Quad(a, d, d + 2f * y, a + 2f * y, -along);
-                surface.Quad(b, c, c + 2f * y, b + 2f * y, along);
-                if (rear) surface.Quad(d, c, c + 2f * y, d + 2f * y, back);
+                int lo = 0, hi = bowlStations.Count - 1;
+                while (lo < hi)
+                {
+                    int mid = (lo + hi + 1) >> 1;
+                    if (cumLen[mid] <= distance) lo = mid;
+                    else hi = mid - 1;
+                }
+                double a = bowlStations[lo], b = lo + 1 < bowlStations.Count ? bowlStations[lo + 1] : definition.LapLength;
+                double span = cumLen[lo + 1] - cumLen[lo];
+                double t = span > 1e-9d ? Math.Max(0d, Math.Min(1d, (distance - cumLen[lo]) / span)) : 0d;
+                bowlTop = Mathf.Lerp(BowlTop(a), BowlTop(b), (float)t);
+                return a + (b - a) * t;
+            }
+
+            // Continuous L-profile bench strip (pan front/top + backrest front/top + two end caps).
+            // Hard normals per face; omits hidden bottom and riser-facing backrest rear.
+            private static void SeatBenchStrip(Surface surface, Vector3[] centres, Vector3[] backs)
+            {
+                float halfDepth = SeatDepth * 0.5f, halfThick = SeatThickness * 0.5f;
+                float backFront = BackOffset - BackDepth * 0.5f, backRear = BackOffset + BackDepth * 0.5f;
+                float backTop = halfThick + BackHeight;
+                Vector3 up = Vector3.up;
+                int last = centres.Length - 1;
+                for (int i = 0; i < last; i++)
+                {
+                    Vector3 c0 = centres[i], c1 = centres[i + 1];
+                    Vector3 b0 = backs[i], b1 = backs[i + 1];
+                    Vector3 midBack = (b0 + b1).normalized;
+                    // Pan front & top
+                    Vector3 p0BotF = c0 - b0 * halfDepth - up * halfThick;
+                    Vector3 p1BotF = c1 - b1 * halfDepth - up * halfThick;
+                    Vector3 p0TopF = c0 - b0 * halfDepth + up * halfThick;
+                    Vector3 p1TopF = c1 - b1 * halfDepth + up * halfThick;
+                    Vector3 p0TopB = c0 + b0 * backFront + up * halfThick;
+                    Vector3 p1TopB = c1 + b1 * backFront + up * halfThick;
+                    surface.Quad(p0BotF, p1BotF, p1TopF, p0TopF, -midBack);
+                    surface.Quad(p0TopF, p1TopF, p1TopB, p0TopB, up);
+                    // Backrest front & top
+                    Vector3 r0TopF = c0 + b0 * backFront + up * backTop;
+                    Vector3 r1TopF = c1 + b1 * backFront + up * backTop;
+                    Vector3 r0TopB = c0 + b0 * backRear + up * backTop;
+                    Vector3 r1TopB = c1 + b1 * backRear + up * backTop;
+                    surface.Quad(p0TopB, p1TopB, r1TopF, r0TopF, -midBack);
+                    surface.Quad(r0TopF, r1TopF, r1TopB, r0TopB, up);
+                }
+                // Start & end caps on backrest (pan's 16 cm side is sub-pixel at 30-72 m)
+                for (int end = 0; end <= 1; end++)
+                {
+                    int idx = end == 0 ? 0 : last;
+                    Vector3 c = centres[idx], b = backs[idx];
+                    Vector3 along = (centres[Mathf.Min(idx + 1, last)] - centres[Mathf.Max(idx - 1, 0)]).normalized;
+                    Vector3 facing = end == 0 ? -along : along;
+                    surface.Quad(c + b * backFront + up * halfThick, c + b * backRear + up * halfThick,
+                        c + b * backRear + up * backTop, c + b * backFront + up * backTop, facing);
+                }
             }
 
             private float OffsetStretch(double s, float outside)
@@ -833,6 +918,149 @@ namespace ProtoHarness.Editor.ChainRush
                         RequireInfieldFootprint(pole, new Vector3(2.6f, 0f, 0.3f));
                         Box("Flag pole", pole, new Vector3(0f, FlagHeight * 0.5f, 0f), new Vector3(0.12f, FlagHeight, 0.12f), metal);
                         Box("Team flag", pole, new Vector3(0.6f, FlagHeight - 0.7f, 0f), new Vector3(1.2f, 1.2f, 0.08f), Pick(flag + side * 17 + 211, endZoneNavy, endZoneMint, flagAmber));
+                    }
+                    // End-line broadcast / equipment cluster behind each end zone.
+                    Transform endCluster = Group("End zone media cluster " + side, parent);
+                    endCluster.SetPositionAndRotation(centre + frame.Forward * side * (60f * Yard + FlagOffset + 4.5f), Flat(-frame.Forward * side));
+                    RequireInfieldFootprint(endCluster, new Vector3(12f, 0f, 2.2f));
+                    Shape("Media desk", endCluster, new Vector3(-3.2f, 0.55f, 0f), new Vector3(2.4f, 1.1f, 0.8f), detailSteel, mediaDesk);
+                    Shape("Media desk", endCluster, new Vector3(3.2f, 0.55f, 0f), new Vector3(2.4f, 1.1f, 0.8f), detailSteel, mediaDesk);
+                    Shape("Equip rack", endCluster, new Vector3(0f, 0.64f, 0.2f), new Vector3(2.12f, 1.28f, 0.9f), metal, equipRack);
+                    // Four infield corner clusters outside the football sidelines and end zones.
+                    for (int end = -1; end <= 1; end += 2)
+                    {
+                        Transform corner = Group($"Infield corner cluster {side} {end}", parent);
+                        Vector3 pos = centre + frame.Right * side * (FieldWidth * 0.5f + 5.5f) + frame.Forward * end * (52f * Yard);
+                        corner.SetPositionAndRotation(pos, Flat(-frame.Right * side));
+                        RequireInfieldFootprint(corner, new Vector3(6.5f, 0f, 2.6f));
+                        Shape("Equip rack", corner, new Vector3(-1.8f, 0.64f, 0f), new Vector3(2.12f, 1.28f, 0.9f), metal, equipRack);
+                        Shape("Media desk", corner, new Vector3(1.4f, 0.55f, 0f), new Vector3(2.4f, 1.1f, 0.8f), detailSteel, mediaDesk);
+                        Shape("Corner marker", corner, new Vector3(0f, 0.37f, 1.0f), new Vector3(0.96f, 0.74f, 0.64f), flagAmber, cornerMarker);
+                    }
+                }
+            }
+
+            // Two K1 chevron boards on the outside of every 90-degree corner, rotated 180 deg for right turns.
+            private void CornerBoards(Transform parent)
+            {
+                const float BoardOffset = 3.6f, ArrowOut = 0.128f;
+                double s0 = 0d;
+                int index = 0;
+                foreach (TrackDefinition.Segment segment in definition.Segments)
+                {
+                    double start = s0;
+                    s0 += segment.Length;
+                    if (!segment.IsArc || Mathf.Abs(segment.Degrees) < 30f) continue;
+                    float outside = segment.Degrees > 0f ? -1f : 1f;
+                    Quaternion turn = segment.Degrees > 0f ? Quaternion.Euler(0f, 0f, 180f) : Quaternion.identity;
+                    foreach (double fraction in new[] { 0.35d, 0.65d })
+                    {
+                        double s = start + segment.Length * fraction;
+                        TrackFrame frame = line.FrameAt(s);
+                        Vector3 position = frame.Position + frame.Right * outside * (definition.HalfWidthAt(s) + BoardOffset);
+                        if (!corridor.Clear(position, 1.6f)) continue;
+                        Transform board = Group("Corner chevrons " + index++, parent);
+                        board.SetPositionAndRotation(position, Flat(-frame.Right * outside));
+                        for (int side = -1; side <= 1; side += 2)
+                            Box("Board leg", board, new Vector3(side * 1.4f, 0.4f, 0f), new Vector3(0.18f, 2.4f, 0.18f), detailSteel);
+                        Shape("Board", board, new Vector3(0f, 1.9f, 0f), new Vector3(3.6f, 1.326f, 0.142f), detailSteel, chevronPanel);
+                        for (int c = -1; c <= 1; c++)
+                            Shape("Chevron", board, new Vector3(c * 1f, 1.9f, ArrowOut), new Vector3(0.852f, 0.947f, 0.114f), barYellow, chevronArrow).transform.localRotation = turn;
+                        corridor.Reserve(position, 2f);
+                    }
+                }
+            }
+
+            // Perimeter parapet framing outside the corner hurdles so the dark outer apron reads as a finished stadium wall.
+            private void CornerOuterFrames(Transform parent)
+            {
+                const float WallOffset = 6.0f, WallHeight = 1.5f, PanelLength = 4.6f;
+                double s0 = 0d;
+                int index = 0;
+                foreach (TrackDefinition.Segment segment in definition.Segments)
+                {
+                    double start = s0;
+                    s0 += segment.Length;
+                    if (!segment.IsArc || Mathf.Abs(segment.Degrees) < 30f) continue;
+                    float half = definition.HalfWidthAt(start + segment.Length * 0.5d);
+                    int count = Mathf.Max(2, Mathf.RoundToInt(segment.Length * (segment.Radius + half + WallOffset) / segment.Radius / (PanelLength + 0.6f)));
+                    for (int k = 0; k < count; k++)
+                    {
+                        double s = start + segment.Length * (k + 0.5d) / count;
+                        TrackFrame frame = line.FrameAt(s);
+                        Vector3 pos = TracksidePoint(s, -1, WallOffset);
+                        if (!corridor.Clear(pos, 1.5f)) continue;
+                        Transform panel = Group("Corner outer frame " + index++, parent);
+                        panel.SetPositionAndRotation(pos, Flat(frame.Forward));
+                        Box("Parapet wall", panel, new Vector3(0f, WallHeight * 0.5f, 0f), new Vector3(0.35f, WallHeight, PanelLength), bowlConcrete);
+                        Box("Parapet rail", panel, new Vector3(0f, WallHeight + 0.12f, 0f), new Vector3(0.42f, 0.18f, PanelLength + 0.1f), detailSteel);
+                    }
+                }
+            }
+
+            // Dress the inner edge of all four straights with StadiumKit bollards and distance markers, clear of gaps.
+            private void InnerStraightProps(Transform parent)
+            {
+                const float MinimumStraight = 12f, EndInset = 4f, BollardPitch = 12f, BollardOffset = 1.6f, MarkerOffset = 2.6f;
+                double s0 = 0d;
+                int index = 0;
+                foreach (TrackDefinition.Segment segment in definition.Segments)
+                {
+                    double start = s0;
+                    s0 += segment.Length;
+                    if (segment.IsArc || segment.IsGap || segment.Length < MinimumStraight) continue;
+                    int step = 0;
+                    for (double s = start + EndInset; s <= s0 - EndInset; s += BollardPitch, step++)
+                    {
+                        if (NearGap(s - 1d, s + 1d)) continue;
+                        Vector3 pos = TracksidePoint(s, 1, BollardOffset);
+                        pos.y = InfieldTop;
+                        if (!near.Available(pos, 0.4f)) continue;
+                        TrackFrame frame = line.FrameAt(s);
+                        Transform item = Group("Inner bollard " + index++, parent);
+                        item.SetPositionAndRotation(pos, Flat(frame.Forward));
+                        Shape("Safety bollard", item, new Vector3(0f, 0.55f, 0f), new Vector3(0.48f, 1.1f, 0.48f), padding, safetyBollard);
+                        near.Reserve(pos, 0.4f);
+                        if (step % 2 == 0)
+                        {
+                            Vector3 mPos = TracksidePoint(s, 1, MarkerOffset);
+                            mPos.y = InfieldTop;
+                            if (InInfield(mPos) && near.Available(mPos, 0.6f))
+                            {
+                                Transform marker = Group("Inner marker " + index++, parent);
+                                marker.SetPositionAndRotation(mPos, Flat(-frame.Right));
+                                Shape("Corner marker", marker, new Vector3(0f, 0.37f, 0f), new Vector3(0.96f, 0.74f, 0.64f), flagAmber, cornerMarker);
+                                near.Reserve(mPos, 0.6f);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Approach bollards and warning markers framing both sides of the water-jump and pole-vault gaps.
+            private void GapApproachProps(Transform parent)
+            {
+                const float Offset = 1.8f;
+                int index = 0;
+                foreach ((double start, double end) in definition.Gaps())
+                {
+                    foreach (double s in new[] { start - 4.5d, start - 2.5d, end + 2.5d, end + 4.5d })
+                    {
+                        double wrapped = ((s % definition.LapLength) + definition.LapLength) % definition.LapLength;
+                        TrackFrame frame = line.FrameAt(wrapped);
+                        for (int side = -1; side <= 1; side += 2)
+                        {
+                            Vector3 pos = TracksidePoint(wrapped, side, Offset);
+                            if (!near.Available(pos, 0.5f)) continue;
+                            Transform prop = Group("Gap approach " + index++, parent);
+                            prop.SetPositionAndRotation(pos, Flat(frame.Forward));
+                            bool innerPair = Math.Abs(s - start) < 3d || Math.Abs(s - end) < 3d;
+                            if (innerPair)
+                                Shape("Gap bollard", prop, new Vector3(0f, 0.55f, 0f), new Vector3(0.48f, 1.1f, 0.48f), barYellow, safetyBollard);
+                            else
+                                Shape("Gap marker", prop, new Vector3(0f, 0.37f, 0f), new Vector3(0.96f, 0.74f, 0.64f), padding, cornerMarker);
+                            near.Reserve(pos, 0.5f);
+                        }
                     }
                 }
             }

@@ -10,6 +10,27 @@
 
 ---
 
+## 2026-12-03 · STADIUM 장식 보충·경량화 및 Blender `StadiumKit` (`feature/stadium-decor`, `PROPOSAL_STADIUM_DECOR.md` S1~S3=(a), S4=(b))
+
+- **결정 (사용자 2026-12-03 "3.으로 하는데 1번의 장식 보충으로 하자 blender도 사용하게될거고 unity에 적용도 해야하니 unity 구현도 되겠네" / "추천대로 3번도 허용, 켜놨다")**:
+  - Antigravity 메인 세션에서 Unity MCP·Blender MCP를 모두 사용해 STADIUM Phase A(경량화) + Phase B(장식 보충)를 직렬로 구현하고, 동시에 Claude Orca 서브 세션(`docs/proposal-tutorial-visuals`)으로 비-Unity 문서 작업을 병렬 수행한다.
+  - **S1=(a)** Phase A→B 분리, **S2=(a)** `08 Upper bowl` 블록 단위 연속 좌석 띠(`SeatVertexLimit=52500`, `UpperVertexLimit=207000`), **S3=(a)** `05 Trackside boards` 병합 제외(LED 계층·EditMode 계약 유지), **S4=(b)** `BuildLook()` 분리(`Rebuild Stadium Decoration`) + 신규 Blender 킷 `StadiumKit`(4종: `MediaDesk`·`EquipRack`·`SafetyBollard`·`CornerMarker`, `art-src/StadiumKit/StadiumKit.blend`→`Assets/_Project/Art/Models/StadiumKit.fbx`) 제작·적용. `tools/select-tests.ps1:62` 장식 킷 FBX 패턴에 `StadiumKit` 추가.
+- **이유**: 출발선 프리팹 기준 렌더러 1,051개·정점 983,332개(`08 Upper bowl` 690,220)를 절반 이하로 줄이면서 빈 구역(코너 화살표·코너 외곽·직선 안쪽·갭 진입·인필드 네 귀퉁이/엔드라인)을 보충하고, Antigravity 메인의 Blender MCP + Unity MCP + 병렬 Orca 서브 워크플로를 실전 검증한다.
+- **Antigravity Blender MCP 첫 실증**: Blender `5.2.3 LTS` 연결·`BLENDER_MCP_SAFE_MODE=1`(`import os` 차단, `bpy`/`bmesh`/`mathutils`·저장/FBX 내보내기 허용)·`look` 렌더 확인. **주의**: 실행 중 `bpy.ops.wm.read_factory_settings(use_empty=True)`를 부르면 Blender MCP 애드온 연결이 끊기므로, 씬 초기화는 `bpy.data.objects/meshes/materials` 개별 삭제로 해야 한다.
+- **교차 검토 및 반영 (`구현: antigravity`, `검토: claude, codex`)**:
+  - Claude (`agent-relay.ps1`, `claude-opus-5-5` high, `NEEDS_FIX`, 202.65s): `StadiumKit` S4=(b) 승인 기록 누락(이 항목으로 기록), `tools/select-tests.ps1:62` `StadiumKit` 누락, 병합 전 미병합 바운드 침범 검사 유지, `UpperVertexLimit=207000`, `ChainRushFlowTests` `TestRecords()`·렌더러 상한 단언 제안.
+  - Codex (`codex --sandbox read-only review --base dev`, `gpt-6.2-sol` high): `[P2]` `InnerStraightProps` 도로 높이 부유(`y = InfieldTop` 접지), `[P2]` 병합 전 바운드 침범 검사 유지, `[P3]` 곡선 안쪽 16줄 좌석 띠 3분할(처짐 감소), `[P3]` `CornerBoards` `ArrowOut` `0.085→0.128f`.
+  - 위 지적을 모두 반영(`2d7971c`) 후 재빌드·테스트 재검증.
+- **검증 (에디터 6000.3.19f1, `2d7971c`)**:
+  - 프리팹 전후: 렌더러 `1,051 → 237`(-77.5%), 총 정점 `983,332 → 517,500`(-47.4%), `08 Upper bowl` `690,220 → 202,692`(좌석 `48,152 ≤ 52,500`), 물리/스크립트 0, 병합 전 바운드 검사 + 병합 후 꼭짓점 검사 통과, 2회 연속 재빌드 해시 일치(`1071446409DFF9EAF070F250E2A6BA2839401F2B4C8653154E724F3BE19C0407`).
+  - Console 에러 0.
+  - EditMode (`TrackDefinitionTests.Stadium_Exterior_LedScreensStandProudOfTheirFrames`): `2026-12-03T07:07:59Z`, `testcasecount=1 result=Passed passed=1 failed=0 skipped=0`.
+  - PlayMode 1차 (`ChainRushFlowTests.Race_Stadium_LoadsDecorationAndStartsCountdown`): `2026-12-03T07:08:58Z`, `testcasecount=1 result=Failed(Child) passed=0 failed=1` (원인: 도메인 리로드 직후 Unity AI Assistant 릴레이 재접속 로그 `Unhandled log message: '[Error] connection.state_change oldState=Connecting newState=Failed error=Process exited unexpectedly. code=0'`, `RelayService.cs:1251`).
+  - PlayMode 2차 (재실행): `2026-12-03T07:10:55Z`, `testcasecount=1 result=Passed passed=1 failed=0 skipped=0`.
+  - `tools/select-tests.ps1 -Range bd81fbb...HEAD`: `StadiumKit.fbx` 장식 킷 FBX 인식, `Race_Stadium_LoadsDecorationAndStartsCountdown` 1건 선택 확인.
+  - 미리보기 렌더(`stadium_corner.png`·`stadium_infield.png`)로 우회전 화살표·상단 벤치 좌석·갭 볼라드·인필드 `StadiumKit` 확인.
+- **남은 것 / 확인 못 한 것**: 리뷰 수정 커밋(`2d7971c`) 재리뷰(선택), 게임 실행 화면 실시간 `drawCalls`/`verts`, 에디터 6000.3.25f1 환경 확인.
+
 ## 2026-12-03 · Orca Antigravity 메인 세팅 (`docs/orca-antigravity-main`)
 
 - **결정 (사용자 2026-12-03: 메인 세션이 전체 메인 작업 수행 + 병합 전 자동 리뷰 + 규칙 반영·실증·Blender MCP 추가 승인 "ㄱㄱ")**:
