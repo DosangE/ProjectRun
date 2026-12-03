@@ -10,6 +10,16 @@
 
 ---
 
+## 2026-12-03 · Orca 새 워크트리는 sparse 프리셋으로 만들고 설정 스크립트는 확인한다 (`docs/orca-sparse-preset`)
+
+- **결정 (사용자 2026-12-03 "제안대로 진행")**: Orca "새 워크트리" 는 Orca 자체 sparse 프리셋 "ProtoHarness 비-Unity (§9-4)"(`.agents`·`.claude`·`.codex`·`docs`·`tools`)로 만든다. `tools/hooks/orca-setup.ps1` 은 이미 sparse 인 트리를 **확인만** 하고(cone·목록 일치·Unity 폴더 없음 → exit 0, 아니면 exit 2), 전체 체크아웃이면 지금처럼 바꾼다. Orca 설정 "설정이 끝난 뒤 에이전트 시작"(`setupAgentStartupPolicy: wait-for-setup`)을 켰다(사용자 지시로 Claude 가 Orca 화면을 `orca computer` 로 조작).
+- **이유**: 프리셋은 Orca 코드상 `worktree add --no-checkout` → `sparse-checkout init --cone` → `set -- <목록>` → `checkout` 으로 §9-4 3 과 같은 절차이고, 처음부터 Unity 폴더를 받지 않는다(전체 556MB 대 24MB). 바꾸기 전에 에이전트가 전체 트리에서 시작될 틈도 없다. 그런데 옛 `orca-setup.ps1` 은 이미 sparse 인 트리를 exit 2 로 거부해, 프리셋으로 만들면 Orca 가 에이전트를 시작하지 않았다(시범).
+- **버린 대안**: 설정 스크립트를 끄고 프리셋만 쓴다(프리셋을 고르지 않은 실수를 아무도 잡지 않는다) · 전체 체크아웃 + 변환만(556MB 를 매번 받고, 변환 실패·느린 설정 경로가 시험되지 않았다).
+- **시범 (2026-12-03)**: 프리셋으로 만든 `orca/workspaces/ProtoHarness/orca-preset-pilot`(브랜치는 이 작업으로 `docs/orca-sparse-preset` 로 바꿈): `core.sparseCheckoutCone=true`, 목록 5개 일치, 루트 파일 포함, Unity 폴더 없음, 24MB, status 빔. 설정 스크립트는 트리 루트에서 돌았고, 옛 스크립트가 exit 2(원문 `orca-setup: 거부(아무것도 바꾸지 않음) — 이미 sparse 트리다`)를 내자 Orca 가 `Waiting for setup to finish before starting agent...` → `Setup failed (exit 2); skipping agent startup.` 으로 에이전트를 시작하지 않았다.
+- **검증**: 새 `orca-setup.ps1` — 프리셋 트리·`ProtoHarness-wt/orca-sub-pilot`·`orca-setup-pilot`(모두 승인 목록 cone) exit 0 "확인만 했다", 메인 트리·오래된 전체 체크아웃 `nautilus`·하위 폴더 입력 exit 2. 문법 검사 통과, UTF-8 BOM 유지.
+- **확인 못 한 것**: 목록이 다르거나 cone 이 아닌 sparse 트리의 거부(그런 트리가 없어 돌리지 않음), 새 스크립트가 Orca 설정 스크립트로 돌아 exit 0 뒤 에이전트가 시작되는지(`dev` 병합 뒤 첫 Orca 트리에서), 전체 체크아웃 경로의 느린 설정·exit 3·취소·재시도.
+- **구현·검토**: `구현: claude`, 검토는 Codex(병합 전).
+
 ## 2026-12-02 · 작업별 모델 배정과 Orca 서브 세션 1단계 (`docs/orca-model-routing`, `PROPOSAL_ORCA_MODEL_ROUTING.md` v4, D1~D7·Q0~Q6)
 
 **결정** (사용자 2026-12-02 "추천대로", "'나'를 원한다", "추천대로 가+나 / 1~5 ㅇㅇ", "추천대로 받아들이겠다. 진행해봐")
