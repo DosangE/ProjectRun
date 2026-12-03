@@ -64,8 +64,10 @@ if ($Close) {
     if (-not $Ended) { Exit-Refuse '-Close 는 서브 세션이 끝난 것을 확인한 뒤 -Ended 와 함께 부른다. 열린 세션의 기록을 지우면 guard.ps1 이 그 세션의 허용 경로·커밋 금지를 더 보지 못한다.' }
     if (-not (Test-Path -LiteralPath $record)) { Write-Output "파견 기록 없음: $wt"; exit 0 }
     Write-Output ([System.IO.File]::ReadAllText($record, $utf8))
-    Remove-Item -LiteralPath $record
-    foreach ($side in @('.launch.txt', '.prompt.md')) { if (Test-Path -LiteralPath ($record + $side)) { Remove-Item -LiteralPath ($record + $side) } }
+    # 부속 파일을 먼저 지우고 예약(기록)을 마지막에 푼다 — 예약이 남아 있는 동안 새 파견이 같은 이름의 파견문을 쓰지 못하고,
+    # 부속 파일 삭제가 실패하면 기록이 남아 같은 -Close 를 다시 할 수 있다 (Codex 리뷰 2026-12-03).
+    foreach ($side in @('.launch.txt', '.prompt.md')) { if (Test-Path -LiteralPath ($record + $side)) { Remove-Item -LiteralPath ($record + $side) -ErrorAction Stop } }
+    Remove-Item -LiteralPath $record -ErrorAction Stop
     Write-Output "파견 기록을 닫았다: $wt"
     exit 0
 }
@@ -116,11 +118,11 @@ $myRoot = Split-Path -Parent $PSScriptRoot
 foreach ($f in @('.claude/settings.json', 'tools/hooks/guard.ps1', 'tools/hooks/sparse-cone.ps1', '.codex/hooks.json', '.agents/hooks.json')) {
     $a = Join-Path $myRoot $f; $b = Join-Path $wt $f
     if (-not (Test-Path -LiteralPath $b -PathType Leaf)) { Exit-Refuse "서브 트리에 $f 가 없다." }
-    # 바이트가 아니라 git 이 정규화한 blob 으로 비교한다 — core.autocrlf 로 트리마다 줄 끝이 다를 수 있다(2026-12-03 시범: LF 대 CRLF).
-    $ha = Invoke-Git @('-C', $myRoot.Replace('\', '/'), 'hash-object', '--', $f)
-    $hb = Invoke-Git @('-C', $g, 'hash-object', '--', $f)
-    if ($ha.Code -ne 0 -or $hb.Code -ne 0) { Exit-Refuse "$f 의 blob 을 계산하지 못했다: $($ha.Out) $($hb.Out)" }
-    if ($ha.Out.Trim() -ne $hb.Out.Trim()) {
+    # 디스크의 파일을 CRLF→LF 만 맞춰 직접 비교한다 — core.autocrlf 로 트리마다 줄 끝이 다르고(2026-12-03 시범),
+    # git 의 clean 필터·속성이 비교에 끼면 실제로 읽히는 차이를 가릴 수 있다 (Codex 리뷰 2026-12-03).
+    $ta = [System.IO.File]::ReadAllText($a, $utf8).Replace("`r`n", "`n")
+    $tb = [System.IO.File]::ReadAllText($b, $utf8).Replace("`r`n", "`n")
+    if (-not [string]::Equals($ta, $tb, [System.StringComparison]::Ordinal)) {
         Exit-Refuse "서브 트리의 $f 가 이 래퍼($myRoot)의 것과 다르다. 서브 트리에 최신 dev 를 병합하거나 같은 정책의 트리에서 래퍼를 부른다."
     }
 }
@@ -200,26 +202,27 @@ if ($res.Code -eq 0 -and $Agent -eq 'antigravity') {
     # Orca 설정(에이전트 권한 기본값·예외)에 따라 붙는다. 띄운 직후 터미널의 실행 줄을 읽어 확인하고, 붙어 있으면 바로 닫는다.
     $handle = $null
     try { $handle = ($res.Out | ConvertFrom-Json).result.outcome.handle } catch { $handle = $null }
-    if ([string]::IsNullOrEmpty($handle)) {
-        [Console]::Error.WriteLine("sub-launch: 터미널 핸들을 읽지 못해 Antigravity 의 권한 모드를 확인할 수 없다. Orca 에서 그 세션을 닫고 -Close -Ended 로 파견을 닫는다.`n$($res.Out)")
+    # 실행 전에 권한 모드를 강제할 방법은 Orca CLI 에 없다(orca agent launch 에 권한 인자 없음). 그 모드에서도 guard.ps1 의 PreToolUse 거부는
+    # 적용됐다(2026-12-03 시범 1: write_file 거부) — 이 검사는 그 위에 겹친 것이다. 확정하지 못하면 닫고, 닫은 결과를 기록 옆에 남긴다.
+    function Stop-Launched([string]$why) {
+        $c = if ($handle) { Invoke-Native 'orca' @('terminal', 'close', '--terminal', $handle) } else { @{ Code = -1; Out = '핸들 없음' } }
+        $state = if ($c.Code -eq 0) { '터미널을 닫았다' } else { "터미널을 닫지 못했다(exit $($c.Code)): $($c.Out) — Orca 에서 직접 닫는다" }
+        [System.IO.File]::AppendAllText($launchFile, "`nsub-launch 권한 검사 실패: $why / $state`n", $utf8)
+        [Console]::Error.WriteLine("sub-launch: $why. $state. 세션이 없는 것을 확인한 뒤 -Close -Ended 로 파견을 닫는다 (docs/RULES/BRANCHING.md §9-4 6).")
         exit 14
     }
-    $screen = ''
-    for ($t = 0; $t -lt 20 -and $screen -notmatch '(?i)agy'; $t++) {
+    if ([string]::IsNullOrEmpty($handle)) { Stop-Launched "터미널 핸들을 읽지 못해 Antigravity 의 권한 모드를 확인할 수 없다: $($res.Out)" }
+    # 실행 줄(agy ... --model ...)이 화면에 나올 때까지 읽는다. 읽기가 실패하면 확정하지 못한 것으로 본다.
+    $flat = ''
+    for ($t = 0; $t -lt 20; $t++) {
         Start-Sleep -Seconds 1
-        $screen = (Invoke-Native 'orca' @('terminal', 'read', '--terminal', $handle, '--screen')).Out
+        $r = Invoke-Native 'orca' @('terminal', 'read', '--terminal', $handle, '--screen')
+        if ($r.Code -ne 0) { Stop-Launched "터미널 화면을 읽지 못했다(exit $($r.Code)): $($r.Out)" }
+        $flat = ($r.Out -replace '\s', '')
+        if ($flat -match '(?i)agy.{0,400}--model') { break }
     }
-    $flat = ($screen -replace '\s', '')
-    if ($screen -notmatch '(?i)agy') {
-        [void](Invoke-Native 'orca' @('terminal', 'close', '--terminal', $handle))
-        [Console]::Error.WriteLine("sub-launch: 20초 안에 Antigravity 실행 줄을 읽지 못해 권한 모드를 확인할 수 없다. 터미널을 닫았다. -Close -Ended 로 파견을 닫는다.")
-        exit 14
-    }
-    if ($flat -match '(?i)dangerously-?skip-?permissions') {
-        [void](Invoke-Native 'orca' @('terminal', 'close', '--terminal', $handle))
-        [Console]::Error.WriteLine("sub-launch: Orca 가 Antigravity 를 --dangerously-skip-permissions 로 띄웠다. 터미널을 닫았다. Orca 설정의 Antigravity 권한을 full-access 가 아닌 값으로 바꾼 뒤 -Close -Ended 로 파견을 닫고 다시 띄운다 (docs/RULES/BRANCHING.md §9-4 6).")
-        exit 14
-    }
+    if ($flat -notmatch '(?i)agy.{0,400}--model') { Stop-Launched '20초 안에 Antigravity 실행 줄(agy ... --model)을 읽지 못해 권한 모드를 확인할 수 없다' }
+    if ($flat -match '(?i)dangerously-?skip-?permissions') { Stop-Launched 'Orca 가 Antigravity 를 --dangerously-skip-permissions 로 띄웠다. Orca 설정(Settings > Agents)의 Antigravity 권한을 full-access 가 아닌 값으로 바꾼다' }
 }
 if ($res.Code -ne 0) {
     # 세션이 일부 떴을 수 있으므로 기록(허용 경로·커밋 금지·한 트리 한 세션)을 그대로 둔다.
