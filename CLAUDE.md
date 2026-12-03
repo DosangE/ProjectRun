@@ -40,7 +40,7 @@ Unity 6 (6000.3.25f1) / URP 3D 하네싱 연습용 프로젝트.
 - 커밋·푸시는 사용자가 시킬 때만.
 - `git reset --hard`, `git checkout -- .`, `git restore .`(작업 트리 되돌리기), `git clean`, 강제 푸시 금지.
 - `main`, `dev` 에 직접 커밋하지 않는다. 브랜치는 `dev` 에서 분기한다. → §9
-- 워크트리 우회 금지: `--no-checkout` 없는 `git worktree add`, `-f`·`--force` 를 붙인 `git worktree add`·`remove`, `git checkout`·`switch` 의 `--ignore-other-worktrees`, `git sparse-checkout disable`·`add`·`set --stdin`, 메인 작업 트리에서의 `git sparse-checkout`. 허용하는 절차는 §9-4 하나다(Orca 새 워크트리는 §9-4 7 의 설정 스크립트가 바로 sparse 로 바꾸는 경로만, 시범 통과 뒤).
+- 워크트리 우회 금지: `--no-checkout` 없는 `git worktree add`, `-f`·`--force` 를 붙인 `git worktree add`·`remove`, `git checkout`·`switch` 의 `--ignore-other-worktrees`, `git sparse-checkout disable`·`add`·`set --stdin`, 메인 작업 트리에서의 `git sparse-checkout`. 허용하는 절차는 §9-4 하나다(Orca 새 워크트리는 §9-4 7 — sparse 프리셋으로 만들고 설정 스크립트가 확인한다).
 
 **코드**
 - 빈 `catch {}`, 로그 없는 `catch`, 예외를 기본값으로 갈아치우는 fallback 금지. → §5

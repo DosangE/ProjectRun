@@ -10,6 +10,18 @@
 
 ---
 
+## 2026-12-03 · Orca 새 워크트리는 sparse 프리셋으로 만들고 설정 스크립트는 확인한다 (`docs/orca-sparse-preset`)
+
+- **결정 (사용자 2026-12-03 "제안대로 진행")**: Orca "새 워크트리" 는 Orca 자체 sparse 프리셋 "ProtoHarness 비-Unity (§9-4)"(`.agents`·`.claude`·`.codex`·`docs`·`tools`)로 만든다. `tools/hooks/orca-setup.ps1` 은 이미 sparse 인 트리를 **확인만** 하고(cone·목록 일치·Unity 폴더 없음 → exit 0, 아니면 exit 2), 전체 체크아웃이면 지금처럼 바꾼다. Orca 설정 "설정이 끝난 뒤 에이전트 시작"(`setupAgentStartupPolicy: wait-for-setup`)을 켰다(사용자 지시로 Claude 가 Orca 화면을 `orca computer` 로 조작).
+- **이유**: 프리셋은 Orca 코드상 `worktree add --no-checkout` → `sparse-checkout init --cone` → `set -- <목록>` → `checkout` 으로 §9-4 3 과 같은 절차이고, 처음부터 Unity 폴더를 받지 않는다(전체 556MB 대 24MB). 바꾸기 전에 에이전트가 전체 트리에서 시작될 틈도 없다. 그런데 옛 `orca-setup.ps1` 은 이미 sparse 인 트리를 exit 2 로 거부해, 프리셋으로 만들면 Orca 가 에이전트를 시작하지 않았다(시범).
+- **버린 대안**: 설정 스크립트를 끄고 프리셋만 쓴다(프리셋을 고르지 않은 실수를 아무도 잡지 않는다) · 전체 체크아웃 + 변환만(556MB 를 매번 받고, 변환 실패·느린 설정 경로가 시험되지 않았다).
+- **시범 (2026-12-03)**: 프리셋으로 만든 `orca/workspaces/ProtoHarness/orca-preset-pilot`(브랜치는 이 작업으로 `docs/orca-sparse-preset` 로 바꿈): `core.sparseCheckoutCone=true`, 목록 5개 일치, 루트 파일 포함, Unity 폴더 없음, 24MB, status 빔. 설정 스크립트는 트리 루트에서 돌았고, 옛 스크립트가 exit 2(원문 `orca-setup: 거부(아무것도 바꾸지 않음) — 이미 sparse 트리다`)를 내자 Orca 가 `Waiting for setup to finish before starting agent...` → `Setup failed (exit 2); skipping agent startup.` 으로 에이전트를 시작하지 않았다.
+- **검증**: 새 `orca-setup.ps1` — 프리셋 트리·`ProtoHarness-wt/orca-sub-pilot`·`orca-setup-pilot`(모두 승인 목록 cone) exit 0 "확인만 했다", 메인 트리·오래된 전체 체크아웃 `nautilus`·하위 폴더 입력 exit 2. 문법 검사 통과, UTF-8 BOM 유지.
+- **확인 못 한 것**: cone 이 아닌 sparse 트리·공용 config 의 sparse 값 거부(그런 트리를 만들지 않음), 새 스크립트가 Orca 설정 스크립트로 돌아 exit 0 뒤 에이전트가 시작되는지(`dev` 병합 뒤 첫 Orca 트리에서), 전체 체크아웃 경로의 느린 설정·exit 3·취소·재시도.
+- **Codex 리뷰** (`dev...3c4252f`, needs-attention 높음 2·중간 1·낮음 1, 근거 줄 대조 일치) → 반영: 목록을 쉼표로 이어 비교하던 것을 원소 단위(개수·대소문자)로, 확인 경로에 브랜치·HEAD=dev·status(무시 포함)·루트 폴더·차단 정책 파일 5개(인덱스 `H`, HEAD 와 내용 같음) 추가, sparse 설정을 공용 config(`extensions.worktreeConfig` 필수, sparse 켜기 값 금지)와 worktree config 로 나눠 `--type=bool` 로 읽음(조회 오류는 거부), 바꾼 뒤 확인도 같은 판정, §9-4 1 의 목록 변경 절차에 Orca 프리셋 갱신.
+- **리뷰 반영 검증**: §9-4 3 으로 만든 임시 트리 `ProtoHarness-wt/orca-verify-test`(HEAD=`dev`) — 깨끗한 상태 exit 0, 미추적 파일·루트 `.vscode`·`.agents/hooks.json` 수정 exit 2, 기능 브랜치 커밋 뒤(HEAD≠dev)·메인 exit 2, 되돌린 뒤 exit 0. 목록 비교: `.agents,.claude,.codex,docs`+`tools` 와 `Docs` 는 거부, 정상 목록 통과(같은 비교 코드를 따로 실행). skip-worktree: `ls-files -v` 가 cone 밖 파일을 `S` 로 읽는 것은 확인했으나, 이 git 은 cone 안 파일의 skip-worktree 를 유지하지 않아(`update-index --skip-worktree` 뒤에도 `H`) 그 사례는 재현하지 못했다.
+- **구현·검토**: `구현: claude`, `검토: codex`.
+
 ## 2026-12-02 · 작업별 모델 배정과 Orca 서브 세션 1단계 (`docs/orca-model-routing`, `PROPOSAL_ORCA_MODEL_ROUTING.md` v4, D1~D7·Q0~Q6)
 
 **결정** (사용자 2026-12-02 "추천대로", "'나'를 원한다", "추천대로 가+나 / 1~5 ㅇㅇ", "추천대로 받아들이겠다. 진행해봐")
