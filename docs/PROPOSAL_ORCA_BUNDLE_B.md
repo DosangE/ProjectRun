@@ -1,7 +1,7 @@
 # Orca 묶음 B 구현 요청서 (§3-2)
 
 > 2026-12-03 작성 (Antigravity 서브 세션 `gemini-4-neon-medium`, 브랜치 `docs/proposal-orca-bundle-b`, 기준 `dev` SHA `32efe67f85665d7abe8a51d56bd61f86d8a76552`).
-> **이 문서는 구현 승인이 아니다** — 0절 결정 질문(B1~B5)에 답하고 4절 합의 요청서에 명시적 승인("ㄱㄱ", "진행" 등)을 받은 뒤 구현을 시작한다(`CLAUDE.md` §3-3).
+> **이 문서는 구현 승인이 아니다** — 0절 결정 질문(B1~B6)에 답하고 4절 합의 요청서에 명시적 승인("ㄱㄱ", "진행" 등)을 받은 뒤 구현을 시작한다(`CLAUDE.md` §3-3).
 > 근거 원본: `docs/HANDOFF.md:38`, `docs/DECISIONS.md:94`, `docs/PROPOSAL_ORCA_MODEL_ROUTING.md:72-74`, `docs/RULES/BRANCHING.md:67,78`, `docs/RULES/SUBAGENTS.md:23,34,41,201`.
 > 참고한 기존 요청서 형식: `docs/PROPOSAL_TUTORIAL_VISUALS.md`, `docs/PROPOSAL_HARNESS_FOLLOWUP.md` (`CLAUDE.md` §2).
 > 모든 코드·문서 줄 번호는 이 워크트리(`32efe67f85665d7abe8a51d56bd61f86d8a76552`) 안의 파일을 직접 읽어 확인했다(메인 작업 트리 파일은 읽지 않았다).
@@ -12,11 +12,12 @@
 
 | # | 질문 | 선택지 | 권고 |
 |---|---|---|---|
-| B1 | 열린 Orca 파견 기록(`%LOCALAPPDATA%\protoharness\sub-dispatch\*.json`)이 있을 때 거부 범위 | **(a)** `docs/RULES/BRANCHING.md:78` 현행 규칙대로 `tools/agy-run.ps1`·`tools/agent-relay.ps1` **둘 다** 열린 파견 기록이 1건이라도 있으면(폴더 조회 실패 포함 fail-closed) 즉시 `exit 2`로 거부 · **(b)** `agy-run.ps1`은 전체 열린 파견 거부(전역 `for-each-ref` 대조 때문), `agent-relay.ps1`은 현재 작업 트리(`$repoRoot`)의 파견 기록만 거부(다른 트리의 파견은 허용) | **(a)**. `docs/RULES/BRANCHING.md:78`("열린 파견이 있는 동안 `agy-run`·`agent-relay` 를 돌리지 않는다")과 `tools/sub-launch.ps1:80-83`의 대칭을 그대로 맞춘다. (b)는 `agent-relay`가 `Local\protoharness-agent-relay` 뮤텍스를 잡는 동안 새 파견을 막으면서 기존 파견과는 공존하게 해 규칙(`BRANCHING.md:78`) 재정의가 필요하다 |
+| B1 | 열린 Orca 파견 기록(`%LOCALAPPDATA%\protoharness\sub-dispatch\*.json`)이 있을 때 거부 범위 | **(a)** `docs/RULES/BRANCHING.md:78` 현행 규칙대로 `tools/agy-run.ps1`·`tools/agent-relay.ps1` **둘 다** 열린 파견 기록이 1건이라도 있으면(폴더 조회 실패 포함 fail-closed) 즉시 `exit 2`로 거부 · **(b)** `agy-run.ps1`은 전체 열린 파견 거부(전역 `for-each-ref` 대조 때문), `agent-relay.ps1`은 현재 작업 트리(`$repoRoot`)의 파견 기록만 거부(다른 트리의 파견은 허용) | **(a)**. `docs/RULES/BRANCHING.md:78`("열린 파견이 있는 동안 `agy-run`·`agent-relay` 를 돌리지 않는다")과 `tools/sub-launch.ps1:80-83`의 대칭을 그대로 맞춘다. (b)는 `agent-relay`가 `Local\protoharness-agent-relay` 뮤텍스를 잡는 동안 새 파견을 막으면서 기존 파견과는 공존하게 해 규칙(`BRANCHING.md:78`) 재정의가 필요하다. **단, (a) 선택 시 운영상 영향 3건**을 감수한다: ① 서브 세션 작업의 병합 전 `agent-relay -Role review`를 돌리려면 먼저 해당 파견을 `-Close -Ended`로 닫아야 한다(다른 트리에 열린 파견이 1건만 있어도 차단), ② `NEEDS_FIX` → 서브 수정 → 재검토 왕복 시 매번 파견을 닫고 다시 띄워야 한다, ③ `orca` 실행 실패(`exit 13`)로 파견 기록이 남으면(`BRANCHING.md:71`) 닫기 전까지 모든 트리의 `agent-relay`·`agy-run`이 차단된다(상세는 3-2 위험) |
 | B2 | `tools/agent-relay.ps1`의 `-Effort` 기본값 동작 | **(a)** `-Effort`를 생략하면 `-Role review`는 `high`, `-Role ask`는 `medium`으로 결정(명시 지정 시 지정값 존중, 빈 문자열은 `ValidateSet` 거부) + `result.json`에 `effort` 필드 및 콘솔 요약에 `effort=<값>` 추가 · **(b)** 기본값 `medium` 유지, `result.json`·콘솔에 `effort` 기록만 추가 | **(a)**. `docs/RULES/SUBAGENTS.md:23,34`에서 독립 교차 검토(`-Role review`)는 `-Effort high`가 표준이며, `docs/PROPOSAL_ORCA_MODEL_ROUTING.md:74`·`docs/DECISIONS.md:94`도 "review 기본 노력 high + `result.json`에 `effort` 기록"으로 정리돼 있다. `$PSBoundParameters.ContainsKey('Effort')`로 분기하면 명시 호출(`-Effort medium` 등) 호환성도 유지된다 |
 | B3 | `tools/agy-run.ps1 -Resume` 시 `-Model` 대조 방식 | **(a)** 엄격 대조: 앞 실행 `result.json`의 `model`이 비어 있거나 이번 `-Model`과 대소문자 포함(`-cne`) 다르면 `resumed.txt` 생성 전에 즉시 `exit 2`로 거부 · **(b)** `-Model`을 명시 지정했을 때만 대조해 불일치 시 `exit 2`, 생략 시 앞 실행 `model` 자동 상속 | **(a)**. `tools/agy-run.ps1:323-325`의 기존 `-Resume` 대조(`repo`·`role`·`branch`·`-Allow`·`approval`)가 모두 명시 일치 거부 방식이다. 1회차를 `gemini-4-neon-medium`으로 돌리고 2회차에 `-Model`을 빼먹어 기본값(`gemini-4-neon-high`, `:44`)으로 조용히 바뀌는 실수를 시끄럽게 막는다(`CLAUDE.md` §5) |
 | B4 | `tools/harness-cost.py`의 워크트리 세션 합산 범위 및 기본 동작 | **(a)** 기본 실행은 현행 유지(메인 경로만 집계, 기준선 연속성·`test_harness_cost.py:283-291` 호환). `--all-worktrees`(현재 `git worktree list` 전체 + 삭제된 형제 `<main>-wt-*` 폴더 탐색) 및 `--root` 복수 지정(`action='append'`) 추가, `--json` 각 행에 `root_label` 추가 · **(b)** `--all-worktrees`가 현재 `git worktree list`에 등록된 트리만 합산(삭제된 과거 트리는 `--root` 수동 지정) · **(c)** 기본 실행 자체를 전체 워크트리 합산으로 변경(`--main-only` 추가) | **(a)**. `docs/RULES/BRANCHING.md:84`에 따라 다 쓴 서브 트리는 바로 삭제되므로, 등록 트리만 보면 삭제된 서브 트리 세션이 빠진다. 반면 Orca 워크스페이스 경로는 머신마다 다를 수 있어 하드코딩하지 않고(`CLAUDE.md:20`), 삭제된 Orca 트리는 반복 가능한 `--root`로 명시 포함하게 둔다. 기본 실행 유지로 `docs/DECISIONS.md` 기존 기준선과 단절되지 않는다 |
-| B5 | 보호 문서(`docs/RULES/SUBAGENTS.md`·`docs/RULES/BRANCHING.md`) 문구 정합화 처리 | **(a)** Phase 1(비보호 `tools/` 4파일)과 Phase 2(보호 `docs/RULES/` 2파일)를 **별도 브랜치·별도 승인**으로 분리 · **(b)** Phase 1·2를 같은 브랜치에서 진행(보호 파일 포함이므로 Claude 세션에서 편집 + 사용자 승인 + 독립 모델 검토) | **(a)**. Phase 1의 `tools/` 4파일은 `docs/RULES/SUBAGENTS.md:181` 보호 하네스 목록 밖이라 Antigravity·Claude 어느 쪽에서도 바로 구현·검증할 수 있다. 보호 문서 문구 갱신만 Phase 2로 떼어 Claude 세션(§7-6, `guard.ps1`은 Antigravity의 `docs/RULES/` 편집을 deny)과 사용자 승인을 깔끔히 분리한다 |
+| B5 | 보호 문서(`docs/RULES/SUBAGENTS.md`·`docs/RULES/BRANCHING.md`) 문구 정합화 처리 | **(a)** Phase 1(비보호 `tools/` 4파일 + `docs/DECISIONS.md`·`docs/HANDOFF.md`)과 Phase 2(보호 `docs/RULES/` 2파일)를 **별도 브랜치·별도 승인**으로 분리(단, Phase 1·2를 연달아 병합해 규칙 문서와 코드의 불일치 기간을 최소화) · **(b)** Phase 1·2를 같은 브랜치에서 진행(보호 파일 포함이므로 Claude 세션에서 편집 + 사용자 승인 + 독립 모델 검토) | **(a)**. Phase 1의 6파일은 모두 `docs/RULES/SUBAGENTS.md:181` 보호 하네스 목록 밖이라 Antigravity 서브에서 바로 구현할 수 있고, `CLAUDE.md` §9-2(314-316줄)에 따라 기능 브랜치 병합 전에 `HANDOFF`·`DECISIONS`도 함께 갱신한다. 보호 문서 문구 갱신만 Phase 2로 떼어 Claude 세션(§7-6, `guard.ps1`은 Antigravity의 `docs/RULES/` 편집을 deny)과 사용자 승인을 깔끔히 분리한다 |
+| B6 | Phase 1·2 실행 세션 기본 배정 | **(a)** Phase 1 = Antigravity 서브(`gemini-4-neon-medium`, sparse 트리 `feature/orca-bundle-b`, 독립 검토: Claude `claude-opus-5-5 high`) · Phase 2 = Claude 서브(`claude-opus-5-5`, `medium`, sparse 트리 `docs/orca-bundle-b-rules`, 독립 검토: Codex + 사용자 승인) · **(b)** Phase 1을 Claude 서브(`claude-opus-5-5`, `medium`, 독립 검토: Codex)로 변경하거나 Phase 2를 Claude 메인에서 직접 진행 | **(a)**. `docs/RULES/SUBAGENTS.md` §7-0에 따라 비보호 `tools/`·비보호 문서 구현은 Antigravity 서브로 Claude 토큰을 아끼고, 보호 문서(`docs/RULES/`)는 `guard.ps1`이 Claude 세션만 허용하므로 Claude 서브에 배정한다 |
 
 ---
 
@@ -32,7 +33,7 @@
    - `tools/sub-launch.ps1:79-83`은 파견을 띄울 때 `[System.Threading.Mutex]::TryOpenExisting('Local\protoharness-agent-relay', [ref]$m)`으로 `agy-run`·`agent-relay` 실행 중 여부를 확인해 거부(`exit 2`)한다.
    - 반면 `tools/agent-relay.ps1:796-808`은 `Local\protoharness-agent-relay` 뮤텍스만 획득할 뿐 `sparse-cone.ps1`을 읽지 않고 `%LOCALAPPDATA%\protoharness\sub-dispatch\`도 보지 않는다.
    - `tools/agy-run.ps1:303-313` 역시 `Local\protoharness-agent-relay`·`Local\protoharness-agy-run` 두 뮤텍스만 획득하며 파견 기록 폴더를 보지 않는다.
-   - `tools/sub-launch.ps1`은 `orca agent launch` 직후 종료되므로 서브 세션이 도는 동안 뮤텍스를 들고 있지 않다. 결과적으로 열린 Orca 파견이 있어도 `agent-relay.ps1`·`agy-run.ps1`이 그대로 실행되어 `docs/RULES/BRANCHING.md:78` 규칙이 기계로 강제되지 않는다. 특히 `agy-run.ps1:192-194`는 모든 워크트리가 공유하는 `for-each-ref`를 앞뒤로 대조하므로 서브 세션의 커밋·브랜치 변경이 곧장 `exit 12` 계약 위반을 유발한다(실제 사례: `docs/PROPOSAL_ORCA_MODEL_ROUTING.md:4`).
+   - `tools/sub-launch.ps1`은 `orca agent launch` 직후 종료되므로 서브 세션이 도는 동안 뮤텍스를 들고 있지 않다. 결과적으로 열린 Orca 파견이 있어도 `agent-relay.ps1`·`agy-run.ps1`이 그대로 실행되어 `docs/RULES/BRANCHING.md:78` 규칙이 기계로 강제되지 않는다. 특히 `agy-run.ps1:192-194`는 모든 워크트리가 공유하는 `for-each-ref`를 앞뒤로 대조하므로 다른 워크트리의 ref 변경이 곧장 `exit 12` 계약 위반을 유발한다(실제 사례: `docs/PROPOSAL_ORCA_MODEL_ROUTING.md:4` — "실행 중 다른 워크트리의 ref 변경"으로 `exit 12` 발생; 열린 Orca 서브 세션이 커밋·브랜치를 바꾸면 같은 경로로 충돌한다).
 3. **확인 못 한 것**:
    - 실제 이 머신의 `%LOCALAPPDATA%\protoharness\sub-dispatch\` 폴더 내용(이 워크트리 밖 사용자 로컬 경로이므로 읽지 않았다, `CLAUDE.md` §4-1).
 
@@ -172,42 +173,50 @@
 ### 3-1. 보호 파일 접촉 여부 및 분리 전략
 
 - **보호 하네스 파일 목록 (`docs/RULES/SUBAGENTS.md:181`)**: `CLAUDE.md`, `AGENTS.md`, `.claude/settings*.json`, `.claude/agents/`, `.codex/`, `.agents/`, `tools/hooks/`, `tools/sub-launch.ps1`, `docs/RULES/`.
-- **Phase 1 대상 파일 4개**(`tools/agent-relay.ps1`, `tools/agy-run.ps1`, `tools/harness-cost.py`, `tools/test_harness_cost.py`)는 **모두 보호 목록 밖**이다.
+- **Phase 1 대상 파일 6개**(`tools/agent-relay.ps1`, `tools/agy-run.ps1`, `tools/harness-cost.py`, `tools/test_harness_cost.py`, `docs/DECISIONS.md`, `docs/HANDOFF.md`)는 **모두 보호 하네스 목록 밖**이다(`CLAUDE.md` §9-2:314-316에 따라 기능 브랜치 병합 전에 `HANDOFF`를 고치고, TOCTOU 한계·검증 기록도 Phase 1 완료 시 `DECISIONS`에 남긴다).
   - `tools/hooks/sparse-cone.ps1`을 수정하지 않고 dot-source + `Split-Path -Parent (Get-DispatchRecordPath $repoRoot)`로 경로를 얻는다.
   - `tools/sub-launch.ps1`을 수정하지 않는다.
-- **남는 경합 한계(TOCTOU)**: `tools/sub-launch.ps1:80`이 뮤텍스 존재를 확인한 직후 `:94-157`의 git·파견문 검사를 수행하는 짧은 구간(수백 ms)에 `agent-relay.ps1` 또는 `agy-run.ps1`이 뮤텍스를 잡고 `:186` `CreateNew` 직전에 디렉터리를 통과하면 동시에 시작될 여지가 이론상 남는다. 이를 완전히 닫으려면 `sub-launch.ps1`(보호 파일)이 예약 파일 생성까지 뮤텍스를 잡아야 하므로, 묶음 B에서는 이 한계를 `docs/DECISIONS.md`에 명시하고 필요 시 별도 보호 파일 합의로 다룬다.
-- **Phase 2 대상 파일 2개**(`docs/RULES/SUBAGENTS.md`, `docs/RULES/BRANCHING.md`)는 **보호 파일**이다. `tools/hooks/guard.ps1`이 Antigravity·Codex의 보호 파일 편집을 `deny`하므로, Phase 2는 **Claude 세션**에서 사용자 명시 승인 + 구현하지 않은 모델(Codex)의 독립 검토로 별도 처리한다(`docs/RULES/SUBAGENTS.md` §7-6).
+- **남는 경합 한계(TOCTOU)**: `tools/sub-launch.ps1:80`이 뮤텍스 존재를 확인한 직후 `:94-157`의 git·파견문 검사를 수행하는 구간(구체 소요 시간은 측정하지 않아 **확인 못 했다**, `CLAUDE.md` §4-1)에 `agent-relay.ps1` 또는 `agy-run.ps1`이 뮤텍스를 잡고 `:186` `CreateNew` 직전에 디렉터리를 통과하면 동시에 시작될 여지가 이론상 남는다. 이를 완전히 닫으려면 `sub-launch.ps1`(보호 파일)이 예약 파일 생성까지 뮤텍스를 잡아야 하므로, 묶음 B에서는 이 한계를 Phase 1 완료 시 `docs/DECISIONS.md`에 명시하고 필요 시 별도 보호 파일 합의로 다룬다.
+- **Phase 2 대상 파일 2개**(`docs/RULES/SUBAGENTS.md`, `docs/RULES/BRANCHING.md`, 필요 시 Phase 2 완료 기록으로 `docs/DECISIONS.md`·`docs/HANDOFF.md`)는 **보호 파일**을 포함한다. `tools/hooks/guard.ps1`이 Antigravity·Codex의 보호 파일 편집을 `deny`하므로, Phase 2는 **Claude 세션**에서 사용자 명시 승인 + 구현하지 않은 모델(Codex)의 독립 검토로 별도 처리한다(`docs/RULES/SUBAGENTS.md` §7-6).
 
 ### 3-2. 위험 요소
 
-1. **PowerShell 5.1 인코딩·줄바꿈**: `tools/agent-relay.ps1:28`과 `tools/agy-run.ps1:32`는 **UTF-8 with BOM**(CRLF)으로 저장해야 Windows PowerShell 5.1에서 한글 리터럴이 깨지지 않는다. 편집 후 BOM 유무와 `[System.Management.Automation.Language.Parser]::ParseFile` 문법 검사를 반드시 확인한다.
-2. **부속 파일 오탐**: `%LOCALAPPDATA%\protoharness\sub-dispatch\`에는 `.json` 외에 `.json.prompt.md`, `.json.launch.txt`가 함께 놓인다(`sub-launch.ps1:164,184`). 필터가 `.json*`로 넓으면 오탐이 생기므로 정확히 `.json`으로 끝나는 파일만 열린 파견으로 본다.
-3. **`agy-run.ps1 -Resume`의 `resumed.txt` 소모**: 모델 대조가 `resumed.txt` 생성(`:331`) 뒤에 오면 오타 1회로 재개 슬롯이 영구 소진된다. 반드시 `:330` 이전에 배치하고 테스트로 `resumed.txt` 미생성을 검증한다.
-4. **`harness-cost.py`의 `default_root()` 및 `--root` 호환성**: 기존 테스트 11건 중 `default_root()` 반환 타입(str)과 단일 `--root`의 `git` 미호출 계약을 깨뜨리지 않아야 한다.
+1. **B1=(a)의 운영상 제약**: 열린 파견 기록이 1건이라도 있으면 모든 트리의 `agent-relay`·`agy-run`을 차단하므로 다음 세 가지 운영상 영향이 생긴다.
+   - ① 서브 세션 작업의 병합 전 `agent-relay -Role review`를 돌리려면 먼저 해당 파견을 `tools/sub-launch.ps1 -Close -Ended`로 닫아야 한다(다른 트리에 열린 파견이 1건만 있어도 차단).
+   - ② 리뷰 결과 `NEEDS_FIX` → 서브 수정 → 재검토 왕복 시 매번 파견을 닫고 다시 띄워야 한다.
+   - ③ `orca` 실행 실패(`exit 13`)로 파견 기록이 남으면(`docs/RULES/BRANCHING.md:71`) 수동으로 닫기 전까지 모든 트리의 `agent-relay`·`agy-run`이 차단된다.
+2. **B5=(a) 시 규칙 문서와 코드의 일시 불일치**: Phase 1을 먼저 `dev`에 병합하면 Phase 2 병합 전까지 `docs/RULES/SUBAGENTS.md:41`·`:201` 및 `docs/RULES/BRANCHING.md:67`·`:78`의 문구와 실제 코드 동작이 일시적으로 어긋난다. 이를 줄이기 위해 **병합 순서는 Phase 1 병합 직후 Phase 2를 연달아 병합**한다(불일치 기간 자체를 없애려면 B5=(b) 선택).
+3. **PowerShell 5.1 인코딩·줄바꿈**: `tools/agent-relay.ps1:28`과 `tools/agy-run.ps1:32`는 **UTF-8 with BOM**(CRLF)으로 저장해야 Windows PowerShell 5.1에서 한글 리터럴이 깨지지 않는다. 편집 후 BOM 유무와 `[System.Management.Automation.Language.Parser]::ParseFile` 문법 검사를 반드시 확인한다.
+4. **부속 파일 오탐**: `%LOCALAPPDATA%\protoharness\sub-dispatch\`에는 `.json` 외에 `.json.prompt.md`, `.json.launch.txt`가 함께 놓인다(`sub-launch.ps1:164,184`). 필터가 `.json*`로 넓으면 오탐이 생기므로 정확히 `.json`으로 끝나는 파일만 열린 파견으로 본다.
+5. **`agy-run.ps1 -Resume`의 `resumed.txt` 소모**: 모델 대조가 `resumed.txt` 생성(`:331`) 뒤에 오면 오타 1회로 재개 슬롯이 영구 소진된다. 반드시 `:330` 이전에 배치하고 테스트로 `resumed.txt` 미생성을 검증한다.
+6. **`harness-cost.py`의 `default_root()` 및 `--root` 호환성**: 기존 테스트 11건 중 `default_root()` 반환 타입(str)과 단일 `--root`의 `git` 미호출 계약을 깨뜨리지 않아야 한다.
 
 ### 3-3. 검증 방법 (`CLAUDE.md` §9-2 문서 검증 + 도구 실실행)
 
-Phase 1·2 모두 `Assets/`·`Packages/`·`ProjectSettings/`에 닿지 않으므로 Unity 컴파일·PlayMode 테스트 대신 `CLAUDE.md` §9-2 **문서 검증 + 도구 실제 실행 결과**를 병합 보고에 붙인다(`docs/RULES/SUBAGENTS.md:105` — Tier 표 대상 외):
+Phase 1·2 모두 `Assets/`·`Packages/`·`ProjectSettings/`에 닿지 않으므로 Unity 컴파일·PlayMode 테스트 대신 `CLAUDE.md` §9-2 **문서 검증 + 도구 실제 실행 결과**를 병합 보고에 붙인다(`docs/RULES/SUBAGENTS.md:105` — Tier 표 대상 외).
+
+> **중요 (`docs/RULES/BRANCHING.md:78` 충돌 해소)**: Orca 서브 세션이 Phase 1을 구현하는 동안에는 서브 자신의 파견이 열려 있으므로, 서브 세션 안에서 `agent-relay`·`agy-run`을 실행하면 `BRANCHING.md:78`("열린 파견이 있는 동안 돌리지 않는다")과 충돌한다. 따라서 서브 세션은 코드·테스트 작성, 문법/BOM 확인, `test_harness_cost.py` 실행까지만 수행하고 커밋하며, **실제 `agent-relay`·`agy-run` 실행 검증(아래 3·4항)은 서브 파견을 `-Close -Ended`로 닫은 뒤 메인 세션이 수행한다.**
 
 1. **비-Unity 범위 증거**: `git diff --name-only dev...HEAD` 전체 출력(`Assets/`·`Packages/`·`ProjectSettings/` 0건).
 2. **`tools/harness-cost.py` 단위 테스트**: `python -I tools/test_harness_cost.py` 전체 통과(기존 11건 + 신규 3건 이상). 실제 저장소에서 `python -I tools/harness-cost.py --since 2026-12-01` 및 `--all-worktrees` 실행 결과 확인(세션 기록이 없는 환경이면 그 사실을 원문으로 보고).
-3. **`tools/agent-relay.ps1` 실실행 검증**:
-   - 문법 검사(`Parser::ParseFile`) 에러 0 + UTF-8 BOM 확인.
+3. **`tools/agent-relay.ps1` 실실행 검증 (서브 파견 `-Close -Ended` 후 메인 세션 수행)**:
+   - 문법 검사(`Parser::ParseFile`) 에러 0 + UTF-8 BOM 확인(서브 세션에서 사전 확인 가능).
    - 임시 `%LOCALAPPDATA%` 환경 변수로 격리한 뒤:
      - 열린 파견 `.json` 1건 존재 시 `exit 2`, 산출물 폴더 미생성, stderr에 파견 정보와 `-Close -Ended` 안내 출력 확인.
      - `.json.prompt.md`·`.json.launch.txt`만 있을 때는 오탐하지 않음 확인.
      - 모의 `claude.cmd`(PATH 선두 주입)로 `-Role review`(생략 → `--effort high`, `result.json` `effort == "high"`, 콘솔 `effort=high`), `-Role ask`(생략 → `--effort medium`, `result.json` `effort == "medium"`), `-Role review -Effort low`(명시 → `--effort low`, `result.json` `effort == "low"`) 3건 검증.
-4. **`tools/agy-run.ps1` 실실행 검증**:
-   - 문법 검사(`Parser::ParseFile`) 에러 0 + UTF-8 BOM 확인.
+4. **`tools/agy-run.ps1` 실실행 검증 (서브 파견 `-Close -Ended` 후 메인 세션 수행)**:
+   - 문법 검사(`Parser::ParseFile`) 에러 0 + UTF-8 BOM 확인(서브 세션에서 사전 확인 가능).
+   - **실실행 전제 조건**: `tools/agy-run.ps1:257-258`은 `agy` 실행 파일이 PATH에 있어야 통과하고, `:262-266`은 지시서 파일에 `승인: <...>` 및 현재 브랜치와 일치하는 `브랜치: <이름>` 헤더가 있어야 뮤텍스·열린 파견·`-Resume` 검사(`:303-337`)에 도달한다. 따라서 검증용 지시서 픽스처에 두 헤더를 포함하고, `agy`가 PATH에 없는 환경이거나 실제 `agy`를 호출하지 않고 모의 실행이 필요할 때는 **모의 `agy.cmd`를 임시 폴더에 두고 PATH 선두에 주입**해 검증한다.
    - 임시 `%LOCALAPPDATA%`에 열린 파견 `.json` 존재 시 `exit 2`, `runDir`·`resumed.txt` 미생성 확인.
    - 임시 `%TEMP%\protoharness-agy-run\<prevRunId>\result.json` 픽스처로 `-Resume` 시:
      - `model` 불일치(`prev: gemini-4-neon-medium` vs `-Model gemini-4-neon-high`) → `exit 2`, `resumed.txt` 미생성, `runDir` 미생성 확인.
      - `prev.model` 누락/빈 값 → `exit 2`, `resumed.txt` 미생성 확인.
-     - (실제 `agy` 호출이 필요한 일치 성공 경로는 `agy`를 부르지 않고 가드 통과 지점까지만 확인하거나 사용자 승인 시 1회 실측 — 미실측 시 "확인 못 했다"고 명시).
+     - (모의 `agy.cmd`로 일치 통과 경로를 확인하거나 실제 `agy` 호출은 사용자 승인 시 1회 실측 — 실제 `agy` 미실측 시 "확인 못 했다"고 명시).
 5. **문서 검증 (`CLAUDE.md` §9-2)**: Phase 2에서 수정한 `§` 참조가 모두 `CLAUDE.md`·`docs/RULES/` 제목으로 해석됨을 확인.
 6. **독립 교차 검토 (`docs/RULES/SUBAGENTS.md` §7-6, `CLAUDE.md` §9-2)**:
-   - Phase 1: 구현 모델과 다른 모델 계열이 독립 검토(`구현: antigravity` → `검토: claude` via `agent-relay.ps1 -Role review -Model claude-opus-5-5 -Effort high`; 또는 `구현: claude` → `검토: codex`).
-   - Phase 2(보호 파일): `구현: claude` → `검토: codex` + **사용자 명시 승인**.
+   - Phase 1 (B6=(a)): `구현: antigravity` → 서브 파견 `-Close -Ended` 후 `검토: claude` (`tools/agent-relay.ps1 -Role review -Model claude-opus-5-5 -Effort high`).
+   - Phase 2 (보호 파일, B6=(a)): `구현: claude` → `검토: codex` + **사용자 명시 승인**.
 
 ---
 
@@ -216,25 +225,26 @@ Phase 1·2 모두 `Assets/`·`Packages/`·`ProjectSettings/`에 닿지 않으므
 ```text
 목표:        Orca 묶음 B 4건(agent-relay·agy-run 의 열린 Orca 파견 거부, agent-relay review 노력 기본값 high 및 result.json/콘솔 기록, agy-run -Resume 모델 대조, harness-cost.py 워크트리 합산 옵션 및 회귀 테스트)을 구현한다.
 건드릴 것:
-  [Phase 1 — 비보호 tools/ 브랜치, 예: feature/orca-bundle-b]
+  [Phase 1 — 비보호 tools/·문서 브랜치, feature/orca-bundle-b]
   - tools/agent-relay.ps1:5, 46-47, 764-815, 865, 911-939, 962 (열린 파견 거부, review 기본 effort high, result.json·콘솔 effort 기록)
   - tools/agy-run.ps1:303-337, 453 (열린 파견 거부, -Resume 모델 일치 대조, 콘솔 model 출력)
   - tools/harness-cost.py:88-110, 508-616, 670-674, 727-730 (--all-worktrees 및 복수 --root 합산, root_label 기록)
   - tools/test_harness_cost.py (워크트리 합산·복수 --root·--json 겹침 회귀 테스트 3건+ 추가)
-  [Phase 2 — 보호 문서 정합화, B5=(a) 별도 브랜치 또는 B5=(b) 동시, Claude 세션 + 사용자 승인 + 독립 검토]
+  - docs/DECISIONS.md, docs/HANDOFF.md (Phase 1 결정·검증·TOCTOU 한계 기록 및 병합 전 HANDOFF 갱신, CLAUDE.md §9-2:314-316)
+  [Phase 2 — 보호 문서 정합화, B5=(a) 별도 브랜치 docs/orca-bundle-b-rules (Phase 1 병합 직후 연달아 병합)]
   - docs/RULES/SUBAGENTS.md:41, 201 (agent-relay effort 기본값·agy-run -Resume 모델 대조 문구 반영)
   - docs/RULES/BRANCHING.md:67, 78 (harness-cost.py 워크트리 옵션·열린 파견 반대 방향 확인 완료 반영)
-  - docs/DECISIONS.md, docs/HANDOFF.md (결정·검증·TOCTOU 한계 기록 및 묶음 B 완료 항목 정리)
+  - (필요 시) docs/DECISIONS.md, docs/HANDOFF.md (Phase 2 보호 문서 완료 기록 및 묶음 B 최종 항목 정리)
 새로 만들 것: 없음
 검증 방법:
   1) git diff --name-only dev...HEAD 전체 출력 (Assets/·Packages/·ProjectSettings/ 0건)
   2) python -I tools/test_harness_cost.py 전체 통과 (기존 11건 + 신규 3건+) 및 실제 저장소 실행 출력
   3) PowerShell 5.1 문법 검사 + UTF-8 BOM 확인 (agent-relay.ps1, agy-run.ps1)
-  4) 격리된 임시 %LOCALAPPDATA%/%TEMP%/모의 claude.cmd 로 agent-relay·agy-run 거부(exit 2)·노력 분기·result.json 스키마·resumed.txt 미생성 실실행 결과 첨부
+  4) 실제 agent-relay·agy-run 실행 검증은 서브 파견을 -Close -Ended 로 닫은 뒤 메인 세션이 수행(docs/RULES/BRANCHING.md:78 준수): 격리된 임시 %LOCALAPPDATA%/%TEMP%, 지시서 헤더(승인:·브랜치:, agy-run.ps1:262-266), 모의 claude.cmd·agy.cmd(PATH 선두 주입, agy-run.ps1:257-258)로 거부(exit 2)·노력 분기·result.json 스키마·resumed.txt 미생성 실실행 결과 첨부
   5) Phase 2: CLAUDE.md §9-2 문서 검증 (§ 참조 전수 해석) + 독립 교차 검토(§7-6) + 보호 파일 사용자 승인
 안 하는 것:  tools/sub-launch.ps1·tools/hooks/sparse-cone.ps1·tools/hooks/guard.ps1 수정(TOCTOU 완전 차단은 별도 합의),
              구현 병렬 2단계, 비-sparse Orca 트리(nautilus·ridgehead) 정리, Assets/·Unity 에디터·MCP 작업
 배정:
-  - Phase 1 (비보호 tools/): Antigravity 서브 세션(gemini-4-neon-medium) 또는 Claude 서브 세션(claude-opus-5-5, medium) / 브랜치 feature/orca-bundle-b (sparse 트리) / 쓰기 범위: tools/agent-relay.ps1, tools/agy-run.ps1, tools/harness-cost.py, tools/test_harness_cost.py / 커밋 허용 / 독립 검토: 구현하지 않은 모델(§7-6)
-  - Phase 2 (보호 docs/RULES/·HANDOFF·DECISIONS): Claude 서브 세션(claude-opus-5-5, medium) 또는 Claude 메인 / 브랜치 docs/orca-bundle-b-rules (B5=(a)) / 쓰기 범위: docs/RULES/SUBAGENTS.md, docs/RULES/BRANCHING.md, docs/DECISIONS.md, docs/HANDOFF.md / 커밋 허용 / 독립 검토: Codex + 사용자 승인(§7-6)
+  - Phase 1 (비보호 tools/·DECISIONS·HANDOFF): Antigravity 서브 세션 / gemini-4-neon-medium / medium / 브랜치 feature/orca-bundle-b (sparse 트리) / 쓰기 범위: tools/agent-relay.ps1, tools/agy-run.ps1, tools/harness-cost.py, tools/test_harness_cost.py, docs/DECISIONS.md, docs/HANDOFF.md / 커밋 허용 (실제 agent-relay·agy-run 실행 검증은 서브 파견 -Close -Ended 후 메인 세션 수행) / 독립 검토: Claude (agent-relay -Role review -Model claude-opus-5-5 -Effort high)
+  - Phase 2 (보호 docs/RULES/ 및 필요 시 Phase 2 완료 기록): Claude 서브 세션 / claude-opus-5-5 / medium / 브랜치 docs/orca-bundle-b-rules (sparse 트리) / 쓰기 범위: docs/RULES/SUBAGENTS.md, docs/RULES/BRANCHING.md (필요 시 docs/DECISIONS.md, docs/HANDOFF.md) / 커밋 허용 / 독립 검토: Codex + 사용자 승인(§7-6)
 ```
