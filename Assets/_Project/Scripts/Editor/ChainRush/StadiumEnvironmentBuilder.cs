@@ -100,7 +100,7 @@ namespace ProtoHarness.Editor.ChainRush
             private const int SeatRows = 32;
             private const float SeatPitch = 1.65f, SeatDepth = 0.68f, SeatThickness = 0.16f;
             private const float SeatTop = 0.47f, BackDepth = 0.13f, BackHeight = 0.64f, BackOffset = 0.32f;
-            private const int SeatsPerBlock = 12, AisleSeats = 2, SeatVertexLimit = 52500, UpperVertexLimit = 220000;
+            private const int SeatsPerBlock = 12, AisleSeats = 2, SeatVertexLimit = 52500, UpperVertexLimit = 207000;
             // Flaring skin, roof rise, inward roof reach, vertical thickness and front-edge fall, all in metres.
             private const float WallFlare = 6f, RoofRise = 8f, RoofFront = 24f, RoofThickness = 1.2f, RoofFall = 4f;
             // Centreline station limits; offset curves use the same stations and close with the first station itself.
@@ -255,6 +255,13 @@ namespace ProtoHarness.Editor.ChainRush
                 Roof(Group(RoofGroup, root.transform));
                 Arch(Group(ArchGroup, root.transform));
                 BigScreens(screens);
+                // Preserve per-renderer bounds clearance check BEFORE merging (PROPOSAL_STADIUM_DECOR.md:41),
+                // then ValidateClearance checks all merged groups vertex by vertex after merging.
+                corridor.ValidateClearance(root, Ground, null, new[]
+                {
+                    root.transform.Find(ComplexGroup), root.transform.Find(BowlGroup),
+                    root.transform.Find(RoofGroup), root.transform.Find(ArchGroup)
+                });
                 // Merge non-board groups by material (05 Trackside boards keeps LED hierarchy for EditMode contract).
                 MergeByMaterial(field, "StadiumExterior", "Field");
                 MergeByMaterial(gaps, "StadiumExterior", "GapEvents");
@@ -444,11 +451,11 @@ namespace ProtoHarness.Editor.ChainRush
                         float color = Hash(row * 65537 + block);
                         Material material = color < 0.75f ? seatBlue : color < 0.90f ? seatMuted : color < 0.95f ? flagAmber : seatWhite;
                         Surface surface = ForMaterial(seats, material);
-                        // Split into 2 sub-strips on curved corners so the bench follows the arc; 1 strip on straights.
+                        // Subdivide curved corners (3 pieces on tighter inner rows, 2 on outer rows) so the bench stays behind the tread edge.
                         double s0 = StationAtDistance(cumLen, d0, outside, out _);
                         double s1 = StationAtDistance(cumLen, d1, outside, out _);
                         bool curved = Mathf.Abs(line.FrameAt(s0).Curvature) > 1e-5f || Mathf.Abs(line.FrameAt(s1).Curvature) > 1e-5f;
-                        int pieces = curved ? 2 : 1;
+                        int pieces = curved ? (row < 16 ? 3 : 2) : 1;
                         var pts = new Vector3[pieces + 1];
                         var backs = new Vector3[pieces + 1];
                         for (int p = 0; p <= pieces; p++)
@@ -936,7 +943,7 @@ namespace ProtoHarness.Editor.ChainRush
             // Two K1 chevron boards on the outside of every 90-degree corner, rotated 180 deg for right turns.
             private void CornerBoards(Transform parent)
             {
-                const float BoardOffset = 3.6f, ArrowOut = 0.085f;
+                const float BoardOffset = 3.6f, ArrowOut = 0.128f;
                 double s0 = 0d;
                 int index = 0;
                 foreach (TrackDefinition.Segment segment in definition.Segments)
@@ -1007,6 +1014,7 @@ namespace ProtoHarness.Editor.ChainRush
                     {
                         if (NearGap(s - 1d, s + 1d)) continue;
                         Vector3 pos = TracksidePoint(s, 1, BollardOffset);
+                        pos.y = InfieldTop;
                         if (!near.Available(pos, 0.4f)) continue;
                         TrackFrame frame = line.FrameAt(s);
                         Transform item = Group("Inner bollard " + index++, parent);
@@ -1016,6 +1024,7 @@ namespace ProtoHarness.Editor.ChainRush
                         if (step % 2 == 0)
                         {
                             Vector3 mPos = TracksidePoint(s, 1, MarkerOffset);
+                            mPos.y = InfieldTop;
                             if (InInfield(mPos) && near.Available(mPos, 0.6f))
                             {
                                 Transform marker = Group("Inner marker " + index++, parent);
