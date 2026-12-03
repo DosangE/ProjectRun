@@ -34,10 +34,11 @@
 - `guard.ps1` 판정표 59건 모두 기대값(재리뷰 대응 11건: 커밋 `-uall`·`-S --signoff -q`·`--gpg-sign` 통과, `--interactive`·`-p`·`--dry-run`·`-C "$X"`(메인)·`--work-tree=`(메인) 거부, `~2` 든 새 파일 통과, 빈 기록에서 편집·커밋 거부; 45c 는 디스크에 없는 `~숫자` 이름이라 통과로 바뀜). 그 전 48건(첫 29건 + 리뷰 대응 19건: 메인 전용 도구 편집, 트리 밖 세션 MCP, 커밋 `-a`·`-am`·`--amend`·경로 인자·`--` 경로·`-m -nope` 값 통과·`-c` 재지정, 파견 `허용 경로` 편집 통과/거부·`없음`·스테이지한 범위 밖 파일, junction·8.3 별칭으로 메인 `Assets/`, 자기 트리 8.3 별칭 통과, 없는 8.3 이름). 메인 트리가 그사이 `dev` 로 바뀌어 `git -c … commit` (메인) 경우는 기존 main/dev 거부로 나왔다. 첫 29건: 메인/서브/Orca 전체 트리 × MCP 3종, Claude Edit/Write·agy `edit_file`/`write_file`·Codex `apply_patch` 경로, 서브 커밋 `-n`·`--no-verify`·`git -C <서브> commit -n`, 파견 기록 브랜치 불일치·`커밋: 금지`·일치, 회귀(`git clean -n`, sparse `set` 정·오, 메인 `ProjectSettings/` ask).
 - `sub-launch.ps1` 거부: codex, antigravity+Claude 모델, 메인 트리, 비-sparse Orca 트리, 깨끗하지 않은 서브 트리(모두 exit 2). `orca-setup.ps1` 거부: 메인 트리, 이미 sparse, HEAD≠dev(`nautilus`), `GIT_DIR` 설정(모두 exit 2, 대상 상태 불변 확인). 리뷰 반영 뒤 재실행: 위 거부 모두 유지, `-Close` 에 `-Ended` 없으면 거부, `orca-setup` 이 이 sparse 트리(1,243분)·`nautilus`(1,344분)를 '방금 만든 트리가 아니다' 로, 하위 폴더 입력을 거부. 처음 실행에서 `GIT_*` 전부를 막아 Git Bash 의 `GIT_ASKPASS` 로 모두 거부됐다 → 대상을 바꾸는 변수 목록(`sparse-cone.ps1` `gitRedirectVars`)으로 좁혔다.
 - `tools/sync-agents.ps1` "이미 일치", `git diff -- .codex` 0줄.
+- 커밋(`90e73c1`) 뒤 깨끗한 트리에서 `sub-launch.ps1 -DryRun`: 올바른 파견문 2종(읽기 전용, `허용 경로: docs/, tools/x.ps1`) 통과, 큰따옴표·`커밋:` 중복·머리 블록 밖 키·`Assets/` 허용·메인 전용 도구 허용·`없음`+커밋 허용·브랜치 불일치·짧은 SHA·빈 값 중복 키 거부(exit 2). 옛 `dev` 의 `.claude/settings.json` 을 둔 래퍼 사본에서 정책 해시 불일치 거부, 기록을 미리 둔 실제 실행(DryRun 아님)이 `orca` 를 부르기 전에 '열린 파견' 으로 거부, `-Close -Ended` 로 기록 삭제.
 
 **남은 것** — 시범(§9-4 6: claude·antigravity 서브 각 1회, 실제 모델·노력 대조, MCP·범위 밖 편집 거부, 메인 무중단), (가) 시범(§9-4 7), Orca 앱의 설정 스크립트를 `pnpm install` → `orca-setup.ps1` 로 바꾸기(사용자, CLI 불가), 묶음 B(`agent-relay.ps1` 리뷰 노력 기본값·`result.json` 노력 기록, `agy-run.ps1 -Resume` 모델 대조, `harness-cost.py` 워크트리 세션 합산), 구현 병렬(2단계 요청서), 비-sparse Orca 트리 `nautilus`·`ridgehead` 정리(현행 §0 위반 상태, 사용자 승인 뒤).
 
-**확인 못 한 것** — Orca 설정 스크립트가 에이전트 시작 전에 끝나는지·어느 폴더·셸에서 도는지, `orca agent launch` 실제 실행(이번엔 DryRun 만), Antigravity·Codex 세션의 MCP 를 런처에서 숨길 수 있는지, Claude 서브에이전트의 실제 노력을 기록으로 확인할 수 있는지, 래퍼의 파견문 검사(트리가 깨끗해야 그 단계에 닿는다 — 커밋 뒤 DryRun 으로 확인할 것)·정책 해시 불일치 거부·동시 실행 예약, `orca-setup` 성공 경로(새 트리가 없어 돌리지 않음).
+**확인 못 한 것** — Orca 설정 스크립트가 에이전트 시작 전에 끝나는지·어느 폴더·셸에서 도는지, `orca agent launch` 실제 실행(이번엔 DryRun 만), Antigravity·Codex 세션의 MCP 를 런처에서 숨길 수 있는지, Claude 서브에이전트의 실제 노력을 기록으로 확인할 수 있는지, `orca-setup` 성공 경로(새 트리가 없어 돌리지 않음).
 
 ---
 
