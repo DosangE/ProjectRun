@@ -14,11 +14,15 @@
 
 - **결정 (사용자 2026-12-03: 메인 세션이 전체 메인 작업 수행 + 병합 전 자동 리뷰 + 규칙 반영·실증·Blender MCP 추가 승인 "ㄱㄱ")**:
   - Antigravity 가 메인 세션이면 Unity 전체 메인 작업(탐색·설계·구현·Unity MCP 검증, 시뮬·씬·프리팹·에셋 포함)을 메인 트리에서 직렬로 한다(`SUBAGENTS.md` §7-0·§7-6). `agy-run`·Orca 서브 세션의 제한은 그대로다.
-  - 병합 전 자동 교차 검토 1회: `tools/agent-relay.ps1 -Target claude -Role review -Base dev -Model claude-opus-5-5 -Effort high`, §7-5 "리뷰 규모" Tier 1~3 의 `Assets/` 변경이면 `codex review --base dev` 도(`SUBAGENTS.md` §7-0·§7-5).
-  - Antigravity 메인에서 `tools/sub-launch.ps1`·`orca` CLI(그리고 `git` 쓰기·`agent-relay.ps1`·`codex review`)는 샌드박스 밖(`BypassSandbox: true`)에서 실행한다(`BRANCHING.md` §9-4 6).
+  - 병합 전 자동 교차 검토 1회: `tools/agent-relay.ps1 -Target claude -Role review -Base dev -RunId <고유ID> -PromptFile <지시서> -Model claude-opus-5-5 -Effort high`, 그리고 `구현:` 기준으로 §7-6 교차 검토 표가 Codex 검토를 요구하면(`구현: antigravity` 의 Tier 1~3 `Assets/` 변경, Antigravity 메인에서 Claude 서브에 위임한 `구현: claude` 변경 등) `codex --sandbox read-only review --base dev` 도(`SUBAGENTS.md` §7-0·§7-5).
+  - Antigravity 메인에서 `tools/sub-launch.ps1`·`orca` CLI(그리고 `git` 쓰기·`agent-relay.ps1`·`codex --sandbox read-only review`)는 샌드박스 밖(`BypassSandbox: true`)에서 실행한다(`SUBAGENTS.md` §7-0, `BRANCHING.md` §9-4 6).
   - 사용자 머신 로컬 `~/.gemini/config/mcp_config.json` 에 `blender` MCP(`uvx mcp-for-blender@2.2.7`, `BLENDER_MCP_SAFE_MODE=1`, `DISABLE_TELEMETRY=true`)를 추가한다. 메인 트리에서만, 외부 에셋·생성형 도구 없이 쓴다(`SUBAGENTS.md` §7-6).
   - Antigravity 메인에서 하네스 파일은 `guard.ps1` 이 deny 하므로 우회하지 않고 승인된 Claude 서브 세션이나 사용자에게 맡긴다.
-- **실측 (2026-12-03, 파견문 기재)**: Antigravity 샌드박스 안 `orca worktree list --json` → `runtime_access_denied`(EPERM), `BypassSandbox: true` → `ok: true`. Antigravity 메인 → `tools/sub-launch.ps1` → Claude 서브(`claude-opus-5-5`, medium 요청)가 이 브랜치의 규칙 문서 4파일(`docs/RULES/SUBAGENTS.md`·`docs/RULES/BRANCHING.md`·`docs/DECISIONS.md`·`docs/HANDOFF.md`)을 편집·커밋했다. 서브 세션이 실제로 돈 모델·노력은 서브 쪽에서 대조하지 않았다(요청값만 확인).
+- **실측 (2026-12-03, 파견문 기재)**: Antigravity 샌드박스 안 `orca worktree list --json` → `runtime_access_denied`(EPERM), `BypassSandbox: true` → `ok: true`. Antigravity 메인 → `tools/sub-launch.ps1` → Claude 서브(`claude-opus-5-5`, medium 요청)가 이 브랜치의 규칙 문서 4파일(`docs/RULES/SUBAGENTS.md`·`docs/RULES/BRANCHING.md`·`docs/DECISIONS.md`·`docs/HANDOFF.md`)을 편집·커밋했다.
+  - Antigravity 메인 → `sub-launch.ps1` → Claude 서브 파견: 터미널 화면에서 `Opus 5.5 with medium effort` 일치 확인, `guard.ps1` 하네스 `ask` 확인 창 통과, 커밋·`-Close -Ended` 완료.
+  - Antigravity 메인 → `agent-relay.ps1 -Target claude -Role review` (`BypassSandbox: true`): `exit=0`, `verdict=NEEDS_FIX`, `89.58s`.
+  - Antigravity 메인 → `codex review --base dev` (`BypassSandbox: true`): `exit=0`, `gpt-6.2-sol`, `high` — 옵션 없이 `sandbox: workspace-write` 로 실행됨을 실측, `codex --sandbox read-only review --help` (`exit=0`) 확인 뒤 `--sandbox read-only` 로 고정.
+- **리뷰**: Claude 중계(`NEEDS_FIX`, 같은 계열이라 `검토:` 비산입) + Codex 리뷰(`P1` 1건·`P2` 2건) → 전부 반영(relay 명령에 `-RunId`·`-PromptFile`, Codex 명령 `--sandbox read-only`, Codex 검토 라우팅을 `구현:` 기준으로, 샌드박스 밖 근거 참조 정합화, 메인 트리 Blender 외부 에셋 금지는 `guard.ps1` 이 막지 않고 규칙으로만 지킨다는 명시).
 - **확인 못 한 것**: Blender MCP 실제 도구 연결(다음 Antigravity 세션 시작 때 확인).
 
 ## 2026-12-03 · Orca 새 워크트리는 sparse 프리셋으로 만들고 설정 스크립트는 확인한다 (`docs/orca-sparse-preset`)
