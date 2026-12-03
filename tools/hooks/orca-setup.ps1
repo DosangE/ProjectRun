@@ -7,7 +7,8 @@
   에이전트는 설정이 끝난 뒤 시작한다. 이 스크립트가 0 이 아닌 코드로 끝나면 그 트리는 쓰지 않는다.
   설정 스크립트가 어느 폴더·셸에서 도는지는 확인 못 했다 — -Worktree 를 주지 않으면 현재 폴더를 본다.
 
-  이미 sparse 면 확인만 한다 (Orca 프리셋 경로): cone 모드, 목록이 sparse-cone.ps1 과 같음, Unity 폴더 없음 → exit 0, 아니면 exit 2.
+  이미 sparse 면 확인만 한다 (Orca 프리셋 경로): 브랜치·HEAD=dev, worktree 범위 sparse·cone 설정, 목록 원소 단위 일치,
+  루트 폴더가 목록뿐, 차단 정책 파일 5개가 정상 인덱스·HEAD 와 같음, status(무시 포함) 빔 → exit 0, 아니면 exit 2.
   전체 체크아웃이면 바꾸기 전에 모두 확인한다 (하나라도 어긋나면 아무것도 바꾸지 않고 exit 2):
     - git 대상을 바꾸는 환경 변수(sparse-cone.ps1 의 gitRedirectVars) 없음
     - 대상이 이 저장소에 등록된 linked 워크트리의 루트 (메인 아님)
@@ -59,18 +60,66 @@ if ($list.Code -ne 0 -or $roots.Count -eq 0) { Exit-Refuse "워크트리 목록�
 if ([string]::Equals($wt, $roots[0], $ic)) { Exit-Refuse "메인 트리는 바꾸지 않는다: $wt" }
 if (-not (@($roots | Select-Object -Skip 1) | Where-Object { [string]::Equals($_, $wt, $ic) })) { Exit-Refuse "등록된 linked 워크트리의 루트가 아니다: $wt" }
 
+# --- sparse 상태 판정 (확인 경로와 바꾼 뒤 확인이 같이 쓴다, Codex 리뷰 2026-12-03) ---
+# 통과하려면: 공용 config 에 extensions.worktreeConfig=true 이고 sparse 켜기 값이 없음, 이 트리의 worktree config 에
+# core.sparseCheckout·core.sparseCheckoutCone 이 참, sparse 목록이 승인 목록과 원소 단위로 같음, 루트의 폴더가 승인 목록뿐,
+# 차단 정책 파일이 인덱스에 정상(skip-worktree 아님)으로 있고 디스크 내용이 HEAD 와 같음(CRLF→LF), status(무시 포함)가 빔.
+$policyFiles = @('.claude/settings.json', 'tools/hooks/guard.ps1', 'tools/hooks/sparse-cone.ps1', '.codex/hooks.json', '.agents/hooks.json')
+function Get-BoolConfig([string[]]$scope, [string]$key) {
+    $r = Invoke-Git (@('-C', $g, 'config') + $scope + @('--type=bool', '--get', $key))
+    if ($r.Code -eq 1 -and $r.Out.Trim() -eq '') { return $null }   # 값 없음
+    if ($r.Code -ne 0) { throw "git config $($scope -join ' ') --get $key 실패(exit $($r.Code)): $($r.Out)" }
+    return ($r.Out.Trim() -eq 'true')
+}
+function Get-SparseStateReason {
+    $common = (Invoke-Git @('-C', $g, 'rev-parse', '--path-format=absolute', '--git-common-dir')).Out.Trim()
+    $commonCfg = @('--file', (Join-Path $common 'config'))
+    if ((Get-BoolConfig $commonCfg 'extensions.worktreeConfig') -ne $true) { return '공용 config 에 extensions.worktreeConfig=true 가 없다(sparse 설정이 이 트리에 묶이지 않는다)' }
+    if ((Get-BoolConfig $commonCfg 'core.sparseCheckout') -eq $true) { return '공용 config 에 core.sparseCheckout 이 켜져 있다(메인 트리에도 걸린다)' }
+    if ((Get-BoolConfig @('--worktree') 'core.sparseCheckout') -ne $true) { return '이 트리의 worktree config 에 core.sparseCheckout=true 가 없다' }
+    if ((Get-BoolConfig @('--worktree') 'core.sparseCheckoutCone') -ne $true) { return 'cone 모드가 아니다' }
+    $sl = Invoke-Git @('-C', $g, 'sparse-checkout', 'list')
+    if ($sl.Code -ne 0) { return "sparse 목록을 읽지 못했다: $($sl.Out)" }
+    $got = [string[]]@($sl.Out -split "`n" | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_ -ne '' }); [Array]::Sort($got, [System.StringComparer]::Ordinal)
+    $want = [string[]]@($script:sparseSet); [Array]::Sort($want, [System.StringComparer]::Ordinal)
+    $same = ($got.Count -eq $want.Count)
+    for ($i = 0; $same -and $i -lt $want.Count; $i++) { if (-not [string]::Equals($got[$i], $want[$i], [System.StringComparison]::Ordinal)) { $same = $false } }
+    if (-not $same) { return "sparse 목록이 승인 목록과 다르다: [$($got -join '] [')] (승인 [$($want -join '] [')])" }
+    foreach ($d in (Get-ChildItem -LiteralPath $wt -Directory -Force | ForEach-Object { $_.Name })) {
+        if ($d -ne '.git' -and -not ($want -ccontains $d)) { return "루트에 승인 목록 밖 폴더가 있다: $d" }
+    }
+    foreach ($f in $policyFiles) {
+        $lv = Invoke-Git @('-C', $g, 'ls-files', '-v', '--', $f)
+        if ($lv.Code -ne 0 -or -not $lv.Out.StartsWith('H ')) { return "차단 정책 파일이 인덱스에 정상 상태가 아니다(skip-worktree·충돌·없음): $f ($($lv.Out.Trim()))" }
+        $disk = Join-Path $wt $f
+        if (-not (Test-Path -LiteralPath $disk -PathType Leaf)) { return "차단 정책 파일이 없다: $f" }
+        $head = Invoke-Git @('-C', $g, 'show', "HEAD:$f")
+        if ($head.Code -ne 0) { return "HEAD 의 $f 를 읽지 못했다: $($head.Out)" }
+        $a = [System.IO.File]::ReadAllText($disk, (New-Object System.Text.UTF8Encoding($false))).Replace("`r`n", "`n").TrimStart([char]0xFEFF).TrimEnd("`n")
+        $b = $head.Out.Replace("`r`n", "`n").TrimStart([char]0xFEFF).TrimEnd("`n")
+        if (-not [string]::Equals($a, $b, [System.StringComparison]::Ordinal)) { return "차단 정책 파일이 HEAD 와 다르다: $f" }
+    }
+    $st = Invoke-Git @('-C', $g, 'status', '--porcelain=v1', '--ignored', '-uall')
+    if ($st.Code -ne 0 -or $st.Out.Trim() -ne '') { return "변경·미추적·무시 파일이 있다: $($st.Out.Trim())" }
+    return $null
+}
+
 # --- 확인만 하는 경로: Orca 프리셋 "ProtoHarness 비-Unity (§9-4)" 로 처음부터 sparse 로 만든 트리 ---
 # Orca 는 프리셋으로 worktree add --no-checkout → sparse-checkout init --cone → set → checkout 을 한다(2026-12-03 확인).
-# 이미 승인 목록의 cone sparse 이고 Unity 폴더가 없으면 아무것도 바꾸지 않고 exit 0 — 에이전트가 시작된다.
-# 바꾸지 않으므로 나이·HEAD=dev·깨끗함은 보지 않는다. 목록이 다르거나 cone 이 아니면 exit 2 — Orca 는 에이전트를 시작하지 않는다.
-if ((Invoke-Git @('-C', $g, 'config', '--get', 'core.sparseCheckout')).Out.Trim() -eq 'true') {
-    if ((Invoke-Git @('-C', $g, 'config', '--get', 'core.sparseCheckoutCone')).Out.Trim() -ne 'true') { Exit-Refuse "sparse 트리인데 cone 모드가 아니다: $wt" }
-    $sl0 = Invoke-Git @('-C', $g, 'sparse-checkout', 'list')
-    $got0 = [string[]]@($sl0.Out -split "`n" | Where-Object { $_ -ne '' }); [Array]::Sort($got0, [System.StringComparer]::Ordinal)
-    $want0 = [string[]]@($script:sparseSet); [Array]::Sort($want0, [System.StringComparer]::Ordinal)
-    if ($sl0.Code -ne 0 -or ($got0 -join ',') -cne ($want0 -join ',')) { Exit-Refuse "sparse 목록이 승인 목록과 다르다: $($got0 -join ',') (승인 $($want0 -join ','))" }
-    foreach ($d in $script:unityDirs) { if (Test-Path -LiteralPath (Join-Path $wt $d)) { Exit-Refuse "sparse 트리인데 $d 가 있다: $wt" } }
-    Write-Output "orca-setup: 이미 승인 목록의 sparse 트리다 — 확인만 했다(바꾸지 않음): $wt (목록 $($want0 -join ','))"
+# 바꾸지 않으므로 나이는 보지 않는다. 브랜치·HEAD=dev 와 위 판정을 모두 통과해야 exit 0 — Orca 가 에이전트를 시작한다.
+# 하나라도 어긋나면 exit 2 — Orca 는 에이전트를 시작하지 않는다(wait-for-setup).
+$sparseOn = $null
+try { $sparseOn = Get-BoolConfig @() 'core.sparseCheckout' } catch { Exit-Refuse $_.Exception.Message }
+if ($sparseOn -eq $true) {
+    $br0 = (Invoke-Git @('-C', $g, 'branch', '--show-current')).Out.Trim()
+    if ($br0 -eq '' -or $br0 -eq 'main' -or $br0 -eq 'dev') { Exit-Refuse "브랜치가 '$br0' 다. 기능 브랜치의 트리만 쓴다." }
+    $h0 = (Invoke-Git @('-C', $g, 'rev-parse', 'HEAD')).Out.Trim()
+    $d0 = Invoke-Git @('-C', $g, 'rev-parse', 'dev')
+    if ($d0.Code -ne 0 -or $h0 -ne $d0.Out.Trim()) { Exit-Refuse "HEAD($h0)가 지금의 dev($($d0.Out.Trim()))와 다르다. 방금 dev 에서 만든 트리만 확인한다." }
+    $why = $null
+    try { $why = Get-SparseStateReason } catch { Exit-Refuse "sparse 상태를 판정하지 못했다: $($_.Exception.Message)" }
+    if ($why) { Exit-Refuse "sparse 트리 확인 실패 — $why : $wt" }
+    Write-Output "orca-setup: 이미 승인 목록의 sparse 트리다 — 확인만 했다(바꾸지 않음): $wt (브랜치 $br0, 목록 $($script:sparseSet -join ','))"
     exit 0
 }
 # 방금 만든 트리인가: 그 트리의 관리 폴더(.git/worktrees/<이름>)가 만들어진 지 MaxAgeMinutes 분 안이어야 한다.
@@ -96,15 +145,10 @@ try {
     $r = Invoke-Git (@('-C', $g, 'sparse-checkout', 'set') + $script:sparseSet)
     if ($r.Code -ne 0) { Exit-Broken "sparse-checkout set 실패(init 은 끝남): $($r.Out)" }
     $step = '바꾼 뒤 확인'
-    $sl = Invoke-Git @('-C', $g, 'sparse-checkout', 'list')
-    $got = [string[]]@($sl.Out -split "`n" | Where-Object { $_ -ne '' }); [Array]::Sort($got, [System.StringComparer]::Ordinal)
-    $want = [string[]]@($script:sparseSet); [Array]::Sort($want, [System.StringComparer]::Ordinal)
-    if ($sl.Code -ne 0 -or ($got -join ',') -cne ($want -join ',')) { Exit-Broken "sparse 목록이 다르다: $($got -join ',')" }
-    foreach ($d in $script:unityDirs) { if (Test-Path -LiteralPath (Join-Path $wt $d)) { Exit-Broken "$d 가 남아 있다." } }
-    $st = Invoke-Git @('-C', $g, 'status', '--porcelain=v1', '-uall')
-    if ($st.Code -ne 0 -or $st.Out.Trim() -ne '') { Exit-Broken "바꾼 뒤 git status 가 비지 않았다: $($st.Out.Trim())" }
+    $why = Get-SparseStateReason
+    if ($why) { Exit-Broken "바꾼 뒤 확인 실패 — $why" }
 }
 catch { Exit-Broken "sparse-checkout $step 단계에서 예외: $($_.Exception.Message)" }
 
-Write-Output "orca-setup: sparse 트리로 바꿨다 — $wt (브랜치 $br, 목록 $($want -join ','))"
+Write-Output "orca-setup: sparse 트리로 바꿨다 — $wt (브랜치 $br, 목록 $($script:sparseSet -join ','))"
 exit 0

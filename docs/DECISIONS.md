@@ -17,8 +17,10 @@
 - **버린 대안**: 설정 스크립트를 끄고 프리셋만 쓴다(프리셋을 고르지 않은 실수를 아무도 잡지 않는다) · 전체 체크아웃 + 변환만(556MB 를 매번 받고, 변환 실패·느린 설정 경로가 시험되지 않았다).
 - **시범 (2026-12-03)**: 프리셋으로 만든 `orca/workspaces/ProtoHarness/orca-preset-pilot`(브랜치는 이 작업으로 `docs/orca-sparse-preset` 로 바꿈): `core.sparseCheckoutCone=true`, 목록 5개 일치, 루트 파일 포함, Unity 폴더 없음, 24MB, status 빔. 설정 스크립트는 트리 루트에서 돌았고, 옛 스크립트가 exit 2(원문 `orca-setup: 거부(아무것도 바꾸지 않음) — 이미 sparse 트리다`)를 내자 Orca 가 `Waiting for setup to finish before starting agent...` → `Setup failed (exit 2); skipping agent startup.` 으로 에이전트를 시작하지 않았다.
 - **검증**: 새 `orca-setup.ps1` — 프리셋 트리·`ProtoHarness-wt/orca-sub-pilot`·`orca-setup-pilot`(모두 승인 목록 cone) exit 0 "확인만 했다", 메인 트리·오래된 전체 체크아웃 `nautilus`·하위 폴더 입력 exit 2. 문법 검사 통과, UTF-8 BOM 유지.
-- **확인 못 한 것**: 목록이 다르거나 cone 이 아닌 sparse 트리의 거부(그런 트리가 없어 돌리지 않음), 새 스크립트가 Orca 설정 스크립트로 돌아 exit 0 뒤 에이전트가 시작되는지(`dev` 병합 뒤 첫 Orca 트리에서), 전체 체크아웃 경로의 느린 설정·exit 3·취소·재시도.
-- **구현·검토**: `구현: claude`, 검토는 Codex(병합 전).
+- **확인 못 한 것**: cone 이 아닌 sparse 트리·공용 config 의 sparse 값 거부(그런 트리를 만들지 않음), 새 스크립트가 Orca 설정 스크립트로 돌아 exit 0 뒤 에이전트가 시작되는지(`dev` 병합 뒤 첫 Orca 트리에서), 전체 체크아웃 경로의 느린 설정·exit 3·취소·재시도.
+- **Codex 리뷰** (`dev...3c4252f`, needs-attention 높음 2·중간 1·낮음 1, 근거 줄 대조 일치) → 반영: 목록을 쉼표로 이어 비교하던 것을 원소 단위(개수·대소문자)로, 확인 경로에 브랜치·HEAD=dev·status(무시 포함)·루트 폴더·차단 정책 파일 5개(인덱스 `H`, HEAD 와 내용 같음) 추가, sparse 설정을 공용 config(`extensions.worktreeConfig` 필수, sparse 켜기 값 금지)와 worktree config 로 나눠 `--type=bool` 로 읽음(조회 오류는 거부), 바꾼 뒤 확인도 같은 판정, §9-4 1 의 목록 변경 절차에 Orca 프리셋 갱신.
+- **리뷰 반영 검증**: §9-4 3 으로 만든 임시 트리 `ProtoHarness-wt/orca-verify-test`(HEAD=`dev`) — 깨끗한 상태 exit 0, 미추적 파일·루트 `.vscode`·`.agents/hooks.json` 수정 exit 2, 기능 브랜치 커밋 뒤(HEAD≠dev)·메인 exit 2, 되돌린 뒤 exit 0. 목록 비교: `.agents,.claude,.codex,docs`+`tools` 와 `Docs` 는 거부, 정상 목록 통과(같은 비교 코드를 따로 실행). skip-worktree: `ls-files -v` 가 cone 밖 파일을 `S` 로 읽는 것은 확인했으나, 이 git 은 cone 안 파일의 skip-worktree 를 유지하지 않아(`update-index --skip-worktree` 뒤에도 `H`) 그 사례는 재현하지 못했다.
+- **구현·검토**: `구현: claude`, `검토: codex`.
 
 ## 2026-12-02 · 작업별 모델 배정과 Orca 서브 세션 1단계 (`docs/orca-model-routing`, `PROPOSAL_ORCA_MODEL_ROUTING.md` v4, D1~D7·Q0~Q6)
 
