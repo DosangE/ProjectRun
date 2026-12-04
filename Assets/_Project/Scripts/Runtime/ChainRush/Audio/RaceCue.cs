@@ -9,9 +9,9 @@ namespace ProtoHarness.ChainRush.Audio
         Jump,
         // The run finished.
         Finish,
-        // An attack swung.
+        // Retired with attacks (PROPOSAL_UNUSED_CLEANUP Phase A); kept so the clip table and fallback indices stay fixed.
         Attack,
-        // The runner took a hit.
+        // Retired with contact damage (PROPOSAL_UNUSED_CLEANUP Phase A); kept so the clip table and fallback indices stay fixed.
         Damage,
         // Never played since the table was made (4e6f12b); named after how it sounds. Removing it changes the table.
         Beeps,

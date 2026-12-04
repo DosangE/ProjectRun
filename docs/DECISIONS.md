@@ -10,6 +10,34 @@
 
 ---
 
+## 2026-12-04 · 서킷 미사용 코드 정리 Phase A (`feature/cleanup-unused-phase-a`, `PROPOSAL_UNUSED_CLEANUP.md` C1~C4=(a))
+
+- **결정 (사용자 2026-12-04 "아 그럼 충돌 없이 작업 네 추천대로 ㄱㄱ", 씬 정리 코드 전문 확인 뒤 "ㄱㄱ")**:
+  - `docs/PROPOSAL_UNUSED_CLEANUP.md` 의 결정 질문 C1~C4 를 모두 권고 `(a)` 로 확정하고, Phase A(표면·테스트 벤치 공격·접촉 동작 폐기, 프로토콜·`RacerState`·서킷 지문 불변)를 Antigravity 메인 세션에서 구현한다.
+  - **C1=(a) Phase A 구현**:
+    - `Control/KeyboardMouseInputSource.cs`: `spaceKey` 공격 읽기 제거(항상 `false` 전달, `TickInput` 시그니처 유지).
+    - `Control/InputLogFile.cs` (**C3=(a)**): v3 `.phil` 로드(`Decode`) 시 `AttackPressed == true` 인 틱이 있으면 `InvalidDataException`, 저장(`Encode`) 시에는 `ArgumentException` 으로 명시적 거부(Codex P2 반영). `Tests/EditMode/InputLogTests.cs` 에 공격 비트 없음 왕복·`Encode` 거부·구형 v3 바이트 `Decode` 거부 3건 추가, `Tests/PlayMode/NetRemoteTests.cs:214` 왕복 테스트를 비공격 로그로 수정. (`Runtime/Net/RaceWire.cs` 는 Phase A 에서 공격 비트를 계속 읽으므로 구형/신형 혼합 빌드의 공격 비트 비호환을 Phase A 부터 명시.)
+    - `ChainRushHud.cs`: 비튜토리얼 레이스 HUD 체력 3칸과 `DamageFlash` 그리기 제거.
+    - `ChainRushGame.cs`: `targets`·`attackVisual` 직렬화 필드, `DamageFlash`·`AttackActive` 프로퍼티, `Awake` 의 `targets`/`attackVisual` 검사(`rules` 는 Phase B 까지 유지), `Attack()`·`TakeDamage()` 제거(`Health`·`Hits`·`HasFailed`·`FailRun` 유지).
+    - `Audio/RaceCue.cs` (**C2=(a)**): `Attack = 2`, `Damage = 3` 멤버 이름·슬롯 유지, 퇴역 주석만 추가.
+    - `Editor/ChainRush/ChainRushSceneBuilder.cs`: `CourseTarget`·`Strike Arc` 생성·할당·`Target()` 헬퍼 제거.
+    - 두 씬(`ChainRushCircuit.unity`, `ChainRushTestBench.unity`): Unity 에디터(`Unity_RunCommand` 코드 전문 승인)에서 `Strike Arc`·`Strike Drone`(`CourseTarget`) 제거 및 저장(`missingScripts=0`, 저장 시 이전 병합분의 코드 기본값 `turnSpeedCapScale: 1.3`·`minimap*` 5개 필드가 함께 재직렬화됨 — 동작 불변), 이후 `CourseTarget.cs` + `.meta` 를 `git rm` 으로 삭제(`AssetDatabase.DeleteAsset` 미사용, §0).
+    - 테스트 6건 삭제(`Enemy` 5건: `RacerStateTests` 3·`ChainRushInputSourceTests` 1·`ChainRushTests` 1 + 일반 게이트 `Damage_RepeatedContact_RespectsInvulnerability` 1건) 및 Device 테스트(`Input_ArrowKeys_StartsSteersJumpsGrapplesAndRestarts`) 내 Space 공격 구간 제거(조향·점프·그래플·일시정지 재시작 유지).
+- **이유**: 아이템전이 v1.0 밖이라 서킷에 쓰지 않는 공격·체력·`CourseTarget` 표면 코드와 테스트 노이즈를 덜어내되, Tier 1 코어 타입(`RacerState`·`SimSnapshot`·`TickInput`·`RunRules`) 변경은 Phase B 로 분리해 서킷 지문 불변을 유지한다.
+- **검증 (에디터 6000.3.19f1, `feature/cleanup-unused-phase-a`)**:
+  - 컴파일 에러 0 (`Unity_RunCommand` `isCompilationSuccessful=true`, `Unity_GetConsoleLogs` Error 0), 두 씬 `missingScripts=0`, `CourseTarget` GUID(`0f45bbe4c7a7e5c48a734fd94c1b03f3`) 씬 잔존 0건.
+  - EditMode (`RacerStateTests`, `InputLogTests`, `InputLatchTests`, `TickInputTests`, `!Enemy`): `testcasecount="62" result="Passed" passed="62" failed="0" skipped="0" start-time="2026-12-04 06:22:53Z" duration="1.3040664"` (`test-runs.ps1 -Record` 기록 완료).
+  - PlayMode (`ChainRushTests`, `ChainRushInputSourceTests`, `NetRemoteTests`, `ChainRushFlowTests`, `ChainRushReplayTests`, `ChainRushRollbackTests`, `!Device`, `!Enemy`, `!NetEndReplay`, `!^Lap$`, `!NetRace`): `testcasecount="135" result="Passed" passed="135" failed="0" skipped="0" start-time="2026-12-04 06:23:46Z" duration="271.4918801"` (서킷 지문 `0xEF92FB76BFD1D767` 불변 포함, `test-runs.ps1 -Record` 기록 완료).
+  - Device (`Run Device Input Tests`, `KeyboardMouseInputSource` 변경 §9-2): `testcasecount="4" result="Failed(Child)" passed="1" failed="3" skipped="0" start-time="2026-12-04 06:30:50Z" duration="8.7891833"` (`test-runs.ps1 -Record` 기록 완료). 실패 원문 3건: `Lobby_RunnerPage_LeftAndRightArrowsChooseRunnerWhileUpAndDownDoNothing` ("Right arrow selects the next runner. Expected: 1 But was: 0"), `Input_ArrowKeys_StartsSteersJumpsGrapplesAndRestarts` ("The up arrow is the throttle. Expected: greater than 2.0f But was: 0.0f"), `Input_ShiftAndCtrl_SwingsOnThePoleAndFiresChainAction` ("Expected: True But was: False") — 미변경 로비 테스트까지 동일하게 가상 키보드 입력 미수신(에디터 백그라운드 포커스 부재, `docs/DECISIONS.md` 2026-10-04 "장치 입력 테스트 분리").
+  - **독립 교차 검토 및 반영 후 재검증**:
+    - Claude (`claude-opus-5-5`, high, `agent-relay` `-IncludeWorktree`, `b0b22ec3`): **`RELAY-VERDICT: PASS`** (치명·중대 지적 없음; 씬 재직렬화 필드 기록·`M_Hazard.mat` 고아 에셋·`ChainRushInputSourceTests.cs:24` `Attack`·`tools/select-tests.ps1:78` `CourseTarget` 패턴은 DECISIONS·Phase B 후속에 반영).
+    - Codex (`gpt-6.2-sol`, `read-only review --uncommitted`, `01a23fc3`): P1(`ProjectVersion.txt` 등 6000.3.19f1 자동 변경 커밋 제외)·P2(`.claude/settings.local.json` ignored 로컬 파일)·**P2(`InputLogFile.Encode` 공격 비트 즉시 거부)**·**P3(`HANDOFF.md` 미확인 항목 이월)** 반영.
+    - P2 반영 후 재검증(`InputLogFile.cs`·`InputLogTests.cs` 변경분): EditMode `InputLogTests` `testcasecount="17" result="Passed" passed="17" failed="0" skipped="0" start-time="2026-12-04 06:38:10Z" duration="0.6558347"`, PlayMode `NetRemoteTests.InputLogFile_RoundTripsALogAndRefusesAnythingElse` `testcasecount="1" result="Passed" passed="1" failed="0" skipped="0" start-time="2026-12-04 06:39:17Z" duration="0.1125187"` (둘 다 `test-runs.ps1 -Record` 기록 완료).
+- **남은 것 / 확인 못 한 것**:
+  - Phase B(별도 브랜치): `RacerState`·`SimSnapshot`·`SimSnapshotCodec`·`TickInput`·`InputLatch`·`TickInputCodec`·`InputLogFile` v3→v4·`RunRules.cs`·`RunRules_Default.asset` 삭제 및 새 서킷 지문 확정, 보호 파일 `!Enemy` 일괄 정비, `M_Hazard.mat` 고아 에셋·`ChainRushInputSourceTests.cs:24` `Attack`·`tools/select-tests.ps1:78` `CourseTarget` 패턴 정리.
+  - 에디터 6000.3.25f1 확인 및 에디터 포커스 상태의 Device 테스트 재확인.
+- **구현·검토**: `구현: antigravity`, `검토: claude, codex`.
+
 ## 2026-12-04 · Orca 묶음 B Phase 1 (feature/orca-bundle-b, PROPOSAL_ORCA_BUNDLE_B.md B1~B6=(a))
 
 - **결정 (사용자 2026-12-04 "ㄱㄱ 서브 작업은 antigravity로 진행하라")**:

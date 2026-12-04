@@ -20,7 +20,7 @@ namespace ProtoHarness.Editor.ChainRush
         // The runner's model, shared by every scene (DECISIONS 2026-10-15 "R3").
         public const string RunnerModelPath = "Assets/_Project/Prefabs/ArmoredRunner.prefab";
         private const string MaterialFolder = "Assets/_Project/Art/Materials";
-        // The bench keeps one deck with its gap, anchor and target: enough for the grapple, attack and restart tests.
+        // The bench keeps one deck with its gap and anchor: enough for the grapple and restart tests.
         // Every other movement test lays its own test road (TestRoad).
         private const int Sections = 1;
 
@@ -47,13 +47,11 @@ namespace ProtoHarness.Editor.ChainRush
             Material frame = Material("Frame", new Color(0.035f, 0.09f, 0.12f), 0f);
             Material mint = Material("Link", new Color(0.25f, 0.95f, 0.72f), 1.7f);
             Material gold = Material("Signal", new Color(1f, 0.69f, 0.19f), 1.1f);
-            Material coral = Material("Hazard", new Color(1f, 0.2f, 0.14f), 0.75f);
             Material suit = Material("Suit", new Color(0.82f, 0.9f, 0.91f), 0f);
             Material city = Material("City", new Color(0.08f, 0.18f, 0.23f), 0f);
 
             var world = new GameObject("Skyline Course").transform;
             var anchors = new List<Transform>();
-            var targets = new List<CourseTarget>();
             for (int section = 0; section < Sections; section++)
             {
                 float start = section == 0 ? -8f : 8f + section * 56f;
@@ -96,13 +94,6 @@ namespace ProtoHarness.Editor.ChainRush
                     for (int side = -1; side <= 1; side += 2)
                         Cube("Gantry mast", chunk, new Vector3(side * 9f, 2f, end + 8f), new Vector3(0.5f, 24f, 0.5f), frame);
                     anchors.Add(anchor);
-                }
-                if (section < 8)
-                {
-                    float targetX = section == 0 ? 0f : (section % 2 == 0 ? -2.5f : 2.5f);
-                    targets.Add(Target(chunk, new Vector3(targetX, 1.1f, start + 26f), true, gold, frame));
-                    if (section > 0)
-                        targets.Add(Target(chunk, new Vector3(-targetX, 1.1f, start + 15f), false, coral, frame));
                 }
                 Sign("Sector sign", chunk, new Vector3(-5.3f, 1.2f, start + 2f), (section + 1).ToString("00"), mint);
             }
@@ -148,10 +139,6 @@ namespace ProtoHarness.Editor.ChainRush
             rope.numCapVertices = 4;
             rope.positionCount = 2;
             rope.enabled = false;
-            var strike = new GameObject("Strike Arc").transform;
-            strike.SetParent(playerObject.transform, false);
-            strike.localPosition = new Vector3(0f, 0f, 1.6f);
-            Ring("Strike ring", strike, Vector3.zero, 1.1f, 0.09f, gold);
 
             var cameraObject = new GameObject("Main Camera");
             cameraObject.tag = "MainCamera";
@@ -171,8 +158,7 @@ namespace ProtoHarness.Editor.ChainRush
             Assign(grapple, "game", game, "motor", motor, "rope", rope, "ropeOrigin", hand);
             AssignArray(grapple, "anchors", anchors.ToArray());
             Assign(follow, "target", motor, "game", game, "viewCamera", camera);
-            Assign(game, "player", motor, "grapple", grapple, "followCamera", follow, "attackVisual", strike, "audioSource", audio, "rules", rules);
-            AssignArray(game, "targets", targets.ToArray());
+            Assign(game, "player", motor, "grapple", grapple, "followCamera", follow, "audioSource", audio, "rules", rules);
             Assign(hud, "game", game, "player", motor, "grapple", grapple, "viewCamera", camera);
 
             var sun = new GameObject("Skyline Key Light").AddComponent<Light>();
@@ -192,7 +178,7 @@ namespace ProtoHarness.Editor.ChainRush
             if (!EditorSceneManager.SaveScene(scene, ScenePath)) throw new IOException("Could not save ChainRush scene.");
             AssetDatabase.SaveAssets();
             Selection.activeGameObject = gameObject;
-            Debug.Log("ChainRush: test bench scene saved. 1 platform, 1 anchor, 1 target, no finish.");
+            Debug.Log("ChainRush: test bench scene saved. 1 platform, 1 anchor, no finish.");
         }
 
         [MenuItem("ProtoHarness/Chain Rush/Open Test Bench Scene")]
@@ -351,27 +337,6 @@ namespace ProtoHarness.Editor.ChainRush
                 float angle = i * Mathf.PI * 2f / 40f;
                 line.SetPosition(i, new Vector3(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius, 0f));
             }
-        }
-
-        private static CourseTarget Target(Transform parent, Vector3 position, bool destructible, Material material, Material frame)
-        {
-            var root = new GameObject(destructible ? "Strike Drone" : "Hazard Barrier");
-            root.transform.SetParent(parent);
-            root.transform.position = position;
-            var target = root.AddComponent<CourseTarget>();
-            GameObject visual = Primitive("Visual", PrimitiveType.Cube, root.transform, Vector3.zero,
-                destructible ? Vector3.one * 1.05f : new Vector3(2.5f, 2.2f, 1.1f), material);
-            if (destructible) Ring("Drone halo", visual.transform, Vector3.zero, 1.1f, 0.04f, material);
-            else
-            {
-                Primitive("Barrier stripe", PrimitiveType.Cube, visual.transform, new Vector3(0f, 0f, -0.51f), new Vector3(0.9f, 0.15f, 0.04f), frame);
-            }
-            Assign(target, "visual", visual.transform);
-            var serialized = new SerializedObject(target);
-            serialized.FindProperty("destructible").boolValue = destructible;
-            serialized.FindProperty("contactHalfSize").vector3Value = destructible ? Vector3.one * 0.6f : new Vector3(1.25f, 1.1f, 0.55f);
-            serialized.ApplyModifiedPropertiesWithoutUndo();
-            return target;
         }
 
         private static void Sign(string name, Transform parent, Vector3 position, string text, Material material, float size = 0.7f)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using NUnit.Framework;
 using ProtoHarness.ChainRush.Control;
 
@@ -218,6 +219,42 @@ namespace ProtoHarness.Tests.EditMode
             var replay = new InputReplay(log);
             for (int i = 0; i < 5; i++) AssertSame(played[i], replay.Consume(), "tick " + (i + 1));
             Assert.That(replay.Finished, Is.True);
+        }
+
+        // ---- InputLogFile (retired attack bit boundary, PROPOSAL_UNUSED_CLEANUP Phase A) -----------
+
+        [Test]
+        public void File_Decode_WithNoAttackBit_RoundTrips()
+        {
+            var log = new InputLog();
+            log.Add(A);
+            log.Add(B);
+            byte[] bytes = InputLogFile.Encode(log);
+            InputLog back = InputLogFile.Decode(bytes);
+            Assert.That(back.Count, Is.EqualTo(2));
+            AssertSame(A, back[0], "0");
+            AssertSame(B, back[1], "1");
+        }
+
+        [Test]
+        public void File_Encode_WithAttackBit_ThrowsArgumentException()
+        {
+            var log = new InputLog();
+            log.Add(A);
+            log.Add(C);
+            Assert.Throws<ArgumentException>(() => InputLogFile.Encode(log));
+        }
+
+        [Test]
+        public void File_Decode_WithAttackBit_ThrowsInvalidDataException()
+        {
+            var log = new InputLog();
+            log.Add(A);
+            log.Add(B);
+            byte[] legacyBytes = InputLogFile.Encode(log);
+            // Set retired attack bit (bit 2 = 0x04) on tick 2 to emulate a legacy v3 file.
+            legacyBytes[12 + 5 + 4] |= 0x04;
+            Assert.Throws<InvalidDataException>(() => InputLogFile.Decode(legacyBytes));
         }
     }
 }

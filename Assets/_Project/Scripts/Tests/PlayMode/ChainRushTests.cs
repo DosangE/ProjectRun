@@ -398,18 +398,6 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(game.Racer.AirGrappleUsed, Is.False);
         }
 
-        [UnityTest]
-        public IEnumerator Damage_RepeatedContact_RespectsInvulnerability()
-        {
-            game.StartRun();
-            game.TakeDamage();
-            game.TakeDamage();
-            Assert.That(game.Health, Is.EqualTo(2));
-            yield return new WaitForSeconds(1.3f);
-            game.TakeDamage();
-            Assert.That(game.Health, Is.EqualTo(1));
-        }
-
         // Device: depends on virtual keyboard event delivery, which failed repeatedly in the editor
         // (docs/DECISIONS.md 2026-10-04). Excluded from the merge gate run; run it with the Device menu.
         // KartRider-style keys with no mouse (2026-10-18): arrows steer, left Alt jumps and grapples, letting go of it releases.
@@ -485,11 +473,6 @@ namespace ProtoHarness.Tests.PlayMode
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 yield return WaitOutCountdown();
                 Assert.That(game.IsRunning, Is.True);
-                MovePlayer(new Vector3(0f, 1f, 15f));
-                yield return null;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
-                yield return new WaitForSeconds(0.05f);
-                Assert.That(game.Hits, Is.EqualTo(1));
             }
             finally
             {
@@ -732,27 +715,6 @@ namespace ProtoHarness.Tests.PlayMode
         {
             float deadline = Time.realtimeSinceStartup + ChainRushGame.CountdownSeconds + 1f;
             while (game.IsCountingDown && Time.realtimeSinceStartup < deadline) yield return null;
-        }
-
-        [UnityTest, Category("Enemy")]
-        public IEnumerator Restart_AfterAttackAndFall_ResetsCourseAndState()
-        {
-            game.StartRun();
-            MovePlayer(new Vector3(0f, 1f, 15f));
-            game.Attack();
-            Assert.That(game.Hits, Is.EqualTo(1));
-            MovePlayer(new Vector3(0f, -13f, 15f));
-            yield return new WaitForFixedUpdate();
-            yield return null;
-            Assert.That(game.HasFailed, Is.True);
-            game.StartRun();
-            Assert.That(game.Health, Is.EqualTo(3));
-            Assert.That(game.Hits, Is.Zero);
-            Assert.That(game.Grapples, Is.Zero);
-            Assert.That(player.transform.position.z, Is.EqualTo(5f).Within(0.1f));
-            MovePlayer(new Vector3(0f, 1f, 15f));
-            game.Attack();
-            Assert.That(game.Hits, Is.EqualTo(1), "Destroyed targets must be restored on restart.");
         }
 
         [UnityTest]

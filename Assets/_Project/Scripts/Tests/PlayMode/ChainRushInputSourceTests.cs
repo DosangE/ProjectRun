@@ -201,17 +201,6 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(player.Velocity.y, Is.GreaterThan(0f), "The jump impulse must have been applied exactly by this press.");
         }
 
-        [UnityTest, Category("Enemy")]
-        public IEnumerator Attack_ScriptedPressNearTarget_HitsExactlyOnce()
-        {
-            game.StartRun();
-            MovePlayer(new Vector3(0f, 1f, 15f));
-            yield return null;
-            source.Attack = true;
-            yield return new WaitForSeconds(0.05f);
-            Assert.That(game.Hits, Is.EqualTo(1));
-        }
-
         [UnityTest]
         public IEnumerator Tilt_ScriptedSteerLeft_LeansBodyFromMotorState()
         {

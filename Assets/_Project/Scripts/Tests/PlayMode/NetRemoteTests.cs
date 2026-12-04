@@ -211,7 +211,7 @@ namespace ProtoHarness.Tests.PlayMode
         {
             var log = new InputLog();
             for (int i = 0; i < 300; i++)
-                log.Add(new TickInput(Mathf.Sin(i * 0.1f), i % 7 == 0, i % 11 == 0, i % 13 == 0, i % 3 == 0, i % 5 == 0, i % 2 == 0, i % 4 == 1));
+                log.Add(new TickInput(Mathf.Sin(i * 0.1f), i % 7 == 0, i % 11 == 0, false, i % 3 == 0, i % 5 == 0, i % 2 == 0, i % 4 == 1));
             byte[] bytes = InputLogFile.Encode(log);
             Assert.That(bytes.Length, Is.EqualTo(12 + 300 * 5));
             InputLog back = InputLogFile.Decode(bytes);
