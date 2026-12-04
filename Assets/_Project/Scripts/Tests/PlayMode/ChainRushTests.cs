@@ -674,6 +674,23 @@ namespace ProtoHarness.Tests.PlayMode
             yield break;
         }
 
+        // The bench's straight course has no circuit (docs/PROPOSAL_UI_MINIMAP.md): its caption says it is the test bench,
+        // not a track, and it has no minimap, so Tab has nothing to move.
+        [UnityTest]
+        public IEnumerator ChainRushHud_TestBench_SaysSoAndHasNoMinimap()
+        {
+            Assert.That(game.IsCircuit, Is.False);
+            Assert.That(hud.RaceCaption, Is.EqualTo("TEST BENCH"));
+            game.SetInputSource(new FullThrottleInputSource());
+            game.StartRun();
+            yield return null;
+            yield return null;
+            Assert.That(game.IsRunning, Is.True);
+            Assert.That(hud.ShowsMinimap, Is.False);
+            Assert.That(hud.MinimapShown, Is.False);
+            Assert.Throws<System.InvalidOperationException>(() => hud.ToggleMinimapSide());
+        }
+
         // A run a countdown starts begins exactly as one started at once, wherever the runner was before: on the start line,
         // facing the track. Counting down again starts the count over.
         [UnityTest]

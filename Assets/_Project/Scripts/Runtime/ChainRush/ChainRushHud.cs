@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Race;
@@ -23,6 +24,17 @@ namespace ProtoHarness.ChainRush
         [Tooltip("Optional: only the race scene the lobby loads has one. Without it the HUD shows its own start panel.")]
         [SerializeField] private Flow.RaceAssembler assembler;
         [SerializeField] private Texture2D nightBackground;
+        [Header("Minimap (docs/PROPOSAL_UI_MINIMAP.md)")]
+        [Tooltip("Off only to compare frame times with and without the minimap.")]
+        [SerializeField] private bool showMinimap = true;
+        [Tooltip("Metres from the player to the map's rim.")]
+        [SerializeField] private float minimapRadius = MinimapLook.DefaultRadius;
+        [Tooltip("The map's diameter in HUD pixels (1600 x 900).")]
+        [SerializeField] private float minimapDiameter = MinimapLook.DefaultDiameter;
+        [Tooltip("HUD pixels between the map and the screen's edge.")]
+        [SerializeField] private float minimapMargin = MinimapLook.DefaultMargin;
+        [Tooltip("Seconds the map's turn lags the camera's; 0 turns with it.")]
+        [SerializeField] private float minimapTurnLag = MinimapLook.DefaultTurnLag;
         private GUIStyle small;
         private GUIStyle body;
         private GUIStyle heading;
@@ -95,6 +107,10 @@ namespace ProtoHarness.ChainRush
 
         // The title at the top left: the lobby's track name, or what the scene is when it was opened directly.
         public string Heading => FromLobby ? assembler.Setup.Title : game.IsCircuit ? "CIRCUIT" : "CHAIN RUSH";
+
+        // The caption under the title outside bot races and the tutorial: a circuit's single race, or the test bench's
+        // straight course, which has no circuit (user 2026-12-02: it read like a track's name).
+        public string RaceCaption => game.IsCircuit ? "SINGLE RACE / CIRCUIT" : "TEST BENCH";
 
         // The speed at the bottom right, in km/h.
         public string SpeedText => FeedbackLook.Kmh(player.HorizontalSpeed).ToString("0");
@@ -212,6 +228,231 @@ namespace ProtoHarness.ChainRush
             }
             feedback = gameObject.AddComponent<ControlFeedback>();
             feedback.Initialize(game, player, grapple);
+            if (settings == null) settings = GameSettings.Player;
+            mapDisc = MinimapLook.BuildDisc(MapDiscSize);
+            dotDisc = MinimapLook.BuildDisc(DotDiscSize);
+            // A zero or negative radius would draw nothing or a mirrored map without a word (review 2026-12-04): the
+            // minimap goes off, loudly, and the rest of the HUD runs.
+            if (!MinimapValuesValid)
+            {
+                Debug.LogError("ChainRushHud: the minimap's radius and diameter must be positive, its margin and turn lag 0 or more. The minimap is off.", this);
+                showMinimap = false;
+            }
+        }
+
+        private bool MinimapValuesValid => minimapRadius > 0f && minimapDiameter > 0f && minimapMargin >= 0f && minimapTurnLag >= 0f;
+
+        // Every Awake has run (the lobby's definition is in, RaceAssembler.Awake): the track's dots are ready before the
+        // map first shows, so its first repaint allocates nothing (Codex review 2026-12-04).
+        private void Start()
+        {
+            if (showMinimap && game.IsCircuit && !game.Circuit.IsArena) BuildTrackDots(game.Circuit);
+        }
+
+        private void OnValidate()
+        {
+            if (!MinimapValuesValid)
+                Debug.LogError("ChainRushHud: the minimap's radius and diameter must be positive, its margin and turn lag 0 or more.", this);
+        }
+
+        // ---- minimap (docs/PROPOSAL_UI_MINIMAP.md) ----------------------------------------------------------------
+
+        // Which side the minimap sits on comes from here (the player's settings; a test gives its own).
+        public GameSettings Settings
+        {
+            get => settings;
+            set => settings = value ?? throw new ArgumentNullException(nameof(value));
+        }
+
+        // M9: from the countdown to the end of the run, on a circuit that is not the tutorial's arena.
+        public bool ShowsMinimap => showMinimap && game.IsCircuit && !game.Circuit.IsArena && (game.IsCountingDown || game.IsRunning);
+
+        // What the last repainted frame drew, for tests: whether the map was up, and how many track dots, opponents and
+        // ghosts were inside it.
+        public bool MinimapShown { get; private set; }
+        public int MinimapTrackDots { get; private set; }
+        public int MinimapOpponents { get; private set; }
+        public int MinimapGhosts { get; private set; }
+        // Where on the HUD (1600 x 900 units) the map was last drawn.
+        public Rect MinimapFrame { get; private set; }
+        // The map's turn as last drawn, degrees (0 = +z up).
+        public float MinimapYaw => mapYaw;
+
+        // Tab: moves the minimap to the other side. Only while it is up, so it never moves unseen.
+        public void ToggleMinimapSide()
+        {
+            if (!ShowsMinimap) throw new InvalidOperationException("ChainRushHud: the minimap is not shown.");
+            settings.SetMinimapLeft(!settings.MinimapLeft);
+            minimapSideUnsaved = true;
+        }
+
+        private void SaveMinimapSide()
+        {
+            if (!minimapSideUnsaved || settings == null) return;
+            settings.Save();
+            minimapSideUnsaved = false;
+        }
+
+        private const int MapDiscSize = 256;
+        private const int DotDiscSize = 16;
+        private GameSettings settings;
+        private Texture2D mapDisc;
+        private Texture2D dotDisc;
+        private bool minimapSideUnsaved;
+        // The track's dots (MinimapLook.AddLine) for the centerline and scale they were sampled at.
+        private Vector2[] trackDots;
+        private Vector2[] gapDots;
+        private Centerline trackDotsFor;
+        private float trackDotsPerMetre;
+        // The game's state at the last repaint: a new countdown or the tick going back is a new run, whose camera has cut
+        // to the start, even with no repaint in between to see the map go down (Codex review 2026-12-04).
+        private bool mapWasCounting;
+        private int mapLastTick;
+        private float mapYaw;
+        private float mapYawVelocity;
+        private int mapYawFrame = -1;
+        // Cleared whenever a repaint finds the map down, and on a respawn's cut: the next time it is up, it starts at the
+        // camera's yaw instead of turning to it from where it last was.
+        private bool mapFollowing;
+
+        private float MapPerMetre => minimapDiameter * 0.5f / minimapRadius;
+
+        private void BuildTrackDots(CircuitRace circuit)
+        {
+            Centerline track = circuit.Track;
+            TrackDefinition definition = circuit.Definition;
+            float perMetre = MapPerMetre;
+            float edgeClear = MinimapLook.TrackDot * 0.5f / perMetre;
+            var road = new List<Vector2>();
+            var gaps = new List<Vector2>();
+            MinimapLook.AddLine(track, 0d, track.EndS, definition.Gaps(), edgeClear, road, gaps);
+            IReadOnlyList<TrackDefinition.Shortcut> shortcuts = definition.Shortcuts;
+            for (int i = 0; i < shortcuts.Count; i++)
+            {
+                Centerline line = TrackDefinition.ShortcutLine(track, shortcuts[i]);
+                MinimapLook.AddLine(line, 0d, line.EndS, null, 0f, road, gaps);
+            }
+            // A widening bay is the main road's own width; only a straight deck (SKYWAY's highway) has a line of its own.
+            IReadOnlyList<TrackDefinition.Bay> bays = definition.Bays;
+            for (int i = 0; i < bays.Count; i++)
+            {
+                if (!bays[i].StraightDeck) continue;
+                Centerline line = bays[i].DeckLine(track);
+                MinimapLook.AddLine(line, 0d, line.EndS, null, 0f, road, gaps);
+            }
+            trackDots = road.ToArray();
+            gapDots = gaps.ToArray();
+            trackDotsFor = track;
+            trackDotsPerMetre = perMetre;
+        }
+
+        // Once a frame, on its first repaint, which comes after every LateUpdate (the camera's turn and snaps included).
+        private void UpdateMapYaw()
+        {
+            if (mapYawFrame == Time.frameCount) return;
+            mapYawFrame = Time.frameCount;
+            float cameraYaw = MinimapLook.Yaw(viewCamera.transform.forward);
+            if (!mapFollowing)
+            {
+                mapYaw = cameraYaw;
+                mapYawVelocity = 0f;
+                mapFollowing = true;
+                return;
+            }
+            mapYaw = MinimapLook.FollowYaw(mapYaw, cameraYaw, ref mapYawVelocity, minimapTurnLag, Time.deltaTime);
+        }
+
+        // M4 (user 2026-12-04): a faint dark disc, the track in white dots, the ghost grey, each opponent its own colour and
+        // the player a white triangle at the centre pointing where the camera looks; every mark outlined in ink.
+        private void DrawMinimap(float width, float height)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            CircuitRace circuit = game.Circuit;
+            float perMetre = MapPerMetre;
+            // Built in Start; again only if the track or the scale changed since (an inspector edit in play mode).
+            if (trackDotsFor != circuit.Track || trackDotsPerMetre != perMetre) BuildTrackDots(circuit);
+            UpdateMapYaw();
+            Rect frame = MinimapLook.Frame(settings.MinimapLeft, width, height, minimapDiameter, minimapMargin);
+            MinimapFrame = frame;
+            Vector2 centre = frame.center;
+            float half = minimapDiameter * 0.5f;
+            Color previous = GUI.color;
+            GUI.color = MinimapLook.Backdrop;
+            GUI.DrawTexture(frame, mapDisc);
+
+            Vector3 at = player.transform.position;
+            var me = new Vector2(at.x, at.z);
+            float dot = MinimapLook.TrackDot, trackReach = half - dot * 0.5f;
+            int drawn = 0;
+            GUI.color = MinimapLook.TrackColor;
+            for (int i = 0; i < trackDots.Length; i++)
+            {
+                Vector2 onMap = MinimapLook.ToMap(trackDots[i], me, mapYaw, perMetre);
+                if (!MinimapLook.IsWithin(onMap, trackReach)) continue;
+                GUI.DrawTexture(new Rect(centre.x + onMap.x - dot * 0.5f, centre.y + onMap.y - dot * 0.5f, dot, dot), dotDisc);
+                drawn++;
+            }
+            float gap = MinimapLook.GapDot, gapReach = half - gap * 0.5f;
+            for (int i = 0; i < gapDots.Length; i++)
+            {
+                Vector2 onMap = MinimapLook.ToMap(gapDots[i], me, mapYaw, perMetre);
+                if (!MinimapLook.IsWithin(onMap, gapReach)) continue;
+                GUI.DrawTexture(new Rect(centre.x + onMap.x - gap * 0.5f, centre.y + onMap.y - gap * 0.5f, gap, gap), dotDisc);
+                drawn++;
+            }
+            MinimapTrackDots = drawn;
+
+            float racerReach = half - MinimapLook.RacerDot * 0.5f - MinimapLook.MarkEdge;
+            GhostRunner ghost = assembler != null ? assembler.Ghost : null;
+            if (ghost != null && ghost.Visible
+                && DrawRacerDot(centre, MinimapLook.ToMap(ghost.Position, at, mapYaw, perMetre), racerReach, MinimapLook.GhostColor))
+                MinimapGhosts = 1;
+            if (botField != null)
+            {
+                IReadOnlyList<RaceWorld> opponents = botField.Opponents;
+                int shown = 0;
+                for (int i = 0; i < opponents.Count; i++)
+                {
+                    Vector2 onMap = MinimapLook.ToMap(opponents[i].Player.transform.position, at, mapYaw, perMetre);
+                    if (DrawRacerDot(centre, onMap, racerReach, MinimapLook.OpponentColor(i))) shown++;
+                }
+                MinimapOpponents = shown;
+            }
+            GUI.color = previous;
+            DrawPlayerTriangle(centre);
+            MinimapShown = true;
+        }
+
+        // A racer's round mark over a slightly larger one in ink; false (nothing drawn) outside reach of the centre.
+        private bool DrawRacerDot(Vector2 centre, Vector2 onMap, float reach, Color color)
+        {
+            if (!MinimapLook.IsWithin(onMap, reach)) return false;
+            float size = MinimapLook.RacerDot, outer = size + MinimapLook.MarkEdge * 2f;
+            Vector2 at = centre + onMap;
+            GUI.color = Ink;
+            GUI.DrawTexture(new Rect(at.x - outer * 0.5f, at.y - outer * 0.5f, outer, outer), dotDisc);
+            GUI.color = color;
+            GUI.DrawTexture(new Rect(at.x - size * 0.5f, at.y - size * 0.5f, size, size), dotDisc);
+            return true;
+        }
+
+        // The player's triangle, centred on the map and pointing up: rows narrowing to the tip over one more row in ink,
+        // like DrawArrow's columns turned upright.
+        private static void DrawPlayerTriangle(Vector2 centre)
+        {
+            const int Rows = MinimapLook.TriangleColumns;
+            const float Row = MinimapLook.TriangleColumn, Base = MinimapLook.TriangleBase, Step = MinimapLook.TriangleStep, Edge = MinimapLook.MarkEdge;
+            float bottom = centre.y + Rows * Row * 0.5f;
+            for (int i = 0; i <= Rows; i++)
+            {
+                float wide = Base + Edge * 2f - i * Step;
+                NightUi.Block(new Rect(centre.x - wide * 0.5f, bottom + Edge - (i + 1) * Row, wide, Row), Ink);
+            }
+            for (int i = 0; i < Rows; i++)
+            {
+                float wide = Base - i * Step;
+                NightUi.Block(new Rect(centre.x - wide * 0.5f, bottom - (i + 1) * Row, wide, Row), MinimapLook.PlayerColor);
+            }
         }
 
         // How dark the respawn fade has the screen right now (RespawnLook): 1 the moment a fallen runner is put back.
@@ -237,8 +478,15 @@ namespace ProtoHarness.ChainRush
 
         private void Update()
         {
-            respawn.Update(player.IsRespawning, Time.time);
+            // The camera cuts behind a runner put back after a fall (FollowCamera); the map turns with it at once.
+            if (respawn.Update(player.IsRespawning, Time.time)) mapFollowing = false;
             feedback.AllowPoleReady = PoleAllowed;
+            if (ShowsMinimap)
+            {
+                var tab = Keyboard.current;
+                if (tab != null && tab.tabKey.wasPressedThisFrame) ToggleMinimapSide();
+            }
+            else SaveMinimapSide();
             if (Tutorial != null && Tutorial.IsBriefing)
             {
                 var keys = Keyboard.current;
@@ -364,13 +612,27 @@ namespace ProtoHarness.ChainRush
             float width = Screen.width / scale;
             float height = Screen.height / scale;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+            if (Event.current.type == EventType.Repaint)
+            {
+                MinimapShown = false;
+                MinimapTrackDots = MinimapOpponents = MinimapGhosts = 0;
+                bool counting = game.IsCountingDown;
+                if (!ShowsMinimap || (counting && !mapWasCounting) || game.Tick < mapLastTick) mapFollowing = false;
+                mapWasCounting = counting;
+                mapLastTick = game.Tick;
+            }
             DrawHeader(width);
             DrawControls(width, height);
             // A race from the lobby skips the start panel: it counts in once its environment has loaded.
             if (Tutorial != null && Tutorial.IsBriefing) DrawBriefing(Tutorial, width, height);
             else if (game.IsReady && FromLobby) DrawLoading(width, height);
             else if (game.IsReady) DrawReady(width, height);
-            else if (game.IsCountingDown) DrawCue(width, height, game.CountdownNumber.ToString(), game.CountdownNumberAge);
+            else if (game.IsCountingDown)
+            {
+                // M9: the map is up from the countdown, so the course ahead shows before the start.
+                if (ShowsMinimap) DrawMinimap(width, height);
+                DrawCue(width, height, game.CountdownNumber.ToString(), game.CountdownNumberAge);
+            }
             else if (game.IsPaused) DrawPause(width, height);
             else if (Tutorial != null && Tutorial.IsComplete) DrawTutorialComplete(width, height);
             else if (game.HasFailed || game.HasFinished) DrawResult(width, height);
@@ -429,7 +691,7 @@ namespace ProtoHarness.ChainRush
                 NightUi.ShadowLabel(new Rect(66, 97, 350, 28), "STAGE " + (Tutorial.StageIndex + 1) + " / " + Tutorial.StageCount, small, SmallShadow);
                 return;
             }
-            NightUi.ShadowLabel(new Rect(66, 97, 350, 28), game.IsCircuit ? "SINGLE RACE / CIRCUIT" : "SKYLINE TRIAL", small, SmallShadow);
+            NightUi.ShadowLabel(new Rect(66, 97, 350, 28), RaceCaption, small, SmallShadow);
             for (int i = 0; i < 3; i++)
                 NightUi.Block(new Rect(66 + i * 39, 138, 30, 5), i < game.Health ? Mint : Row);
             if (game.IsCircuit && game.Circuit.Laps != null)
@@ -488,6 +750,8 @@ namespace ProtoHarness.ChainRush
             int speedMarks = Mathf.CeilToInt(20 * Mathf.Clamp01(player.HorizontalSpeed / Mathf.Max(player.RunSpeed, player.SlingTopSpeed)));
             for (int i = 0; i < 20; i++) NightUi.Block(new Rect(width - 332 + i * 13, height - 125, 9, 5), i < speedMarks ? Mint : Row);
             DrawBoost(width, height);
+            // M6: under every mark on the world (anchor brackets, the pole's target) and the booster's edges.
+            if (ShowsMinimap) DrawMinimap(width, height);
             Transform anchor = grapple.Candidate;
             if (grapple.IsAttached || anchor != null)
             {
@@ -1122,6 +1386,10 @@ namespace ProtoHarness.ChainRush
             if (botField != null) botField.StandingsChanged -= CacheBotStandings;
             if (font != null) Destroy(font);
             if (displayFont != null) Destroy(displayFont);
+            if (mapDisc != null) Destroy(mapDisc);
+            if (dotDisc != null) Destroy(dotDisc);
+            // Leaving the race (to the lobby, or quitting) is off the running frames: a moved minimap goes to disk now.
+            SaveMinimapSide();
         }
     }
 }

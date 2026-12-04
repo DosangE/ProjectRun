@@ -338,6 +338,38 @@ namespace ProtoHarness.Tests.PlayMode
             for (int i = 0; i < 4; i++) Assert.That(Field.FinishTick(i), Is.EqualTo(0));
         }
 
+        // The minimap (docs/PROPOSAL_UI_MINIMAP.md): every opponent inside it is a dot of its own; a bot race has no ghost;
+        // at the result the map is gone.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Hud_Minimap_DrawsEveryOpponentInsideIt_AndIsGoneAtTheResult()
+        {
+            yield return LoadRace();
+            yield return StartField();
+            float deadline = Time.realtimeSinceStartup + 3f;
+            while (!hud.MinimapShown && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(hud.MinimapShown, Is.True);
+            // Inside the map: well within its radius (120 m to the rim, less a dot), as every runner is on the grid.
+            Vector3 me = player.Player.transform.position;
+            int inside = 0;
+            foreach (RaceWorld world in Field.Opponents)
+            {
+                Vector3 apart = world.Player.transform.position - me;
+                apart.y = 0f;
+                if (apart.magnitude < 100f) inside++;
+            }
+            Assert.That(inside, Is.EqualTo(3), "The grid puts every opponent near the player.");
+            Assert.That(hud.MinimapOpponents, Is.EqualTo(inside));
+            Assert.That(hud.MinimapGhosts, Is.Zero, "A bot race has no ghost.");
+
+            ArmFinish(player, 1d);
+            yield return StepField();
+            Assert.That(Field.HasResult, Is.True);
+            yield return null;
+            yield return null;
+            Assert.That(hud.ShowsMinimap, Is.False);
+            Assert.That(hud.MinimapShown, Is.False, "The result screen has no map.");
+        }
+
         private static IInputSource Idle() => new InputReplay(new InputLog());
 
         private static RunnerProfile Profile(string name)

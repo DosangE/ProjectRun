@@ -219,6 +219,41 @@ namespace ProtoHarness.Tests.EditMode
             Assert.Throws<ArgumentNullException>(() => ScreenOptions.Apply(null));
         }
 
+        // ---- minimap side (2026-12-04, docs/PROPOSAL_UI_MINIMAP.md) ------------------------------------------
+
+        [Test]
+        public void MinimapLeft_NothingStored_IsRight()
+        {
+            Assert.That(settings.MinimapLeft, Is.False);
+            Assert.That(new GameSettings(Prefix).MinimapLeft, Is.False);
+        }
+
+        [Test]
+        public void SetMinimapLeft_ANewInstanceReadsIt_AndClearPutsItBack()
+        {
+            settings.SetMinimapLeft(true);
+            Assert.That(settings.MinimapLeft, Is.True);
+            Assert.That(new GameSettings(Prefix).MinimapLeft, Is.True, "Read back from PlayerPrefs before any Save.");
+            Assert.That(new GameSettings(OtherPrefix).MinimapLeft, Is.False);
+            settings.Save();
+            Assert.That(new GameSettings(Prefix).MinimapLeft, Is.True);
+            settings.Clear();
+            Assert.That(settings.MinimapLeft, Is.False);
+            Assert.That(PlayerPrefs.HasKey(Prefix + "MinimapLeft"), Is.False);
+        }
+
+        [Test]
+        public void MinimapLeft_StoredValueOutOfRange_LogsAndStartsOnTheRight()
+        {
+            settings.SetVSync(true);
+            PlayerPrefs.SetInt(Prefix + "MinimapLeft", 5);
+            LogAssert.Expect(LogType.Error, new Regex(@"^GameSettings: " + Regex.Escape(Prefix + "MinimapLeft") + @" holds 5, neither 0 nor 1"));
+            var loaded = new GameSettings(Prefix);
+            Assert.That(loaded.MinimapLeft, Is.False);
+            Assert.That(loaded.VSync, Is.True, "The other settings read as stored.");
+            Assert.That(PlayerPrefs.GetInt(Prefix + "MinimapLeft", -1), Is.EqualTo(5), "The damaged value is not overwritten.");
+        }
+
         [Test]
         public void LastRunner_NothingStored_IsEmpty()
         {
