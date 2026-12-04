@@ -137,34 +137,37 @@
 ### 단계 4 — `tools/harness-cost.py` 및 `tools/test_harness_cost.py`: 워크트리 세션 합산 (B4=(a))
 
 - **경로·루트 탐색 함수 (`tools/harness-cost.py:88-110` 부근)**:
-  - 기존 `default_root()` 시그니처와 반환값(메인 경로 1개 문자열)은 그대로 유지한다(`test_harness_cost.py:283-291` 호환).
+  - 기존 `default_root()` 시그니처·반환값(메인 경로 1개 문자열) 및 `_main_worktree_path(repo)`의 기본 실행 fallback(`os.path.abspath(repo)`)은 그대로 유지한다(`test_harness_cost.py:283-291` 호환).
   - `_project_dir_for_repo(repo_path)`: `os.path.join(os.path.expanduser('~'), '.claude', 'projects', re.sub(r'[:\\/]', '-', os.path.abspath(repo_path)))` 헬퍼로 분리.
-  - `_worktree_paths(repo)`: `git -C <repo> worktree list --porcelain -z`에서 등록된 모든 `worktree ` 경로를 순서대로 반환(첫 항목이 메인). 실패 시 `[os.path.abspath(repo)]`.
+  - `_worktree_paths(repo)`: `git -C <repo> worktree list --porcelain -z`에서 등록된 모든 `worktree ` 경로를 순서대로 반환(첫 항목이 메인). 명시 옵트인 `--all-worktrees`에서 `git worktree list`가 실패(0이 아닌 종료 코드, 빈 출력, `OSError`, 타임아웃 등)하면 부분 합계를 정상처럼 출력하지 말고 원인 에러를 보고하고 즉시 종료(`SystemExit`, `CLAUDE.md` §5)한다.
   - `discover_all_worktree_roots(repo=None)`:
-    1. `_worktree_paths(repo)`의 모든 등록 트리 경로를 `_project_dir_for_repo`로 변환(첫 항목은 라벨 `'main'`, 나머지는 `'wt:' + os.path.basename(p)`).
-    2. `~/.claude/projects/` 안에서 메인 리포 인코딩 이름 + `-wt-*` 패턴과 일치하는 기존 디렉터리(이미 `git worktree remove`로 지워진 형제 `ProtoHarness-wt/<이름>` 과거 세션)를 추가로 탐색(라벨 `'wt-archived:' + suffix`).
-    3. `os.path.normcase(os.path.abspath(d))` 및 `os.path.samefile`(존재 시)로 중복 제거.
-    4. 실제로 존재하는 디렉터리만 집계 대상으로 반환하고, 존재하지 않는 등록 트리 폴더는 건너뛴 수로 별도 집계.
+    1. `_worktree_paths(repo)`의 모든 등록 트리 경로를 `_project_dir_for_repo`로 변환(첫 항목은 기본 라벨 `'main'`, 나머지는 `'wt:' + os.path.basename(p)`).
+    2. `~/.claude/projects/` 안에서 메인 리포 인코딩 이름 + `-wt-*` 패턴과 일치하는 기존 디렉터리(이미 `git worktree remove`로 지워진 형제 `ProtoHarness-wt/<이름>` 과거 세션)를 추가로 탐색(기본 라벨 `'wt-archived:' + suffix`).
+    3. `os.path.normcase(os.path.abspath(d))` 및 `os.path.samefile`(존재 시)로 중복 제거하고, 각 고유 루트에 내부 식별자 `root_key`(예: 정규화된 프로젝트 디렉터리 키 또는 경로 해시)를 부여한다.
+    4. 서로 다른 두 워크트리(예: `ProtoHarness-wt/task`와 Orca 워크스페이스 `task`)가 같은 basename을 가져 기본 `root_label`이 충돌하면, 충돌하는 `root_label`에 정규화 경로 기반의 짧은 구분자(예: 짧은 해시 접미사 `wt:task#<short-hash>`)를 붙여 절대 경로를 노출하지 않으면서 고유하게 구분한다.
+    5. 실제로 존재하는 디렉터리만 집계 대상으로 반환하고, 존재하지 않는 등록 트리 폴더는 건너뛴 수로 별도 집계.
 - **CLI 옵션 변경 (`tools/harness-cost.py:508-535`)**:
   - `--root`: `action='append', default=None`으로 변경(1회 지정 시 기존과 완전히 동일하게 동작하며 `git` 미호출 — `test_harness_cost.py:293-299` 유지; 복수 지정 시 지정된 모든 폴더를 중복 제거 후 합산; 명시 지정한 폴더 중 하나라도 `os.path.isdir`가 거짓이면 즉시 `SystemExit`로 시끄럽게 실패).
   - `--all-worktrees`: `action='store_true'` 추가. `--root`와 함께 주면 `discover_all_worktree_roots()` 결과에 명시 `--root`들을 합집합(중복 제거)으로 더해 삭제된 Orca 트리 등도 함께 합산 가능.
 - **집계·중복·출력 계약 (`:521-606`, `:615`, `:727-730`)**:
   - 모든 대상 루트에서 `*.jsonl`과 `<sid>/subagents/*.jsonl`·`.meta.json`을 수집해 `input_paths`를 만든 뒤 `_aliases_input(a.json, input_paths)`를 검사한다.
-  - `per_session` 각 행에 `root_label` 필드 추가(단일 `--root` 지정 시 해당 폴더의 basename, 기본 실행 시 `'main'`). `path`는 계속 JSON 출력에서 제외(`:729`).
-  - 세션 경계(`:670-674`): 서로 다른 루트에 같은 `session` UUID가 올 가능성에 대비해 `(s['root_label'], s['session'])` 튜플로 자기 자신을 구분한다.
+  - `per_session` 각 행에 고유하게 구분된 `root_label` 필드 추가(단일 `--root` 지정 시 해당 폴더의 basename, 기본 실행 시 `'main'`, 같은 basename 충돌 시 짧은 해시 접미사로 구분해 절대 경로 미노출). `path`와 내부 `root_key`는 JSON 출력에서 제외(`:729`).
+  - 내부 루트별 그룹핑 및 세션 경계(`:670-674`): 서로 다른 루트에 같은 `session` UUID나 같은 basename이 올 가능성에 대비해 출력용 `root_label`이 아니라 고유 루트 식별자 `root_key`를 사용해 `(s['root_key'], s['session'])` 튜플로 자기 자신을 구분한다.
   - 콘솔 상단(`:615` 부근): 루트가 2개 이상이거나 `--all-worktrees`일 때 `집계 루트 N개 (세션 있는 루트 M개, 미생성/건너뜀 K개): <라벨별 세션 수>` 한 줄을 추가 출력한다.
 - **회귀 테스트 추가 (`tools/test_harness_cost.py`)**:
   1. `test_all_worktrees_combines_registered_and_archived_and_skips_missing`: `git worktree list` 모의(메인 + linked 2개 중 1개 폴더 미생성) + 과거 `-wt-old` 폴더 1개 → 3개 폴더 합산, 중복 제거, `root_label` 확인.
-  2. `test_multiple_explicit_roots_and_dedup_and_missing_error`: `--root A --root B --root A` 중복 제거·합산 + 존재하지 않는 `--root` 1개 포함 시 실패(`SystemExit`) + `git` 미호출 확인.
-  3. `test_json_alias_guard_covers_all_roots`: 두 번째 `--root` 안의 `.jsonl` 경로를 `--json`에 넘기면 덮어쓰기 전에 거부 확인.
-  4. 기존 테스트 11건 전부 무수정 통과.
+  2. `test_all_worktrees_git_failure_exits_loudly`: `--all-worktrees` 실행 시 `git worktree list` 실패/타임아웃이 부분 합계 대신 `SystemExit`로 시끄럽게 실패함을 확인(기본 단일 실행의 fallback 유지와 대조).
+  3. `test_same_basename_worktrees_disambiguate_label_and_session_key`: 서로 다른 경로의 같은 basename 워크트리 2개(예: `.../ProtoHarness-wt/task`와 `.../orca/task`)가 충돌 없이 짧은 해시 접미사로 고유 `root_label`(절대 경로 미포함)을 받고, 같은 `session` UUID라도 내부 `root_key`로 분리됨을 확인.
+  4. `test_multiple_explicit_roots_and_dedup_and_missing_error`: `--root A --root B --root A` 중복 제거·합산 + 존재하지 않는 `--root` 1개 포함 시 실패(`SystemExit`) + `git` 미호출 확인.
+  5. `test_json_alias_guard_covers_all_roots`: 두 번째 `--root` 안의 `.jsonl` 경로를 `--json`에 넘기면 덮어쓰기 전에 거부 확인.
+  6. 기존 테스트 11건 전부 무수정 통과.
 
 ### 단계 5 — (Phase 2, B5=(a) 시 별도 브랜치) 보호 문서 문구 정합화
 
 - `docs/RULES/SUBAGENTS.md:41`: `tools/agent-relay.ps1` 노력 기본값 설명을 "`-Role review` 기본 `high`, `-Role ask` 기본 `medium`"으로 갱신.
 - `docs/RULES/SUBAGENTS.md:201`: `tools/agy-run.ps1 -Resume` 대조 항목에 "모델" 추가.
 - `docs/RULES/BRANCHING.md:67`: `tools/harness-cost.py`의 `--all-worktrees`·복수 `--root` 옵션 안내 1줄 추가.
-- `docs/RULES/BRANCHING.md:78`: "(반대 방향 확인은 두 스크립트를 고치는 묶음 B)"를 구현 완료 사실로 갱신.
+- `docs/RULES/BRANCHING.md:78`: "(반대 방향 확인은 두 스크립트를 고치는 묶음 B)"를 단순 "구현 완료"가 아니라 "기존 예약 기록이 있으면 거부하지만, 동시 시작 직렬화는 보장하지 않는다(완전 직렬화는 `tools/sub-launch.ps1` 보호 파일 별도 합의)"로 갱신해 3-1의 TOCTOU 경합 한계를 유지한다.
 
 ---
 
@@ -198,24 +201,26 @@ Phase 1·2 모두 `Assets/`·`Packages/`·`ProjectSettings/`에 닿지 않으므
 > **중요 (`docs/RULES/BRANCHING.md:78` 충돌 해소)**: Orca 서브 세션이 Phase 1을 구현하는 동안에는 서브 자신의 파견이 열려 있으므로, 서브 세션 안에서 `agent-relay`·`agy-run`을 실행하면 `BRANCHING.md:78`("열린 파견이 있는 동안 돌리지 않는다")과 충돌한다. 따라서 서브 세션은 코드·테스트 작성, 문법/BOM 확인, `test_harness_cost.py` 실행까지만 수행하고 커밋하며, **실제 `agent-relay`·`agy-run` 실행 검증(아래 3·4항)은 서브 파견을 `-Close -Ended`로 닫은 뒤 메인 세션이 수행한다.**
 
 1. **비-Unity 범위 증거**: `git diff --name-only dev...HEAD` 전체 출력(`Assets/`·`Packages/`·`ProjectSettings/` 0건).
-2. **`tools/harness-cost.py` 단위 테스트**: `python -I tools/test_harness_cost.py` 전체 통과(기존 11건 + 신규 3건 이상). 실제 저장소에서 `python -I tools/harness-cost.py --since 2026-12-01` 및 `--all-worktrees` 실행 결과 확인(세션 기록이 없는 환경이면 그 사실을 원문으로 보고).
+2. **`tools/harness-cost.py` 단위 테스트**: `python -I tools/test_harness_cost.py` 전체 통과(기존 11건 + 신규 5건). 실제 저장소에서 `python -I tools/harness-cost.py --since 2026-12-01` 및 `--all-worktrees` 실행 결과 확인(세션 기록이 없는 환경이면 그 사실을 원문으로 보고).
 3. **`tools/agent-relay.ps1` 실실행 검증 (서브 파견 `-Close -Ended` 후 메인 세션 수행)**:
    - 문법 검사(`Parser::ParseFile`) 에러 0 + UTF-8 BOM 확인(서브 세션에서 사전 확인 가능).
-   - 임시 `%LOCALAPPDATA%` 환경 변수로 격리한 뒤:
+   - **환경 격리**: `tools/agent-relay.ps1:811`이 호출하는 `[System.IO.Path]::GetTempPath()`는 Windows에서 `TMP`가 `TEMP`보다 우선하므로, 테스트 프로세스에서 `LOCALAPPDATA`와 함께 **`TEMP`와 `TMP`를 모두** 임시 스크래치 폴더로 설정하고 실행 전 `[System.IO.Path]::GetTempPath()` 해석 경로가 해당 스크래치 폴더임을 확인한다.
+   - 격리된 환경에서 다음 항목을 검증한다:
      - 열린 파견 `.json` 1건 존재 시 `exit 2`, 산출물 폴더 미생성, stderr에 파견 정보와 `-Close -Ended` 안내 출력 확인.
      - `.json.prompt.md`·`.json.launch.txt`만 있을 때는 오탐하지 않음 확인.
      - 모의 `claude.cmd`(PATH 선두 주입)로 `-Role review`(생략 → `--effort high`, `result.json` `effort == "high"`, 콘솔 `effort=high`), `-Role ask`(생략 → `--effort medium`, `result.json` `effort == "medium"`), `-Role review -Effort low`(명시 → `--effort low`, `result.json` `effort == "low"`) 3건 검증.
 4. **`tools/agy-run.ps1` 실실행 검증 (서브 파견 `-Close -Ended` 후 메인 세션 수행)**:
    - 문법 검사(`Parser::ParseFile`) 에러 0 + UTF-8 BOM 확인(서브 세션에서 사전 확인 가능).
-   - **실실행 전제 조건**: `tools/agy-run.ps1:257-258`은 `agy` 실행 파일이 PATH에 있어야 통과하고, `:262-266`은 지시서 파일에 `승인: <...>` 및 현재 브랜치와 일치하는 `브랜치: <이름>` 헤더가 있어야 뮤텍스·열린 파견·`-Resume` 검사(`:303-337`)에 도달한다. 따라서 검증용 지시서 픽스처에 두 헤더를 포함하고, `agy`가 PATH에 없는 환경이거나 실제 `agy`를 호출하지 않고 모의 실행이 필요할 때는 **모의 `agy.cmd`를 임시 폴더에 두고 PATH 선두에 주입**해 검증한다.
-   - 임시 `%LOCALAPPDATA%`에 열린 파견 `.json` 존재 시 `exit 2`, `runDir`·`resumed.txt` 미생성 확인.
-   - 임시 `%TEMP%\protoharness-agy-run\<prevRunId>\result.json` 픽스처로 `-Resume` 시:
-     - `model` 불일치(`prev: gemini-4-neon-medium` vs `-Model gemini-4-neon-high`) → `exit 2`, `resumed.txt` 미생성, `runDir` 미생성 확인.
-     - `prev.model` 누락/빈 값 → `exit 2`, `resumed.txt` 미생성 확인.
-     - (모의 `agy.cmd`로 일치 통과 경로를 확인하거나 실제 `agy` 호출은 사용자 승인 시 1회 실측 — 실제 `agy` 미실측 시 "확인 못 했다"고 명시).
+   - **실실행 전제 조건 및 환경 격리**: `tools/agy-run.ps1:257-258`은 `agy` 실행 파일이 PATH에 있어야 통과하고, `:262-266`은 지시서 파일에 `승인: <...>` 및 현재 브랜치와 일치하는 `브랜치: <이름>` 헤더가 있어야 뮤텍스·열린 파견·`-Resume` 검사(`:303-337`)에 도달한다. 또한 `:297`이 쓰는 `[System.IO.Path]::GetTempPath()`는 Windows에서 `TMP`가 `TEMP`보다 우선하므로, 테스트 프로세스에서 `LOCALAPPDATA`·`TEMP`·`TMP`를 모두 임시 스크래치 폴더로 설정하고 실행 전 `[System.IO.Path]::GetTempPath()` 해석 경로를 확인한다. `agy`가 PATH에 없거나 실제 `agy`를 호출하지 않고 모의 실행이 필요할 때는 **모의 `agy.cmd`를 임시 폴더에 두고 PATH 선두에 주입**한다.
+   - 격리된 임시 `LOCALAPPDATA`에 열린 파견 `.json` 존재 시 `exit 2`, `runDir`·`resumed.txt` 미생성 확인.
+   - 격리된 임시 `<GetTempPath>\protoharness-agy-run\<prevRunId>\result.json` 선행 픽스처로 `-Resume` 검증:
+     - **선행 픽스처 유효성 전제**: `tools/agy-run.ps1:318-327`에서 모델 검사 전에 다른 필드(`exitCode`, `repo`, `role`, `branch`, `allow`, `approval`, `round`, `conversationId`) 불일치/오류로도 `exit 2`가 나므로, 두 음성 테스트의 선행 `result.json` 픽스처는 **모델 외 모든 필드가 현재 호출과 일치하고 유효해야 한다**.
+     - 음성 테스트 ① `model` 불일치(`prev.model: gemini-4-neon-medium` vs `-Model gemini-4-neon-high`) → `exit 2`, `resumed.txt` 미생성, `runDir` 미생성, **stderr의 모델 불일치 전용 진단 문구** 단언.
+     - 음성 테스트 ② `prev.model` 누락/빈 값 → `exit 2`, `resumed.txt` 미생성, `runDir` 미생성, **stderr의 모델 누락 전용 진단 문구** 단언.
+     - 양성 대조군: **같은 선행 픽스처**에 일치하는 `-Model`을 주고(모의 `agy.cmd` 사용) 모델 가드를 통과해 `resumed.txt` 생성 및 모의 실행 경로에 도달함을 확인한다(실제 `agy` 호출은 사용자 승인 시 1회 실측 — 미실측 시 "확인 못 했다"고 명시).
 5. **문서 검증 (`CLAUDE.md` §9-2)**: Phase 2에서 수정한 `§` 참조가 모두 `CLAUDE.md`·`docs/RULES/` 제목으로 해석됨을 확인.
 6. **독립 교차 검토 (`docs/RULES/SUBAGENTS.md` §7-6, `CLAUDE.md` §9-2)**:
-   - Phase 1 (B6=(a)): `구현: antigravity` → 서브 파견 `-Close -Ended` 후 `검토: claude` (`tools/agent-relay.ps1 -Role review -Model claude-opus-5-5 -Effort high`).
+   - Phase 1 (B6=(a)): `구현: antigravity` → 서브 파견을 `-Close -Ended`로 닫아 기록을 지우기 전에 파견 기록의 `startHead`와 서브 최종 SHA를 확보한 뒤(`docs/RULES/BRANCHING.md:82`), 파견을 닫고 기능 브랜치(`feature/orca-bundle-b`) 체크아웃에서 `tools/agent-relay.ps1 -Role review -Base <startHead> -RunId <고유ID> -Model claude-opus-5-5 -Effort high`로 `검토: claude`를 실행한다(`-RunId` 필수, `tools/agent-relay.ps1:771-775`). 병합 직전에 브랜치 HEAD가 검토된 최종 SHA와 일치함을 확인한다(`docs/RULES/BRANCHING.md:82`).
    - Phase 2 (보호 파일, B6=(a)): `구현: claude` → `검토: codex` + **사용자 명시 승인**.
 
 ---
@@ -229,22 +234,22 @@ Phase 1·2 모두 `Assets/`·`Packages/`·`ProjectSettings/`에 닿지 않으므
   - tools/agent-relay.ps1:5, 46-47, 764-815, 865, 911-939, 962 (열린 파견 거부, review 기본 effort high, result.json·콘솔 effort 기록)
   - tools/agy-run.ps1:303-337, 453 (열린 파견 거부, -Resume 모델 일치 대조, 콘솔 model 출력)
   - tools/harness-cost.py:88-110, 508-616, 670-674, 727-730 (--all-worktrees 및 복수 --root 합산, root_label 기록)
-  - tools/test_harness_cost.py (워크트리 합산·복수 --root·--json 겹침 회귀 테스트 3건+ 추가)
+  - tools/test_harness_cost.py (워크트리 합산·git 실패 종료·같은 basename 충돌·복수 --root·--json 겹침 회귀 테스트 5건 추가)
   - docs/DECISIONS.md, docs/HANDOFF.md (Phase 1 결정·검증·TOCTOU 한계 기록 및 병합 전 HANDOFF 갱신, CLAUDE.md §9-2:314-316)
   [Phase 2 — 보호 문서 정합화, B5=(a) 별도 브랜치 docs/orca-bundle-b-rules (Phase 1 병합 직후 연달아 병합)]
   - docs/RULES/SUBAGENTS.md:41, 201 (agent-relay effort 기본값·agy-run -Resume 모델 대조 문구 반영)
-  - docs/RULES/BRANCHING.md:67, 78 (harness-cost.py 워크트리 옵션·열린 파견 반대 방향 확인 완료 반영)
+  - docs/RULES/BRANCHING.md:67, 78 (harness-cost.py 워크트리 옵션·열린 파견 반대 방향 확인 반영 및 동시 시작 직렬화 미보장 TOCTOU 한계 유지)
   - (필요 시) docs/DECISIONS.md, docs/HANDOFF.md (Phase 2 보호 문서 완료 기록 및 묶음 B 최종 항목 정리)
 새로 만들 것: 없음
 검증 방법:
   1) git diff --name-only dev...HEAD 전체 출력 (Assets/·Packages/·ProjectSettings/ 0건)
-  2) python -I tools/test_harness_cost.py 전체 통과 (기존 11건 + 신규 3건+) 및 실제 저장소 실행 출력
+  2) python -I tools/test_harness_cost.py 전체 통과 (기존 11건 + 신규 5건) 및 실제 저장소 실행 출력
   3) PowerShell 5.1 문법 검사 + UTF-8 BOM 확인 (agent-relay.ps1, agy-run.ps1)
-  4) 실제 agent-relay·agy-run 실행 검증은 서브 파견을 -Close -Ended 로 닫은 뒤 메인 세션이 수행(docs/RULES/BRANCHING.md:78 준수): 격리된 임시 %LOCALAPPDATA%/%TEMP%, 지시서 헤더(승인:·브랜치:, agy-run.ps1:262-266), 모의 claude.cmd·agy.cmd(PATH 선두 주입, agy-run.ps1:257-258)로 거부(exit 2)·노력 분기·result.json 스키마·resumed.txt 미생성 실실행 결과 첨부
+  4) 실제 agent-relay·agy-run 실행 검증은 서브 파견을 -Close -Ended 로 닫은 뒤 메인 세션이 수행(docs/RULES/BRANCHING.md:78 준수): 임시 스크래치 폴더로 LOCALAPPDATA 및 TEMP·TMP 를 모두 설정하고 실행 전 [System.IO.Path]::GetTempPath() 해석 경로를 확인(agent-relay.ps1:811, agy-run.ps1:297 — Windows에서 TMP 우선), 지시서 헤더(승인:·브랜치:, agy-run.ps1:262-266), 모의 claude.cmd·agy.cmd(PATH 선두 주입, agy-run.ps1:257-258), 모델 외 모든 필드가 유효한 -Resume 선행 픽스처로 거부(exit 2)·모델 전용 stderr 단언·일치 모델 양성 대조군·노력 분기·result.json 스키마·resumed.txt 미생성 실실행 결과 첨부
   5) Phase 2: CLAUDE.md §9-2 문서 검증 (§ 참조 전수 해석) + 독립 교차 검토(§7-6) + 보호 파일 사용자 승인
 안 하는 것:  tools/sub-launch.ps1·tools/hooks/sparse-cone.ps1·tools/hooks/guard.ps1 수정(TOCTOU 완전 차단은 별도 합의),
              구현 병렬 2단계, 비-sparse Orca 트리(nautilus·ridgehead) 정리, Assets/·Unity 에디터·MCP 작업
 배정:
-  - Phase 1 (비보호 tools/·DECISIONS·HANDOFF): Antigravity 서브 세션 / gemini-4-neon-medium / medium / 브랜치 feature/orca-bundle-b (sparse 트리) / 쓰기 범위: tools/agent-relay.ps1, tools/agy-run.ps1, tools/harness-cost.py, tools/test_harness_cost.py, docs/DECISIONS.md, docs/HANDOFF.md / 커밋 허용 (실제 agent-relay·agy-run 실행 검증은 서브 파견 -Close -Ended 후 메인 세션 수행) / 독립 검토: Claude (agent-relay -Role review -Model claude-opus-5-5 -Effort high)
+  - Phase 1 (비보호 tools/·DECISIONS·HANDOFF): Antigravity 서브 세션 / gemini-4-neon-medium / medium / 브랜치 feature/orca-bundle-b (sparse 트리) / 쓰기 범위: tools/agent-relay.ps1, tools/agy-run.ps1, tools/harness-cost.py, tools/test_harness_cost.py, docs/DECISIONS.md, docs/HANDOFF.md / 커밋 허용 (실제 agent-relay·agy-run 실행 검증은 서브 파견 -Close -Ended 후 메인 세션 수행) / 독립 검토: Claude (-Close -Ended 전 startHead·최종 SHA 확보 → 닫기 → 기능 브랜치 체크아웃에서 agent-relay -Role review -Base <startHead> -RunId <고유ID> -Model claude-opus-5-5 -Effort high, 병합 전 검토 SHA 일치 확인)
   - Phase 2 (보호 docs/RULES/ 및 필요 시 Phase 2 완료 기록): Claude 서브 세션 / claude-opus-5-5 / medium / 브랜치 docs/orca-bundle-b-rules (sparse 트리) / 쓰기 범위: docs/RULES/SUBAGENTS.md, docs/RULES/BRANCHING.md (필요 시 docs/DECISIONS.md, docs/HANDOFF.md) / 커밋 허용 / 독립 검토: Codex + 사용자 승인(§7-6)
 ```
