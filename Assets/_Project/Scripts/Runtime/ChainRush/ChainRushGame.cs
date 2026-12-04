@@ -15,8 +15,6 @@ namespace ProtoHarness.ChainRush
         [SerializeField] private RunnerMotor player;
         [SerializeField] private GrappleController grapple;
         [SerializeField] private FollowCamera followCamera;
-        [SerializeField] private CourseTarget[] targets;
-        [SerializeField] private Transform attackVisual;
         [SerializeField] private AudioSource audioSource;
         [SerializeField] private float finishZ = 496f;
         [SerializeField] private CircuitRace circuit;
@@ -58,8 +56,6 @@ namespace ProtoHarness.ChainRush
         public float Elapsed => Ticks.ToSeconds(tick);
         public float Progress => circuit != null ? circuit.RaceFraction : Mathf.Clamp01((float)(PlayerS / finishZ));
         public float FinishZ => finishZ;
-        public bool DamageFlash => racer.IsInvulnerable(tick) && IsRunning;
-        public bool AttackActive => racer.IsAttackShown(tick);
         public bool IsCircuit => circuit != null;
         public CircuitRace Circuit => circuit;
         public RunnerMotor Player => player;
@@ -78,19 +74,12 @@ namespace ProtoHarness.ChainRush
 
         private void Awake()
         {
-            if (player == null || grapple == null || followCamera == null || targets == null || attackVisual == null || audioSource == null || rules == null)
+            if (player == null || grapple == null || followCamera == null || audioSource == null || rules == null)
             {
                 Debug.LogError("ChainRushGame: all scene references must be assigned.", this);
                 enabled = false;
                 return;
             }
-            for (int i = 0; i < targets.Length; i++)
-                if (targets[i] == null)
-                {
-                    Debug.LogError("ChainRushGame: targets contains a missing reference.", this);
-                    enabled = false;
-                    return;
-                }
             if (!Mathf.Approximately(Time.fixedDeltaTime, Ticks.Seconds))
             {
                 Debug.LogError($"ChainRushGame: Time.fixedDeltaTime ({Time.fixedDeltaTime}) must equal Ticks.Seconds ({Ticks.Seconds}). The simulation advances one tick per FixedUpdate.", this);
@@ -131,7 +120,6 @@ namespace ProtoHarness.ChainRush
                 track.AppendStraight(finishZ);
             }
             inputSource = new KeyboardMouseInputSource();
-            attackVisual.gameObject.SetActive(false);
         }
 
         // Replaces where gameplay controls come from (touch, replay, network). Menu keys are not part of it.
@@ -178,10 +166,6 @@ namespace ProtoHarness.ChainRush
             }
             if (!IsRunning) return;
             inputSource.Poll();
-            float elapsed = Elapsed;
-            for (int i = 0; i < targets.Length; i++) targets[i].Animate(elapsed);
-            attackVisual.gameObject.SetActive(AttackActive);
-            if (AttackActive) attackVisual.localScale = Vector3.one * (1f + Ticks.ToSeconds(racer.AttackTicksLeft(tick)) * 4f);
         }
 
         private void FixedUpdate()
@@ -234,7 +218,6 @@ namespace ProtoHarness.ChainRush
             // The closed track looks for the runner near where it was, so a return leg is not mistaken for the start.
             if (circuit != null) circuit.PrepareTick();
             pendingInput = source.Consume();
-            if (pendingInput.AttackPressed) Attack();
             return true;
         }
 
@@ -263,16 +246,12 @@ namespace ProtoHarness.ChainRush
         private void JudgeRunTick()
         {
             if (!IsRunning) return;
-            Vector3 position = player.transform.position;
-            for (int i = 0; i < targets.Length; i++)
-                if (targets[i].Touches(position)) TakeDamage();
-            if (!IsRunning) return;
             if (circuit != null)
             {
                 circuit.Step(tick);
                 if (circuit.IsFinished) CompleteRun();
             }
-            else if (track.Project(position).S >= finishZ) CompleteRun();
+            else if (track.Project(player.transform.position).S >= finishZ) CompleteRun();
         }
 
         // Everything the simulation carries from one tick to the next, as of now (between ticks). Only a circuit
@@ -332,12 +311,10 @@ namespace ProtoHarness.ChainRush
             if (enhancedPresentation) { presentationAudio.ResetAudio(); presentationAnimation.ResetPose(); }
             player.ResetAtSpawn();
             followCamera.Snap();
-            for (int i = 0; i < targets.Length; i++) targets[i].Restore();
             racer.Reset();
             player.FaceTrack();
             tick = 0;
             inputSource.Clear();
-            attackVisual.gameObject.SetActive(false);
         }
 
         public void TogglePause()
@@ -348,29 +325,11 @@ namespace ProtoHarness.ChainRush
 
         public void RegisterGrapple() => racer.AddGrapple();
 
-        public void Attack()
-        {
-            if (!IsRunning || !racer.CanAttack(tick)) return;
-            racer.ShowAttack(tick);
-            racer.BeginAttackCooldown(tick);
-            PlayCue(RaceCue.Attack);
-            for (int i = 0; i < targets.Length; i++)
-                if (targets[i].TryHit(player.transform.position)) racer.AddHit();
-        }
-
-        public void TakeDamage()
-        {
-            if (!IsRunning || !racer.TryTakeDamage(tick)) return;
-            PlayCue(RaceCue.Damage);
-            if (racer.IsDown) FailRun();
-        }
-
         public void FailRun()
         {
             if (!IsRunning) return;
             phase = Phase.Failed;
             grapple.Release(false);
-            attackVisual.gameObject.SetActive(false);
         }
 
         // Ends the run as finished: a race when its last lap is done, the tutorial when its last stage is.
@@ -379,7 +338,6 @@ namespace ProtoHarness.ChainRush
             if (!IsRunning) return;
             phase = Phase.Complete;
             grapple.Release(false);
-            attackVisual.gameObject.SetActive(false);
             PlayCue(RaceCue.Finish);
         }
 

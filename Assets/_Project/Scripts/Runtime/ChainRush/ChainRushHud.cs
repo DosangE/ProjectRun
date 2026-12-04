@@ -692,8 +692,6 @@ namespace ProtoHarness.ChainRush
                 return;
             }
             NightUi.ShadowLabel(new Rect(66, 97, 350, 28), RaceCaption, small, SmallShadow);
-            for (int i = 0; i < 3; i++)
-                NightUi.Block(new Rect(66 + i * 39, 138, 30, 5), i < game.Health ? Mint : Row);
             if (game.IsCircuit && game.Circuit.Laps != null)
                 NightUi.ShadowLabel(new Rect(width - 330, 31, 266, 72), game.Circuit.Laps.CurrentLap + " / " + game.Circuit.Laps.LapCount + " LAP", number);
             NightUi.ShadowLabel(new Rect(width - 330, 118, 100, 26), "TIME", small, SmallShadow);
@@ -767,13 +765,6 @@ namespace ProtoHarness.ChainRush
             DrawPadWind(width, height);
             DrawBoostFlash(width, height);
             DrawDraftPulse(width, height);
-            if (game.DamageFlash)
-            {
-                Color flash = Coral;
-                flash.a = Mathf.PingPong(Time.time * 2f, 0.25f);
-                NightUi.Block(new Rect(0, 0, 9, height), flash);
-                NightUi.Block(new Rect(width - 9, 0, 9, height), flash);
-            }
         }
 
         // The offered pole pulses at its bite band; hooking it tightens the same bracket around the actual swing center.

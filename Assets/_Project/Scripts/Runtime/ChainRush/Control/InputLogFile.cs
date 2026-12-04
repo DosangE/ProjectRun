@@ -27,6 +27,8 @@ namespace ProtoHarness.ChainRush.Control
             for (int i = 0; i < log.Count; i++)
             {
                 TickInput input = log[i];
+                if (input.AttackPressed)
+                    throw new ArgumentException($"InputLogFile: tick {i + 1} sets the retired attack bit.", nameof(log));
                 writer.Write(input.Steer);
                 writer.Write(TickInputCodec.ToFlags(input));
             }
@@ -52,7 +54,12 @@ namespace ProtoHarness.ChainRush.Control
             {
                 float steer = reader.ReadSingle();
                 byte flags = reader.ReadByte();
-                log.Add(TickInputCodec.FromFlags(steer, flags));
+                TickInput input = TickInputCodec.FromFlags(steer, flags);
+                // Attack was retired from ChainRushGame (PROPOSAL_UNUSED_CLEANUP Phase A): refuse v3 logs that carry
+                // the attack bit instead of silently replaying them without attacks.
+                if (input.AttackPressed)
+                    throw new InvalidDataException($"InputLogFile: tick {i + 1} sets the retired attack bit.");
+                log.Add(input);
             }
             return log;
         }
