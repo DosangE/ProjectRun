@@ -429,7 +429,7 @@ namespace ProtoHarness.ChainRush
                 NightUi.ShadowLabel(new Rect(66, 97, 350, 28), "STAGE " + (Tutorial.StageIndex + 1) + " / " + Tutorial.StageCount, small, SmallShadow);
                 return;
             }
-            NightUi.ShadowLabel(new Rect(66, 97, 350, 28), game.IsCircuit ? "SINGLE RACE / CIRCUIT" : "SKYLINE TRIAL", small, SmallShadow);
+            NightUi.ShadowLabel(new Rect(66, 97, 350, 28), game.IsCircuit ? "SINGLE RACE / CIRCUIT" : "TEST BENCH", small, SmallShadow);
             for (int i = 0; i < 3; i++)
                 NightUi.Block(new Rect(66 + i * 39, 138, 30, 5), i < game.Health ? Mint : Row);
             if (game.IsCircuit && game.Circuit.Laps != null)
