@@ -2,15 +2,15 @@ using System.IO;
 
 namespace ProtoHarness.ChainRush.Control
 {
-    // The eight buttons of a TickInput as one byte, shared by everything that writes a TickInput as bytes (the input
-    // log file, the network). Steer travels as its own float. A byte with an unknown bit is refused, so a file or a
-    // message from a newer build, or a corrupt one, throws instead of being read as something else. Since reversing
-    // (2026-10-22) all eight bits are known: a ninth button needs a wider format, not just a new bit.
+    // The seven buttons of a TickInput as one byte, shared by everything that writes a TickInput as bytes (the input
+    // log file, the network). Steer travels as its own float. Bit 2 (value 4) was the retired attack button and is
+    // kept reserved outside Known, so any old byte or wire message that sets it is refused with InvalidDataException
+    // instead of being silently ignored.
     public static class TickInputCodec
     {
         private const byte Primary = 1;
         private const byte Release = 2;
-        private const byte Attack = 4;
+        // Bit 2 (4) retired (Attack removed in PROPOSAL_UNUSED_CLEANUP Phase B); kept reserved so old bytes fail loudly.
         private const byte SwingHeld = 8;
         private const byte ChainAction = 16;
         private const byte SwingPressed = 32;
@@ -18,14 +18,13 @@ namespace ProtoHarness.ChainRush.Control
         private const byte Coasting = 64;
         // Set while backing up; bytes written before it existed read as not reversing.
         private const byte Reversing = 128;
-        private const byte Known = Primary | Release | Attack | SwingHeld | ChainAction | SwingPressed | Coasting | Reversing;
+        private const byte Known = Primary | Release | SwingHeld | ChainAction | SwingPressed | Coasting | Reversing;
 
         public static byte ToFlags(in TickInput input)
         {
             byte flags = 0;
             if (input.PrimaryPressed) flags |= Primary;
             if (input.ReleasePressed) flags |= Release;
-            if (input.AttackPressed) flags |= Attack;
             if (input.SwingHeld) flags |= SwingHeld;
             if (input.ChainActionPressed) flags |= ChainAction;
             if (input.SwingPressed) flags |= SwingPressed;
@@ -38,7 +37,7 @@ namespace ProtoHarness.ChainRush.Control
         public static TickInput FromFlags(float steer, byte flags)
         {
             if ((flags & ~Known) != 0) throw new InvalidDataException($"TickInputCodec: unknown input flags 0x{flags:X2}.");
-            return new TickInput(steer, (flags & Primary) != 0, (flags & Release) != 0, (flags & Attack) != 0, (flags & SwingHeld) != 0,
+            return new TickInput(steer, (flags & Primary) != 0, (flags & Release) != 0, (flags & SwingHeld) != 0,
                 (flags & ChainAction) != 0, (flags & SwingPressed) != 0, (flags & Coasting) != 0, (flags & Reversing) != 0);
         }
     }

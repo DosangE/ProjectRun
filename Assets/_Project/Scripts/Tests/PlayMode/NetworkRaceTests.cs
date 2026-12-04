@@ -864,7 +864,7 @@ namespace ProtoHarness.Tests.PlayMode
                 int tick = game.Tick;
                 if (tick < from || tick >= to) return input;
                 float steer = (tick - from) / WeavePeriod % 2 == 0 ? 1f : -1f;
-                return new TickInput(steer, input.PrimaryPressed, input.ReleasePressed, input.AttackPressed, input.SwingHeld, input.ChainActionPressed, input.SwingPressed);
+                return new TickInput(steer, input.PrimaryPressed, input.ReleasePressed, input.SwingHeld, input.ChainActionPressed, input.SwingPressed);
             }
         }
     }

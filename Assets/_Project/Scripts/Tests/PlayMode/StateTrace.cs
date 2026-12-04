@@ -9,7 +9,7 @@ using UnityEngine;
 namespace ProtoHarness.Tests.PlayMode
 {
     // Wraps an input source and, each time the simulation asks for a tick's input, writes down the state the
-    // previous tick left behind: position, velocity, facing, gauge, grapple, health and so on, each value
+    // previous tick left behind: position, velocity, facing, gauge, grapple and so on, each value
     // as its exact bits. Sample k is the state after k ticks (sample 0 is the state right after StartRun).
     // It never changes what the simulation sees, so a recorded run and a replayed run carry the same wrapper.
     internal sealed class StateTrace : IInputSource
@@ -17,7 +17,7 @@ namespace ProtoHarness.Tests.PlayMode
         private static readonly string[] BaseNames =
         {
             "tick", "posX", "posY", "posZ", "velX", "velY", "velZ", "heading", "turnRate", "gauge", "coyote", "ropeLength",
-            "health", "hits", "grapples", "anchor", "sling", "swing", "grounded", "S",
+            "grapples", "anchor", "sling", "swing", "grounded", "S",
         };
 
         private readonly IInputSource inner;
@@ -68,8 +68,6 @@ namespace ProtoHarness.Tests.PlayMode
             bits.Add(Bits(racer.Gauge));
             bits.Add(Bits(racer.CoyoteTime));
             bits.Add(Bits(racer.RopeLength));
-            bits.Add((ulong)racer.Health + 1000UL);
-            bits.Add((ulong)racer.Hits);
             bits.Add((ulong)racer.Grapples);
             bits.Add((ulong)(racer.AnchorIndex + 1));
             bits.Add((ulong)racer.SlingTicks);

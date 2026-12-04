@@ -2,24 +2,18 @@ using NUnit.Framework;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Motion;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 namespace ProtoHarness.Tests.EditMode
 {
     public sealed class RunDriveTests
     {
-        private RunRules rules;
         private RacerState racer;
 
         [SetUp]
         public void SetUp()
         {
-            rules = ScriptableObject.CreateInstance<RunRules>();
-            racer = new RacerState(rules);
+            racer = new RacerState();
         }
-
-        [TearDown]
-        public void TearDown() => Object.DestroyImmediate(rules);
 
         private static float DegreesPerSecond(float speed, float radius) => speed / radius * Mathf.Rad2Deg;
 

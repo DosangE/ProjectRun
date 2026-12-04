@@ -32,16 +32,15 @@ namespace ProtoHarness.Tests.EditMode
             public void Clear() => Clears++;
         }
 
-        private static readonly TickInput A = new TickInput(0.25f, true, false, false, false, false);
-        private static readonly TickInput B = new TickInput(-1f, false, true, false, true, false);
-        private static readonly TickInput C = new TickInput(0f, false, false, true, false, true, true);
+        private static readonly TickInput A = new TickInput(0.25f, true, false, false, false);
+        private static readonly TickInput B = new TickInput(-1f, false, true, true, false);
+        private static readonly TickInput C = new TickInput(0f, false, false, false, true, true);
 
         private static void AssertSame(TickInput expected, TickInput actual, string where)
         {
             Assert.That(actual.Steer, Is.EqualTo(expected.Steer), where + " steer");
             Assert.That(actual.PrimaryPressed, Is.EqualTo(expected.PrimaryPressed), where + " primary");
             Assert.That(actual.ReleasePressed, Is.EqualTo(expected.ReleasePressed), where + " release");
-            Assert.That(actual.AttackPressed, Is.EqualTo(expected.AttackPressed), where + " attack");
             Assert.That(actual.SwingHeld, Is.EqualTo(expected.SwingHeld), where + " swing held");
             Assert.That(actual.ChainActionPressed, Is.EqualTo(expected.ChainActionPressed), where + " chain action");
             Assert.That(actual.SwingPressed, Is.EqualTo(expected.SwingPressed), where + " swing pressed");
@@ -221,40 +220,47 @@ namespace ProtoHarness.Tests.EditMode
             Assert.That(replay.Finished, Is.True);
         }
 
-        // ---- InputLogFile (retired attack bit boundary, PROPOSAL_UNUSED_CLEANUP Phase A) -----------
+        // ---- InputLogFile (v4 & reserved bit 2 boundary, PROPOSAL_UNUSED_CLEANUP Phase B) ----------
 
         [Test]
-        public void File_Decode_WithNoAttackBit_RoundTrips()
+        public void File_Decode_V4Log_RoundTrips()
         {
             var log = new InputLog();
             log.Add(A);
             log.Add(B);
+            log.Add(C);
             byte[] bytes = InputLogFile.Encode(log);
             InputLog back = InputLogFile.Decode(bytes);
-            Assert.That(back.Count, Is.EqualTo(2));
+            Assert.That(back.Count, Is.EqualTo(3));
             AssertSame(A, back[0], "0");
             AssertSame(B, back[1], "1");
+            AssertSame(C, back[2], "2");
         }
 
         [Test]
-        public void File_Encode_WithAttackBit_ThrowsArgumentException()
+        public void File_Decode_LegacyV3Version_ThrowsInvalidDataException()
         {
             var log = new InputLog();
             log.Add(A);
-            log.Add(C);
-            Assert.Throws<ArgumentException>(() => InputLogFile.Encode(log));
+            byte[] v3Bytes = InputLogFile.Encode(log);
+            // Overwrite header version (bytes 4..7, little-endian int32) from 4 to 3.
+            v3Bytes[4] = 3;
+            v3Bytes[5] = 0;
+            v3Bytes[6] = 0;
+            v3Bytes[7] = 0;
+            Assert.Throws<InvalidDataException>(() => InputLogFile.Decode(v3Bytes));
         }
 
         [Test]
-        public void File_Decode_WithAttackBit_ThrowsInvalidDataException()
+        public void File_Decode_WithReservedBit2_ThrowsInvalidDataException()
         {
             var log = new InputLog();
             log.Add(A);
             log.Add(B);
-            byte[] legacyBytes = InputLogFile.Encode(log);
-            // Set retired attack bit (bit 2 = 0x04) on tick 2 to emulate a legacy v3 file.
-            legacyBytes[12 + 5 + 4] |= 0x04;
-            Assert.Throws<InvalidDataException>(() => InputLogFile.Decode(legacyBytes));
+            byte[] tampered = InputLogFile.Encode(log);
+            // Set retired attack bit (bit 2 = 0x04) on tick 2: TickInputCodec must reject reserved bit 2.
+            tampered[12 + 5 + 4] |= 0x04;
+            Assert.Throws<InvalidDataException>(() => InputLogFile.Decode(tampered));
         }
     }
 }

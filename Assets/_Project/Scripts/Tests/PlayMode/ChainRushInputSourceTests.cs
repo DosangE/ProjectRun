@@ -21,7 +21,6 @@ namespace ProtoHarness.Tests.PlayMode
             public float Steer;
             public bool Primary;
             public bool Release;
-            public bool Attack;
             public bool Coasting;
             public bool Reversing;
             public int PollCount;
@@ -31,10 +30,9 @@ namespace ProtoHarness.Tests.PlayMode
 
             public TickInput Consume()
             {
-                var input = new TickInput(Steer, Primary, Release, Attack, coasting: Coasting, reversing: Reversing);
+                var input = new TickInput(Steer, Primary, Release, coasting: Coasting, reversing: Reversing);
                 Primary = false;
                 Release = false;
-                Attack = false;
                 return input;
             }
 

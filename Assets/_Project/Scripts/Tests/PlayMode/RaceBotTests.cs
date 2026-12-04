@@ -75,7 +75,6 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(BitConverter.SingleToInt32Bits(actual.Steer), Is.EqualTo(BitConverter.SingleToInt32Bits(expected.Steer)), $"steer tick {tick}");
                 Assert.That(actual.PrimaryPressed, Is.EqualTo(expected.PrimaryPressed));
                 Assert.That(actual.ReleasePressed, Is.EqualTo(expected.ReleasePressed));
-                Assert.That(actual.AttackPressed, Is.EqualTo(expected.AttackPressed));
                 Assert.That(actual.SwingHeld, Is.EqualTo(expected.SwingHeld));
                 Assert.That(actual.SwingPressed, Is.EqualTo(expected.SwingPressed));
                 Assert.That(actual.ChainActionPressed, Is.EqualTo(expected.ChainActionPressed));

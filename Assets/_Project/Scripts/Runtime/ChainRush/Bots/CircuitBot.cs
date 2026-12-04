@@ -52,7 +52,7 @@ namespace ProtoHarness.ChainRush.Bots
                     primary = true;
                 }
             }
-            return new TickInput(steer, primary, false, false);
+            return new TickInput(steer, primary, false);
         }
     }
 }

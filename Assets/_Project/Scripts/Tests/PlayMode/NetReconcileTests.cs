@@ -226,13 +226,15 @@ namespace ProtoHarness.Tests.PlayMode
         [Test]
         public void Wire_InputsRoundTripAndCorruptOnesThrow()
         {
-            var input = new TickInput(-0.375f, true, false, true, true, false);
+            var input = new TickInput(-0.375f, true, false, true, false);
             byte[] bytes = RaceWire.EncodeInput(1234, input);
             TickInput back = RaceWire.DecodeInput(bytes, out int tick);
             Assert.That(tick, Is.EqualTo(1234));
             Assert.That(back.Steer, Is.EqualTo(-0.375f));
-            Assert.That((back.PrimaryPressed, back.ReleasePressed, back.AttackPressed, back.SwingHeld, back.ChainActionPressed), Is.EqualTo((true, false, true, true, false)));
-            // No flag byte is refused any more: since reversing (2026-10-22) all eight bits are known.
+            Assert.That((back.PrimaryPressed, back.ReleasePressed, back.SwingHeld, back.ChainActionPressed), Is.EqualTo((true, false, true, false)));
+            byte[] reserved = RaceWire.EncodeInput(1, default);
+            reserved[8] |= 4;
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeInput(reserved, out _), "reserved bit 2");
             byte[] nan = RaceWire.EncodeInput(1, default);
             BitConverter.GetBytes(float.NaN).CopyTo(nan, 4);
             Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.DecodeInput(nan, out _), "NaN steer");
@@ -241,7 +243,7 @@ namespace ProtoHarness.Tests.PlayMode
         [Test]
         public void Wire_EndsRoundTripAndCorruptOnesThrow()
         {
-            var input = new TickInput(0.625f, false, true, false, true, true);
+            var input = new TickInput(0.625f, false, true, true, true);
             foreach (RaceWire.EndReason reason in new[] { RaceWire.EndReason.Failed, RaceWire.EndReason.Finished })
             {
                 byte[] bytes = RaceWire.EncodeEnd(812, reason, input);
@@ -249,7 +251,7 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(tick, Is.EqualTo(812));
                 Assert.That(backReason, Is.EqualTo(reason));
                 Assert.That(back.Steer, Is.EqualTo(0.625f));
-                Assert.That((back.PrimaryPressed, back.ReleasePressed, back.AttackPressed, back.SwingHeld, back.ChainActionPressed), Is.EqualTo((false, true, false, true, true)));
+                Assert.That((back.PrimaryPressed, back.ReleasePressed, back.SwingHeld, back.ChainActionPressed), Is.EqualTo((false, true, true, true)));
             }
             byte[] good = RaceWire.EncodeEnd(812, RaceWire.EndReason.Failed, input);
             var shortBytes = new byte[good.Length - 1];
@@ -1110,7 +1112,7 @@ namespace ProtoHarness.Tests.PlayMode
                 bool press = !swinging && inArc && player.TryFindPole(out _);
                 bool hold = swinging ? inArc : press;
                 float steer = swinging || press ? 0f : driven.Steer;
-                return new TickInput(steer, driven.PrimaryPressed, false, false, hold, false, press);
+                return new TickInput(steer, driven.PrimaryPressed, false, hold, false, press);
             }
         }
 
@@ -1165,10 +1167,10 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         private static TickInput WithSteer(in TickInput x, float steer) =>
-            new TickInput(steer, x.PrimaryPressed, x.ReleasePressed, x.AttackPressed, x.SwingHeld, x.ChainActionPressed, x.SwingPressed);
+            new TickInput(steer, x.PrimaryPressed, x.ReleasePressed, x.SwingHeld, x.ChainActionPressed, x.SwingPressed);
 
         private static TickInput WithChainPress(in TickInput x) =>
-            new TickInput(x.Steer, x.PrimaryPressed, x.ReleasePressed, x.AttackPressed, x.SwingHeld, true, x.SwingPressed);
+            new TickInput(x.Steer, x.PrimaryPressed, x.ReleasePressed, x.SwingHeld, true, x.SwingPressed);
 
         // `log` as a log of `length` ticks (idle past its end, as InputReplay gives), with tick t's input changed by edit(t, input).
         private static InputLog Edited(InputLog log, int length, Func<int, TickInput, TickInput> edit)

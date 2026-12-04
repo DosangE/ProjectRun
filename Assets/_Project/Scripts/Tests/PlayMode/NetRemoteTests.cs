@@ -185,14 +185,19 @@ namespace ProtoHarness.Tests.PlayMode
 
         // ---- the input codec and the input log file -------------------------------------------
 
-        // Six buttons since the held chain key (2026-10-15, corner pole swing), seven with coasting (2026-10-19, throttle),
-        // eight with reversing (2026-10-22). The byte is full, so no bit is left unknown to refuse.
+        // Seven active buttons (bit 2 = 4 is the retired attack bit, kept reserved and refused by FromFlags).
         [Test]
-        public void InputCodec_EveryCombinationOfTheEightButtonsRoundTrips()
+        public void InputCodec_EveryCombinationOfTheSevenButtonsRoundTripsAndRefusesReservedBit()
         {
             for (int bits = 0; bits < 256; bits++)
             {
-                var input = new TickInput(-0.5f, (bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0, (bits & 16) != 0, (bits & 32) != 0,
+                if ((bits & 4) != 0)
+                {
+                    int reserved = bits;
+                    Assert.Throws<InvalidDataException>(() => TickInputCodec.FromFlags(-0.5f, (byte)reserved), $"reserved bit 2 in 0x{reserved:X2}");
+                    continue;
+                }
+                var input = new TickInput(-0.5f, (bits & 1) != 0, (bits & 2) != 0, (bits & 8) != 0, (bits & 16) != 0, (bits & 32) != 0,
                     (bits & 64) != 0, (bits & 128) != 0);
                 byte flags = TickInputCodec.ToFlags(input);
                 Assert.That(flags, Is.EqualTo((byte)bits));
@@ -211,7 +216,7 @@ namespace ProtoHarness.Tests.PlayMode
         {
             var log = new InputLog();
             for (int i = 0; i < 300; i++)
-                log.Add(new TickInput(Mathf.Sin(i * 0.1f), i % 7 == 0, i % 11 == 0, false, i % 3 == 0, i % 5 == 0, i % 2 == 0, i % 4 == 1));
+                log.Add(new TickInput(Mathf.Sin(i * 0.1f), i % 7 == 0, i % 11 == 0, i % 3 == 0, i % 5 == 0, i % 2 == 0, i % 4 == 1));
             byte[] bytes = InputLogFile.Encode(log);
             Assert.That(bytes.Length, Is.EqualTo(12 + 300 * 5));
             InputLog back = InputLogFile.Decode(bytes);
@@ -249,7 +254,7 @@ namespace ProtoHarness.Tests.PlayMode
             try
             {
                 var log = new InputLog();
-                for (int i = 0; i < 50; i++) log.Add(new TickInput(i / 50f, i % 2 == 0, false, false));
+                for (int i = 0; i < 50; i++) log.Add(new TickInput(i / 50f, i % 2 == 0, false));
                 InputLogFile.Save(path, log);
                 InputLog back = InputLogFile.Load(path);
                 Assert.That(back.Count, Is.EqualTo(50));

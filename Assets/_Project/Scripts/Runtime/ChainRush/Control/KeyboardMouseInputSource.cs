@@ -38,7 +38,7 @@ namespace ProtoHarness.ChainRush.Control
                 // The throttle wins when both arrows are held.
                 reversing = coasting && keyboard.downArrowKey.isPressed;
             }
-            latch.Record(steer, primary, release, false, swingHeld, chainAction, swingPressed, coasting, reversing);
+            latch.Record(steer, primary, release, swingHeld, chainAction, swingPressed, coasting, reversing);
         }
 
         public TickInput Consume() => latch.Consume();

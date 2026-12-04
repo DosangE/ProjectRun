@@ -577,7 +577,7 @@ namespace ProtoHarness.Tests.PlayMode
                 FiredTick = game.Tick;
                 FiredS = s;
                 FiredSpeed = player.HorizontalSpeed;
-                return new TickInput(input.Steer, input.PrimaryPressed, input.ReleasePressed, input.AttackPressed, input.SwingHeld,
+                return new TickInput(input.Steer, input.PrimaryPressed, input.ReleasePressed, input.SwingHeld,
                     true, input.SwingPressed, input.Coasting, input.Reversing);
             }
         }
@@ -607,7 +607,7 @@ namespace ProtoHarness.Tests.PlayMode
                 wasSwinging = swinging;
                 if (!fire) return input;
                 game.Racer.AddGauge(1f);
-                return new TickInput(input.Steer, input.PrimaryPressed, input.ReleasePressed, input.AttackPressed, input.SwingHeld,
+                return new TickInput(input.Steer, input.PrimaryPressed, input.ReleasePressed, input.SwingHeld,
                     true, input.SwingPressed, input.Coasting, input.Reversing);
             }
         }
@@ -662,7 +662,7 @@ namespace ProtoHarness.Tests.PlayMode
                     held = true;
                     x = steer;
                 }
-                return new TickInput(x, driven.PrimaryPressed, false, false, held, chain, press);
+                return new TickInput(x, driven.PrimaryPressed, false, held, chain, press);
             }
         }
 
@@ -773,7 +773,7 @@ namespace ProtoHarness.Tests.PlayMode
                         steer = 0f;
                     }
                 }
-                return new TickInput(steer, input.PrimaryPressed, input.ReleasePressed, input.AttackPressed, swingHeld, chain, swingPress, input.Coasting);
+                return new TickInput(steer, input.PrimaryPressed, input.ReleasePressed, swingHeld, chain, swingPress, input.Coasting);
             }
 
             // TrackFollower's steering toward a line 4 m inside of the centerline wherever a corner is here or within 30 m

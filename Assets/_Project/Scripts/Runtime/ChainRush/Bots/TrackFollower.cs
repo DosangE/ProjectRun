@@ -33,7 +33,7 @@ namespace ProtoHarness.ChainRush.Bots
             ChainAction = false;
             bool swingPress = SwingPress;
             SwingPress = false;
-            if (!Steering) return new TickInput(Override, false, false, false, SwingHold, chainAction, swingPress);
+            if (!Steering) return new TickInput(Override, false, false, SwingHold, chainAction, swingPress);
             Vector3 position = runner.transform.position;
             TrackFrame frame = line.Frame(position);
             float offset = line.Project(position).D;
@@ -44,7 +44,7 @@ namespace ProtoHarness.ChainRush.Bots
             float turnLimit = runner.TurnLimit;
             float feedForward = turnLimit > 0f ? runner.ForwardSpeed * frame.Curvature * Mathf.Rad2Deg / turnLimit : 0f;
             float steer = feedForward + Mathf.DeltaAngle(runner.Heading, wanted) / 20f;
-            return new TickInput(Mathf.Clamp(steer, -1f, 1f), false, false, false, SwingHold, chainAction, swingPress);
+            return new TickInput(Mathf.Clamp(steer, -1f, 1f), false, false, SwingHold, chainAction, swingPress);
         }
     }
 }

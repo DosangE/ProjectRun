@@ -222,7 +222,7 @@ namespace ProtoHarness.Tests.PlayMode
             ParkUnused();
             RaceWorld runner = player, other = worlds[1];
             var spot = new Vector3(3.854f, 1.05f, 140.09f);
-            var press = new TickInput(0f, false, false, false, swingHeld: true, swingPressed: true);
+            var press = new TickInput(0f, false, false, swingHeld: true, swingPressed: true);
             const int wait = 25; // 0.5 s at 50 ticks a second.
             Assert.That(RunnerMotor.ContactRehookTicks, Is.EqualTo(wait));
 

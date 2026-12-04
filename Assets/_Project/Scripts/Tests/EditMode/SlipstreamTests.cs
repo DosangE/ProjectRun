@@ -3,25 +3,19 @@ using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Motion;
 using ProtoHarness.ChainRush.Track;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 namespace ProtoHarness.Tests.EditMode
 {
     public sealed class SlipstreamTests
     {
         private const float Dt = Ticks.Seconds;
-        private RunRules rules;
         private RacerState racer;
 
         [SetUp]
         public void SetUp()
         {
-            rules = ScriptableObject.CreateInstance<RunRules>();
-            racer = new RacerState(rules);
+            racer = new RacerState();
         }
-
-        [TearDown]
-        public void TearDown() => Object.DestroyImmediate(rules);
 
         private static Slipstream.Spot At(double s, float d = 0f, float h = 0f, int road = -1, float roadSpeed = 20f) =>
             new Slipstream.Spot(new Vector3(d, h, (float)s), new TrackCoord(s, d, h), road, roadSpeed);

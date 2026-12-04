@@ -165,7 +165,7 @@ namespace ProtoHarness.ChainRush.Bots
                     (runner.IsGrounded && !grapple.IsAttached && runner.HorizontalSpeed <= runner.RunSpeed * Tuning.SlingshotMaxSpeedRatio && ClearStraight(coord.S, Tuning.SlingshotStraight))))
                     chain = true;
             }
-            return new TickInput(steer, primary, false, false, held, chain, press);
+            return new TickInput(steer, primary, false, held, chain, press);
         }
 
         private float AvoidNearby(Vector3 position, TrackFrame frame, float target, out bool crowded)

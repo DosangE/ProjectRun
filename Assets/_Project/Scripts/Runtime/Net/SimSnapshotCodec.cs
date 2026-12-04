@@ -10,6 +10,8 @@ namespace ProtoHarness.Net
     // A SimSnapshot as bytes: every field's exact bits, in a fixed order, tick first. Two snapshots are the
     // same state exactly when their bytes are equal, so the client compares what it predicted with what the
     // server sent by comparing arrays. Decoding is strict: a short or long buffer throws.
+    // Wire format is unversioned while multiplayer is frozen until M7 (PROPOSAL_UNUSED_CLEANUP Phase B removed
+    // five combat int32 fields = 20 bytes; incompatible with older snapshots).
     public static class SimSnapshotCodec
     {
         public static byte[] Encode(in SimSnapshot snapshot)
@@ -77,12 +79,7 @@ namespace ProtoHarness.Net
             w.Write(s.BoostZoneCarrySpeed);
             w.Write(s.GrappleEmpowered);
             w.Write(s.AirGrappleUsed);
-            w.Write(s.Health);
-            w.Write(s.Hits);
             w.Write(s.Grapples);
-            w.Write(s.DamageUntilTick);
-            w.Write(s.AttackUntilTick);
-            w.Write(s.NextAttackTick);
             Write(w, s.Velocity);
             w.Write(s.Steer);
             w.Write(s.Heading);
@@ -114,12 +111,7 @@ namespace ProtoHarness.Net
             BoostZoneCarrySpeed = r.ReadSingle(),
             GrappleEmpowered = r.ReadBoolean(),
             AirGrappleUsed = r.ReadBoolean(),
-            Health = r.ReadInt32(),
-            Hits = r.ReadInt32(),
             Grapples = r.ReadInt32(),
-            DamageUntilTick = r.ReadInt32(),
-            AttackUntilTick = r.ReadInt32(),
-            NextAttackTick = r.ReadInt32(),
             Velocity = ReadVector(r),
             Steer = r.ReadSingle(),
             Heading = r.ReadSingle(),

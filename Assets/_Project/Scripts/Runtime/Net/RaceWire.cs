@@ -14,7 +14,8 @@ namespace ProtoHarness.Net
     // Order (server to every racer, each time it changes): each running racer's place among those running (RaceOrder).
     // Go (server to every racer, once, when every racer has a client): the number of racers; the client counts down and starts.
     // Decoding is strict: a short or long message, an end reason or status this build does not know, or a standings line
-    // RaceStandings or an order RaceOrder cannot make, throws.
+    // RaceStandings or an order RaceOrder cannot make, throws. Input/End delegate flags to TickInputCodec (bit 2 reserved,
+    // incompatible with older builds that set the retired attack bit; multiplayer stays frozen until M7).
     public static class RaceWire
     {
         // Why a run ended. The values are the bytes on the wire.
