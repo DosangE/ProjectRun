@@ -9,7 +9,6 @@ namespace ProtoHarness.ChainRush.Control
         private float steer;
         private bool primaryPressed;
         private bool releasePressed;
-        private bool attackPressed;
         private bool swingHeld;
         private bool chainActionPressed;
         private bool swingPressed;
@@ -18,7 +17,7 @@ namespace ProtoHarness.ChainRush.Control
 
         // The held swing key, coasting and reversing are levels like steer; the chain action and the swing press are edges like
         // the buttons.
-        public void Record(float steer, bool primaryPressed, bool releasePressed, bool attackPressed,
+        public void Record(float steer, bool primaryPressed, bool releasePressed,
             bool swingHeld = false, bool chainActionPressed = false, bool swingPressed = false, bool coasting = false,
             bool reversing = false)
         {
@@ -27,7 +26,6 @@ namespace ProtoHarness.ChainRush.Control
             this.steer = steer;
             this.primaryPressed |= primaryPressed;
             this.releasePressed |= releasePressed;
-            this.attackPressed |= attackPressed;
             this.swingHeld = swingHeld;
             this.chainActionPressed |= chainActionPressed;
             this.swingPressed |= swingPressed;
@@ -37,11 +35,10 @@ namespace ProtoHarness.ChainRush.Control
 
         public TickInput Consume()
         {
-            var input = new TickInput(steer, primaryPressed, releasePressed, attackPressed, swingHeld, chainActionPressed, swingPressed, coasting,
+            var input = new TickInput(steer, primaryPressed, releasePressed, swingHeld, chainActionPressed, swingPressed, coasting,
                 reversing);
             primaryPressed = false;
             releasePressed = false;
-            attackPressed = false;
             chainActionPressed = false;
             swingPressed = false;
             return input;
@@ -52,7 +49,6 @@ namespace ProtoHarness.ChainRush.Control
             steer = 0f;
             primaryPressed = false;
             releasePressed = false;
-            attackPressed = false;
             swingHeld = false;
             chainActionPressed = false;
             swingPressed = false;

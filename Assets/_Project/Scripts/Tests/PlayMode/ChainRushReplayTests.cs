@@ -90,7 +90,7 @@ namespace ProtoHarness.Tests.PlayMode
 
             // Same log with the steering of one tick forced to full right.
             TickInput original = log[changed];
-            InputLog tampered = log.CopyWith(changed, new TickInput(1f, original.PrimaryPressed, original.ReleasePressed, original.AttackPressed, original.SwingHeld, original.ChainActionPressed, original.SwingPressed));
+            InputLog tampered = log.CopyWith(changed, new TickInput(1f, original.PrimaryPressed, original.ReleasePressed, original.SwingHeld, original.ChainActionPressed, original.SwingPressed));
             Assert.That(original.Steer, Is.LessThan(1f), "The bot must not already steer full right on that tick.");
             StateTrace diverged = CircuitTrace(new InputReplay(tampered));
             yield return Run(diverged, ticks, 6f);
@@ -172,7 +172,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(original.Steer, Is.LessThan(1f), "The bot must not already steer full right on that tick.");
             InputLog[] tampered = (InputLog[])logs.Clone();
             tampered[racer] = logs[racer].CopyWith(changed, new TickInput(1f, original.PrimaryPressed, original.ReleasePressed,
-                original.AttackPressed, original.SwingHeld, original.ChainActionPressed, original.SwingPressed, original.Coasting, original.Reversing));
+                original.SwingHeld, original.ChainActionPressed, original.SwingPressed, original.Coasting, original.Reversing));
             var diverged = new FieldTrace();
             Replay(worlds, tampered);
             yield return RunField(worlds, field, diverged, ticks, 100);
@@ -195,7 +195,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(original.Steer, Is.LessThan(1f), "Without contact, the bot must not already steer full right on that tick.");
             tampered = (InputLog[])logs.Clone();
             tampered[racer] = logs[racer].CopyWith(changed, new TickInput(1f, original.PrimaryPressed, original.ReleasePressed,
-                original.AttackPressed, original.SwingHeld, original.ChainActionPressed, original.SwingPressed, original.Coasting, original.Reversing));
+                original.SwingHeld, original.ChainActionPressed, original.SwingPressed, original.Coasting, original.Reversing));
             var apartDiverged = new FieldTrace();
             Replay(worlds, tampered);
             yield return RunField(worlds, field, apartDiverged, ticks, 100);
@@ -415,7 +415,7 @@ namespace ProtoHarness.Tests.PlayMode
             float deadline = Time.realtimeSinceStartup + 200f;
             while (game.IsRunning && game.Tick < ticks && Time.realtimeSinceStartup < deadline) yield return null;
             Time.timeScale = timeScale;
-            Assert.That(game.IsRunning, Is.True, $"The run ended at tick {game.Tick} (health {game.Health}, failed {game.HasFailed}).");
+            Assert.That(game.IsRunning, Is.True, $"The run ended at tick {game.Tick} (failed {game.HasFailed}).");
             Assert.That(game.Tick, Is.GreaterThanOrEqualTo(ticks), "Timed out before the wanted number of ticks.");
         }
 

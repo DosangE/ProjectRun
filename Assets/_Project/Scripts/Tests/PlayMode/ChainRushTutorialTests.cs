@@ -417,11 +417,11 @@ namespace ProtoHarness.Tests.PlayMode
             Vector3 forward = race.Game.Track.Frame(race.Player.transform.position).Forward;
             race.Game.Racer.Heading = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
             race.Game.Racer.Velocity = forward * 12f;
-            race.Game.StepTick(new FixedInput(new TickInput(0f, false, false, false, swingHeld: true, swingPressed: true)));
+            race.Game.StepTick(new FixedInput(new TickInput(0f, false, false, swingHeld: true, swingPressed: true)));
             Assert.That(race.Player.IsSwinging, Is.True, "A real grounded press near the wall hooks the pole.");
             Assert.That(race.Game.Racer.SwingHookRadius, Is.GreaterThan(TutorialCourse.FloorRadius - 5f));
             Vector3 hookedAt = race.Player.transform.position;
-            var hold = new FixedInput(new TickInput(0f, false, false, false, swingHeld: true));
+            var hold = new FixedInput(new TickInput(0f, false, false, swingHeld: true));
             for (int tick = 0; tick < 120; tick++) race.Game.StepTick(hold);
             Assert.That(race.Player.IsSwinging, Is.True);
             Assert.That(Vector3.Distance(race.Player.transform.position, hookedAt), Is.GreaterThan(10f));
@@ -566,7 +566,7 @@ namespace ProtoHarness.Tests.PlayMode
         {
             public void Poll() { }
             public void Clear() { }
-            public TickInput Consume() => new TickInput(0f, false, false, false);
+            public TickInput Consume() => new TickInput(0f, false, false);
         }
 
         // Plays the current goal as the panel tells a player to.
@@ -597,20 +597,20 @@ namespace ProtoHarness.Tests.PlayMode
 
             public TickInput Consume()
             {
-                if (director.IsStageCleared) return new TickInput(0f, false, false, false, coasting: true);
+                if (director.IsStageCleared) return new TickInput(0f, false, false, coasting: true);
                 TutorialCourse.Goal goal = director.CurrentGoal;
                 switch (goal.Kind)
                 {
-                    case TutorialCourse.GoalKind.Reach: return new TickInput(SteerAt(goal.Point, player.Heading), false, false, false);
+                    case TutorialCourse.GoalKind.Reach: return new TickInput(SteerAt(goal.Point, player.Heading), false, false);
                     case TutorialCourse.GoalKind.Stop: return Stop(goal);
                     case TutorialCourse.GoalKind.Reverse:
                         // Backing up, the rear goes the way the facing's opposite does, and the keys are the other way round.
-                        return new TickInput(-SteerAt(goal.Point, player.Heading + 180f), false, false, false, coasting: true, reversing: true);
+                        return new TickInput(-SteerAt(goal.Point, player.Heading + 180f), false, false, coasting: true, reversing: true);
                     case TutorialCourse.GoalKind.Swing:
                     case TutorialCourse.GoalKind.Gauge: return Swing(0f);
                     case TutorialCourse.GoalKind.Rope: return Swing(TowardThePole());
-                    case TutorialCourse.GoalKind.Release: return new TickInput(0f, false, false, false);
-                    case TutorialCourse.GoalKind.Boost: return new TickInput(0f, false, false, false, chainActionPressed: useBoost);
+                    case TutorialCourse.GoalKind.Release: return new TickInput(0f, false, false);
+                    case TutorialCourse.GoalKind.Boost: return new TickInput(0f, false, false, chainActionPressed: useBoost);
                     default: throw new ArgumentOutOfRangeException(nameof(goal), goal.Kind, "TutorialBot: unknown goal.");
                 }
             }
@@ -621,15 +621,15 @@ namespace ProtoHarness.Tests.PlayMode
                 float speed = player.HorizontalSpeed;
                 float brakingDistance = speed * speed / (2f * Brake) + BrakeMargin;
                 bool brake = Distance(goal.Point) <= brakingDistance;
-                return new TickInput(steer, false, false, false, coasting: brake, reversing: brake);
+                return new TickInput(steer, false, false, coasting: brake, reversing: brake);
             }
 
             // The key goes down while no pole is hooked, which hooks on the first tick the pole is in reach.
             private TickInput Swing(float steer)
             {
                 if (!player.IsSwinging && !player.TryFindPole(out _))
-                    return new TickInput(SteerAt(TutorialCourse.Pole, player.Heading), false, false, false);
-                return new TickInput(steer, false, false, false, swingHeld: true, swingPressed: !player.IsSwinging);
+                    return new TickInput(SteerAt(TutorialCourse.Pole, player.Heading), false, false);
+                return new TickInput(steer, false, false, swingHeld: true, swingPressed: !player.IsSwinging);
             }
 
             private float TowardThePole()

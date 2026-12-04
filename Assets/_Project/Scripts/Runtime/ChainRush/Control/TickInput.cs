@@ -9,7 +9,6 @@ namespace ProtoHarness.ChainRush.Control
         public float Steer { get; }
         public bool PrimaryPressed { get; }
         public bool ReleasePressed { get; }
-        public bool AttackPressed { get; }
         // Held: the swing key is down. A corner pole swing lasts while it is (NEXT_REQUESTS.md R4b).
         public bool SwingHeld { get; }
         // Edge: spend a gauge slot on the chain action that fits the moment.
@@ -24,7 +23,7 @@ namespace ProtoHarness.ChainRush.Control
         // The throttle wins when both are held, so a source sets it only while Coasting is set.
         public bool Reversing { get; }
 
-        public TickInput(float steer, bool primaryPressed, bool releasePressed, bool attackPressed,
+        public TickInput(float steer, bool primaryPressed, bool releasePressed,
             bool swingHeld = false, bool chainActionPressed = false, bool swingPressed = false, bool coasting = false,
             bool reversing = false)
         {
@@ -34,7 +33,6 @@ namespace ProtoHarness.ChainRush.Control
             Steer = steer;
             PrimaryPressed = primaryPressed;
             ReleasePressed = releasePressed;
-            AttackPressed = attackPressed;
             SwingHeld = swingHeld;
             ChainActionPressed = chainActionPressed;
             SwingPressed = swingPressed;

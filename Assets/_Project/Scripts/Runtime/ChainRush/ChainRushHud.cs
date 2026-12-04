@@ -1263,7 +1263,7 @@ namespace ProtoHarness.ChainRush
                     GUI.Label(new Rect(x + panelWidth - 200, row, 166, 34), FormatTime(Ticks.ToSeconds(laps.LapTicks(lap))), body);
                 }
             }
-            else GUI.Label(new Rect(x + 34, y + 222, panelWidth - 68, 38), "LINKS " + game.Grapples + "   HITS " + game.Hits, body);
+            else GUI.Label(new Rect(x + 34, y + 222, panelWidth - 68, 38), "LINKS " + game.Grapples, body);
             if (compared) DrawComparison(assembler.LastFinish, x + 34, y + 340, panelWidth - 68);
             bool again = false, lobby = false;
             if (game.ManualStart)

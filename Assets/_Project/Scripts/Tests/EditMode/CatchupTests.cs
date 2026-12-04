@@ -3,7 +3,6 @@ using NUnit.Framework;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Motion;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 namespace ProtoHarness.Tests.EditMode
 {
@@ -11,18 +10,13 @@ namespace ProtoHarness.Tests.EditMode
     public sealed class CatchupTests
     {
         private const float Dt = Ticks.Seconds;
-        private RunRules rules;
         private RacerState racer;
 
         [SetUp]
         public void SetUp()
         {
-            rules = ScriptableObject.CreateInstance<RunRules>();
-            racer = new RacerState(rules);
+            racer = new RacerState();
         }
-
-        [TearDown]
-        public void TearDown() => Object.DestroyImmediate(rules);
 
         // ---- Share -----------------------------------------------------------------------------------
 

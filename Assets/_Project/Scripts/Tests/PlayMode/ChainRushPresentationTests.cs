@@ -30,7 +30,7 @@ namespace ProtoHarness.Tests.PlayMode
         private sealed class FullThrottleInputSource : IInputSource
         {
             public void Poll() { }
-            public TickInput Consume() => new TickInput(0f, false, false, false);
+            public TickInput Consume() => new TickInput(0f, false, false);
             public void Clear() { }
         }
 

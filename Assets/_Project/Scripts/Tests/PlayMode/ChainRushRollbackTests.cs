@@ -105,7 +105,7 @@ namespace ProtoHarness.Tests.PlayMode
                     float poleSide = Vector3.Dot(racer.SwingCenter - player.transform.position, right) >= 0f ? 1f : -1f;
                     steer = racer.SwingTicks <= SwingRopeTicks ? poleSide : 0f;
                 }
-                return new TickInput(steer, driven.PrimaryPressed, false, false, hold, chain, press);
+                return new TickInput(steer, driven.PrimaryPressed, false, hold, chain, press);
             }
         }
 
@@ -121,7 +121,7 @@ namespace ProtoHarness.Tests.PlayMode
 
             public void Poll() { }
             public void Clear() { }
-            public TickInput Consume() => new TickInput(driver.Consume().Steer, false, false, false);
+            public TickInput Consume() => new TickInput(driver.Consume().Steer, false, false);
         }
 
         // Holds a light left steer, so the runner reaches the guard and keeps sliding along it, turning further into it.
@@ -129,7 +129,7 @@ namespace ProtoHarness.Tests.PlayMode
         {
             public void Poll() { }
             public void Clear() { }
-            public TickInput Consume() => new TickInput(-0.3f, false, false, false);
+            public TickInput Consume() => new TickInput(-0.3f, false, false);
         }
 
         [UnitySetUp]
@@ -480,7 +480,7 @@ namespace ProtoHarness.Tests.PlayMode
                 }
                 game.StepTick(trace);
             }
-            Assert.That(game.IsRunning, Is.True, $"The bot's run ended at tick {game.Tick} (health {game.Health}, failed {game.HasFailed}).");
+            Assert.That(game.IsRunning, Is.True, $"The bot's run ended at tick {game.Tick} (failed {game.HasFailed}).");
             Assert.That(trace.Samples, Is.GreaterThanOrEqualTo(ticks));
             return trace;
         }

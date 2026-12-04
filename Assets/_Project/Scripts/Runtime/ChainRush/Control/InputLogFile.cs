@@ -11,8 +11,9 @@ namespace ProtoHarness.ChainRush.Control
     {
         private static readonly byte[] Magic = { (byte)'P', (byte)'H', (byte)'I', (byte)'L' };
         // 2: the buttons byte gained the held chain key (TickInputCodec). 3: drift became the held swing key and the held
-        // chain key the swing press (R4b). Older files are refused, not guessed at.
-        private const int Version = 3;
+        // chain key the swing press (R4b). 4: attack removed, bit 2 reserved (PROPOSAL_UNUSED_CLEANUP Phase B).
+        // Older files are refused, not guessed at.
+        private const int Version = 4;
         private const int HeaderBytes = 12;
         private const int TickBytes = 5;
 
@@ -27,8 +28,6 @@ namespace ProtoHarness.ChainRush.Control
             for (int i = 0; i < log.Count; i++)
             {
                 TickInput input = log[i];
-                if (input.AttackPressed)
-                    throw new ArgumentException($"InputLogFile: tick {i + 1} sets the retired attack bit.", nameof(log));
                 writer.Write(input.Steer);
                 writer.Write(TickInputCodec.ToFlags(input));
             }
@@ -54,12 +53,7 @@ namespace ProtoHarness.ChainRush.Control
             {
                 float steer = reader.ReadSingle();
                 byte flags = reader.ReadByte();
-                TickInput input = TickInputCodec.FromFlags(steer, flags);
-                // Attack was retired from ChainRushGame (PROPOSAL_UNUSED_CLEANUP Phase A): refuse v3 logs that carry
-                // the attack bit instead of silently replaying them without attacks.
-                if (input.AttackPressed)
-                    throw new InvalidDataException($"InputLogFile: tick {i + 1} sets the retired attack bit.");
-                log.Add(input);
+                log.Add(TickInputCodec.FromFlags(steer, flags));
             }
             return log;
         }

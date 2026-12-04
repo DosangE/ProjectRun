@@ -41265,7 +41265,6 @@ MonoBehaviour:
   audioSource: {fileID: 2105445613}
   finishZ: 496
   circuit: {fileID: 0}
-  rules: {fileID: 11400000, guid: f34ba709e923c5340943b923a8c4c359, type: 2}
   enhancedPresentation: 0
   presentationAudio: {fileID: 0}
   presentationAnimation: {fileID: 0}

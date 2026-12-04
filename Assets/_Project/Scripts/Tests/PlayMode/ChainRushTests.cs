@@ -23,7 +23,7 @@ namespace ProtoHarness.Tests.PlayMode
         private sealed class FullThrottleInputSource : IInputSource
         {
             public void Poll() { }
-            public TickInput Consume() => new TickInput(0f, false, false, false);
+            public TickInput Consume() => new TickInput(0f, false, false);
             public void Clear() { }
         }
 
@@ -38,7 +38,7 @@ namespace ProtoHarness.Tests.PlayMode
             public void Poll() { }
             public TickInput Consume()
             {
-                var input = new TickInput(0f, primary, false, false, chainActionPressed: boost);
+                var input = new TickInput(0f, primary, false, chainActionPressed: boost);
                 Clear();
                 return input;
             }

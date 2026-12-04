@@ -977,7 +977,6 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(laps.TotalTicks, Is.EqualTo(sum));
                 Assert.That(game.Tick, Is.EqualTo(laps.LapEndTick(3)), "The game ends on the third lap's last tick.");
                 Assert.That(game.Elapsed, Is.EqualTo(Ticks.ToSeconds(laps.TotalTicks)).Within(1e-3f));
-                Assert.That(game.Health, Is.EqualTo(3));
                 yield return null;
                 Assert.That(assembler.LastFinishWasBest, Is.True);
                 // M4-2: compared with what was kept before it — nothing, so a first record.
@@ -1524,7 +1523,6 @@ namespace ProtoHarness.Tests.PlayMode
                 }
                 if (crests.Count > 0)
                     Assert.That(lift[1], Is.GreaterThanOrEqualTo(lift[0] * 0.9f), "The clock tower's bump throws much less than the bridge's. " + where);
-                if (title == "STADIUM" && speed == SpeedClass.Fast) Assert.That(game.Health, Is.EqualTo(3));
                 for (int cp = 0; cp < track.CheckpointCount; cp++)
                     Assert.That(laps.CheckpointTick(1, cp), Is.GreaterThan(0), $"lap 1 checkpoint {cp}");
                 Debug.Log($"ChainRush {title} at {speed}: lap 1 {seconds:F2} s (expected {lapSeconds:F2} s), {game.Grapples} grapples. {where}");
@@ -2118,7 +2116,7 @@ namespace ProtoHarness.Tests.PlayMode
                     int slingBefore = game.Racer.SlingTicks;
                     bool grounded = player.IsGrounded;
                     TickInput input = bot.Consume();
-                    log.Add(new TickInput(input.Steer, input.PrimaryPressed, input.ReleasePressed, input.AttackPressed, chainActionPressed: fire));
+                    log.Add(new TickInput(input.Steer, input.PrimaryPressed, input.ReleasePressed, chainActionPressed: fire));
                     SimSnapshot snapshot = game.CaptureSnapshot();
                     game.StepTick(replay);
                     if (fire) Assert.That(game.Racer.SlingTicks, Is.GreaterThan(0), "The booster must really fire before the pad.");
@@ -2446,7 +2444,7 @@ namespace ProtoHarness.Tests.PlayMode
                 atEdge.LastS = frame.S;
                 game.RestoreSnapshot(new SimSnapshot(now.Tick, racer, frame.Position + Vector3.up, atEdge));
                 var input = new InputLog();
-                for (int i = 0; i < 300; i++) input.Add(new TickInput(0f, false, false, false));
+                for (int i = 0; i < 300; i++) input.Add(new TickInput(0f, false, false));
                 var drive = new InputReplay(input);
                 float lowest = 0f;
                 bool outside = false;
@@ -2739,7 +2737,7 @@ namespace ProtoHarness.Tests.PlayMode
                 Time.timeScale = 0f;
                 game.StartRun();
                 var reverseLog = new InputLog();
-                for (int i = 0; i < 500; i++) reverseLog.Add(new TickInput(0f, false, false, false, coasting: true, reversing: true));
+                for (int i = 0; i < 500; i++) reverseLog.Add(new TickInput(0f, false, false, coasting: true, reversing: true));
                 var reverse = new InputReplay(reverseLog);
                 for (int i = 0; i < reverseLog.Count; i++)
                 {

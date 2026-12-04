@@ -10,6 +10,38 @@
 
 ---
 
+## 2026-12-04 · 서킷 미사용 코드 정리 Phase B (`feature/cleanup-unused-phase-b`, `PROPOSAL_UNUSED_CLEANUP.md` C1~C4=(a))
+
+- **결정 (사용자 2026-12-04 "Phase B ㄱㄱ", 요청서 확인 뒤 "ㄱㄱ", 두 씬 저장 코드 전문 확인 뒤 "진행")**:
+  - Phase A(`1f5ff4d`)에 이어 `docs/PROPOSAL_UNUSED_CLEANUP.md` Phase B(코어 시뮬·스냅샷·입력 프로토콜에서 공격/체력 제거, `RunRules`·`M_Hazard.mat` 폐기, 주행 불변 증명 후 새 서킷 지문 확정)를 Antigravity 메인 세션에서 구현한다.
+  - **런타임 코어 · 프로토콜**:
+    - `RacerState.cs`: `RunRules` 의존 제거(`new RacerState()` 무인자 생성자), 5개 전투 필드(`health`, `hits`, `damageUntilTick`, `attackUntilTick`, `nextAttackTick`)·스냅샷·API(`Health`, `Hits`, `IsDown`, `IsInvulnerable`, `TryTakeDamage`, `CanAttack`, `BeginAttackCooldown`, `ShowAttack`, `IsAttackShown`, `AttackTicksLeft`, `AddHit`) 제거.
+    - `ChainRushGame.cs`: `rules` 직렬화 필드·`Awake` 검사·`Health`/`Hits` 프로퍼티 제거. `ChainRushHud.cs:1266` 테스트 벤치 결과 HUD 의 `HITS` 표시 제거.
+    - `Control/TickInput.cs`·`InputLatch.cs`·`KeyboardMouseInputSource.cs`: `AttackPressed`/`attackPressed` 제거. 봇 3파일(`CircuitBot`·`RaceBot`·`TrackFollower`) 생성자 정합.
+    - `Control/TickInputCodec.cs` (**C3=(a)**): bit 2 (`4`) 를 `Known` 에서 제외해 예약 비트로 유지 → 구형/변조 바이트가 bit 2 를 설정하면 `InvalidDataException` 으로 거부. `Control/InputLogFile.cs` `Version` 3 → 4 상향(v3 헤더 및 예약 bit 2 모두 거부).
+    - `Runtime/Net/SimSnapshotCodec.cs`·`RaceWire.cs`: 스냅샷 5개 `int32`(20바이트) 제거 및 M7 까지 구형 비호환 기록.
+  - **에디터 · 씬 · 도구 · 삭제**:
+    - `Editor/ChainRush/ChainRushSceneBuilder.cs`: `RulesPath`·`RunRules` 연결 및 `RunTests` 의 `"!Enemy"` 필터 제거. `tools/select-tests.ps1`: `RunRules|CourseTarget` 패턴 및 `!Enemy` 출력 제거.
+    - 두 씬(`ChainRushCircuit.unity`, `ChainRushTestBench.unity`): Unity 에디터(`Unity_RunCommand` 코드 전문 승인)에서 재저장해 `rules:` 각 1줄 제거(`missingScripts=0`, `RunRules_Default.asset` GUID 참조 0건).
+    - 승인 삭제 4쌍(`git rm`): `RunRules.cs`, `RunRules_Default.asset`, `RunRulesTests.cs`, `M_Hazard.mat` (각 `.meta` 포함).
+    - EditMode 8파일·PlayMode 19파일 갱신(`StateTrace.cs` 에서 `health`·`hits` 제거, `InputLogTests` v3/예약 bit 2 거부, `NetRemoteTests` 7버튼 왕복 + bit 2 128조합 거부, `NetReconcileTests` wire bit 2 거부, `SnapshotTests` 쿨다운 복원 유지).
+  - **보호 파일 분리**: `CLAUDE.md`·`docs/RULES/VERIFICATION.md` 의 `!Enemy` 문구 정비는 Antigravity 세션에서 `guard.ps1` 이 하네스 보호 파일 편집을 deny 하므로(`docs/RULES/SUBAGENTS.md` §7-6) 이번 브랜치에서 제외하고 별도 후속으로 분리.
+- **이유**: Phase A 에서 표면 공격·표적을 제거한 뒤 코어 상태·스냅샷·입력 포맷·고아 에셋까지 일관되게 정리하고, 구형 공격 비트/v3 파일은 조용히 무시하지 않고 `InvalidDataException` 으로 명시적 거부한다(§5).
+- **검증 (에디터 6000.3.19f1, `feature/cleanup-unused-phase-b`)**:
+  - 컴파일 에러 0 (`Unity_RunCommand` `isCompilationSuccessful=true`, `Unity_GetConsoleLogs` Error 0), 두 씬 `missingScripts=0`, 삭제 GUID 3종 잔존 0건.
+  - **주행 불변 증명 및 새 서킷 지문 확정**: 코어 수정 전(`dev` `1f5ff4d`, `StateTrace` `health`·`hits` 제외) 기준선 해시 `0x1E5504DE6FBF58B6` == Phase B 수정 완료 후 해시 **`0x1E5504DE6FBF58B6`** (`1700 ticks identical, grapples 1` — 비트 완전 일치; 이전 `0xEF92FB76BFD1D767` 에서 변경된 원인은 `StateTrace` 2열 제거뿐).
+  - EditMode 전체: `testcasecount="537" result="Passed" passed="537" failed="0" skipped="0" start-time="2026-12-04 07:12:27Z" duration="14.1533694"` (`test-runs.ps1 -Record` 기록 완료).
+  - PlayMode 영향 8클래스(`ChainRushReplayTests`, `ChainRushRollbackTests`, `NetReconcileTests`, `NetRemoteTests`, `ChainRushFlowTests`, `ChainRushTests`, `ChainRushInputSourceTests`, `RaceBotTests`, `!Device`, `!NetEndReplay`, `!^Lap$`): `testcasecount="171" result="Passed" passed="171" failed="0" skipped="0" start-time="2026-12-04 07:14:27Z" duration="323.3128471"` (`test-runs.ps1 -Record` 기록 완료).
+  - Device (`Run Device Input Tests`, `KeyboardMouseInputSource` 변경 §9-2): `testcasecount="4" result="Passed" passed="4" failed="0" skipped="0" start-time="2026-12-04 07:21:26Z" duration="17.6249997"` (`test-runs.ps1 -Record` 기록 완료 — Phase A 때 백그라운드 미수신 미확인도 함께 해소).
+  - `tools/select-tests.ps1` 정상 실행 확인.
+  - **독립 교차 검토**:
+    - Claude (`claude-opus-5-5`, high, `agent-relay` `-IncludeWorktree`, `327990e5`): **`RELAY-VERDICT: PASS`** (치명 0, 중대 0; 문서 갱신 및 `NetRemoteTests.cs:244` 주석 정리 제안).
+    - Codex (`gpt-6.2-sol`, `read-only review --uncommitted`, `01a23fef`): Phase B 코드 결함 0건 (P1 로컬 에디터 자동 변경 커밋 제외, P2 `.claude/settings.local.json` 로컬 파일, P3 보호 문서 `!Enemy` 정합).
+- **남은 것 / 확인 못 한 것**:
+  - 보호 파일(`CLAUDE.md`·`docs/RULES/VERIFICATION.md`) `!Enemy` 문구 정비(별도 브랜치·Claude 서브 세션 또는 사용자).
+  - 에디터 6000.3.25f1 확인, `NetRemoteTests.cs:244` 구형 주석("all eight bits are known") 정리(선택).
+- **구현·검토**: `구현: antigravity`, `검토: claude, codex`.
+
 ## 2026-12-04 · 서킷 미사용 코드 정리 Phase A (`feature/cleanup-unused-phase-a`, `PROPOSAL_UNUSED_CLEANUP.md` C1~C4=(a))
 
 - **결정 (사용자 2026-12-04 "아 그럼 충돌 없이 작업 네 추천대로 ㄱㄱ", 씬 정리 코드 전문 확인 뒤 "ㄱㄱ")**:

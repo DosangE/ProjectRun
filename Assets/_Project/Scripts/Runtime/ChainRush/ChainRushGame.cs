@@ -18,7 +18,6 @@ namespace ProtoHarness.ChainRush
         [SerializeField] private AudioSource audioSource;
         [SerializeField] private float finishZ = 496f;
         [SerializeField] private CircuitRace circuit;
-        [SerializeField] private RunRules rules;
         [SerializeField] private bool enhancedPresentation;
         [SerializeField] private Audio.ChainRushAudio presentationAudio;
         [SerializeField] private Visuals.RunnerAnimation presentationAnimation;
@@ -49,8 +48,6 @@ namespace ProtoHarness.ChainRush
         public bool SelfStepping { get; set; } = true;
         public bool HasFailed => phase == Phase.Failed;
         public bool HasFinished => phase == Phase.Complete;
-        public int Health => racer.Health;
-        public int Hits => racer.Hits;
         public int Grapples => racer.Grapples;
         public int Tick => tick;
         public float Elapsed => Ticks.ToSeconds(tick);
@@ -74,7 +71,7 @@ namespace ProtoHarness.ChainRush
 
         private void Awake()
         {
-            if (player == null || grapple == null || followCamera == null || audioSource == null || rules == null)
+            if (player == null || grapple == null || followCamera == null || audioSource == null)
             {
                 Debug.LogError("ChainRushGame: all scene references must be assigned.", this);
                 enabled = false;
@@ -107,7 +104,7 @@ namespace ProtoHarness.ChainRush
                 cues[i] = AudioClip.Create("ChainRush cue " + i, samples.Length, 1, SampleRate, false);
                 cues[i].SetData(samples, 0);
             }
-            racer = new RacerState(rules);
+            racer = new RacerState();
             // T0: the straight course is laid out along +z from the world origin. A track definition asset replaces this (COURSE.md T4).
             if (circuit != null)
             {

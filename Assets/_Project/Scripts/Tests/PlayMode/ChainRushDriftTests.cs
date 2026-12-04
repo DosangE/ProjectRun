@@ -31,7 +31,7 @@ namespace ProtoHarness.Tests.PlayMode
 
             public TickInput Consume()
             {
-                var input = new TickInput(Steer, false, false, false, false, ChainAction, coasting: Coasting);
+                var input = new TickInput(Steer, false, false, false, ChainAction, coasting: Coasting);
                 ChainAction = false;
                 return input;
             }

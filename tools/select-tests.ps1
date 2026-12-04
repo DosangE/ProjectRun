@@ -75,7 +75,7 @@ $rules = @(
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/TestLogsTests\.cs$'; Classes = @('TestLogsTests'); Why = 'TearDown 로그 검사 도우미 테스트'; Fingerprint = $false }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/(\w+)\.cs$';      Own = $true;  Why = '테스트 클래스 파일' }
     @{ Pattern = '^' + $scripts + 'Runtime/Net/';                   Classes = $net; Why = 'ProtoHarness.Net (다른 런타임·에디터 어셈블리가 참조하지 않는다)' }
-    @{ Pattern = '^' + $runtime + '(RunnerMotor|GrappleController|ChainRushGame|RacerState|Ticks|SimSnapshot|RunRules|CourseTarget)\.cs$'; All = $true; LapTracks = @('*'); Why = '코어 시뮬' }
+    @{ Pattern = '^' + $runtime + '(RunnerMotor|GrappleController|ChainRushGame|RacerState|Ticks|SimSnapshot)\.cs$'; All = $true; LapTracks = @('*'); Why = '코어 시뮬' }
     @{ Pattern = '^' + $runtime + 'Motion/';                        All = $true; LapTracks = @('*'); Why = '코어 시뮬 (RunnerMotor 가 부르는 이동 규칙)' }
     @{ Pattern = '^' + $runtime + 'Track/Centerline\.cs$';          All = $true; LapTracks = @('*'); Why = 'RunnerMotor·GrappleController 가 쓰는 트랙 좌표계' }
     @{ Pattern = '^' + $runtime + 'Track/(TrackFrame|TrackCoord)\.cs$'; All = $true; LapTracks = @('*'); Why = 'RunnerMotor·GrappleController 가 쓰는 트랙 좌표계' }
@@ -382,7 +382,7 @@ foreach ($n in ($notes | Sort-Object -Unique)) { Write-Output "참고: $n" }
 # 4. 결과
 Write-Output ''
 Write-Output '고른 테스트 (① 빠른 확인 / ② 병합은 -Range dev...HEAD 로):'
-Write-Output '  EditMode: 전체 (Enemy 카테고리 제외: categoryNames = { "!Enemy" })'
+Write-Output '  EditMode: 전체'
 
 $lapTitles = @($lapTracks | Sort-Object -Unique)
 if ($lapTitles -contains '*') { $lapTitles = @('STADIUM', 'SKYWAY LOOP', 'FINGER LANES', 'PALM COAST', 'SUMMIT DROP') }
@@ -420,4 +420,4 @@ $fpText = if ($touchesNonTest) { ' + 지문 1건' } else { ' (시뮬이 읽는 �
 $partText = if ($tests.Count -gt 0) { " + 클래스 일부 $($tests.Count)개($($tests -join ', '))" } else { '' }
 Write-Output "  PlayMode: 클래스 $($classes.Count)개$partText$fpText"
 Write-Output '  Unity_RunCommand 로 실행 (결과 XML 은 메뉴 실행과 같은 파일):'
-Write-Output ('  ScriptableObject.CreateInstance<TestRunnerApi>().Execute(new ExecutionSettings(new Filter { testMode = TestMode.PlayMode, assemblyNames = new[] { "ProtoHarness.Tests.PlayMode" }, groupNames = new[] { ' + $quoted + ' }, categoryNames = new[] { "!Device", "!Enemy", "!NetEndReplay", "!^Lap$" } }));')
+Write-Output ('  ScriptableObject.CreateInstance<TestRunnerApi>().Execute(new ExecutionSettings(new Filter { testMode = TestMode.PlayMode, assemblyNames = new[] { "ProtoHarness.Tests.PlayMode" }, groupNames = new[] { ' + $quoted + ' }, categoryNames = new[] { "!Device", "!NetEndReplay", "!^Lap$" } }));')

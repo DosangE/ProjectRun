@@ -21,7 +21,7 @@ namespace ProtoHarness.Tests.PlayMode
             public bool Reversing;
 
             public void Poll() { }
-            public TickInput Consume() => new TickInput(Steer, false, false, false, coasting: Reversing, reversing: Reversing);
+            public TickInput Consume() => new TickInput(Steer, false, false, coasting: Reversing, reversing: Reversing);
             public void Clear() { }
         }
 

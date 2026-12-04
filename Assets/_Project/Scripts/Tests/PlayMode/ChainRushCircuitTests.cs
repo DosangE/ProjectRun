@@ -557,7 +557,7 @@ namespace ProtoHarness.Tests.PlayMode
                     done = true;
                 }
                 else primary = !player.IsGrounded && (!AfterPeak || player.Velocity.y < 0f);
-                return new TickInput(input.Steer, primary, false, false);
+                return new TickInput(input.Steer, primary, false);
             }
         }
     }

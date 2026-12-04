@@ -5,7 +5,6 @@ using NUnit.Framework;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Track;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 namespace ProtoHarness.Tests.EditMode
 {
@@ -15,14 +14,6 @@ namespace ProtoHarness.Tests.EditMode
     public sealed class SnapshotTests
     {
         private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-
-        private RunRules rules;
-
-        [SetUp]
-        public void SetUp() => rules = ScriptableObject.CreateInstance<RunRules>();
-
-        [TearDown]
-        public void TearDown() => Object.DestroyImmediate(rules);
 
         private static List<FieldInfo> StateFields(Type type, params string[] except)
         {
@@ -71,7 +62,7 @@ namespace ProtoHarness.Tests.EditMode
         public void RacerSnapshot_HasEveryFieldOfRacerStateByNameAndType()
         {
             var state = new Dictionary<string, Type>();
-            foreach (FieldInfo field in StateFields(typeof(RacerState), "rules")) state[field.Name.ToLowerInvariant()] = field.FieldType;
+            foreach (FieldInfo field in StateFields(typeof(RacerState))) state[field.Name.ToLowerInvariant()] = field.FieldType;
             var snapshot = new Dictionary<string, Type>();
             foreach (FieldInfo field in StateFields(typeof(RacerState.Snapshot))) snapshot[field.Name.ToLowerInvariant()] = field.FieldType;
             Assert.That(snapshot.Keys, Is.EquivalentTo(state.Keys), "A RacerState field is missing from (or extra in) RacerState.Snapshot.");
@@ -81,12 +72,12 @@ namespace ProtoHarness.Tests.EditMode
         [Test]
         public void RacerState_CaptureThenRestore_BringsEveryFieldBack()
         {
-            var racer = new RacerState(rules);
-            List<FieldInfo> fields = StateFields(typeof(RacerState), "rules");
+            var racer = new RacerState();
+            List<FieldInfo> fields = StateFields(typeof(RacerState));
             Fill(racer, fields, 1);
             RacerState.Snapshot snapshot = racer.Capture();
             // A reference copy of the state as captured.
-            var reference = new RacerState(rules);
+            var reference = new RacerState();
             Fill(reference, fields, 1);
             Fill(racer, fields, 500);
             racer.Restore(snapshot);
@@ -96,17 +87,17 @@ namespace ProtoHarness.Tests.EditMode
         [Test]
         public void RacerState_Snapshot_IsAValueCopy()
         {
-            var racer = new RacerState(rules);
-            racer.AddHit();
-            racer.AddHit();
+            var racer = new RacerState();
+            racer.AddGrapple();
+            racer.AddGrapple();
             racer.Velocity = new Vector3(1f, 2f, 3f);
             racer.Grounded = true;
             RacerState.Snapshot snapshot = racer.Capture();
-            racer.AddHit();
+            racer.AddGrapple();
             racer.Velocity = Vector3.zero;
             racer.Grounded = false;
             racer.Restore(snapshot);
-            Assert.That(racer.Hits, Is.EqualTo(2));
+            Assert.That(racer.Grapples, Is.EqualTo(2));
             Assert.That(racer.Velocity, Is.EqualTo(new Vector3(1f, 2f, 3f)));
             Assert.That(racer.Grounded, Is.True);
         }
@@ -114,25 +105,28 @@ namespace ProtoHarness.Tests.EditMode
         [Test]
         public void RacerState_Reset_KeepsTheControllersGroundedAnswer()
         {
-            var racer = new RacerState(rules);
+            var racer = new RacerState();
             racer.Grounded = true;
             racer.Reset();
             Assert.That(racer.Grounded, Is.True, "Grounded is the controller's answer, not a rule of the run; StartRun resets after the controller moved.");
         }
 
         [Test]
-        public void RacerState_Restore_ReturnsInvulnerabilityAndCooldownsOfThatMoment()
+        public void RacerState_Restore_ReturnsDeadlinesAndCooldownsOfThatMoment()
         {
-            var racer = new RacerState(rules);
-            Assert.That(racer.TryTakeDamage(10), Is.True);
-            racer.BeginAttackCooldown(10);
+            var racer = new RacerState();
+            racer.MarkMiss(25);
+            racer.HookCooldownTicks = 12;
+            racer.DraftCooldownTicks = 30;
             RacerState.Snapshot snapshot = racer.Capture();
             racer.Reset();
-            Assert.That(racer.IsInvulnerable(11), Is.False);
+            Assert.That(racer.MissUntilTick, Is.Zero);
+            Assert.That(racer.HookCooldownTicks, Is.Zero);
+            Assert.That(racer.DraftCooldownTicks, Is.Zero);
             racer.Restore(snapshot);
-            Assert.That(racer.IsInvulnerable(11), Is.True);
-            Assert.That(racer.CanAttack(11), Is.False);
-            Assert.That(racer.Health, Is.EqualTo(rules.MaxHealth - 1));
+            Assert.That(racer.MissUntilTick, Is.EqualTo(25));
+            Assert.That(racer.HookCooldownTicks, Is.EqualTo(12));
+            Assert.That(racer.DraftCooldownTicks, Is.EqualTo(30));
         }
 
         // ---- LapCounter ------------------------------------------------------------------------------

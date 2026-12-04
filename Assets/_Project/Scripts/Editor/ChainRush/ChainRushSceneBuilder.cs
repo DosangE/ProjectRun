@@ -16,7 +16,6 @@ namespace ProtoHarness.Editor.ChainRush
     public static class ChainRushSceneBuilder
     {
         public const string ScenePath = "Assets/_Project/Scenes/ChainRushTestBench.unity";
-        public const string RulesPath = "Assets/_Project/Data/RunRules_Default.asset";
         // The runner's model, shared by every scene (DECISIONS 2026-10-15 "R3").
         public const string RunnerModelPath = "Assets/_Project/Prefabs/ArmoredRunner.prefab";
         private const string MaterialFolder = "Assets/_Project/Art/Materials";
@@ -35,8 +34,6 @@ namespace ProtoHarness.Editor.ChainRush
             if (EditorApplication.isPlaying) throw new InvalidOperationException("Exit Play mode before creating the scene.");
             if (AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath) != null)
                 throw new InvalidOperationException("ChainRushTestBench already exists. Open it instead of overwriting it.");
-            var rules = AssetDatabase.LoadAssetAtPath<RunRules>(RulesPath);
-            if (rules == null) throw new InvalidOperationException("Run rules asset is missing: " + RulesPath);
             var runnerModel = AssetDatabase.LoadAssetAtPath<GameObject>(RunnerModelPath);
             if (runnerModel == null) throw new InvalidOperationException("Runner model prefab is missing: " + RunnerModelPath);
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
@@ -158,7 +155,7 @@ namespace ProtoHarness.Editor.ChainRush
             Assign(grapple, "game", game, "motor", motor, "rope", rope, "ropeOrigin", hand);
             AssignArray(grapple, "anchors", anchors.ToArray());
             Assign(follow, "target", motor, "game", game, "viewCamera", camera);
-            Assign(game, "player", motor, "grapple", grapple, "followCamera", follow, "audioSource", audio, "rules", rules);
+            Assign(game, "player", motor, "grapple", grapple, "followCamera", follow, "audioSource", audio);
             Assign(hud, "game", game, "player", motor, "grapple", grapple, "viewCamera", camera);
 
             var sun = new GameObject("Skyline Key Light").AddComponent<Light>();
@@ -244,10 +241,10 @@ namespace ProtoHarness.Editor.ChainRush
             return created;
         }
 
-        // Merge gate run (CLAUDE.md §9-2): everything except the Device, Enemy and NetEndReplay categories. Enemy (attacks,
-        // targets) waits for the item race (docs/DECISIONS.md 2026-10-18), NetEndReplay for multiplayer to reopen (M7, 2026-10-19).
+        // Merge gate run (CLAUDE.md §9-2): everything except the Device and NetEndReplay categories.
+        // NetEndReplay waits for multiplayer to reopen (M7, 2026-10-19).
         [MenuItem("ProtoHarness/Chain Rush/Run PlayMode Tests")]
-        public static void RunTests() => RunPlayMode("!Device", "!Enemy", "!NetEndReplay");
+        public static void RunTests() => RunPlayMode("!Device", "!NetEndReplay");
 
         // Tests that need virtual Keyboard/Mouse devices. Not part of the merge gate.
         [MenuItem("ProtoHarness/Chain Rush/Run Device Input Tests")]

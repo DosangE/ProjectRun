@@ -58,7 +58,7 @@ namespace ProtoHarness.Tests.PlayMode
             public TickInput Consume()
             {
                 TickInput input = inner.Consume();
-                return new TickInput(input.Steer, input.PrimaryPressed, input.ReleasePressed, input.AttackPressed, input.SwingHeld,
+                return new TickInput(input.Steer, input.PrimaryPressed, input.ReleasePressed, input.SwingHeld,
                     input.ChainActionPressed, input.SwingPressed, LetGo);
             }
         }

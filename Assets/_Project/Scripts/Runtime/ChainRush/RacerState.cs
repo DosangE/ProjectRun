@@ -4,7 +4,7 @@ using UnityEngine;
 namespace ProtoHarness.ChainRush
 {
     // One racer's simulation state, kept apart from the session so a race can hold several racers.
-    // Combat times are tick deadlines; every query takes the current tick instead of reading a clock.
+    // Tick deadlines are compared against the current tick instead of reading a clock.
     // Position stays on the Transform/CharacterController for now.
     public sealed class RacerState
     {
@@ -12,7 +12,6 @@ namespace ProtoHarness.ChainRush
         // The chain gauge holds up to two slots (KartRider keeps two boosters); one chain action costs one.
         public const float MaxGauge = 2f;
 
-        private readonly RunRules rules;
         private float gauge;
         private int slingTicks;
         private int swingTicks;
@@ -24,12 +23,7 @@ namespace ProtoHarness.ChainRush
         private float boostZoneCarrySpeed;
         private bool grappleEmpowered;
         private bool airGrappleUsed;
-        private int health;
-        private int hits;
         private int grapples;
-        private int damageUntilTick;
-        private int attackUntilTick;
-        private int nextAttackTick;
         private Vector3 velocity;
         private float steer;
         private float heading;
@@ -47,7 +41,7 @@ namespace ProtoHarness.ChainRush
         private int draftBoostTicks;
         private int draftCooldownTicks;
 
-        // Every field of this class except the rules, by value (the guard test in SnapshotTests keeps the two in step).
+        // Every field of this class, by value (the guard test in SnapshotTests keeps the two in step).
         // Treat it as read-only. A copy taken between ticks puts the racer back exactly where it was.
         public struct Snapshot
         {
@@ -62,12 +56,7 @@ namespace ProtoHarness.ChainRush
             public float BoostZoneCarrySpeed;
             public bool GrappleEmpowered;
             public bool AirGrappleUsed;
-            public int Health;
-            public int Hits;
             public int Grapples;
-            public int DamageUntilTick;
-            public int AttackUntilTick;
-            public int NextAttackTick;
             public Vector3 Velocity;
             public float Steer;
             public float Heading;
@@ -86,17 +75,12 @@ namespace ProtoHarness.ChainRush
             public int DraftCooldownTicks;
         }
 
-        public RacerState(RunRules rules)
+        public RacerState()
         {
-            if (rules == null) throw new ArgumentNullException(nameof(rules));
-            this.rules = rules;
             Reset();
         }
 
-        public int Health => health;
-        public int Hits => hits;
         public int Grapples => grapples;
-        public bool IsDown => health <= 0;
 
         // Motion is exposed by ref: the motor writes velocity components in place, and the grapple's
         // mid-tick release boost must hit the same memory the motor is integrating.
@@ -175,12 +159,7 @@ namespace ProtoHarness.ChainRush
 
         public void Reset()
         {
-            health = rules.MaxHealth;
-            hits = 0;
             grapples = 0;
-            damageUntilTick = 0;
-            attackUntilTick = 0;
-            nextAttackTick = 0;
             velocity = Vector3.zero;
             steer = 0f;
             heading = 0f;
@@ -222,12 +201,7 @@ namespace ProtoHarness.ChainRush
             BoostZoneCarrySpeed = boostZoneCarrySpeed,
             GrappleEmpowered = grappleEmpowered,
             AirGrappleUsed = airGrappleUsed,
-            Health = health,
-            Hits = hits,
             Grapples = grapples,
-            DamageUntilTick = damageUntilTick,
-            AttackUntilTick = attackUntilTick,
-            NextAttackTick = nextAttackTick,
             Velocity = velocity,
             Steer = steer,
             Heading = heading,
@@ -259,12 +233,7 @@ namespace ProtoHarness.ChainRush
             boostZoneCarrySpeed = snapshot.BoostZoneCarrySpeed;
             grappleEmpowered = snapshot.GrappleEmpowered;
             airGrappleUsed = snapshot.AirGrappleUsed;
-            health = snapshot.Health;
-            hits = snapshot.Hits;
             grapples = snapshot.Grapples;
-            damageUntilTick = snapshot.DamageUntilTick;
-            attackUntilTick = snapshot.AttackUntilTick;
-            nextAttackTick = snapshot.NextAttackTick;
             velocity = snapshot.Velocity;
             steer = snapshot.Steer;
             heading = snapshot.Heading;
@@ -303,24 +272,6 @@ namespace ProtoHarness.ChainRush
         public void MarkMiss(int untilTick) => missUntilTick = RequireTick(untilTick);
         public void ClearMiss() => missUntilTick = 0;
 
-        public bool IsInvulnerable(int tick) => RequireTick(tick) < damageUntilTick;
-
-        // Returns false when the hit landed inside the invulnerability window and was ignored.
-        public bool TryTakeDamage(int tick)
-        {
-            if (IsInvulnerable(tick)) return false;
-            health--;
-            damageUntilTick = tick + rules.DamageInvulnerabilityTicks;
-            return true;
-        }
-
-        public bool CanAttack(int tick) => RequireTick(tick) >= nextAttackTick;
-        public void BeginAttackCooldown(int tick) => nextAttackTick = RequireTick(tick) + rules.AttackCooldownTicks;
-        public void ShowAttack(int tick) => attackUntilTick = RequireTick(tick) + rules.AttackVisualTicks;
-        public bool IsAttackShown(int tick) => RequireTick(tick) < attackUntilTick;
-        public int AttackTicksLeft(int tick) => Math.Max(0, attackUntilTick - RequireTick(tick));
-
-        public void AddHit() => hits++;
         public void AddGrapple() => grapples++;
 
         private static int RequireTick(int tick)
