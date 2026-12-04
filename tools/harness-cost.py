@@ -1,9 +1,10 @@
 """하네스 비용 측정 — 이 PC 의 Claude Code 세션 기록(jsonl)에서 지표를 뽑는다. 읽기만 한다.
 
 사용:
-    python -I tools/harness-cost.py                       # 전체 기간
+    python -I tools/harness-cost.py                       # 전체 기간 (메인 작업 트리)
     python -I tools/harness-cost.py --since 2026-11-13    # 그 날짜 이후 시작한 세션만
-    python -I tools/harness-cost.py --root <기록 폴더> --json <출력.json>
+    python -I tools/harness-cost.py --all-worktrees       # 등록된 모든 워크트리 + 삭제된 -wt-* 합산
+    python -I tools/harness-cost.py --root <폴더1> --root <폴더2> --json <출력.json>
     python -I tools/harness-cost.py --since 2026-11-13 --breakdown   # 최신 대화형 세션의 첫 요청 구성도
 
 기록 폴더는 실행할 때 구한다 (CLAUDE.md §4-3): ~/.claude/projects/<리포 절대 경로의 : \\ / 를 - 로 바꾼 이름>.
@@ -25,7 +26,7 @@
     기록의 api-request-shape / api-request-blob 에서 글자 수로 나누고, 실측 토큰을 글자 비율로 나눠 붙인다(항목별 토큰은 근사).
 안 나오는 것: 달러 비용(토큰 종류별 단가를 반영하지 않는다), Codex 사용량(리뷰는 사용량을 남기지 않는다).
 """
-import argparse, collections, glob, json, os, re, statistics, subprocess, sys
+import argparse, collections, glob, hashlib, json, os, re, statistics, subprocess, sys
 from datetime import datetime, timezone
 
 sys.stdout.reconfigure(encoding='utf-8')
@@ -85,6 +86,15 @@ def file_searches(cmd):
     return n
 
 
+def _project_dir_for_repo(repo_path):
+    return os.path.join(
+        os.path.expanduser('~'),
+        '.claude',
+        'projects',
+        re.sub(r'[:\\/]', '-', os.path.abspath(repo_path)),
+    )
+
+
 def _main_worktree_path(repo):
     """linked worktree 에서 실행할 때 메인 작업 트리 경로를 구한다. 실패하면 repo 그대로."""
     try:
@@ -103,10 +113,118 @@ def _main_worktree_path(repo):
     return os.path.abspath(repo)
 
 
+def _worktree_paths(repo):
+    """git worktree list 의 모든 등록 트리 경로를 순서대로 반환한다. 실패하면 시끄럽게 종료한다."""
+    try:
+        r = subprocess.run(
+            ['git', '-C', repo, 'worktree', 'list', '--porcelain', '-z'],
+            capture_output=True, check=False, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f'harness-cost: git worktree list 실행 실패: {exc}')
+    if r.returncode != 0:
+        detail = (r.stderr or b'').decode('utf-8', errors='replace').strip()
+        raise SystemExit(f'harness-cost: git worktree list 실패 (exit {r.returncode}): {detail}')
+    paths = []
+    if r.stdout:
+        for entry in r.stdout.split(b'\x00'):
+            if entry.startswith(b'worktree '):
+                path = entry[len(b'worktree '):].decode('utf-8', errors='replace')
+                if path:
+                    paths.append(os.path.abspath(path))
+    if not paths:
+        raise SystemExit('harness-cost: git worktree list 결과가 비어 있다.')
+    return paths
+
+
+def _dedup_root_entries(entries):
+    """(dir_path, base_label) 목록에서 normcase(abspath) 및 samefile 로 중복을 제거한다."""
+    unique = []
+    seen_norms = set()
+    existing_paths = []
+    for d, label in entries:
+        abs_d = os.path.abspath(d)
+        norm = os.path.normcase(abs_d)
+        if norm in seen_norms:
+            continue
+        is_dup = False
+        if os.path.exists(abs_d):
+            for prev in existing_paths:
+                try:
+                    if os.path.samefile(abs_d, prev):
+                        is_dup = True
+                        break
+                except OSError:
+                    pass
+        if is_dup:
+            continue
+        seen_norms.add(norm)
+        if os.path.exists(abs_d):
+            existing_paths.append(abs_d)
+        unique.append((abs_d, label, norm))
+    return unique
+
+
+def _finalize_roots(entries):
+    """중복 제거 및 같은 basename 라벨 충돌 시 짧은 해시 접미사로 고유 라벨을 부여한다."""
+    unique = _dedup_root_entries(entries)
+    counts = collections.Counter(label for _, label, _ in unique)
+    result = []
+    for abs_d, label, norm in unique:
+        if counts[label] > 1:
+            short_hash = hashlib.sha1(norm.encode('utf-8')).hexdigest()[:6]
+            final_label = f'{label}#{short_hash}'
+        else:
+            final_label = label
+        result.append({'path': abs_d, 'label': final_label, 'key': norm})
+    return result
+
+
+def discover_all_worktree_roots(repo=None):
+    """등록된 모든 워크트리와 삭제된 형제 -wt-* 폴더의 프로젝트 기록 루트를 탐색한다."""
+    if repo is None:
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    wt_paths = _worktree_paths(repo)
+    candidates = []
+    for i, p in enumerate(wt_paths):
+        if i == 0:
+            label = 'main'
+        else:
+            base = os.path.basename(p.rstrip('\\/')) or p
+            label = f'wt:{base}'
+        candidates.append((_project_dir_for_repo(p), label))
+
+    main_encoded = re.sub(r'[:\\/]', '-', wt_paths[0])
+    projects_dir = os.path.join(os.path.expanduser('~'), '.claude', 'projects')
+    prefix = main_encoded + '-wt-'
+    prefix_norm = os.path.normcase(prefix)
+    if os.path.isdir(projects_dir):
+        try:
+            names = sorted(os.listdir(projects_dir))
+        except OSError:
+            names = []
+        for name in names:
+            if os.path.normcase(name).startswith(prefix_norm):
+                full = os.path.join(projects_dir, name)
+                if os.path.isdir(full):
+                    suffix = name[len(prefix):]
+                    candidates.append((full, f'wt-archived:{suffix or name}'))
+
+    deduped = _dedup_root_entries(candidates)
+    existing = []
+    missing_count = 0
+    for abs_d, label, _ in deduped:
+        if os.path.isdir(abs_d):
+            existing.append((abs_d, label))
+        else:
+            missing_count += 1
+    return existing, missing_count
+
+
 def default_root():
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     main_repo = _main_worktree_path(repo)
-    return os.path.join(os.path.expanduser('~'), '.claude', 'projects', re.sub(r'[:\\/]', '-', main_repo))
+    return _project_dir_for_repo(main_repo)
 
 
 def band(c):
@@ -507,26 +625,49 @@ def _aliases_input(out_path, input_paths):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--root', default=None, help='세션 기록 폴더 (기본: 이 리포의 ~/.claude/projects 폴더)')
+    ap.add_argument('--root', action='append', default=None, help='세션 기록 폴더 (여러 번 지정 가능, 기본: 이 리포의 ~/.claude/projects 폴더)')
+    ap.add_argument('--all-worktrees', action='store_true', help='등록된 모든 git 워크트리와 삭제된 형제 -wt-* 폴더의 세션을 합산한다')
     ap.add_argument('--since', type=_parse_since_arg, default=None, help='YYYY-MM-DD — 그 날짜(UTC) 이후 시작한 세션만')
     ap.add_argument('--json', default=None, help='세션별 원자료를 이 경로에 쓴다')
     ap.add_argument('--breakdown', action='store_true', help='최신 대화형 세션 첫 요청의 구성을 나눠 보인다')
     a = ap.parse_args()
 
-    root = a.root or default_root()
-    if not os.path.isdir(root):
-        raise SystemExit(f'harness-cost: 세션 기록 폴더가 없다: {root} (--root 로 지정한다)')
+    raw_roots = []
+    missing_roots = 0
+    if a.all_worktrees:
+        discovered, missing_roots = discover_all_worktree_roots()
+        raw_roots.extend(discovered)
+    if a.root:
+        for r in a.root:
+            if not os.path.isdir(r):
+                raise SystemExit(f'harness-cost: 세션 기록 폴더가 없다: {r} (--root 로 지정한다)')
+            base = os.path.basename(os.path.abspath(r).rstrip('\\/')) or 'root'
+            raw_roots.append((r, base))
+    if not a.all_worktrees and not a.root:
+        r = default_root()
+        if not os.path.isdir(r):
+            raise SystemExit(f'harness-cost: 세션 기록 폴더가 없다: {r} (--root 로 지정한다)')
+        raw_roots.append((r, 'main'))
+
+    roots = _finalize_roots(raw_roots)
+    if not roots:
+        raise SystemExit(f'harness-cost: 집계할 세션 기록 폴더가 없다 (미생성/건너뜀 {missing_roots}개)')
     since = a.since
 
-    session_files = sorted(glob.glob(os.path.join(root, '*.jsonl')))
-    input_paths = list(session_files)
-    for f in session_files:
-        sid = os.path.basename(f)[:-6]
-        for sf in sorted(glob.glob(os.path.join(root, sid, 'subagents', '*.jsonl'))):
-            input_paths.append(sf)
-            meta = sf[:-6] + '.meta.json'
-            if os.path.exists(meta):
-                input_paths.append(meta)
+    session_entries = []
+    input_paths = []
+    for rt in roots:
+        rdir = rt['path']
+        sfiles = sorted(glob.glob(os.path.join(rdir, '*.jsonl')))
+        for f in sfiles:
+            session_entries.append((rt, f))
+            input_paths.append(f)
+            sid = os.path.basename(f)[:-6]
+            for sf in sorted(glob.glob(os.path.join(rdir, sid, 'subagents', '*.jsonl'))):
+                input_paths.append(sf)
+                meta = sf[:-6] + '.meta.json'
+                if os.path.exists(meta):
+                    input_paths.append(meta)
     if a.json:
         aliased = _aliases_input(a.json, input_paths)
         if aliased:
@@ -536,7 +677,8 @@ def main():
     first_ctx, sub_first_ctx, per_session = [], [], []
     sub_kind = collections.Counter()
     skipped = 0
-    for f in session_files:
+    for rt, f in session_entries:
+        rdir = rt['path']
         sid = os.path.basename(f)[:-6]
         start = first_timestamp(f)
         if start is None or (since and start < since):
@@ -547,7 +689,7 @@ def main():
         sess_ctx = main_st.ctx[n0:]
         if sinfo['first_ctx']:
             first_ctx.append(sinfo['first_ctx'])
-        subs = sorted(glob.glob(os.path.join(root, sid, 'subagents', '*.jsonl')))
+        subs = sorted(glob.glob(os.path.join(rdir, sid, 'subagents', '*.jsonl')))
         sub_in = 0
         for sf in subs:
             meta = sf[:-6] + '.meta.json'
@@ -579,6 +721,8 @@ def main():
         end_ts = sinfo['last_ts'] or start
         per_session.append(dict(
             session=sid,
+            root_label=rt['label'],
+            root_key=rt['key'],
             start=start.isoformat(),
             end=end_ts.isoformat(),
             requests=req_n,
@@ -602,8 +746,9 @@ def main():
 
     if not per_session:
         since_label = since.date().isoformat() if since else None
-        raise SystemExit(f'harness-cost: 조건에 맞는 세션이 없다 (root={root}, since={since_label})')
-    per_session.sort(key=lambda s: (s['start'], s['session']))
+        root_desc = ', '.join(rt['path'] for rt in roots)
+        raise SystemExit(f'harness-cost: 조건에 맞는 세션이 없다 (root={root_desc}, since={since_label})')
+    per_session.sort(key=lambda s: (s['start'], s['session'], s['root_key']))
 
     def tin(st):
         return sum(st.tok[k] for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'))
@@ -612,6 +757,11 @@ def main():
     total_in = tin(main_st) + tin(sub_st)
     active = [s for s in per_session if s['requests'] > 0]
     since_str = since.date().isoformat() if since else '전체'
+    if len(roots) > 1 or a.all_worktrees:
+        by_root = collections.Counter(s['root_label'] for s in per_session)
+        with_sessions = sum(1 for rt in roots if by_root[rt['label']] > 0)
+        detail = ', '.join(f"{rt['label']}={by_root[rt['label']]}" for rt in roots)
+        print(f'집계 루트 {len(roots)}개 (세션 있는 루트 {with_sessions}개, 미생성/건너뜀 {missing_roots}개): {detail}')
     print(f'세션 {len(per_session)}개 (요청 있는 것 {len(active)}, 건너뜀 {skipped}), 서브에이전트 기록 {sum(sub_kind.values())}개, 기간 시작 {since_str}')
     print(f'읽지 못한 줄: 메인 {main_st.bad_lines}, 서브 {sub_st.bad_lines}')
     print('\n[토큰]')
@@ -667,10 +817,10 @@ def main():
         long_ext = sum(1 for r in all_rems if r >= 20)
         sess_ok = [s for s in noticed if s['last_notice_remaining'] <= 3]
         # 종료 시각(end) 이후에 시작한 다른 활성 세션이 실제로 존재하는지 시각으로 비교한다.
-        active_starts = [(datetime.fromisoformat(s['start']), s['session']) for s in active]
+        active_starts = [(datetime.fromisoformat(s['start']), (s['root_key'], s['session'])) for s in active]
         followed = sum(
             1 for s in sess_ok
-            if any(st > datetime.fromisoformat(s['end']) and sid2 != s['session'] for st, sid2 in active_starts)
+            if any(st > datetime.fromisoformat(s['end']) and key2 != (s['root_key'], s['session']) for st, key2 in active_starts)
         )
         print(f'  권고 세션 {len(noticed)}/{len(active)}개  총 권고 {len(all_rems)}회  남은 요청 중앙값 {int(statistics.median(all_rems))}  최대 {max(all_rems)}')
         print(f'  전체 권고 기준: 0-3요청 내 종료 {ok} ({ok * 100 / len(all_rems):.1f}%)  4-19요청 {mid} ({mid * 100 / len(all_rems):.1f}%)  20+요청 연장 {long_ext} ({long_ext * 100 / len(all_rems):.1f}%)')
@@ -726,7 +876,7 @@ def main():
 
     if a.json:
         with open(a.json, 'w', encoding='utf-8') as out:
-            json.dump([{k: v for k, v in s.items() if k != 'path'} for s in per_session], out, ensure_ascii=False, indent=1)
+            json.dump([{k: v for k, v in s.items() if k not in ('path', 'root_key')} for s in per_session], out, ensure_ascii=False, indent=1)
         print(f'\n세션별 원자료: {a.json}')
 
 

@@ -2,8 +2,9 @@
   Claude Code 비대화형 교차 검토/질의 중계 스크립트 (review / ask 전용) — ProtoHarness
 
   실행:
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools/agent-relay.ps1 -Target claude -Role review -Base dev -RunId r1 [-PromptFile <파일>] [-IncludeWorktree] [-Resume <세션ID>] [-Model <모델>] [-Effort medium]
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools/agent-relay.ps1 -Target claude -Role ask -RunId q1 -Prompt "<질문>" [-Resume <세션ID>]
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools/agent-relay.ps1 -Target claude -Role review -Base dev -RunId r1 [-PromptFile <파일>] [-IncludeWorktree] [-Resume <세션ID>] [-Model <모델>] [-Effort high|medium]
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools/agent-relay.ps1 -Target claude -Role ask -RunId q1 -Prompt "<질문>" [-Resume <세션ID>] [-Effort medium]
+    ※ -Effort 생략 시 기본값: -Role review 는 high, -Role ask 는 medium.
 
   안전 제약 (CLAUDE.md §0, §4, §5, §9-2 / docs/RULES/SUBAGENTS.md §7-6):
     - 읽기 전용 검토·질의(review / ask)만 지원한다 (-Role fix 및 자동 왕복 루프 없음).
@@ -52,10 +53,54 @@ param(
 $ErrorActionPreference = 'Stop'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $repoRoot  = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'hooks\sparse-cone.ps1')
 
 function Exit-Guard([string]$msg) {
     [Console]::Error.WriteLine("agent-relay 거부(exit 2): $msg")
     exit 2
+}
+
+function Assert-NoOpenOrcaDispatch {
+    if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        Exit-Guard 'LOCALAPPDATA 환경 변수가 비어 있어 열린 Orca 파견 기록을 확인할 수 없다.'
+    }
+    $dispatchDir = Split-Path -Parent (Get-DispatchRecordPath $repoRoot)
+    if (-not (Test-Path -LiteralPath $dispatchDir)) {
+        return
+    }
+    if (-not (Test-Path -LiteralPath $dispatchDir -PathType Container)) {
+        Exit-Guard "열린 Orca 파견 기록 경로가 폴더가 아니다($dispatchDir)."
+    }
+    try {
+        $allFiles = @(Get-ChildItem -LiteralPath $dispatchDir -File -ErrorAction Stop)
+    }
+    catch {
+        Exit-Guard "열린 Orca 파견 기록 폴더를 읽지 못했다($dispatchDir): $($_.Exception.Message)"
+    }
+    $openRecords = @($allFiles | Where-Object { $_.Name -match '\.json$' })
+    if ($openRecords.Count -eq 0) {
+        return
+    }
+    $details = New-Object System.Collections.Generic.List[string]
+    foreach ($rec in $openRecords) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($rec.FullName, [System.Text.Encoding]::UTF8)
+            if ([string]::IsNullOrWhiteSpace($raw)) {
+                $details.Add("$($rec.Name)(읽기 실패/쓰는 중)")
+                continue
+            }
+            $obj = $raw | ConvertFrom-Json
+            $wt = if ([string]::IsNullOrWhiteSpace([string]$obj.worktree)) { '?' } else { [string]$obj.worktree }
+            $br = if ([string]::IsNullOrWhiteSpace([string]$obj.branch)) { '?' } else { [string]$obj.branch }
+            $ag = if ([string]::IsNullOrWhiteSpace([string]$obj.agent)) { '?' } else { [string]$obj.agent }
+            $st = if ([string]::IsNullOrWhiteSpace([string]$obj.startedAt)) { '?' } else { [string]$obj.startedAt }
+            $details.Add("worktree=$wt, branch=$br, agent=$ag, startedAt=$st")
+        }
+        catch {
+            $details.Add("$($rec.Name)(읽기 실패/쓰는 중)")
+        }
+    }
+    Exit-Guard "열린 Orca 파견이 $($openRecords.Count)건 있다($($details -join ' ; ')). 끝난 뒤 tools/sub-launch.ps1 -Close -Ended -Worktree <경로> 로 닫는다 (docs/RULES/BRANCHING.md §9-4 6)."
 }
 
 function Write-Utf8File([string]$path, [string]$text) {
@@ -778,6 +823,16 @@ if ($TimeoutSec -lt 30) {
     Exit-Guard "-TimeoutSec 는 30 이상이어야 한다. 입력값: $TimeoutSec"
 }
 
+$effectiveEffort = if ($PSBoundParameters.ContainsKey('Effort')) {
+    $Effort
+}
+elseif ($Role -eq 'review') {
+    'high'
+}
+else {
+    'medium'
+}
+
 $basePrompt = ''
 if (-not [string]::IsNullOrWhiteSpace($PromptFile)) {
     if (-not (Test-Path -LiteralPath $PromptFile -PathType Leaf)) {
@@ -806,6 +861,8 @@ try {
     if (-not $lockHeld) {
         Exit-Guard '다른 agent-relay 실행이 이미 진행 중이다. 동시 실행은 금지한다 (SUBAGENTS.md §7-6).'
     }
+
+    Assert-NoOpenOrcaDispatch
 
     # 산출물 폴더는 잠금을 잡은 뒤에 존재를 검사하고 새로 만든다 (이미 있으면 기존 내용을 손대지 않고 exit 2).
     $relayRoot      = Join-Path ([System.IO.Path]::GetTempPath()) 'protoharness-agent-relay'
@@ -862,7 +919,7 @@ try {
             $finalPrompt = Build-ReviewPrompt $basePrompt $diffInfo
         }
 
-        $turn = Invoke-ClaudeReadOnly $Role $finalPrompt $runDir $Resume $Model $Effort $TimeoutSec
+        $turn = Invoke-ClaudeReadOnly $Role $finalPrompt $runDir $Resume $Model $effectiveEffort $TimeoutSec
         $finalExit  = $turn.ExitCode
         $finalError = $turn.Error
 
@@ -920,6 +977,7 @@ try {
         role            = $Role
         includeWorktree = [bool]$IncludeWorktree
         model           = if ([string]::IsNullOrWhiteSpace($Model)) { 'default' } else { $Model }
+        effort          = $effectiveEffort
         exitCode        = $finalExit
         verdict         = $finalVerdict
         sessionId       = if ($turn) { $turn.SessionId } else { $null }
@@ -959,7 +1017,7 @@ try {
         [Console]::Error.WriteLine("agent-relay 계약 위반(exit 12): $finalError")
     }
 
-    Write-Output "agent-relay 완료: target=$Target role=$Role exit=$finalExit verdict=$summaryVerdict session=$($summary.sessionId) duration=$($summary.durationSec)s"
+    Write-Output "agent-relay 완료: target=$Target role=$Role effort=$effectiveEffort exit=$finalExit verdict=$summaryVerdict session=$($summary.sessionId) duration=$($summary.durationSec)s"
     if ($resultWritten) {
         Write-Output "결과 파일: $resultJsonPath"
     }
