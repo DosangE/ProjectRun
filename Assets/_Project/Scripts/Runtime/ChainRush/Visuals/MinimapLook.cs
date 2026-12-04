@@ -18,9 +18,10 @@ namespace ProtoHarness.ChainRush.Visuals
         public const float DefaultTurnLag = 0.25f;
         // M3: the dark disc under the map, faint so the scenery still shows through.
         public static readonly Color Backdrop = new Color(0f, 0f, 0f, 0.35f);
-        // The track is a run of round dots this far apart along each line and this wide, overlapping into a thick line.
+        // The track is a run of round dots this far apart along each line and this wide, overlapping into a thick line
+        // (10 px: the user's play check 2026-12-04 found 7 px "너무 얇아 보여서 … 좀더 굵게").
         public const float TrackSpacing = 2f;
-        public const float TrackDot = 7f;
+        public const float TrackDot = 10f;
         // M8: across a gap the line goes thin and dotted (a GapDot every other sample), and the road's dots stop where
         // their rim would reach into the gap, so even STADIUM's 6 m gap (about 6.5 px at the default scale, less than one
         // TrackDot) shows the road breaking off (Codex review 2026-12-04).
