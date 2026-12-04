@@ -10,6 +10,36 @@
 
 ---
 
+## 2026-12-04 · Orca 묶음 B Phase 1 (feature/orca-bundle-b, PROPOSAL_ORCA_BUNDLE_B.md B1~B6=(a))
+
+- **결정 (사용자 2026-12-04 "ㄱㄱ 서브 작업은 antigravity로 진행하라")**:
+  - `docs/PROPOSAL_ORCA_BUNDLE_B.md` 의 결정 질문 B1~B6 을 모두 권고 `(a)` 로 확정하고, Phase 1(단계 1~4, 비보호 `tools/` 4파일 + `docs/DECISIONS.md`·`docs/HANDOFF.md`)을 Antigravity Orca 서브 세션(`gemini-4-neon-medium`, sparse 트리 `feature/orca-bundle-b`)에서 구현·커밋한다.
+  - **B1=(a)**: `tools/agent-relay.ps1`·`tools/agy-run.ps1` 둘 다 `tools/hooks/sparse-cone.ps1` 을 dot-source 해 `%LOCALAPPDATA%\protoharness\sub-dispatch\` 를 조회하고(폴더 조회 실패·`LOCALAPPDATA` 누락 포함 fail-closed), 정확히 `.json` 으로 끝나는 열린 파견 기록이 1건이라도 있으면 `runDir`·`resumed.txt` 생성 전에 `exit 2` 로 거부하며 stderr 에 파견 요약과 `tools/sub-launch.ps1 -Close -Ended -Worktree <경로>` 안내를 출력한다(`.json.prompt.md`·`.json.launch.txt` 부속 파일 제외).
+  - **B2=(a)**: `tools/agent-relay.ps1` 은 `-Effort` 생략 시(`$PSBoundParameters.ContainsKey('Effort')` 판정) `-Role review` 기본 `high`, `-Role ask` 기본 `medium` 으로 결정하고, `result.json` 에 `effort` 필드와 콘솔 요약에 `effort=<값>` 을 추가한다.
+  - **B3=(a)**: `tools/agy-run.ps1 -Resume` 은 `resumed.txt` 생성 전에 앞 실행 `result.json` 의 `model` 누락·빈 값 또는 이번 `-Model` 과의 불일치(`-cne`)를 각각 전용 stderr 문구와 함께 `exit 2` 로 거부하고, 콘솔 요약에 `model=<값>` 을 추가한다.
+  - **B4=(a)**: `tools/harness-cost.py` 기본 실행은 현행 유지(메인 경로만 집계, `default_root()` str 반환·단일 `--root` git 미호출 계약 유지). `--all-worktrees`(등록된 `git worktree list` 전체 + 삭제된 형제 `-wt-*` 폴더 탐색, git 실패 시 `SystemExit` 로 시끄럽게 종료)와 복수 `--root`(`action='append'`, 미존재 시 `SystemExit`), `--json` 각 행의 `root_label`(같은 basename 충돌 시 `#<6자리 sha1>` 접미사, 절대 경로 미노출, `path`·내부 `root_key` 제외), `(root_key, session)` 기반 세션 경계 구분, `tools/test_harness_cost.py` 회귀 테스트 5건을 추가한다.
+- **이유**: 열린 Orca 파견 중 `agent-relay`·`agy-run` 실행 금지(`docs/RULES/BRANCHING.md:78`)의 반대 방향 강제, 독립 교차 검토(`-Role review`)의 기본 노력 `high` 정합화(`docs/RULES/SUBAGENTS.md:23,34`), `-Resume` 시 모델 변경 실수 차단(`CLAUDE.md` §5), 삭제된 서브 트리를 포함한 워크트리 세션 비용 합산(`docs/RULES/BRANCHING.md:67,84`)을 보호 파일 접촉 없이 Phase 1 으로 분리해 구현한다.
+- **검증 (서브 세션 몫, `Assets/`·`Packages/`·`ProjectSettings/` 무접촉)**:
+  - `python -I tools/test_harness_cost.py -v`: `Ran 16 tests in 0.534s` / `OK` (기존 11건 무수정 통과 + 신규 5건 통과).
+  - `python -I tools/harness-cost.py --since 2026-12-01` (실제 저장소): `세션 4개 (요청 있는 것 4, 건너뜀 120), 서브에이전트 기록 5개, 기간 시작 2026-12-01` (메인 요청 570, 입력 161,847,608).
+  - `python -I tools/harness-cost.py --since 2026-12-01 --all-worktrees` (실제 저장소): `집계 루트 11개 (세션 있는 루트 7개, 미생성/건너뜀 0개): main=4, wt:orca-bundle-b=1, wt-archived:agent-relay-failure-contract=0, wt-archived:circuit-maker-proposal=0, wt-archived:harness-cost-breakdown=1, wt-archived:harness-cost-diet=1, wt-archived:orca-agy-main=3, wt-archived:orca-sub-pilot=1, wt-archived:security-proposal=0, wt-archived:sub-tutorial-proposal=1, wt-archived:trial=0` / `세션 12개 (요청 있는 것 12, 건너뜀 126), 서브에이전트 기록 5개, 기간 시작 2026-12-01` (메인 요청 663, 입력 169,479,414).
+  - PowerShell 5.1 문법·인코딩 검사: `tools/agent-relay.ps1 | BOM=EF BB BF | ParseErrors=0 | HasLfOnly=False`, `tools/agy-run.ps1 | BOM=EF BB BF | ParseErrors=0 | HasLfOnly=False`.
+- **검토 반영 (Claude `claude-opus-5-5` high, `NEEDS_FIX` 지적 3건 — P2 1·P3 2)**:
+  - `[P2]` `tools/harness-cost.py:201-205` — `--all-worktrees` 의 `os.listdir(projects_dir)` `OSError` 를 `names = []` 로 삼키지 않고 `SystemExit(f'harness-cost: 기록 폴더 목록을 읽지 못했다: {projects_dir}: {exc}')` 로 시끄럽게 종료(`:201` `if os.path.isdir(projects_dir):` 로 폴더 미존재 PC 동작은 유지). 회귀 테스트 `tools/test_harness_cost.py:511-525` (`test_all_worktrees_projects_dir_listdir_error_exits_loudly`) 추가.
+  - `[P3]` `tools/harness-cost.py:157-158` — `_dedup_root_entries` 의 `os.path.samefile` `OSError` 를 `pass` 대신 stderr 경고(`harness-cost: 경고: 같은 폴더인지 확인하지 못했다: ...`)로 남기고 계속.
+  - `[P3]` `tools/agent-relay.ps1:68-79`, `tools/agy-run.ps1:65-76` — `Test-Path` 대신 `Get-Item -LiteralPath $dispatchDir -Force -ErrorAction Stop` 을 `try` 로 감싸 `ItemNotFoundException` 일 때만 통과, 그 밖의 예외는 `Exit-Guard`(exit 2 + 원문 메시지), 비폴더는 `$dispatchItem.PSIsContainer` 로 거부.
+  - 검토 반영 검증: `python -I tools/test_harness_cost.py` → `Ran 17 tests in 0.366s` / `OK`; `tools/agent-relay.ps1 | BOM=EF BB BF | ParseErrors=0 | HasLfOnly=False`; `tools/agy-run.ps1 | BOM=EF BB BF | ParseErrors=0 | HasLfOnly=False` (`tools/agent-relay.ps1`·`tools/agy-run.ps1` 미실행).
+- **독립 검토 (`검토: claude`, `tools/agent-relay.ps1 -Role review -Model claude-opus-5-5 -Effort high`)**: 1차 `ae2f180..b2a0f00` → `NEEDS_FIX`(P2 1·P3 2, 위 "검토 반영"), 2차 `b2a0f00..7075b63` → `RELAY-VERDICT: PASS`(검토한 최종 SHA `7075b63`). 2차 참고 P3: PS 5.1 FileSystem provider 가 상위 경로 탐색 권한이 아예 없을 때 `ItemNotFoundException` 으로 보고할 수 있는 드문 한계(흔한 "목록 못 읽음" 은 `Get-ChildItem -ErrorAction Stop` 이 거부), `samefile` 경고 경로 테스트 없음(선택).
+- **메인 세션 실실행 검증 (2026-12-04, 파견 `-Close -Ended` 뒤, `7075b63`)**: 격리(`LOCALAPPDATA`·`TEMP`·`TMP` 를 스크래치로, 자식 `GetTempPath` 확인), PATH 앞에 모의 `claude.cmd`(인자 기록·stdin 소비·정해진 JSON)·모의 `agy.exe`(`whoami.exe` 사본 — 여러 줄 `-p` 를 cmd.exe 가 해석하지 않게 `.cmd` 를 쓰지 않음). 9/9 PASS:
+  - agent-relay: 열린 파견 `.json` 1건 → `exit=2`, runDir 없음, claude 미호출, stderr `…-Close -Ended -Worktree <경로> 로 닫는다`. 부속 파일(`.json.prompt.md`·`.json.launch.txt`)만 → 통과, review 생략 `--effort high`·result.json `effort=high`·콘솔 `effort=high`. ask 생략 `--effort medium`·`effort=medium`. review `-Effort low` → `low`.
+  - agy-run: 열린 파견 → `exit=2`, runDir 없음. `-Resume` 모델 불일치(`prev gemini-4-neon-medium` vs `-Model gemini-4-neon-high`) → `exit=2`, `resumed.txt`·runDir 없음, `앞 실행의 모델(gemini-4-neon-medium)과 이번 -Model(gemini-4-neon-high)이 다르다`. 모델 누락 → `exit=2`, `앞 실행의 결과에 model 이 없다`. 양성 대조군(같은 픽스처, 일치 모델) → 가드 통과(`resumed.txt`·runDir 생성), 모의 agy 가 JSON 을 내지 않아 `exit=13`(예상).
+- **남은 것 / 확인 못 한 것**:
+  - 실제 `agy` 1회 실측(요청서 3-3 4항 "사용자 승인 시") 안 함.
+  - Phase 2 보호 문서(`docs/RULES/SUBAGENTS.md`, `docs/RULES/BRANCHING.md`, 별도 브랜치 `docs/orca-bundle-b-rules`·Claude 세션·Codex 검토 + 사용자 승인).
+  - TOCTOU 경합 한계: `tools/sub-launch.ps1:80`(뮤텍스 확인) ↔ `:186`(`CreateNew` 예약 파일 생성) 구간의 소요 시간 및 실제 동시 시작 경합 여부는 확인 못 했다(완전 직렬화는 보호 파일 `tools/sub-launch.ps1` 별도 합의 대상).
+  - `claude` CLI `raw.json` 내 실제 effort 필드 포함 여부 및 `agy --conversation` 의 모델 변경 허용 여부는 CLI 미실행으로 확인 못 했다.
+- **구현·검토**: `구현: antigravity`, `검토: claude`. 병합은 메인 트리(`dev`, `BRANCHING.md` §9-4 4 경우 A)에서 했고, DECISIONS 충돌(미니맵 항목과 동시 추가)은 기능 브랜치가 아니라 이 병합 커밋에서 풀었다 — 메인 세션이 sparse 트리 파일을 절대 경로로 고치지 않기 위해(§9-4 5).
+
 ## 2026-12-04 · 화면 미니맵 (`feature/ui-minimap`, `PROPOSAL_UI_MINIMAP.md` M1~M3·M5~M9 권고, M4 사용자 변경)
 
 - **결정 (사용자 2026-12-04 "ㄱㄱ", M4 "나 : 흰색 삼각형, 고스트: 회색, 봇전이나 멀티에서의 상대는 구별되는 색으로" → 자리별 고정 색 선택, 플레이 확인 "좋다. 다만 트랙선이 너무 얇아 보여서 이를 좀더 굵게")**:

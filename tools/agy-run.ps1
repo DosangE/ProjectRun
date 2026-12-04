@@ -48,12 +48,62 @@ param(
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $repoRoot = [System.IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot)).TrimEnd([char]92)
+. (Join-Path $PSScriptRoot 'hooks\sparse-cone.ps1')
 $maxRounds = 2
 $maxPromptChars = 20000   # 명령줄 한도(32767자) 안에 든다
 
 function Exit-Guard([string]$msg) {
     [Console]::Error.WriteLine("agy-run 거부(exit 2): $msg")
     exit 2
+}
+
+function Assert-NoOpenOrcaDispatch {
+    if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        Exit-Guard 'LOCALAPPDATA 환경 변수가 비어 있어 열린 Orca 파견 기록을 확인할 수 없다.'
+    }
+    $dispatchDir = Split-Path -Parent (Get-DispatchRecordPath $repoRoot)
+    try {
+        $dispatchItem = Get-Item -LiteralPath $dispatchDir -Force -ErrorAction Stop
+    }
+    catch [System.Management.Automation.ItemNotFoundException] {
+        return
+    }
+    catch {
+        Exit-Guard "열린 Orca 파견 기록 폴더를 확인하지 못했다($dispatchDir): $($_.Exception.Message)"
+    }
+    if (-not $dispatchItem.PSIsContainer) {
+        Exit-Guard "열린 Orca 파견 기록 경로가 폴더가 아니다($dispatchDir)."
+    }
+    try {
+        $allFiles = @(Get-ChildItem -LiteralPath $dispatchDir -File -ErrorAction Stop)
+    }
+    catch {
+        Exit-Guard "열린 Orca 파견 기록 폴더를 읽지 못했다($dispatchDir): $($_.Exception.Message)"
+    }
+    $openRecords = @($allFiles | Where-Object { $_.Name -match '\.json$' })
+    if ($openRecords.Count -eq 0) {
+        return
+    }
+    $details = New-Object System.Collections.Generic.List[string]
+    foreach ($rec in $openRecords) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($rec.FullName, [System.Text.Encoding]::UTF8)
+            if ([string]::IsNullOrWhiteSpace($raw)) {
+                $details.Add("$($rec.Name)(읽기 실패/쓰는 중)")
+                continue
+            }
+            $obj = $raw | ConvertFrom-Json
+            $wt = if ([string]::IsNullOrWhiteSpace([string]$obj.worktree)) { '?' } else { [string]$obj.worktree }
+            $br = if ([string]::IsNullOrWhiteSpace([string]$obj.branch)) { '?' } else { [string]$obj.branch }
+            $ag = if ([string]::IsNullOrWhiteSpace([string]$obj.agent)) { '?' } else { [string]$obj.agent }
+            $st = if ([string]::IsNullOrWhiteSpace([string]$obj.startedAt)) { '?' } else { [string]$obj.startedAt }
+            $details.Add("worktree=$wt, branch=$br, agent=$ag, startedAt=$st")
+        }
+        catch {
+            $details.Add("$($rec.Name)(읽기 실패/쓰는 중)")
+        }
+    }
+    Exit-Guard "열린 Orca 파견이 $($openRecords.Count)건 있다($($details -join ' ; ')). 끝난 뒤 tools/sub-launch.ps1 -Close -Ended -Worktree <경로> 로 닫는다 (docs/RULES/BRANCHING.md §9-4 6)."
 }
 
 function Quote-Arg([string]$arg) {
@@ -311,6 +361,7 @@ try {
         if (-not $held) { $m.Dispose(); Exit-Guard "다른 에이전트 실행이 돌고 있다 ($name)." }
         $locks += $m
     }
+    Assert-NoOpenOrcaDispatch
     if (-not [string]::IsNullOrWhiteSpace($Resume)) {
         if ($Resume -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { Exit-Guard "-Resume 는 앞 실행의 RunId 다. 입력값: '$Resume'" }
         $prevDir = Join-Path $runsRoot $Resume
@@ -325,6 +376,8 @@ try {
         if ($prev.approval -ne $approval) { Exit-Guard "앞 실행의 승인 줄과 다르다: $($prev.approval)" }
         if ($prev.round -ge $maxRounds) { Exit-Guard "왕복은 최대 $maxRounds 번이다 (앞 실행이 $($prev.round)번째)." }
         if ([string]::IsNullOrWhiteSpace($prev.conversationId)) { Exit-Guard '앞 실행에 대화 ID 가 없다.' }
+        if ([string]::IsNullOrWhiteSpace([string]$prev.model)) { Exit-Guard "앞 실행의 결과에 model 이 없다: $prevPath" }
+        if ([string]$prev.model -cne $Model) { Exit-Guard "앞 실행의 모델($($prev.model))과 이번 -Model($Model)이 다르다. 이어 가기는 모델을 바꾸지 않는다." }
         if (Test-Path -LiteralPath $runDir) { Exit-Guard "같은 RunId 의 폴더가 있다: $runDir (새 -RunId 를 쓴다)" }
         # 한 실행은 한 번만 잇는다. CreateNew 라서 두 번째는 실패한다.
         try {
@@ -450,7 +503,7 @@ $prompt
     $resultTemp = Join-Path $runDir 'result.json.tmp'
     [System.IO.File]::WriteAllText($resultTemp, ($result | ConvertTo-Json -Depth 6), $utf8)
     [System.IO.File]::Move($resultTemp, (Join-Path $runDir 'result.json'))
-    Write-Output "agy-run: exit=$exitCode status=$($result.status) role=$Role round=$round/$maxRounds changed=$($changedAllowed -join ',') dir=$runDir"
+    Write-Output "agy-run: exit=$exitCode status=$($result.status) role=$Role model=$Model round=$round/$maxRounds changed=$($changedAllowed -join ',') dir=$runDir"
     foreach ($e in $errors) { [Console]::Error.WriteLine("agy-run: $e") }
     exit $exitCode
 }

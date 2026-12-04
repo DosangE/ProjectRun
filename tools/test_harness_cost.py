@@ -375,5 +375,155 @@ class CliContractTests(unittest.TestCase):
             self.assertIn('sub3.meta.json', err)
 
 
+class WorktreeAggregationTests(unittest.TestCase):
+    def test_all_worktrees_combines_registered_and_archived_and_skips_missing(self):
+        with tempfile.TemporaryDirectory() as home:
+            base = os.path.join(home, 'ws')
+            main_repo = os.path.abspath(os.path.join(base, 'ProtoHarness'))
+            wt_live = os.path.abspath(os.path.join(base, 'ProtoHarness-wt', 'live'))
+            wt_missing = os.path.abspath(os.path.join(base, 'ProtoHarness-wt', 'missing'))
+            wt_archived = os.path.abspath(os.path.join(base, 'ProtoHarness-wt', 'old'))
+
+            with mock.patch.object(hc.os.path, 'expanduser', return_value=home):
+                main_dir = hc._project_dir_for_repo(main_repo)
+                live_dir = hc._project_dir_for_repo(wt_live)
+                archived_dir = hc._project_dir_for_repo(wt_archived)
+                _write_jsonl(os.path.join(main_dir, 's_main.jsonl'), [_assistant('m1', 100, ts='2026-12-01T01:00:00Z')])
+                _write_jsonl(os.path.join(live_dir, 's_live.jsonl'), [_assistant('m2', 200, ts='2026-12-01T02:00:00Z')])
+                _write_jsonl(os.path.join(archived_dir, 's_old.jsonl'), [_assistant('m3', 300, ts='2026-12-01T03:00:00Z')])
+
+                porcelain = (
+                    f'worktree {main_repo}\x00HEAD aaa\x00branch refs/heads/dev\x00\x00'
+                    f'worktree {wt_live}\x00HEAD bbb\x00branch refs/heads/feature/a\x00\x00'
+                    f'worktree {wt_missing}\x00HEAD ccc\x00branch refs/heads/feature/b\x00\x00'
+                ).encode('utf-8')
+                fake = mock.Mock(returncode=0, stdout=porcelain, stderr=b'')
+                out_json = os.path.join(home, 'out.json')
+                with mock.patch.object(hc.subprocess, 'run', return_value=fake):
+                    code, out, err = _run_cli(['--all-worktrees', '--json', out_json])
+
+            self.assertEqual(code, 0, err)
+            self.assertIn('집계 루트 3개 (세션 있는 루트 3개, 미생성/건너뜀 1개)', out)
+            with open(out_json, encoding='utf-8') as f:
+                rows = json.load(f)
+            self.assertEqual(len(rows), 3)
+            by_sid = {r['session']: r['root_label'] for r in rows}
+            self.assertEqual(by_sid, {
+                's_main': 'main',
+                's_live': 'wt:live',
+                's_old': 'wt-archived:old',
+            })
+            for r in rows:
+                self.assertNotIn('path', r)
+                self.assertNotIn('root_key', r)
+
+    def test_all_worktrees_git_failure_exits_loudly(self):
+        fake_fail = mock.Mock(returncode=128, stdout=b'', stderr=b'fatal: not a git repository')
+        with mock.patch.object(hc.subprocess, 'run', return_value=fake_fail):
+            code, _, err = _run_cli(['--all-worktrees'])
+        self.assertNotEqual(code, 0)
+        self.assertIn('git worktree list 실패', err)
+
+        with mock.patch.object(hc.subprocess, 'run', side_effect=hc.subprocess.TimeoutExpired('git', 5)):
+            code, _, err = _run_cli(['--all-worktrees'])
+        self.assertNotEqual(code, 0)
+        self.assertIn('git worktree list 실행 실패', err)
+
+    def test_same_basename_worktrees_disambiguate_label_and_session_key(self):
+        with tempfile.TemporaryDirectory() as home:
+            base = os.path.join(home, 'ws')
+            main_repo = os.path.abspath(os.path.join(base, 'ProtoHarness'))
+            wt_a = os.path.abspath(os.path.join(base, 'ProtoHarness-wt', 'task'))
+            wt_b = os.path.abspath(os.path.join(base, 'orca', 'task'))
+
+            with mock.patch.object(hc.os.path, 'expanduser', return_value=home):
+                dir_a = hc._project_dir_for_repo(wt_a)
+                dir_b = hc._project_dir_for_repo(wt_b)
+                _write_jsonl(os.path.join(dir_a, 'same-sid.jsonl'), [
+                    _assistant('m1', 100, [{'type': 'text', 'text': '새 세션 권장: 완료'}], ts='2026-12-01T01:00:00Z'),
+                ])
+                _write_jsonl(os.path.join(dir_b, 'same-sid.jsonl'), [
+                    _assistant('m2', 200, ts='2026-12-01T02:00:00Z'),
+                ])
+
+                porcelain = (
+                    f'worktree {main_repo}\x00HEAD aaa\x00\x00'
+                    f'worktree {wt_a}\x00HEAD bbb\x00\x00'
+                    f'worktree {wt_b}\x00HEAD ccc\x00\x00'
+                ).encode('utf-8')
+                fake = mock.Mock(returncode=0, stdout=porcelain, stderr=b'')
+                out_json = os.path.join(home, 'out.json')
+                with mock.patch.object(hc.subprocess, 'run', return_value=fake):
+                    code, out, err = _run_cli(['--all-worktrees', '--json', out_json])
+
+            self.assertEqual(code, 0, err)
+            self.assertIn('종료 시각 이후 새 세션 시작 1/1개', out)
+            with open(out_json, encoding='utf-8') as f:
+                rows = json.load(f)
+            self.assertEqual(len(rows), 2)
+            labels = [r['root_label'] for r in rows]
+            self.assertEqual(len(set(labels)), 2)
+            for lbl in labels:
+                self.assertRegex(lbl, r'^wt:task#[0-9a-f]{6}$')
+                self.assertNotIn(home, lbl)
+                self.assertNotIn(os.sep, lbl)
+
+    def test_multiple_explicit_roots_and_dedup_and_missing_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            dir_a = os.path.join(td, 'root_a')
+            dir_b = os.path.join(td, 'root_b')
+            missing = os.path.join(td, 'does_not_exist')
+            _write_jsonl(os.path.join(dir_a, 'sa.jsonl'), [_assistant('m1', 100, ts='2026-12-01T01:00:00Z')])
+            _write_jsonl(os.path.join(dir_b, 'sb.jsonl'), [_assistant('m2', 200, ts='2026-12-01T02:00:00Z')])
+
+            out_json = os.path.join(td, 'out.json')
+            with mock.patch.object(hc.subprocess, 'run') as mrun:
+                code, out, err = _run_cli(['--root', dir_a, '--root', dir_b, '--root', dir_a, '--json', out_json])
+            self.assertEqual(code, 0, err)
+            mrun.assert_not_called()
+            self.assertIn('집계 루트 2개 (세션 있는 루트 2개, 미생성/건너뜀 0개)', out)
+            with open(out_json, encoding='utf-8') as f:
+                rows = json.load(f)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual({r['root_label'] for r in rows}, {'root_a', 'root_b'})
+
+            with mock.patch.object(hc.subprocess, 'run') as mrun:
+                code, _, err = _run_cli(['--root', dir_a, '--root', missing])
+            self.assertNotEqual(code, 0)
+            self.assertIn('세션 기록 폴더가 없다', err)
+            mrun.assert_not_called()
+
+    def test_json_alias_guard_covers_all_roots(self):
+        with tempfile.TemporaryDirectory() as td:
+            dir_a = os.path.join(td, 'root_a')
+            dir_b = os.path.join(td, 'root_b')
+            _write_jsonl(os.path.join(dir_a, 'sa.jsonl'), [_assistant('m1', 100)])
+            inp_b = os.path.join(dir_b, 'sb.jsonl')
+            _write_jsonl(inp_b, [_assistant('m2', 200)])
+            with open(inp_b, encoding='utf-8') as f:
+                before = f.read()
+            code, _, err = _run_cli(['--root', dir_a, '--root', dir_b, '--json', inp_b])
+            self.assertNotEqual(code, 0)
+            self.assertIn('겹친다', err)
+            with open(inp_b, encoding='utf-8') as f:
+                self.assertEqual(f.read(), before)
+
+    def test_all_worktrees_projects_dir_listdir_error_exits_loudly(self):
+        with tempfile.TemporaryDirectory() as home:
+            base = os.path.join(home, 'ws')
+            main_repo = os.path.abspath(os.path.join(base, 'ProtoHarness'))
+            projects_dir = os.path.join(home, '.claude', 'projects')
+            os.makedirs(projects_dir, exist_ok=True)
+            porcelain = f'worktree {main_repo}\x00HEAD aaa\x00branch refs/heads/dev\x00\x00'.encode('utf-8')
+            fake = mock.Mock(returncode=0, stdout=porcelain, stderr=b'')
+            with mock.patch.object(hc.os.path, 'expanduser', return_value=home), \
+                 mock.patch.object(hc.subprocess, 'run', return_value=fake), \
+                 mock.patch.object(hc.os, 'listdir', side_effect=PermissionError('access denied')):
+                code, _, err = _run_cli(['--all-worktrees'])
+            self.assertNotEqual(code, 0)
+            self.assertIn('기록 폴더 목록을 읽지 못했다', err)
+            self.assertIn(projects_dir, err)
+
+
 if __name__ == '__main__':
     unittest.main()
