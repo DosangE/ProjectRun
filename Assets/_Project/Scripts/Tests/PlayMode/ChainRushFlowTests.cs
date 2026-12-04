@@ -10,6 +10,7 @@ using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
+using ProtoHarness.ChainRush.Tutorial;
 using ProtoHarness.ChainRush.Visuals;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -1053,6 +1054,85 @@ namespace ProtoHarness.Tests.PlayMode
             {
                 Time.timeScale = scale;
             }
+        }
+
+        // ---- the minimap (docs/PROPOSAL_UI_MINIMAP.md) ------------------------------------------------------
+
+        // Waits for a repaint that drew the minimap (OnGUI runs in play mode tests; NightUi_Style_KeepsItsColourUnderTheMouse).
+        private static IEnumerator WaitForMinimap(ChainRushHud hud)
+        {
+            float deadline = Time.realtimeSinceStartup + 3f;
+            while (!hud.MinimapShown && Time.realtimeSinceStartup < deadline) yield return null;
+        }
+
+        // A single race (user 2026-12-02): the map is up from the countdown with the track and the best's ghost near the
+        // start; Tab moves it to the other side, kept in the settings; paused it is down and Tab is refused.
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Race_Minimap_UpFromTheCountdownWithTheGhost_TabMovesIt_DownWhenPaused()
+        {
+            var store = new GameSettings("ChainRush.Test.FlowMinimap.");
+            store.Clear();
+            try
+            {
+                var trace = new GhostTrace();
+                for (int i = 0; i < 40; i++) trace.Add(new Vector3(i * 0.5f, 1f, 3f), i * 2f);
+                ghosts.Save(Stadium().name, SpeedClass.Fast, trace);
+                RaceLaunch.Request(new RaceSetup(Stadium(), "STADIUM", "", RaceMode.Single, SpeedClass.Fast, runner));
+                RaceAssembler assembler = null;
+                yield return Load(RacePath, scene => assembler = Find<RaceAssembler>(scene));
+                assembler.Records = TestRecords();
+                assembler.Ghosts = ghosts;
+                Scene race = assembler.gameObject.scene;
+                ChainRushGame game = Find<ChainRushGame>(race);
+                ChainRushHud hud = Find<ChainRushHud>(race);
+                hud.Settings = store;
+                yield return WaitForMinimap(hud);
+                Assert.That(game.IsCountingDown, Is.True, "The map is up before the start.");
+                Assert.That(hud.MinimapShown, Is.True);
+                Assert.That(hud.MinimapTrackDots, Is.GreaterThan(0));
+                Assert.That(assembler.HasGhost, Is.True);
+                Assert.That(hud.MinimapGhosts, Is.EqualTo(1), "The ghost waits at the start, inside the map.");
+                Assert.That(hud.MinimapOpponents, Is.Zero, "A single race has no opponents.");
+
+                Assert.That(store.MinimapLeft, Is.False, "On the right until moved.");
+                hud.ToggleMinimapSide();
+                Assert.That(store.MinimapLeft, Is.True);
+                Assert.That(new GameSettings("ChainRush.Test.FlowMinimap.").MinimapLeft, Is.True, "Kept for the next race.");
+
+                game.StartRun();
+                yield return null;
+                Assert.That(hud.ShowsMinimap, Is.True, "Up while running.");
+                game.TogglePause();
+                yield return null;
+                yield return null;
+                Assert.That(hud.ShowsMinimap, Is.False);
+                Assert.That(hud.MinimapShown, Is.False, "Down while paused.");
+                Assert.Throws<InvalidOperationException>(() => hud.ToggleMinimapSide(), "Tab does not move a map that is down.");
+                Assert.That(store.MinimapLeft, Is.True);
+            }
+            finally
+            {
+                store.Clear();
+            }
+        }
+
+        // The tutorial's arena is not a track to find the way round (M7): no minimap there.
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Race_Tutorial_HasNoMinimap()
+        {
+            RaceLaunch.Request(TutorialCourse.Setup(runner, null, 0));
+            RaceAssembler assembler = null;
+            yield return Load(RacePath, scene => assembler = Find<RaceAssembler>(scene));
+            Scene race = assembler.gameObject.scene;
+            ChainRushGame game = Find<ChainRushGame>(race);
+            ChainRushHud hud = Find<ChainRushHud>(race);
+            Assert.That(Find<CircuitRace>(race).IsArena, Is.True);
+            assembler.Tutorial.CloseBriefing();
+            yield return null;
+            yield return null;
+            Assert.That(game.IsRunning, Is.True);
+            Assert.That(hud.ShowsMinimap, Is.False);
+            Assert.That(hud.MinimapShown, Is.False);
         }
 
         // Runner art 3·4 (docs/PROPOSAL_RUNNER_UNITY.md "복제본 처리"): the ghost is a still copy of the runner's skinned
