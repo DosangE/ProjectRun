@@ -277,7 +277,7 @@ namespace ProtoHarness.ChainRush.Visuals
                 float padShare = FeedbackLook.PadShare(game.Racer.BoostZoneCarrySpeed, player.RunSpeed, player.BoostZoneSpeed);
                 speedTrails.Present(SpeedTrails.StyleOf(swingTail, booster, padShare > 0f), padShare, player.Facing, now, player.IsDrafting);
             }
-            bool ready = AllowPoleReady && grapple.HasPoleCandidate && !grapple.IsAttached && !player.IsSwinging;
+            bool ready = AllowPoleReady && grapple.HasPoleCandidate && !grapple.IsAttached && !player.IsSwinging && !player.IsHookCoolingDown;
             poleReady.Update(ready, now);
             rings[ReadyRing].enabled = ready;
             if (ready)

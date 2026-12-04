@@ -10,6 +10,26 @@
 
 ---
 
+## 2026-12-04 · 3D 봉 준비 링 가림 수정 · 튜토리얼 표시 개선 (`feature/tutorial-visuals`, `PROPOSAL_TUTORIAL_VISUALS.md` T1(a)·T2(a)·T3(c)·T4(a))
+
+- **결정 (사용자 2026-12-03 "진행하라" / "좋네 이대로 ㄱㄱ claude 리뷰말고 codex나 antigravity로 리뷰돌려", 2026-12-04 "둘다 권고대로 진행")**:
+  - Antigravity 메인 세션(`gemini-4-neon-medium`)에서 `PROPOSAL_TUTORIAL_VISUALS.md`의 4개 항목(T1(a) 띠 반지름 `SwingLook.BiteBandRadius` 상수화 + 링 최소 반지름 1.60 m·굵기 0.15 m, T2(a) 코드 기반 "위에서 본 러너" 아이콘·그림별 진행 방향 앞코·Drive 빛기둥, T3(c) `TutorialDirector.GoalColor` 보라 `(0.84, 0.42, 1)` + HUD 꺾쇠 `GOAL` 라벨 + 안내 문구 갱신, T4(a) 튜토리얼 이동 단계 0~2 3D 링 숨김)을 구현한다.
+  - 동시에 Antigravity Orca 서브 세션(`gemini-4-neon-medium`, sparse 트리)으로 Orca 묶음 B 요청서 초안(`docs/PROPOSAL_ORCA_BUNDLE_B.md`)을 병렬 작성한다.
+  - 병합 전 독립 교차 검토는 사용자 지시에 따라 Codex(`codex --sandbox read-only review --base dev`, `gpt-6.2-sol` high)로 수행한다.
+- **이유**: 기존 준비 링(맥동 0.98~1.274 m)이 걸림 띠(반지름 1.28 m) 안에 묻혀 안 보이던 문제, 이동 단계 3D 링 노출, 금색 목표 대 노란 봉 혼동, 설명 그림 러너/앞코 불일치를 시뮬·씬·프리팹 변경 없이 표현·HUD 계층에서 일괄 해소한다.
+- **Codex 리뷰 반영 (`구현: antigravity`, `검토: codex`)**:
+  - `[P2]` `ControlFeedback.cs:280` — 접촉 후 0.5 s 재걸기 쿨타임 동안 HUD 마름모는 회색인데 커진 3D 준비 링이 노랗게 맥동하는 모순을 막기 위해 `!player.IsHookCoolingDown` 가드 추가.
+  - `[P3]` `ChainRushHud.cs:656-658` — 화면 가장자리 바로 안쪽 `GOAL` 글자 클리핑(기존 `DrawPinnedTarget` 중심점 판정 구조, 이번 범위 밖으로 보류).
+- **검증 (에디터 6000.3.19f1, `Assets/` 13파일 변경, 시뮬·씬·프리팹 무변경)**:
+  - 컴파일 에러 0 (`Unity_RunCommand` + `Unity_GetConsoleLogs`).
+  - EditMode (`!Enemy`): `2026-12-03T07:40:09Z`, `testcasecount=519 result=Passed passed=519 failed=0 skipped=0`.
+  - PlayMode 1차(전체 묶음 시도): 그래픽 드라이버 업데이트로 `GfxTaskExecutorD3D12::DoPresent` 크래시 중단(XML 미갱신). 에디터 재시작 후 분할 재실행.
+  - PlayMode 2차(핵심 — `ChainRushTutorialTests`, `ChainRushCircuitTests.Scene_CornerPoles_*`, `ChainRushPresentationTests`, `ChainRushTests.ControlFeedback_PoleWithinReach_ShowsReadyRingAndHidesWhenPaused`, `!Device,!Enemy,!NetEndReplay,!^Lap$`): `2026-12-03T07:48:29Z`, `testcasecount=46 result=Passed passed=46 failed=0 skipped=0`.
+  - PlayMode 3차(나머지 영향 범위 — `ChainRushInputSourceTests`, `ChainRushRoadTests`, `ChainRushBotRaceTests`, `ChainRushFlowTests` HUD 6종, `!Device,!Enemy,!NetEndReplay,!^Lap$`): `2026-12-03T07:52:14Z`, `testcasecount=48 result=Passed passed=48 failed=0 skipped=0`.
+  - PlayMode 4차(`ControlFeedback.cs` 쿨타임 가드 반영 후 — `ChainRushPresentationTests`, `ChainRushTests.ControlFeedback_PoleWithinReach_ShowsReadyRingAndHidesWhenPaused`, `ChainRushTutorialTests.ControlFeedback_PoleReadyRing_ShowsFromTheSwingStageOn`): `2026-12-04T04:43:59Z`, `testcasecount=20 result=Passed passed=20 failed=0 skipped=0`.
+  - 전후 비교 캡처(Unity 미리보기 URP 렌더 `ring_before.png`/`ring_after.png` — `localScale`이 `widthMultiplier`에 곱해지지 않음 확인; IMGUI `tutorial_ui_compare.png` — 목표/봉 마크·설명 그림 5종 확인, 사용자 승인 "좋네 이대로 ㄱㄱ").
+- **남은 것 / 확인 못 한 것**: 실제 플레이 화면에서 링 크기·굵기·보라 목표 색·밝은 트랙 대비 확인, `Goal` 그림 빛기둥과 `GOAL` 글자 겹침·가장자리 `GOAL` 클리핑(P3, 선택), 리뷰 수정 커밋 재리뷰(선택), 에디터 6000.3.25f1 확인.
+
 ## 2026-12-03 · STADIUM 장식 보충·경량화 및 Blender `StadiumKit` (`feature/stadium-decor`, `PROPOSAL_STADIUM_DECOR.md` S1~S3=(a), S4=(b))
 
 - **결정 (사용자 2026-12-03 "3.으로 하는데 1번의 장식 보충으로 하자 blender도 사용하게될거고 unity에 적용도 해야하니 unity 구현도 되겠네" / "추천대로 3번도 허용, 켜놨다")**:
