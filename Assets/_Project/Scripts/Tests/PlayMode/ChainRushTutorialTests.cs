@@ -8,6 +8,7 @@ using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Flow.Lobby;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Tutorial;
+using ProtoHarness.ChainRush.Visuals;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -369,6 +370,21 @@ namespace ProtoHarness.Tests.PlayMode
             bool taught = stage >= 3;
             Assert.That(race.Director.CurrentStage.UsesThePole, Is.EqualTo(taught));
             Assert.That(race.Hud.OffersPole, Is.EqualTo(taught), $"stage {stage}");
+        }
+
+        // The 3D ready ring follows the same tutorial stage gate as the HUD pole mark (PROPOSAL_TUTORIAL_VISUALS T4a).
+        [UnityTest]
+        public IEnumerator ControlFeedback_PoleReadyRing_ShowsFromTheSwingStageOn([Values(0, 1, 2, 3, 4, 5)] int stage)
+        {
+            Race race = null;
+            yield return Start(stage, made => race = made);
+            yield return StartStage(race);
+            for (int frame = 0; frame < 3; frame++) yield return null;
+            Assert.That(race.Grapple.HasPoleCandidate, Is.True, "The floor offers the pole here.");
+            bool taught = stage >= 3;
+            ControlFeedback feedback = race.Hud.GetComponent<ControlFeedback>();
+            Assert.That(feedback, Is.Not.Null);
+            Assert.That(feedback.PoleReadyShown, Is.EqualTo(taught), $"stage {stage}");
         }
 
         // ---- helpers -------------------------------------------------------------------------------------

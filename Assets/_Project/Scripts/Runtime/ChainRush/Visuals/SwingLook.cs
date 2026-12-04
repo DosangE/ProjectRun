@@ -26,6 +26,8 @@ namespace ProtoHarness.ChainRush.Visuals
         public const float PoleHeight = 20f;
         public const float PoleDepth = 20f;
         public const float PoleThickness = 1.6f;
+        // Radius of the cylinder band where the chain bites (CircuitScenery.PlacePoles, SwingEffects, FeedbackLook).
+        public const float BiteBandRadius = PoleThickness * 0.8f;
         public const float BiteHeight = 18f;
 
         // Where the chain meets a pole whose point is pole (Centerline.TryFindPole, RacerState.SwingCenter).

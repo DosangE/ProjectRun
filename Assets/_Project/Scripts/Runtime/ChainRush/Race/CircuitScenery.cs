@@ -274,7 +274,7 @@ namespace ProtoHarness.ChainRush.Race
                 VisualPart(PrimitiveType.Sphere, "Cap", pole.transform, lightMaterial,
                     Vector3.up * SwingLook.PoleHeight, Vector3.one * (SwingLook.PoleThickness * 2f));
                 VisualPart(PrimitiveType.Cylinder, "Bite band", pole.transform, railMaterial,
-                    Vector3.up * SwingLook.BiteHeight, new Vector3(SwingLook.PoleThickness * 1.6f, 0.25f, SwingLook.PoleThickness * 1.6f));
+                    Vector3.up * SwingLook.BiteHeight, new Vector3(SwingLook.BiteBandRadius * 2f, 0.25f, SwingLook.BiteBandRadius * 2f));
                 poles.Add(pole);
             }
         }

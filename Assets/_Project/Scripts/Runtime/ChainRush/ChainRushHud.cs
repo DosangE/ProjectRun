@@ -30,6 +30,8 @@ namespace ProtoHarness.ChainRush
         private GUIStyle button;
         private GUIStyle waiting;
         private GUIStyle poleKey;
+        private GUIStyle goalLabel;
+        private GUIStyle goalLabelShadow;
         private GUIStyle cue;
         private GUIStyle pauseItem;
         private Font font;
@@ -227,14 +229,16 @@ namespace ProtoHarness.ChainRush
             FeedbackLook.PadShare(game.Racer.BoostZoneCarrySpeed, player.RunSpeed, player.BoostZoneSpeed)) : 0f;
         // How open the air parting for a draft is, 0 without one and 1 under its boost.
         public float DraftWind => game.IsRunning ? feedback.DraftWind : 0f;
+        private bool PoleAllowed => Tutorial == null || Tutorial.CurrentStage.UsesThePole;
         // Whether the HUD marks a pole to hook: one is in reach, unless a tutorial stage before the pole is taught.
-        public bool OffersPole => grapple.HasPoleCandidate && (Tutorial == null || Tutorial.CurrentStage.UsesThePole);
+        public bool OffersPole => grapple.HasPoleCandidate && PoleAllowed;
         // 1 the moment a grapple misses, 0 once the shake is over.
         public float MissShake => game.IsRunning ? FeedbackLook.Fade(feedback.SinceMiss(Time.time), FeedbackLook.MissShakeTime) : 0f;
 
         private void Update()
         {
             respawn.Update(player.IsRespawning, Time.time);
+            feedback.AllowPoleReady = PoleAllowed;
             if (Tutorial != null && Tutorial.IsBriefing)
             {
                 var keys = Keyboard.current;
@@ -337,6 +341,10 @@ namespace ProtoHarness.ChainRush
             waiting.alignment = TextAnchor.MiddleCenter;
             poleKey = NightUi.Style(displayFont, 17, Ink, FontStyle.Bold);
             poleKey.alignment = TextAnchor.MiddleCenter;
+            goalLabel = NightUi.Style(displayFont, 15, GoalColor, FontStyle.Bold);
+            goalLabel.alignment = TextAnchor.MiddleCenter;
+            goalLabelShadow = NightUi.Style(displayFont, 15, Ink, FontStyle.Bold);
+            goalLabelShadow.alignment = TextAnchor.MiddleCenter;
             pauseItem = Style(22, Color.white, FontStyle.Bold);
             pauseItem.alignment = TextAnchor.MiddleCenter;
             cue = NightUi.Style(displayFont, CueDrawSize, Mint, FontStyle.BoldAndItalic);
@@ -638,9 +646,17 @@ namespace ProtoHarness.ChainRush
         // What a pinned target draws: the tutorial's goal square, the pole offered to hook, or the pole hooked.
         private enum Mark { Goal, Pole, PoleHooked }
 
+        private const string GoalMarkLabel = "GOAL";
+
         private void DrawMark(Mark mark, float x, float y, float size, Color color)
         {
-            if (mark == Mark.Goal) DrawTarget(x, y, size, color, 0f);
+            if (mark == Mark.Goal)
+            {
+                DrawTarget(x, y, size, color, 0f);
+                float half = FeedbackLook.TargetHalf * size;
+                GUI.Label(new Rect(x - half + 1f, y - half + 1f, half * 2f, half * 2f), GoalMarkLabel, goalLabelShadow);
+                GUI.Label(new Rect(x - half, y - half, half * 2f, half * 2f), GoalMarkLabel, goalLabel);
+            }
             else DrawPoleMark(x, y, size, color, mark == Mark.Pole ? poleKey : null);
         }
 

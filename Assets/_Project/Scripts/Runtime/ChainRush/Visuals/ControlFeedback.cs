@@ -68,6 +68,7 @@ namespace ProtoHarness.ChainRush.Visuals
         private float padAt;
         private bool initialized;
 
+        public bool AllowPoleReady { get; set; } = true;
         public bool PoleReadyShown => rings != null && rings[ReadyRing].enabled;
         public bool TrailEmitting => speedTrails != null && speedTrails.BoostTailEmitting;
         public bool SwingSparksEmitting => swingEffects != null && swingEffects.SparksEmitting;
@@ -155,6 +156,7 @@ namespace ProtoHarness.ChainRush.Visuals
                 rings[i] = MakeLine("Feedback ring " + i, CirclePoints, true);
                 rings[i].SetPositions(circle);
             }
+            rings[ReadyRing].widthMultiplier = FeedbackLook.PoleReadyWidth;
             speedTrails = new SpeedTrails(runner, material);
             swingEffects = new SwingEffects(effectsRoot.transform, material);
             initialized = true;
@@ -275,7 +277,7 @@ namespace ProtoHarness.ChainRush.Visuals
                 float padShare = FeedbackLook.PadShare(game.Racer.BoostZoneCarrySpeed, player.RunSpeed, player.BoostZoneSpeed);
                 speedTrails.Present(SpeedTrails.StyleOf(swingTail, booster, padShare > 0f), padShare, player.Facing, now, player.IsDrafting);
             }
-            bool ready = grapple.HasPoleCandidate && !grapple.IsAttached && !player.IsSwinging;
+            bool ready = AllowPoleReady && grapple.HasPoleCandidate && !grapple.IsAttached && !player.IsSwinging && !player.IsHookCoolingDown;
             poleReady.Update(ready, now);
             rings[ReadyRing].enabled = ready;
             if (ready)
@@ -283,8 +285,7 @@ namespace ProtoHarness.ChainRush.Visuals
                 Vector3 bite = SwingLook.PoleBite(grapple.PoleCandidate);
                 float since = poleReady.Since(now);
                 rings[ReadyRing].transform.SetPositionAndRotation(bite, Quaternion.identity);
-                rings[ReadyRing].transform.localScale = Vector3.one *
-                    ((SwingLook.PoleThickness * 0.5f + 0.18f) * FeedbackLook.PoleScale(since));
+                rings[ReadyRing].transform.localScale = Vector3.one * FeedbackLook.PoleReadyRadius(since);
                 // The same action yellow as the pole's mark on the HUD (ChainRushHud.DrawPoleMark).
                 Color color = Color.Lerp(NightUi.Action, Color.white, FeedbackLook.Fade(since, FeedbackLook.PoleEnterTime));
                 color.a = 0.8f;

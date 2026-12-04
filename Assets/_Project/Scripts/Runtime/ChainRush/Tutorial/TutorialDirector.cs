@@ -15,7 +15,8 @@ namespace ProtoHarness.ChainRush.Tutorial
         private const float BeaconHeight = 30f;
         private const float BeaconThickness = 0.7f;
         private const float ZoneHeight = 0.04f;
-        public static readonly Color GoalColor = new Color(1f, 0.78f, 0.22f);
+        // Vivid violet, distinct from the pole's yellow (NightUi.Action), boost mint (NightUi.Accent), and coral (PROPOSAL_TUTORIAL_VISUALS T3c).
+        public static readonly Color GoalColor = new Color(0.84f, 0.42f, 1f);
 
         private ChainRushGame game;
         private RunnerMotor player;

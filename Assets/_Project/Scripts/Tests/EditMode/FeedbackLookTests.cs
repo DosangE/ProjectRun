@@ -80,6 +80,20 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
+        public void PoleReadyRadius_StaysOutsideBiteBandAcrossPulseAndEntry()
+        {
+            float halfWidth = FeedbackLook.PoleReadyWidth * 0.5f;
+            for (float since = 0f; since <= 2f; since += 0.005f)
+            {
+                float radius = FeedbackLook.PoleReadyRadius(since);
+                Assert.That(radius - halfWidth, Is.GreaterThan(SwingLook.BiteBandRadius), $"since {since} s");
+            }
+            Assert.Throws<ArgumentOutOfRangeException>(() => FeedbackLook.PoleReadyRadius(float.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => FeedbackLook.PoleReadyRadius(float.PositiveInfinity));
+            Assert.Throws<ArgumentOutOfRangeException>(() => FeedbackLook.PoleReadyRadius(float.NegativeInfinity));
+        }
+
+        [Test]
         public void PinToEdge_MarkTooLargeForTheScreen_Throws()
             => Assert.Throws<ArgumentOutOfRangeException>(() =>
                 FeedbackLook.PinToEdge(new Vector2(5000f, 450f), 1600f, 900f, FeedbackLook.EdgeShape.Square, 500f, 500f, out _));

@@ -346,6 +346,20 @@ namespace ProtoHarness.Tests.PlayMode
             yield return null;
         }
 
+        [UnityTest]
+        public IEnumerator Scene_CornerPoles_BiteBandRadiusMatchesSwingLook()
+        {
+            yield return null;
+            Assert.That(circuit.PoleCount, Is.GreaterThan(0));
+            for (int i = 0; i < circuit.PoleCount; i++)
+            {
+                Transform band = circuit.transform.Find("Corner pole " + i)?.Find("Bite band");
+                Assert.That(band, Is.Not.Null, $"Corner pole {i} bite band");
+                Assert.That(band.lossyScale.x * 0.5f, Is.EqualTo(SwingLook.BiteBandRadius).Within(1e-3f), $"Pole {i} band radius X");
+                Assert.That(band.lossyScale.z * 0.5f, Is.EqualTo(SwingLook.BiteBandRadius).Within(1e-3f), $"Pole {i} band radius Z");
+            }
+        }
+
         // R5: a pole model stands on every arc's center (the simulation's pole), tall and thick enough to see, its band
         // where the chain bites, with no collider; on the straight before an arc the HUD is offered that pole, mid-straight
         // none, and on the start line (the last arc's end) the last arc's.
