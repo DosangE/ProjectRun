@@ -10,6 +10,21 @@
 
 ---
 
+## 2026-12-04 · 화면 미니맵 (`feature/ui-minimap`, `PROPOSAL_UI_MINIMAP.md` M1~M3·M5~M9 권고, M4 사용자 변경)
+
+- **결정 (사용자 2026-12-04 "ㄱㄱ", M4 "나 : 흰색 삼각형, 고스트: 회색, 봇전이나 멀티에서의 상대는 구별되는 색으로" → 자리별 고정 색 선택, 플레이 확인 "좋다. 다만 트랙선이 너무 얇아 보여서 이를 좀더 굵게")**:
+  - 서킷 레이스(싱글·봇전)의 카운트다운~주행 중, 튜토리얼 아레나·테스트 작업대 제외, 화면 좌/우 중앙에 반경 120 m·지름 260 px 원형 미니맵. 카메라 방향이 위, 0.25 s 지연(처음 보일 때·복귀 컷·새 카운트다운·틱 감소 때 즉시 맞춤). `Tab`(보일 때만)으로 자리 전환 → `GameSettings.MinimapLeft`, 디스크 저장은 미니맵이 내려갔을 때·`OnDestroy`.
+  - 그림: 반투명 검은 원 바탕, 트랙(본선·지름길·SKYWAY 고가 deck)은 2 m 간격 둥근 점 **10 px**(처음 7 px, 사용자 플레이 확인 뒤 굵게), 갭은 3 px 점선이고 길 점은 테두리가 갭에 닿지 않게 멈춘다. 고스트 회색·상대 자리별 6색(`MinimapLook.OpponentColor`)·나 흰 삼각형, 모두 잉크 테두리. 러너 `lobbyColor` 는 OMEGA 거의 검정·THETA 회청색이라 쓰지 않았다.
+  - IMGUI `GUI.DrawTexture`(원 텍스처 2장, `Awake` 생성·`OnDestroy` 파괴)로 `EventType.Repaint` 에서만 그린다. 트랙 점은 `Start` 에서 캐시(트랙·배율이 바뀔 때만 다시). 테스트 작업대 문구 `SKYLINE TRIAL` → `TEST BENCH`.
+- **이유**: 사용자 구상(2026-12-02) 그대로. 계획과 달라진 곳(선 조각 대신 점, 미니맵 그리는 순서 한 칸 앞, 저장 시점을 HUD 안에서)은 `PROPOSAL_UI_MINIMAP.md` 6절.
+- **리뷰 (`구현: claude`, `검토: codex`; `unity-reviewer` Tier 2 체크리스트 1회)**: `unity-reviewer` 차단 0·권고 6, Codex `adversarial-review` needs-attention medium 4. 반영(`a804462`): STADIUM 6 m 갭이 실선으로 보임(Codex ①), 결과 화면 Repaint 없이 재시작하면 옛 각도(Codex ②), 첫 Repaint 캐시 할당(Codex ③), 반경 ≤ 0 이 조용히 틀림(리뷰 1), `MinimapYaw` 미사용·재초기화 미검증(리뷰 2 — 재시작 뒤 첫 각도 단언 추가). 반영 안 함: 실제 Tab 키 장치 입력 테스트·`Save` 호출 단언(Codex ④·리뷰 3 — 승인 계획이 "HUD 메서드 직접 호출, Device 아님"). 반영 커밋 `a804462`·`48f915b` 재리뷰 안 함.
+- **검증 (에디터 6000.3.19f1, 시뮬 무변경 — `Track/**`·`Race/**`·`Motion/**`·`Bots/**` diff 0)**:
+  - 컴파일 에러 0 (`Tundra build success`, `Unity_GetConsoleLogs` Error 0건).
+  - EditMode: `MinimapLookTests`+`GameSettingsTests` 첫 실행 `2026-12-04T05:17:05Z` 41건 중 1 실패(`OpponentColor_EachApart…` 보라–분홍 거리 0.27 → 여섯째 색 청록으로) → `05:18:13Z` `testcasecount=41 Passed`. 전체(`!Enemy`) `05:28:58Z` `testcasecount=540 Passed`. 반영 뒤 `MinimapLookTests` `05:37:04Z` 19 Passed, 굵기 뒤 `05:47:12Z` 19 Passed.
+  - PlayMode(`!Device !Enemy !NetEndReplay !^Lap$`): `ChainRushBotRaceTests`·`ChainRushFlowTests`·`ChainRushPresentationTests`·`ChainRushInputSourceTests`·`ChainRushTests.ChainRushHud_` `05:22:02Z` `testcasecount=135 Passed`; 지문 `Replay_CircuitBotRun_RepeatsEveryTickBitForBit` `05:28:01Z` 1 Passed; 반영 뒤 같은 묶음+지문 `05:37:35Z` `testcasecount=136 Passed`; 굵기 뒤 미니맵 4건 `05:54:41Z` 4 Passed.
+  - 사용자 플레이 확인(2026-12-04): "플레이 확인했는데 좋다" + 트랙 선 굵게(반영).
+- **남은 것 / 확인 못 한 것**: 요청서 3절 프레임 합격 기준(showMinimap 켬/끔, FINGER·STADIUM·PALM 봇전, p99 ≤ 0.5 ms·GC 0 B) **측정 안 함** — 4번 프레임 측정 요청서와 함께. 굵기 10 px 화면 재확인, 실제 Tab 키 경로·디스크 저장(앱 재실행 뒤 자리 유지) 확인, 범위 밖 상대·고스트 제외 경로 테스트, 실제 트랙의 지름길·고가 deck·갭 점선 그림 캡처, M7 멀티 상대 연결(자리만 둠), 에디터 6000.3.25f1 확인.
+
 ## 2026-12-04 · 3D 봉 준비 링 가림 수정 · 튜토리얼 표시 개선 (`feature/tutorial-visuals`, `PROPOSAL_TUTORIAL_VISUALS.md` T1(a)·T2(a)·T3(c)·T4(a))
 
 - **결정 (사용자 2026-12-03 "진행하라" / "좋네 이대로 ㄱㄱ claude 리뷰말고 codex나 antigravity로 리뷰돌려", 2026-12-04 "둘다 권고대로 진행")**:
