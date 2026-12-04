@@ -20,6 +20,8 @@ namespace ProtoHarness.ChainRush.Flow
         private const bool DefaultWindowed = false;
         private const int DefaultResolution = ScreenOptions.AutoResolution;
         private const bool DefaultVSync = false;
+        // The race's minimap sits at the right of the screen until the player moves it (user 2026-12-02).
+        private const bool DefaultMinimapLeft = false;
 
         public static GameSettings Player { get; } = new GameSettings("ChainRush.Settings.");
 
@@ -31,6 +33,7 @@ namespace ProtoHarness.ChainRush.Flow
         private readonly string windowedKey;
         private readonly string resolutionKey;
         private readonly string vSyncKey;
+        private readonly string minimapLeftKey;
 
         public GameSettings(string prefix)
         {
@@ -42,6 +45,7 @@ namespace ProtoHarness.ChainRush.Flow
             windowedKey = prefix + "Windowed";
             resolutionKey = prefix + "Resolution";
             vSyncKey = prefix + "VSync";
+            minimapLeftKey = prefix + "MinimapLeft";
             LastRunnerKey = prefix + "LastRunner";
             MasterLevel = ReadLevel(masterKey);
             MusicLevel = ReadLevel(musicKey);
@@ -50,6 +54,7 @@ namespace ProtoHarness.ChainRush.Flow
             Windowed = ReadSwitch(windowedKey, DefaultWindowed);
             ResolutionIndex = ReadIndex(resolutionKey, ScreenOptions.ResolutionCount - 1, DefaultResolution);
             VSync = ReadSwitch(vSyncKey, DefaultVSync);
+            MinimapLeft = ReadSwitch(minimapLeftKey, DefaultMinimapLeft);
         }
 
         public int MasterLevel { get; private set; }
@@ -62,6 +67,8 @@ namespace ProtoHarness.ChainRush.Flow
         // Which of ScreenOptions' resolutions, 0 (ScreenOptions.AutoResolution) .. ScreenOptions.ResolutionCount - 1.
         public int ResolutionIndex { get; private set; }
         public bool VSync { get; private set; }
+        // The race's minimap at the left of the screen instead of the right (Tab in a race, ChainRushHud).
+        public bool MinimapLeft { get; private set; }
         public string LastRunnerKey { get; }
         public string LastRunner => PlayerPrefs.GetString(LastRunnerKey, "");
 
@@ -77,6 +84,18 @@ namespace ProtoHarness.ChainRush.Flow
         public void SetSpeedFieldOfView(bool on) => SpeedFieldOfView = WriteSwitch(speedFieldOfViewKey, on);
         public void SetWindowed(bool on) => Windowed = WriteSwitch(windowedKey, on);
         public void SetVSync(bool on) => VSync = WriteSwitch(vSyncKey, on);
+
+        // Changed in a race, so unlike the lobby's settings it is not written to disk at once (PlayerPrefs.Save can stall
+        // a frame): a new GameSettings reads it from PlayerPrefs straight away, and Save puts it on disk once the race
+        // is off the running frames (ChainRushHud).
+        public void SetMinimapLeft(bool on)
+        {
+            PlayerPrefs.SetInt(minimapLeftKey, on ? 1 : 0);
+            MinimapLeft = on;
+        }
+
+        // Writes every setting PlayerPrefs holds to disk.
+        public void Save() => PlayerPrefs.Save();
 
         public void SetResolution(int resolution) =>
             ResolutionIndex = WriteIndex(resolutionKey, resolution, ScreenOptions.ResolutionCount - 1, nameof(resolution));
@@ -97,12 +116,14 @@ namespace ProtoHarness.ChainRush.Flow
             PlayerPrefs.DeleteKey(windowedKey);
             PlayerPrefs.DeleteKey(resolutionKey);
             PlayerPrefs.DeleteKey(vSyncKey);
+            PlayerPrefs.DeleteKey(minimapLeftKey);
             PlayerPrefs.DeleteKey(LastRunnerKey);
             MasterLevel = MusicLevel = EffectsLevel = DefaultLevel;
             SpeedFieldOfView = DefaultSpeedFieldOfView;
             Windowed = DefaultWindowed;
             ResolutionIndex = DefaultResolution;
             VSync = DefaultVSync;
+            MinimapLeft = DefaultMinimapLeft;
         }
 
         private static int WriteIndex(string key, int value, int max, string name)
