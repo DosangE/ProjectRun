@@ -65,10 +65,16 @@ function Assert-NoOpenOrcaDispatch {
         Exit-Guard 'LOCALAPPDATA 환경 변수가 비어 있어 열린 Orca 파견 기록을 확인할 수 없다.'
     }
     $dispatchDir = Split-Path -Parent (Get-DispatchRecordPath $repoRoot)
-    if (-not (Test-Path -LiteralPath $dispatchDir)) {
+    try {
+        $dispatchItem = Get-Item -LiteralPath $dispatchDir -Force -ErrorAction Stop
+    }
+    catch [System.Management.Automation.ItemNotFoundException] {
         return
     }
-    if (-not (Test-Path -LiteralPath $dispatchDir -PathType Container)) {
+    catch {
+        Exit-Guard "열린 Orca 파견 기록 폴더를 확인하지 못했다($dispatchDir): $($_.Exception.Message)"
+    }
+    if (-not $dispatchItem.PSIsContainer) {
         Exit-Guard "열린 Orca 파견 기록 경로가 폴더가 아니다($dispatchDir)."
     }
     try {

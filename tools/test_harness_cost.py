@@ -508,6 +508,22 @@ class WorktreeAggregationTests(unittest.TestCase):
             with open(inp_b, encoding='utf-8') as f:
                 self.assertEqual(f.read(), before)
 
+    def test_all_worktrees_projects_dir_listdir_error_exits_loudly(self):
+        with tempfile.TemporaryDirectory() as home:
+            base = os.path.join(home, 'ws')
+            main_repo = os.path.abspath(os.path.join(base, 'ProtoHarness'))
+            projects_dir = os.path.join(home, '.claude', 'projects')
+            os.makedirs(projects_dir, exist_ok=True)
+            porcelain = f'worktree {main_repo}\x00HEAD aaa\x00branch refs/heads/dev\x00\x00'.encode('utf-8')
+            fake = mock.Mock(returncode=0, stdout=porcelain, stderr=b'')
+            with mock.patch.object(hc.os.path, 'expanduser', return_value=home), \
+                 mock.patch.object(hc.subprocess, 'run', return_value=fake), \
+                 mock.patch.object(hc.os, 'listdir', side_effect=PermissionError('access denied')):
+                code, _, err = _run_cli(['--all-worktrees'])
+            self.assertNotEqual(code, 0)
+            self.assertIn('기록 폴더 목록을 읽지 못했다', err)
+            self.assertIn(projects_dir, err)
+
 
 if __name__ == '__main__':
     unittest.main()

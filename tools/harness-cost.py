@@ -154,8 +154,8 @@ def _dedup_root_entries(entries):
                     if os.path.samefile(abs_d, prev):
                         is_dup = True
                         break
-                except OSError:
-                    pass
+                except OSError as exc:
+                    print(f'harness-cost: 경고: 같은 폴더인지 확인하지 못했다: {abs_d} {prev}: {exc}', file=sys.stderr)
         if is_dup:
             continue
         seen_norms.add(norm)
@@ -201,8 +201,8 @@ def discover_all_worktree_roots(repo=None):
     if os.path.isdir(projects_dir):
         try:
             names = sorted(os.listdir(projects_dir))
-        except OSError:
-            names = []
+        except OSError as exc:
+            raise SystemExit(f'harness-cost: 기록 폴더 목록을 읽지 못했다: {projects_dir}: {exc}')
         for name in names:
             if os.path.normcase(name).startswith(prefix_norm):
                 full = os.path.join(projects_dir, name)
