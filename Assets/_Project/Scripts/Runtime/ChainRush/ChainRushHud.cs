@@ -231,11 +231,27 @@ namespace ProtoHarness.ChainRush
             if (settings == null) settings = GameSettings.Player;
             mapDisc = MinimapLook.BuildDisc(MapDiscSize);
             dotDisc = MinimapLook.BuildDisc(DotDiscSize);
+            // A zero or negative radius would draw nothing or a mirrored map without a word (review 2026-12-04): the
+            // minimap goes off, loudly, and the rest of the HUD runs.
+            if (!MinimapValuesValid)
+            {
+                Debug.LogError("ChainRushHud: the minimap's radius and diameter must be positive, its margin and turn lag 0 or more. The minimap is off.", this);
+                showMinimap = false;
+            }
+        }
+
+        private bool MinimapValuesValid => minimapRadius > 0f && minimapDiameter > 0f && minimapMargin >= 0f && minimapTurnLag >= 0f;
+
+        // Every Awake has run (the lobby's definition is in, RaceAssembler.Awake): the track's dots are ready before the
+        // map first shows, so its first repaint allocates nothing (Codex review 2026-12-04).
+        private void Start()
+        {
+            if (showMinimap && game.IsCircuit && !game.Circuit.IsArena) BuildTrackDots(game.Circuit);
         }
 
         private void OnValidate()
         {
-            if (minimapRadius <= 0f || minimapDiameter <= 0f || minimapMargin < 0f || minimapTurnLag < 0f)
+            if (!MinimapValuesValid)
                 Debug.LogError("ChainRushHud: the minimap's radius and diameter must be positive, its margin and turn lag 0 or more.", this);
         }
 
@@ -257,6 +273,8 @@ namespace ProtoHarness.ChainRush
         public int MinimapTrackDots { get; private set; }
         public int MinimapOpponents { get; private set; }
         public int MinimapGhosts { get; private set; }
+        // Where on the HUD (1600 x 900 units) the map was last drawn.
+        public Rect MinimapFrame { get; private set; }
         // The map's turn as last drawn, degrees (0 = +z up).
         public float MinimapYaw => mapYaw;
 
@@ -281,9 +299,15 @@ namespace ProtoHarness.ChainRush
         private Texture2D mapDisc;
         private Texture2D dotDisc;
         private bool minimapSideUnsaved;
-        // The track's dots (MinimapLook.AddLine) for the centerline they were sampled from.
+        // The track's dots (MinimapLook.AddLine) for the centerline and scale they were sampled at.
         private Vector2[] trackDots;
+        private Vector2[] gapDots;
         private Centerline trackDotsFor;
+        private float trackDotsPerMetre;
+        // The game's state at the last repaint: a new countdown or the tick going back is a new run, whose camera has cut
+        // to the start, even with no repaint in between to see the map go down (Codex review 2026-12-04).
+        private bool mapWasCounting;
+        private int mapLastTick;
         private float mapYaw;
         private float mapYawVelocity;
         private int mapYawFrame = -1;
@@ -291,17 +315,22 @@ namespace ProtoHarness.ChainRush
         // camera's yaw instead of turning to it from where it last was.
         private bool mapFollowing;
 
+        private float MapPerMetre => minimapDiameter * 0.5f / minimapRadius;
+
         private void BuildTrackDots(CircuitRace circuit)
         {
             Centerline track = circuit.Track;
             TrackDefinition definition = circuit.Definition;
-            var dots = new List<Vector2>();
-            MinimapLook.AddLine(track, 0d, track.EndS, definition.Gaps(), dots);
+            float perMetre = MapPerMetre;
+            float edgeClear = MinimapLook.TrackDot * 0.5f / perMetre;
+            var road = new List<Vector2>();
+            var gaps = new List<Vector2>();
+            MinimapLook.AddLine(track, 0d, track.EndS, definition.Gaps(), edgeClear, road, gaps);
             IReadOnlyList<TrackDefinition.Shortcut> shortcuts = definition.Shortcuts;
             for (int i = 0; i < shortcuts.Count; i++)
             {
                 Centerline line = TrackDefinition.ShortcutLine(track, shortcuts[i]);
-                MinimapLook.AddLine(line, 0d, line.EndS, null, dots);
+                MinimapLook.AddLine(line, 0d, line.EndS, null, 0f, road, gaps);
             }
             // A widening bay is the main road's own width; only a straight deck (SKYWAY's highway) has a line of its own.
             IReadOnlyList<TrackDefinition.Bay> bays = definition.Bays;
@@ -309,10 +338,12 @@ namespace ProtoHarness.ChainRush
             {
                 if (!bays[i].StraightDeck) continue;
                 Centerline line = bays[i].DeckLine(track);
-                MinimapLook.AddLine(line, 0d, line.EndS, null, dots);
+                MinimapLook.AddLine(line, 0d, line.EndS, null, 0f, road, gaps);
             }
-            trackDots = dots.ToArray();
+            trackDots = road.ToArray();
+            gapDots = gaps.ToArray();
             trackDotsFor = track;
+            trackDotsPerMetre = perMetre;
         }
 
         // Once a frame, on its first repaint, which comes after every LateUpdate (the camera's turn and snaps included).
@@ -337,12 +368,14 @@ namespace ProtoHarness.ChainRush
         {
             if (Event.current.type != EventType.Repaint) return;
             CircuitRace circuit = game.Circuit;
-            if (trackDotsFor != circuit.Track) BuildTrackDots(circuit);
+            float perMetre = MapPerMetre;
+            // Built in Start; again only if the track or the scale changed since (an inspector edit in play mode).
+            if (trackDotsFor != circuit.Track || trackDotsPerMetre != perMetre) BuildTrackDots(circuit);
             UpdateMapYaw();
             Rect frame = MinimapLook.Frame(settings.MinimapLeft, width, height, minimapDiameter, minimapMargin);
+            MinimapFrame = frame;
             Vector2 centre = frame.center;
             float half = minimapDiameter * 0.5f;
-            float perMetre = half / minimapRadius;
             Color previous = GUI.color;
             GUI.color = MinimapLook.Backdrop;
             GUI.DrawTexture(frame, mapDisc);
@@ -357,6 +390,14 @@ namespace ProtoHarness.ChainRush
                 Vector2 onMap = MinimapLook.ToMap(trackDots[i], me, mapYaw, perMetre);
                 if (!MinimapLook.IsWithin(onMap, trackReach)) continue;
                 GUI.DrawTexture(new Rect(centre.x + onMap.x - dot * 0.5f, centre.y + onMap.y - dot * 0.5f, dot, dot), dotDisc);
+                drawn++;
+            }
+            float gap = MinimapLook.GapDot, gapReach = half - gap * 0.5f;
+            for (int i = 0; i < gapDots.Length; i++)
+            {
+                Vector2 onMap = MinimapLook.ToMap(gapDots[i], me, mapYaw, perMetre);
+                if (!MinimapLook.IsWithin(onMap, gapReach)) continue;
+                GUI.DrawTexture(new Rect(centre.x + onMap.x - gap * 0.5f, centre.y + onMap.y - gap * 0.5f, gap, gap), dotDisc);
                 drawn++;
             }
             MinimapTrackDots = drawn;
@@ -575,7 +616,10 @@ namespace ProtoHarness.ChainRush
             {
                 MinimapShown = false;
                 MinimapTrackDots = MinimapOpponents = MinimapGhosts = 0;
-                if (!ShowsMinimap) mapFollowing = false;
+                bool counting = game.IsCountingDown;
+                if (!ShowsMinimap || (counting && !mapWasCounting) || game.Tick < mapLastTick) mapFollowing = false;
+                mapWasCounting = counting;
+                mapLastTick = game.Tick;
             }
             DrawHeader(width);
             DrawControls(width, height);

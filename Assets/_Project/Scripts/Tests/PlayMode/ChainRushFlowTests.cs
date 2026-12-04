@@ -1094,10 +1094,20 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(hud.MinimapGhosts, Is.EqualTo(1), "The ghost waits at the start, inside the map.");
                 Assert.That(hud.MinimapOpponents, Is.Zero, "A single race has no opponents.");
 
+                Camera view = Camera.main;
+                Assert.That(view, Is.Not.Null, "The race scene's camera is tagged MainCamera.");
+                Assert.That(Mathf.Abs(Mathf.DeltaAngle(hud.MinimapYaw, MinimapLook.Yaw(view.transform.forward))), Is.LessThan(0.5f),
+                    "The map first shows turned as the camera looks.");
+
                 Assert.That(store.MinimapLeft, Is.False, "On the right until moved.");
+                Rect right = hud.MinimapFrame;
+                Assert.That(right.center.x, Is.GreaterThan(800f), "Drawn at the right.");
                 hud.ToggleMinimapSide();
                 Assert.That(store.MinimapLeft, Is.True);
                 Assert.That(new GameSettings("ChainRush.Test.FlowMinimap.").MinimapLeft, Is.True, "Kept for the next race.");
+                float moved = Time.realtimeSinceStartup + 3f;
+                while (hud.MinimapFrame.x == right.x && Time.realtimeSinceStartup < moved) yield return null;
+                Assert.That(hud.MinimapFrame.center.x, Is.LessThan(800f), "The next repaint draws it at the left.");
 
                 game.StartRun();
                 yield return null;
@@ -1109,6 +1119,13 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(hud.MinimapShown, Is.False, "Down while paused.");
                 Assert.Throws<InvalidOperationException>(() => hud.ToggleMinimapSide(), "Tab does not move a map that is down.");
                 Assert.That(store.MinimapLeft, Is.True);
+
+                // Restarting from the pause menu counts in a new run: the map comes back turned as the camera looks now.
+                hud.ChoosePause(ChainRushHud.PauseChoice.Restart);
+                yield return WaitForMinimap(hud);
+                Assert.That(game.IsCountingDown, Is.True);
+                Assert.That(hud.MinimapShown, Is.True);
+                Assert.That(Mathf.Abs(Mathf.DeltaAngle(hud.MinimapYaw, MinimapLook.Yaw(view.transform.forward))), Is.LessThan(0.5f));
             }
             finally
             {

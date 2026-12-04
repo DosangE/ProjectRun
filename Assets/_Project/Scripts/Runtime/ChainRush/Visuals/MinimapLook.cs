@@ -21,8 +21,10 @@ namespace ProtoHarness.ChainRush.Visuals
         // The track is a run of round dots this far apart along each line and this wide, overlapping into a thick line.
         public const float TrackSpacing = 2f;
         public const float TrackDot = 7f;
-        // M8: across a gap the line is dashed, DashLength metres on and as many off.
-        public const float DashLength = 6f;
+        // M8: across a gap the line goes thin and dotted (a GapDot every other sample), and the road's dots stop where
+        // their rim would reach into the gap, so even STADIUM's 6 m gap (about 6.5 px at the default scale, less than one
+        // TrackDot) shows the road breaking off (Codex review 2026-12-04).
+        public const float GapDot = 3f;
         // M4 (user 2026-12-04): the player a white triangle, the ghost grey, each opponent its own colour; every mark has
         // an ink outline MarkEdge wide, so the white triangle still reads on the white track line.
         public const float RacerDot = 12f;
@@ -97,29 +99,52 @@ namespace ProtoHarness.ChainRush.Visuals
             return new Rect(x, (height - diameter) * 0.5f, diameter, diameter);
         }
 
-        // Adds the track's dots between from and to on a line (XZ, TrackSpacing apart, both ends included). Inside a gap
-        // (gaps: S ranges on this line, or null) only every other DashLength is added.
-        public static void AddLine(Centerline line, double from, double to, IReadOnlyList<(double Start, double End)> gaps, List<Vector2> dots)
+        // Adds the track's samples between from and to on a line (XZ, TrackSpacing apart, both ends included): road samples
+        // to road, and inside a gap (gaps: S ranges on this line, or null) every other sample to gapDots. Road samples within
+        // edgeClear metres of a gap's edge are left out, so a road dot's rim ends at the gap (the HUD passes half a TrackDot
+        // in metres at its scale).
+        public static void AddLine(Centerline line, double from, double to, IReadOnlyList<(double Start, double End)> gaps,
+            float edgeClear, List<Vector2> road, List<Vector2> gapDots)
         {
             if (line == null) throw new ArgumentNullException(nameof(line));
-            if (dots == null) throw new ArgumentNullException(nameof(dots));
+            if (road == null) throw new ArgumentNullException(nameof(road));
+            if (gapDots == null) throw new ArgumentNullException(nameof(gapDots));
             if (!(to > from)) throw new ArgumentOutOfRangeException(nameof(to), to, "A line's end is after its start.");
+            if (!(edgeClear >= 0f)) throw new ArgumentOutOfRangeException(nameof(edgeClear), edgeClear, "An edge clearance is 0 or more.");
             int count = Math.Max(1, (int)Math.Ceiling((to - from) / TrackSpacing));
             for (int i = 0; i <= count; i++)
             {
                 double s = from + (to - from) * i / count;
-                if (IsDashOff(s, gaps)) continue;
+                int inGap = GapAt(s, gaps);
+                List<Vector2> into;
+                if (inGap >= 0)
+                {
+                    if ((int)Math.Floor((s - gaps[inGap].Start) / TrackSpacing) % 2 == 1) continue;
+                    into = gapDots;
+                }
+                else
+                {
+                    if (NearGapEdge(s, gaps, edgeClear)) continue;
+                    into = road;
+                }
                 Vector3 point = line.FrameAt(s).Position;
-                dots.Add(new Vector2(point.x, point.z));
+                into.Add(new Vector2(point.x, point.z));
             }
         }
 
-        private static bool IsDashOff(double s, IReadOnlyList<(double Start, double End)> gaps)
+        private static int GapAt(double s, IReadOnlyList<(double Start, double End)> gaps)
+        {
+            if (gaps == null) return -1;
+            for (int i = 0; i < gaps.Count; i++)
+                if (s > gaps[i].Start && s < gaps[i].End) return i;
+            return -1;
+        }
+
+        private static bool NearGapEdge(double s, IReadOnlyList<(double Start, double End)> gaps, float edgeClear)
         {
             if (gaps == null) return false;
             for (int i = 0; i < gaps.Count; i++)
-                if (s > gaps[i].Start && s < gaps[i].End)
-                    return (int)Math.Floor((s - gaps[i].Start) / DashLength) % 2 == 1;
+                if (Math.Abs(s - gaps[i].Start) < edgeClear || Math.Abs(s - gaps[i].End) < edgeClear) return true;
             return false;
         }
 

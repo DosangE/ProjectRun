@@ -154,27 +154,58 @@ namespace ProtoHarness.Tests.EditMode
         {
             var line = new Centerline(Vector3.zero, 0f);
             line.AppendStraight(10f);
-            var dots = new List<Vector2>();
-            MinimapLook.AddLine(line, 0d, 10d, null, dots);
-            Assert.That(dots.Count, Is.EqualTo(6));
-            for (int i = 0; i < dots.Count; i++)
-                Assert.That(Vector2.Distance(dots[i], new Vector2(0f, i * 2f)), Is.LessThan(1e-3f), $"Dot {i}.");
+            var road = new List<Vector2>();
+            var gapDots = new List<Vector2>();
+            MinimapLook.AddLine(line, 0d, 10d, null, 0f, road, gapDots);
+            Assert.That(road.Count, Is.EqualTo(6));
+            Assert.That(gapDots, Is.Empty);
+            for (int i = 0; i < road.Count; i++)
+                Assert.That(Vector2.Distance(road[i], new Vector2(0f, i * 2f)), Is.LessThan(1e-3f), $"Dot {i}.");
         }
 
+        private static bool HasDotAt(List<Vector2> dots, float z) => dots.Exists(d => Mathf.Abs(d.y - z) < 1e-3f);
+
         [Test]
-        public void AddLine_AcrossAGap_DashesIt()
+        public void AddLine_AcrossAGap_StopsTheRoadClearOfItAndDotsItThinly()
         {
             var line = new Centerline(Vector3.zero, 0f);
             line.AppendStraight(40f);
-            var dots = new List<Vector2>();
+            var road = new List<Vector2>();
+            var gapDots = new List<Vector2>();
             var gaps = new List<(double Start, double End)> { (10d, 30d) };
-            MinimapLook.AddLine(line, 0d, 40d, gaps, dots);
-            // From 10 m: on for 6 m (12, 14), off for 6 (16, 18, 20), on (22, 24, 26), off (28); 21 samples less 4.
-            Assert.That(dots.Count, Is.EqualTo(17));
-            foreach (float off in new[] { 16f, 18f, 20f, 28f })
-                Assert.That(dots.Exists(d => Mathf.Abs(d.y - off) < 1e-3f), Is.False, $"No dot at {off} m.");
-            foreach (float on in new[] { 10f, 12f, 14f, 22f, 26f, 30f })
-                Assert.That(dots.Exists(d => Mathf.Abs(d.y - on) < 1e-3f), Is.True, $"A dot at {on} m.");
+            MinimapLook.AddLine(line, 0d, 40d, gaps, 3f, road, gapDots);
+            // Road: 0..6 and 34..40; 8, 10, 30 and 32 are within 3 m of an edge. Gap: every other 2 m step from its start.
+            Assert.That(road.Count, Is.EqualTo(8));
+            foreach (float z in new[] { 8f, 10f, 30f, 32f })
+                Assert.That(HasDotAt(road, z), Is.False, $"No road dot at {z} m, within the edge clearance.");
+            foreach (float z in new[] { 6f, 34f })
+                Assert.That(HasDotAt(road, z), Is.True, $"A road dot at {z} m.");
+            Assert.That(gapDots.Count, Is.EqualTo(4));
+            foreach (float z in new[] { 14f, 18f, 22f, 26f })
+                Assert.That(HasDotAt(gapDots, z), Is.True, $"A gap dot at {z} m.");
+        }
+
+        // STADIUM's gap is 6 m (Circuit_Stadium.asset), less than one road dot across at the default scale: without the
+        // clearance the two road ends overlapped and the map showed no gap (Codex review 2026-12-04).
+        [Test]
+        public void AddLine_ShortGapAtTheDefaultScale_LeavesTheRoadEndsApart()
+        {
+            var line = new Centerline(Vector3.zero, 0f);
+            line.AppendStraight(40f);
+            var road = new List<Vector2>();
+            var gapDots = new List<Vector2>();
+            float perMetre = MinimapLook.DefaultDiameter * 0.5f / MinimapLook.DefaultRadius;
+            float clear = MinimapLook.TrackDot * 0.5f / perMetre;
+            MinimapLook.AddLine(line, 0d, 40d, new List<(double Start, double End)> { (17d, 23d) }, clear, road, gapDots);
+            float before = float.MinValue, after = float.MaxValue;
+            foreach (Vector2 dot in road)
+            {
+                if (dot.y < 20f) before = Mathf.Max(before, dot.y);
+                else after = Mathf.Min(after, dot.y);
+            }
+            // The road dots' rims (half a TrackDot each) end at or before the gap's edges.
+            Assert.That((17f - before) * perMetre, Is.GreaterThanOrEqualTo(MinimapLook.TrackDot * 0.5f - 1e-3f));
+            Assert.That((after - 23f) * perMetre, Is.GreaterThanOrEqualTo(MinimapLook.TrackDot * 0.5f - 1e-3f));
         }
 
         [Test]
@@ -182,10 +213,13 @@ namespace ProtoHarness.Tests.EditMode
         {
             var line = new Centerline(Vector3.zero, 0f);
             line.AppendStraight(10f);
-            var dots = new List<Vector2>();
-            Assert.Throws<ArgumentOutOfRangeException>(() => MinimapLook.AddLine(line, 5d, 5d, null, dots));
-            Assert.Throws<ArgumentNullException>(() => MinimapLook.AddLine(null, 0d, 10d, null, dots));
-            Assert.Throws<ArgumentNullException>(() => MinimapLook.AddLine(line, 0d, 10d, null, null));
+            var road = new List<Vector2>();
+            var gapDots = new List<Vector2>();
+            Assert.Throws<ArgumentOutOfRangeException>(() => MinimapLook.AddLine(line, 5d, 5d, null, 0f, road, gapDots));
+            Assert.Throws<ArgumentOutOfRangeException>(() => MinimapLook.AddLine(line, 0d, 10d, null, -1f, road, gapDots));
+            Assert.Throws<ArgumentNullException>(() => MinimapLook.AddLine(null, 0d, 10d, null, 0f, road, gapDots));
+            Assert.Throws<ArgumentNullException>(() => MinimapLook.AddLine(line, 0d, 10d, null, 0f, null, gapDots));
+            Assert.Throws<ArgumentNullException>(() => MinimapLook.AddLine(line, 0d, 10d, null, 0f, road, null));
         }
 
         [Test]
