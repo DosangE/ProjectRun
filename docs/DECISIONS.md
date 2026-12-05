@@ -10,6 +10,38 @@
 
 ---
 
+## 2026-12-05 · 프레임 측정 Phase A-2 — GPU·present 마커·미니맵 동일 구간 ABBA·셋째 복사본 실측 (`feature/perf-bench-phase-a2`)
+
+- **결정 (사용자 2026-12-05 "ㄱㄱ", Codex 지적 반영 "반영")**: `Assets/_Project/Scripts/Tests/PlayMode/ChainRushRaceFieldTests.cs` 의 프레임 벤치마크(Phase A)에 세 보강 항목을 추가해 실측했다(런타임 코드·`ChainRushHud.cs`·`select-tests.ps1` 무변경, Tier 4).
+  1. **GPU·present·VSync 마커 (`FrameSampler`, `:775-920`)**: 에디터 `6000.3.25f1` 에서 `ProfilerRecorderHandle.GetAvailable`(4,876개)로 이름·자료형·단위를 실측 확인한 뒤 `GPU Frame Time`(`ProfilerCategory.Render`, Double, ns)·`Gfx.WaitForPresentOnGfxThread`(`ProfilerCategory.Render`, Int64, ns)·`WaitForTargetFPS`(`new ProfilerCategory("VSync")`, Int64, ns)를 추가. `Start()` 중간 실패 시 이미 연 recorder 를 `Dispose` 하도록 보호하고, 두 대기 마커는 `Count > 0` 관측 건수(`n=`)를 함께 출력해 미관측(`unobserved`)과 실측 `0` 을 구분한다.
+  2. **봇전 로딩 셋째 복사본 표본 (`BenchLoad`, `:650-685`)**: `LoadLapRace` 직후 2프레임을 추가 수집해 셋째 상대 복사본 로드 프레임(`#9`)까지 포착.
+  3. **미니맵 동일 구간 ABBA 벤치 (`Bench_Frame_Minimap`, `:550-585`)**: `docs/PROPOSAL_UI_MINIMAP.md` 3절 합격 기준(FINGER·STADIUM·PALM 봇전 4명, 총 프레임 시간 추가 p99 ≤ 0.5 ms · GC 0 B)을 검증하기 위해 ON/OFF/OFF/ON 4회 각각 동일 출발선→20 s 독립 레이스를 로드해 `SerializedObject` 로 `ChainRushHud.showMinimap` 을 전환 측정한다(`SetShowMinimap` 성공 뒤에만 `benchMinimapHud` 등록, `BenchCleanUp` 은 `try/finally` 로 `LobbyMenu.DefaultSettings` 복구를 보장).
+- **결과 (유효 측정)**: `C:/Users/User/Desktop/PCUBE`, 에디터 **6000.3.25f1**, Game View **952×567**, 전 구간 `out of focus 0`.
+  - **GPU·present·VSync (5트랙 출발선·봇전 4명, 07:06~07:12Z + `Count > 0` 확인 07:22~07:27Z)**:
+    - `GPU Frame Time` p50: 출발선 STADIUM `4.79` · SKYWAY(켬/끔) `8.79~9.10` / `7.14~7.24` · FINGER `6.74` · PALM `5.78` · SUMMIT `5.95` ms. 봇전 4명 주행 p50: STADIUM `4.07` · SKYWAY `10.19` · FINGER `5.58` · PALM `5.02` · SUMMIT `6.28` ms.
+    - SKYWAY `16 Ground streets` ABBA (952×567): dt `18.00 → 14.15 → 14.17 → 18.46 ms`(+4.07 ms), CPU main `7.69 → 6.45 → 6.32 → 8.28 ms`(+1.60 ms), GPU `8.84 → 7.11 → 7.10 → 9.15 ms`(+1.89 ms). 거리 그룹이 CPU main 뿐 아니라 GPU 도 약 1.9 ms 추가한다.
+    - `Gfx.WaitForPresentOnGfxThread` 와 `WaitForTargetFPS` 는 2차 동일 구간 미니맵 측정에서 매 프레임 관측(`n=1552~2120`, 미관측 0건)되었으며 값은 모두 `0/0/0/0` 이었다.
+    - 주의: `GPU Frame Time`(1차 FINGER max `2,197,435 ms`)·`GUI.Repaint`(2차 PALM pass 3 mean `-5.31e9 ms`)에서도 간헐 단발 이상치가 평균을 오염시켰다(`statsRender` 와 동일) — 세 지표 모두 p50/p99 로 읽는다.
+  - **봇전 로딩 셋째 복사본 (11프레임 `#0~#10`, 07:06~07:12Z)**:
+    - 전 트랙에서 `#0`(679~801 ms)·`#1`(1,726~3,342 ms)이 레이스·장식 씬 로드, `#5`(480~539 ms)·`#7`(444~519 ms)·**`#9`(471~587 ms)** 이 세 상대 복사본 로드(`#4·#6·#8 ±1`), `#10`(10.0~14.8 ms)이 정상 복귀였다. 복사본 3개의 프레임 비용이 각각 444~587 ms 로 균일하다.
+  - **미니맵 동일 구간 ABBA (`Bench_Frame_Minimap`, 07:22~07:27Z, 4회 독립 20 s, ON 1·4회 평균 vs OFF 2·3회 평균)**:
+    - **FINGER LANES** (`523/519/519/519 m`): `dt` mean `12.49` vs `11.68`(**+0.81 ms**), p50 `11.78` vs `11.08`(**+0.70 ms**), **p99 `25.15`(`28.68/21.62`) vs `21.46`(`21.42/21.50`)(+3.69 ms)**; `GUI.Repaint` p50 `2.79` vs `1.11`(+1.68 ms) · p99 `7.35` vs `4.84`(+2.51 ms); `batches` mean `1,373` vs `987`(+386), `setPass` mean `644` vs `269`(+375); `GC` p50 `20,285` vs `20,285 B`(차이 0 B).
+    - **STADIUM** (`455/457/454/456 m`): `dt` mean `9.91` vs `9.57`(**+0.34 ms**), p50 `9.27` vs `8.93`(**+0.34 ms**), **p99 `19.68`(`19.20/20.15`) vs `19.30`(`19.77/18.83`)(+0.38 ms)**; `GUI.Repaint` p50 `2.01` vs `1.33`(+0.68 ms) · p99 `5.15` vs `4.48`(+0.67 ms); `batches` mean `745` vs `565`(+180), `setPass` mean `458` vs `278`(+180); `GC` p50 `19.44/19.56 KB` vs `19.47/19.43 KB`.
+    - **PALM COAST** (`586/585/589/584 m`): `dt` mean `11.91` vs `11.29`(**+0.62 ms**), p50 `11.13` vs `10.46`(**+0.67 ms**), **p99 `22.53`(`22.67/22.38`) vs `21.22`(`19.97/22.47`)(+1.31 ms)**; `GUI.Repaint` p50 `2.28` vs `1.26`(+1.02 ms) · p99 `6.77` vs `5.20`(+1.57 ms); `batches` mean `845` vs `667`(+178), `setPass` mean `461` vs `277`(+184); `GC` p50 `19,808` vs `19,733 B`.
+    - **판정**: 총 프레임 시간(`dt`) 기준으로 STADIUM(`p99 +0.38 ms`)은 기준 이내지만 **FINGER(`p99 +3.69 ms`, `p50 +0.70 ms`)·PALM(`p99 +1.31 ms`, `p50 +0.67 ms`)에서 `PROPOSAL_UI_MINIMAP.md` 3절 기준(p99 ≤ 0.5 ms)을 초과**한다. 프로파일링 근거로 `GUI.Repaint` p50(+0.68~1.68 ms)·p99(+0.67~2.51 ms)와 `setPass`(+180~375)·`batches`(+178~386)가 전 트랙에서 일관되게 늘어난다. GC 는 에디터 공통 ~20 KB/프레임 안에서 p50 차이 ~0 B 이며, GC 0 B 최종 판정은 Phase B(플레이어 빌드)에서 확인한다.
+- **확인 못 함**:
+  - 미니맵 GC 0 B(에디터 공통 ~20 KB/프레임과 분리 불가 → Phase B 플레이어 빌드).
+  - 해상도 ABBA(768×432 vs 1600×900 — Game View 리사이즈 내부 리플렉션 미사용으로 범위 제외).
+- **검증** (에디터 6000.3.25f1, 모두 `tools/test-runs.ps1 -Record`):
+  - 컴파일: 1차 `Tundra build success (2.56 seconds)`, Codex 수정 뒤 `Tundra build success (3.90 seconds), 5 items updated, 1618 evaluated`, Console Error 0.
+  - EditMode 전체: `2026-12-05T07:03:55Z testcasecount=537 result=Passed passed=537 failed=0 skipped=0` (이후 수정은 PlayMode 테스트 파일만).
+  - PlayMode `ChainRushRaceFieldTests` (`!Device !NetEndReplay !^Lap$`): 1차 `07:05:05Z`, Codex 수정 뒤 `2026-12-05T07:20:33Z testcasecount=26 result=Passed passed=6 failed=0 skipped=20`.
+  - PlayMode `[Explicit]` 1차 13건(`Bench_Frame_Minimap` ×3, `StartLine` ×5, `BotRaceOfFour` ×5): `2026-12-05T07:06:36Z testcasecount=13 result=Passed passed=13 failed=0 skipped=0`.
+  - PlayMode `[Explicit]` 2차 동일 구간 `Bench_Frame_Minimap` ×3: `2026-12-05T07:22:08Z testcasecount=3 result=Passed passed=3 failed=0 skipped=0`.
+- **Codex 독립 검토 1회** (`codex --sandbox read-only review`, `gpt-6.2-sol`, session `01a2450e-67a0-7070-a1c2-95e60569c06c`): P2 4건 + P3 1건 모두 반영 — ① 단일 주행 4구간→독립 4회 동일 구간 재측정 ② `GUI.Repaint` 대신 총 `dt` p99 기준 판정 ③ `FrameSampler.Start()` 부분 실패 시 `DisposeRecorders()` ④ `BenchCleanUp()` `try/finally` + 검증 후 등록 ⑤ `waitPresent`/`waitTargetFPS` `Count > 0` 관측 건수 표기. 반영분 재리뷰는 하지 않았다(§7-5).
+- **남은 것**: 미니맵 IMGUI 드로우 최적화(`dt` p50 +0.34~0.70 ms·p99 +0.38~3.69 ms, `setPass` +180~375, 별도 합의), Phase A 병목 후보 원인 조사(봇전 로딩 1.5~3.3 s + 복사본 3×0.5 s, SKYWAY 거리 그룹 CPU+GPU ~4 ms, SUMMIT 봇전 p99 30 ms), 해상도 ABBA, Phase B(플레이어 빌드·D:/PCUBE, 에디터 몫 제외한 GC·GUI 확인).
+- **구현·검토**: `구현: antigravity`, `검토: codex`.
+
 ## 2026-12-05 · CLAUDE.md 압축 2차 — 트리거 좁히기와 RULES 분리 (`docs/claude-md-compress-design`)
 
 - **결정 (사용자 2026-12-05 "claude.md 를 더 압축 시킬 수 있는지 agy, codex 까지 모두 파견 보내서 설계해봐", 1단계 "진행해봐", 2단계 "2단계도 진행해")**: 같은 지시서로 Claude(`unity-architect`)·Codex(`task`)·agy(`ask`)가 따로 설계했고, 셋 모두 "CLAUDE.md 본문보다 요청마다 큰 RULES 문서를 통째로 읽게 하는 트리거가 더 크다" 로 모였다. 그래서 두 단계로 했다.

@@ -27,15 +27,16 @@
 3. **아트·조명 후속** — **요청서 작성·Codex 반박 반영** (`docs/PROPOSAL_ART_LIGHTING_FOLLOWUP.md`, 2026-12-01, A1~A5 확인 후 착수; `docs/ART_REQUEST_PROPS.md`, `DECISIONS.md` 2026-11-16·19·20·30):
    - 소품·킷: SUMMIT 지름길 표지판 `Beam("Arrow")` 킷 교체(화살표 방향 확인과 함께), `FacadeKit` 차양·발코니 미연결, `BuildingKit` 5종 처분, K8~K10 사후 Codex 리뷰(선택), K2·K7·K6 보류. K10(`SkywayEnvironmentBuilder` 리뷰 제안 3건)·K11(오두막 옆 창/장작 분포·디딤단) 두고 온 항목은 `DECISIONS.md` 2026-11-20.
    - 트랙 조명(5트랙 완료): agy 검수 지적 — STADIUM 그늘 관중석 뭉개짐·해 방향(`TrackLook` 해 방향 또는 수평 앰비언트), 상대 월드 `Light` `Awake` 에서 끄기(`RaceAssembler.cs:112-117`, 가설), FINGER=PALM 동일값. STADIUM·SUMMIT `UseLight` 조명값 단언 부재, `ChainRushSceneBuilder.cs:185`(TestBench) 앰비언트, PALM 타워 벽 질감.
-4. **프레임 측정 후속** — **Phase A 끝** (`feature/perf-bench-phase-a`, `docs/PROPOSAL_PERF_PROFILE.md` P1~P3=(a), `DECISIONS.md` 2026-12-05 "프레임 측정 Phase A"): `ChainRushRaceFieldTests` 의 `[Explicit]` 벤치 3종(`Bench_Frame_StartLine`·`Bench_Frame_Driving`·`Bench_Frame_BotRaceOfFour`, 5트랙)으로 출발선·주행 20 s·봇전 4명(로딩 프레임별)을 쟀다. 유효 측정은 6000.3.25f1, 865×487 이다. 벤치는 에디터를 앞에 두고 `testNames` 로 돌린다. 포커스를 잃으면 실패하고 다시 잰다.
+4. **프레임 측정 후속** — **Phase A·A-2 끝** (`feature/perf-bench-phase-a`, `feature/perf-bench-phase-a2`, `docs/PROPOSAL_PERF_PROFILE.md` P1~P3=(a), `DECISIONS.md` 2026-12-05 "프레임 측정 Phase A"·"Phase A-2"): `ChainRushRaceFieldTests` 의 `[Explicit]` 벤치 4종(`Bench_Frame_StartLine`·`Bench_Frame_Driving`·`Bench_Frame_BotRaceOfFour`·`Bench_Frame_Minimap`)으로 출발선·주행 20 s·봇전 4명(로딩 11프레임, 셋째 복사본 `#9` 471~587 ms 포함)·GPU/present/VSync 마커·미니맵 ON/OFF ABBA(952×567, 6000.3.25f1)를 실측했다. 벤치는 에디터를 앞에 두고 `testNames` 로 돌린다.
    - 남은 것:
-     - 측정 보강: GPU·present 대기 마커(dt 의 39~59% 가 CPU main 밖), 해상도 ABBA, `showMinimap` 켬/끔(미니맵 합격 기준), 봇전 셋째 복사본 프레임(지금은 표본 밖).
-     - 원인 조사(별도 합의):
-       - 봇전 로딩: 레이스·장식 씬 로드 프레임 1.5~2.1 s, 복사본 로드 프레임 0.47~0.65 s, 로딩 중 `GUI.Repaint` 0.6 s·GC 65~73 MB.
-       - SKYWAY 가 가장 무겁다(`16 Ground streets` 만으로 약 3 ms).
+     - 측정 보강: 해상도 ABBA(768×432 vs 1600×900).
+     - 원인 조사·최적화(별도 합의):
+       - **미니맵 IMGUI 비용**: 동일 구간 4회 ABBA 실측 결과 총 프레임 시간(`dt`) p99 이 STADIUM(`+0.38 ms`)은 기준 이내지만 **FINGER(`+3.69 ms`, p50 `+0.70 ms`)·PALM(`+1.31 ms`, p50 `+0.67 ms`)에서 합격 기준(p99 ≤ 0.5 ms) 초과** (`GUI.Repaint` p50 +0.68~1.68 ms·`setPass` +180~375).
+       - 봇전 로딩: 레이스·장식 씬 로드 프레임 1.5~3.3 s, 복사본 3개 각 0.44~0.59 s, 로딩 중 `GUI.Repaint` 0.5~0.6 s·GC 65~73 MB.
+       - SKYWAY 가 가장 무겁다(`16 Ground streets` 만으로 CPU main +1.6 ms·GPU +1.9 ms, dt 약 3~4 ms).
        - SUMMIT 봇전 p99 30 ms.
        - 공통 GC 21 KB/프레임·`GUI.Repaint` 1.5~3.2 ms(에디터 몫 미분리).
-     - Phase B: 플레이어 빌드·D:/PCUBE PC.
+     - Phase B: 플레이어 빌드·D:/PCUBE PC(에디터 몫 제외한 미니맵 GC 0 B·공통 GC·GUI 확인).
 5. **서킷에서 쓰지 않는 코드 정리** — **Phase A·B 구현·검증·교차 검토 완료** (`feature/cleanup-unused-phase-a`·`feature/cleanup-unused-phase-b`, `docs/PROPOSAL_UNUSED_CLEANUP.md`, `DECISIONS.md` 2026-12-04 두 항목, C1~C4=(a): 표면 공격·체력·`CourseTarget`·테스트 6건 + 코어 `RacerState`/`SimSnapshot`/`SimSnapshotCodec`/`TickInput`/`InputLatch`/`TickInputCodec` bit 2 예약/`InputLogFile` v3→v4·`RunRules`/`RunRules_Default.asset`/`RunRulesTests`/`M_Hazard.mat` 삭제·`select-tests.ps1`·새 서킷 지문 **`0x1E5504DE6FBF58B6`** 주행 불변 증명·Device 4/4 통과). 보호 파일 `Enemy` 문구 정비 끝(`docs/verification-env-enemy-sync`, `DECISIONS.md` 2026-12-05 "규칙 문서를 도구·코드에 맞춤"). 남은 것: 에디터 6000.3.25f1 확인, `NetRemoteTests.cs:244` 구형 주석 정리(선택, Unity 검증 브랜치).
 6. **작은 후속 (`fix/` 묶음)** — `docs/PROPOSAL_FIX_BATCH.md` 6건(튜토리얼 링 누수·Release 막힘·줄 감기 안내·3단 테스트명, Audio 가드/중복/`UnloadAudioData`, `DrawReady` 옛 문구, SUMMIT 틈 건너편 복귀 테스트, `TestCallbacks` XML 타임스탬프 사본) **완료**(`fix/small-followup-batch`, `DECISIONS.md` 2026-12-01). 남은 것(`docs/PROPOSAL_ART_LIGHTING_FOLLOWUP.md` Phase 2 에 통합):
    - FBX 복사→임포트→확인→렌더 도구, `ShortcutSign.fbx` 트랙 배치.
@@ -58,7 +59,7 @@
      - OnGUI 문자열 `GUI.Label` 할당(`ShadowLabel` 은 두 번 부름)·HUD `GUIContent` 캐시(Codex 2026-12-02, 엔진 소스라 확인 못 함), `DrawDraftWind` 블록 182→364 의 프레임 영향 — 4번 프레임 측정과 함께.
      - 플레이어 빌드·프레임·몸 발광(선택). OMEGA 어깨 관통은 2번 러너 요청서.
    - **화면 미니맵 — 구현·리뷰 반영·사용자 플레이 확인 끝** (`feature/ui-minimap`, `docs/PROPOSAL_UI_MINIMAP.md`, `DECISIONS.md` 2026-12-04 "화면 미니맵"; 작업대 문구 `TEST BENCH` 도 반영). 남은 것:
-     - 프레임 합격 기준(요청서 3절: `showMinimap` 켬/끔, FINGER·STADIUM·PALM 봇전, p99 ≤ 0.5 ms·GC 0 B) 측정 안 함 — 4번 프레임 측정과 함께.
+     - 프레임 합격 기준 실측 결과(`DECISIONS.md` 2026-12-05 "프레임 측정 Phase A-2", FINGER·STADIUM·PALM 봇전 동일 구간 ABBA): 총 프레임 시간(`dt`) p99 이 STADIUM(`+0.38 ms`)은 기준 이내지만 **FINGER(`+3.69 ms`, p50 `+0.70 ms`)·PALM(`+1.31 ms`, p50 `+0.67 ms`)에서 p99 ≤ 0.5 ms 기준 초과**(`GUI.Repaint` p50 +0.68~1.68 ms·`setPass` +180~375) → 최적화 별도 합의(4번). GC 0 B 는 에디터 공통 ~20 KB/프레임과 분리 불가해 Phase B 플레이어 빌드에서 최종 확인.
      - 트랙 선 10 px 화면 재확인, 실제 `Tab` 키 경로·앱 재실행 뒤 자리 유지, 범위 밖 상대·고스트 제외 테스트, 지름길·고가 deck·갭 점선 실제 캡처, 반영 커밋(`a804462`·`48f915b`) 재리뷰(선택), M7 멀티 상대 연결(자리만 둠).
    - **보안(값 변조·치트 방지) 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_SECURITY.md`, 2026-11-30, 검토 `claude` PASS): 싱글 "어렵게 만들기"(HMAC-SHA256 + `BestRecords`/`GhostTrace` v2·타당성 검사·구형 초기화·격리), 멀티 M7 분리. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1).
    - **서킷 제작기 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_CIRCUIT_MAKER.md`, 2026-11-30, 검토 `claude` PASS): 공용 JSON+해시·자동 닫힘 솔버·에디터 시각 도구(`EditorWindow`·`SceneView Handles`), 2단계(인게임)는 1단계 뒤. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1).
