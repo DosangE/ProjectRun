@@ -10,6 +10,7 @@ using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using ProtoHarness.ChainRush.Visuals;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -59,6 +60,7 @@ namespace ProtoHarness.Tests.PlayMode
             if (player != null) player.Game.SetInputSource(new InputReplay(new InputLog()));
             if (assembler != null && assembler.Field != null)
                 foreach (RaceWorld world in assembler.Field.Opponents) world.Game.SetInputSource(new InputReplay(new InputLog()));
+            BenchCleanUp();
             Time.timeScale = timeScale;
             AudioListener.volume = listenerVolume;
             RaceLaunch.Clear();
@@ -425,6 +427,413 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.Fail("Race field tests require the Unity Editor.");
             yield break;
 #endif
+        }
+
+        // ---- frame benchmarks ------------------------------------------------------------------------
+
+        // docs/PROPOSAL_PERF_PROFILE.md Phase A (P1~P3 = (a), user 2026-12-05). The race as the lobby loads it — its
+        // environment scene and look (ChainRushFlowTests.LobbyLapSetup), Alpha's runner, Fast — with the records, ghosts
+        // and settings kept apart (the lobby's, the HUD's and the camera's) and time at 1. Each bench waits out the
+        // countdown and the "GO!" cue (ChainRushHud CueSeconds, 1 s), skips BenchWarmup frames and samples every frame:
+        // Time.unscaledDeltaTime, the Game view's UnityStats and the profiler counters (names, data types and units from
+        // ProfilerRecorderHandle.GetAvailable on 6000.3.25f1, 2026-12-05). Measures only. Keep the editor in front with
+        // its Game view at the size to measure (logged): a frame out of focus voids the run, which fails once its numbers
+        // are logged. What a bench changes is put back in TearDown (BenchCleanUp), so a failure halfway leaves nothing.
+        private const int BenchWarmup = 60;
+        private const int BenchSamples = 600;
+        private const float BenchDriveSeconds = 20f;
+        private const float BenchAfterGo = 1.5f;
+        private const string BenchLobby = "Assets/_Project/Scenes/ChainRushLobby.unity";
+        private const string SkywayStreets = "16 Ground streets";
+        private static readonly string[] BenchTracks = { "STADIUM", "SKYWAY LOOP", "FINGER LANES", "PALM COAST", "SUMMIT DROP" };
+
+        private GameSettings benchSettings;
+        private GameSettings benchPriorSettings;
+        private GameObject benchStreets;
+        private FrameSampler benchSampler;
+        private UnityEngine.Events.UnityAction<Scene, LoadSceneMode> benchLoaded;
+
+        // ① The runner held on the start line (coasting) after GO!. SKYWAY also times its ground streets on, off, off, on
+        // in the same race (2026-11-22: 4.43 → 9.40 ms there with the streets off, DECISIONS "SKYWAY 출발선").
+        [UnityTest, Explicit, Timeout(300000)]
+        public IEnumerator Bench_Frame_StartLine([ValueSource(nameof(BenchTracks))] string title)
+        {
+#if UNITY_EDITOR
+            RaceSetup setup = default;
+            yield return BenchLobbySetup(title, chosen => setup = chosen);
+            yield return BenchLoad(setup, null);
+            player.Game.SetInputSource(new HoldStill());
+            yield return BenchWaitForGo();
+            Scene environment = SceneManager.GetSceneByName(setup.EnvironmentScene);
+            string scene = $"{EnvironmentRenderers(environment)} decoration renderers on, ghost {(assembler.HasGhost ? "shown" : "none")}";
+            var results = new List<FrameSampler>();
+            if (title != "SKYWAY LOOP")
+            {
+                yield return BenchSample("start line", null, BenchSamples, 0f, results);
+            }
+            else
+            {
+                benchStreets = FindIn(environment, SkywayStreets);
+                Assert.That(benchStreets, Is.Not.Null, $"No '{SkywayStreets}' in {setup.EnvironmentScene}.");
+                foreach (bool on in new[] { true, false, false, true })
+                {
+                    benchStreets.SetActive(on);
+                    yield return BenchSample("start line, streets " + (on ? "on" : "off"), null, BenchSamples, 0f, results);
+                }
+            }
+            BenchReport(title, scene, results);
+#else
+            Assert.Fail("Race field tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        // ② The player's runner driven by the Normal race bot (swings, boosters, the HUD) from GO! for at least BenchSamples
+        // frames and BenchDriveSeconds, alone on the track; a frame after the run stops is not taken, and a run that stops
+        // before both are reached fails.
+        [UnityTest, Explicit, Timeout(300000)]
+        public IEnumerator Bench_Frame_Driving([ValueSource(nameof(BenchTracks))] string title)
+        {
+#if UNITY_EDITOR
+            RaceSetup setup = default;
+            yield return BenchLobbySetup(title, chosen => setup = chosen);
+            yield return BenchLoad(setup, null);
+            player.Game.SetInputSource(new RaceBot(player.Game, player.Player, player.Grapple, player.Circuit, BotTuning.Normal));
+            yield return BenchWaitForGo();
+            var results = new List<FrameSampler>();
+            yield return BenchSample("driving", player.Player, BenchSamples, BenchDriveSeconds, results);
+            string scene = $"{EnvironmentRenderers(SceneManager.GetSceneByName(setup.EnvironmentScene))} decoration renderers on, " +
+                           $"ghost {(assembler.HasGhost ? "shown" : "none")}, reached {player.Circuit.Laps.Progress:0} m";
+            BenchReport(title, scene, results);
+#else
+            Assert.Fail("Race field tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        // ③ A bot race of four (MP1: three isolated copies of the race scene), the player's runner on the Normal race bot.
+        // Loading — from the race scene's load to the count-in — is sampled apart from the run, frame by frame with the
+        // same counters, and each opponent copy's load is tied to the loading frame it came in, with the lights it has on
+        // then (sceneLoaded: after its Awake, before the Start that hides them, RaceAssembler.HideAllButTheRunner). The
+        // run is sampled as ②, with the lights on in every loaded scene after it.
+        [UnityTest, Explicit, Timeout(300000)]
+        public IEnumerator Bench_Frame_BotRaceOfFour([ValueSource(nameof(BenchTracks))] string title)
+        {
+#if UNITY_EDITOR
+            RaceSetup alone = default;
+            yield return BenchLobbySetup(title, chosen => alone = chosen);
+            RaceSetup setup = new RaceSetup(alone.Track, alone.Title, alone.EnvironmentScene, RaceMode.Bots, alone.Speed, alone.Runner,
+                alone.Look, difficulty: BotDifficulty.Normal).WithOpponents(Profile("Beta"), Profile("Theta"), Profile("Delta"));
+            var loading = new FrameSampler("bot race of four, loading", null);
+            yield return BenchLoad(setup, loading);
+            Assert.That(assembler.Field, Is.Not.Null, "The bot race has no field.");
+            Assert.That(assembler.Field.Opponents.Count, Is.EqualTo(3));
+            Assert.That(loading.Copies.Count, Is.EqualTo(3), "Not every opponent copy was seen loading.");
+            player.Game.SetInputSource(new RaceBot(player.Game, player.Player, player.Grapple, player.Circuit, BotTuning.Normal));
+            yield return BenchWaitForGo();
+            var results = new List<FrameSampler> { loading };
+            yield return BenchSample("bot race of four, driving", player.Player, BenchSamples, BenchDriveSeconds, results);
+            string scene = $"lights on while racing {EnabledLightsInAllScenes()}, opponents reached " +
+                           $"{assembler.Field.Opponents[0].Circuit.Laps.Progress:0}/{assembler.Field.Opponents[1].Circuit.Laps.Progress:0}/" +
+                           $"{assembler.Field.Opponents[2].Circuit.Laps.Progress:0} m, the player {player.Circuit.Laps.Progress:0} m";
+            BenchReport(title, scene, results);
+#else
+            Assert.Fail("Race field tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        // The lobby's, HUD's and camera's settings are a bench's own (ChainRushProbeTests keeps the lobby's apart the same
+        // way): a Tab pressed while it runs moves only this store's minimap, and the player's speed view is not used.
+        private void BenchUseOwnSettings()
+        {
+            benchPriorSettings = LobbyMenu.DefaultSettings;
+            benchSettings = new GameSettings("ChainRush.Test.RaceFieldBench.");
+            benchSettings.Clear();
+            LobbyMenu.DefaultSettings = benchSettings;
+        }
+
+        // Called from TearDown: whatever a bench left on, put back.
+        private void BenchCleanUp()
+        {
+            benchSampler?.Stop();
+            benchSampler = null;
+            if (benchLoaded != null) SceneManager.sceneLoaded -= benchLoaded;
+            benchLoaded = null;
+            if (benchStreets != null) benchStreets.SetActive(true);
+            benchStreets = null;
+            if (benchSettings == null) return;
+            LobbyMenu.DefaultSettings = benchPriorSettings;
+            benchSettings.Clear();
+            benchSettings = null;
+            benchPriorSettings = null;
+        }
+
+#if UNITY_EDITOR
+        private IEnumerator BenchLobbySetup(string title, Action<RaceSetup> chosen)
+        {
+            Time.timeScale = 1f;
+            BenchUseOwnSettings();
+            yield return EditorSceneManager.LoadSceneAsyncInPlayMode(BenchLobby, new LoadSceneParameters(LoadSceneMode.Single));
+            LobbyMenu menu = Find<LobbyMenu>(SceneManager.GetActiveScene());
+            chosen(ChainRushFlowTests.LobbyLapSetup(menu, title, SpeedClass.Fast, Profile("Alpha")));
+        }
+#endif
+
+        // Loads the race as ChainRushFlowTests.LoadLapRace does (its checks included), with this fixture's records and
+        // ghosts, then gives the HUD and the camera the bench's settings. Given a sampler, also samples every loading
+        // frame and notes each opponent copy's load in it.
+        private IEnumerator BenchLoad(RaceSetup setup, FrameSampler loading)
+        {
+            if (loading != null)
+            {
+                benchLoaded = (scene, mode) =>
+                {
+                    if (mode == LoadSceneMode.Additive && scene.name == RaceLaunch.RaceScene) loading.NoteCopy(EnabledLights(scene));
+                };
+                SceneManager.sceneLoaded += benchLoaded;
+                benchSampler = loading;
+                loading.Start();
+            }
+            IEnumerator load = ChainRushFlowTests.LoadLapRace(setup, records, ghosts, found => assembler = found);
+            while (load.MoveNext())
+            {
+                yield return load.Current;
+                loading?.Sample();
+            }
+            if (loading != null)
+            {
+                loading.Stop();
+                benchSampler = null;
+                SceneManager.sceneLoaded -= benchLoaded;
+                benchLoaded = null;
+            }
+            Scene race = SceneManager.GetActiveScene();
+            player = RaceWorld.FromScene(race);
+            Find<ChainRushHud>(race).Settings = benchSettings;
+            Find<FollowCamera>(race).Settings = benchSettings;
+        }
+
+        private IEnumerator BenchWaitForGo()
+        {
+            float deadline = Time.realtimeSinceStartup + 20f;
+            while ((!player.Game.IsRunning || player.Game.Elapsed < BenchAfterGo) && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(player.Game.IsRunning, Is.True, "The race never started after its countdown.");
+            Assert.That(player.Game.Elapsed, Is.GreaterThanOrEqualTo(BenchAfterGo), "The run stopped before GO! went.");
+        }
+
+        // BenchWarmup frames, then a frame sample each frame the run is still going, until at least minFrames frames and
+        // minSeconds; a run that stops first fails.
+        private IEnumerator BenchSample(string label, RunnerMotor runner, int minFrames, float minSeconds, List<FrameSampler> results)
+        {
+            var sampler = new FrameSampler(label, runner);
+            results.Add(sampler);
+            for (int f = 0; f < BenchWarmup; f++) yield return null;
+            benchSampler = sampler;
+            sampler.Start();
+            float start = Time.realtimeSinceStartup;
+            bool stopped = false;
+            while (sampler.Count < minFrames || Time.realtimeSinceStartup - start < minSeconds)
+            {
+                yield return null;
+                if (!player.Game.IsRunning)
+                {
+                    stopped = true;
+                    break;
+                }
+                sampler.Sample();
+            }
+            sampler.Stop();
+            benchSampler = null;
+            Assert.That(stopped, Is.False, $"{label}: the run stopped after {sampler.Count} frames and {sampler.Seconds:0.0} s.");
+        }
+
+        // One line per sampled stretch, then the run fails if any frame was taken with the editor out of focus.
+        private static void BenchReport(string title, string scene, List<FrameSampler> results)
+        {
+            var lines = new List<string>();
+            int unfocused = 0;
+            foreach (FrameSampler sampler in results)
+            {
+                lines.Add(sampler.Summary());
+                unfocused += sampler.Unfocused;
+            }
+            Debug.Log($"ChainRush bench {title} (Unity {Application.unityVersion}, Fast, {scene}):\n" + string.Join("\n", lines));
+            Assert.That(unfocused, Is.EqualTo(0), "The editor lost focus while sampling; these numbers do not count. Run it again in front.");
+        }
+
+        private static GameObject FindIn(Scene scene, string name)
+        {
+            foreach (GameObject root in scene.GetRootGameObjects())
+                foreach (Transform part in root.GetComponentsInChildren<Transform>(true))
+                    if (part.name == name) return part.gameObject;
+            return null;
+        }
+
+        // Renderers on in the decoration scene. Not its vertices: a statically batched MeshFilter gives the combined mesh.
+        private static int EnvironmentRenderers(Scene scene)
+        {
+            int shown = 0;
+            foreach (GameObject root in scene.GetRootGameObjects())
+                foreach (Renderer part in root.GetComponentsInChildren<Renderer>(false))
+                    if (part.enabled) shown++;
+            return shown;
+        }
+
+        private static int EnabledLights(Scene scene)
+        {
+            int lights = 0;
+            foreach (GameObject root in scene.GetRootGameObjects())
+                foreach (Light lamp in root.GetComponentsInChildren<Light>(false))
+                    if (lamp.enabled) lights++;
+            return lights;
+        }
+
+        private static int EnabledLightsInAllScenes()
+        {
+            int lights = 0;
+            for (int i = 0; i < SceneManager.sceneCount; i++) lights += EnabledLights(SceneManager.GetSceneAt(i));
+            return lights;
+        }
+
+        // The p-th fraction of sorted values (nearest rank).
+        private static float Percentile(List<float> sorted, float p)
+        {
+            if (sorted.Count == 0) return 0f;
+            int rank = Mathf.Clamp(Mathf.CeilToInt(p * sorted.Count) - 1, 0, sorted.Count - 1);
+            return sorted[rank];
+        }
+
+        // Holds the throttle off, so the runner stays on the start line.
+        private sealed class HoldStill : IInputSource
+        {
+            public void Poll() { }
+            public void Clear() { }
+            public TickInput Consume() => new TickInput(0f, false, false, coasting: true);
+        }
+
+        // Per-frame samples of one stretch of a bench, taken by Sample between Start and Stop. The two CPU frame times
+        // are Double counters, the rest Int64 (GetAvailable, 6000.3.25f1); times are ns, the GC counter bytes.
+        private sealed class FrameSampler
+        {
+            private readonly string label;
+            private readonly RunnerMotor runner;
+            private readonly List<float> delta = new List<float>(BenchSamples * 4);
+            private readonly List<float> statsFrame = new List<float>(BenchSamples * 4);
+            private readonly List<float> statsRender = new List<float>(BenchSamples * 4);
+            private readonly List<float> mainThread = new List<float>(BenchSamples * 4);
+            private readonly List<float> renderThread = new List<float>(BenchSamples * 4);
+            private readonly List<float> physics = new List<float>(BenchSamples * 4);
+            private readonly List<float> gui = new List<float>(BenchSamples * 4);
+            private readonly List<float> gcBytes = new List<float>(BenchSamples * 4);
+            private readonly List<float> batches = new List<float>(BenchSamples * 4);
+            private readonly List<float> setPass = new List<float>(BenchSamples * 4);
+            private readonly List<float> vertices = new List<float>(BenchSamples * 4);
+            private ProfilerRecorder mainRecorder, renderRecorder, physicsRecorder, guiRecorder, gcRecorder;
+            private bool recording;
+            private float startedAt;
+            private int swinging, boosting, drafting;
+            private int width, height;
+
+            public FrameSampler(string label, RunnerMotor runner)
+            {
+                this.label = label;
+                this.runner = runner;
+            }
+
+            public int Count => delta.Count;
+            public float Seconds { get; private set; }
+            public int Unfocused { get; private set; }
+            // Each opponent copy seen loading: the index of the next sample when it loaded, and its lights on then. Whether
+            // its cost lands in that sample's frame or the one after depends on where sceneLoaded falls in the frame against
+            // the coroutine's resume, so read it as that frame ± 1.
+            public List<(int frame, int lights)> Copies { get; } = new List<(int frame, int lights)>();
+
+            public void Start()
+            {
+                mainRecorder = Begin(ProfilerCategory.Render, "CPU Main Thread Frame Time");
+                renderRecorder = Begin(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+                physicsRecorder = Begin(ProfilerCategory.Physics, "Physics.Simulate");
+                guiRecorder = Begin(ProfilerCategory.Gui, "GUI.Repaint");
+                gcRecorder = Begin(ProfilerCategory.Memory, "GC Allocated In Frame");
+                recording = true;
+                width = Screen.width;
+                height = Screen.height;
+                startedAt = Time.realtimeSinceStartup;
+            }
+
+            // Safe to call twice (a bench, then TearDown).
+            public void Stop()
+            {
+                if (!recording) return;
+                recording = false;
+                Seconds = Time.realtimeSinceStartup - startedAt;
+                mainRecorder.Dispose();
+                renderRecorder.Dispose();
+                physicsRecorder.Dispose();
+                guiRecorder.Dispose();
+                gcRecorder.Dispose();
+            }
+
+            private static ProfilerRecorder Begin(ProfilerCategory category, string name)
+            {
+                ProfilerRecorder recorder = ProfilerRecorder.StartNew(category, name);
+                if (recorder.Valid) return recorder;
+                recorder.Dispose();
+                throw new InvalidOperationException($"No profiler counter '{name}' in this editor.");
+            }
+
+            public void NoteCopy(int lights) => Copies.Add((delta.Count, lights));
+
+            public void Sample()
+            {
+                if (!recording) throw new InvalidOperationException($"{label}: Sample outside Start/Stop.");
+                delta.Add(Time.unscaledDeltaTime * 1000f);
+#if UNITY_EDITOR
+                statsFrame.Add(UnityStats.frameTime * 1000f);
+                statsRender.Add(UnityStats.renderTime * 1000f);
+                batches.Add(UnityStats.batches);
+                setPass.Add(UnityStats.setPassCalls);
+                vertices.Add(UnityStats.vertices);
+                if (!UnityEditorInternal.InternalEditorUtility.isApplicationActive) Unfocused++;
+#endif
+                mainThread.Add((float)(mainRecorder.LastValueAsDouble / 1e6));
+                renderThread.Add((float)(renderRecorder.LastValueAsDouble / 1e6));
+                physics.Add(physicsRecorder.LastValue / 1e6f);
+                gui.Add(guiRecorder.LastValue / 1e6f);
+                gcBytes.Add(gcRecorder.LastValue);
+                if (runner == null) return;
+                if (runner.IsSwinging) swinging++;
+                if (runner.IsSlingPulling) boosting++;
+                if (runner.IsDrafting) drafting++;
+            }
+
+            public string Summary()
+            {
+                string line = $"  [{label}] {delta.Count} frames over {Seconds:0.0} s at {width}x{height}, out of focus {Unfocused} | " +
+                              $"dt ms {Stats(delta)} | statsFrame {Stats(statsFrame)} | statsRender {Stats(statsRender)} | " +
+                              $"CPU main {Stats(mainThread)} | CPU render {Stats(renderThread)} | Physics.Simulate {Stats(physics)} | " +
+                              $"GUI.Repaint {Stats(gui)} | GC B/frame {Stats(gcBytes)} | batches {Stats(batches)} | setPass {Stats(setPass)} | " +
+                              $"verts {Stats(vertices)}";
+                if (runner != null)
+                    line += $" | frames swinging {swinging}, booster pulling {boosting}, drafting {drafting}";
+                if (Copies.Count > 0 || label.Contains("loading"))
+                    line += $"\n    per frame dt ms [{string.Join(", ", delta.ConvertAll(v => v.ToString("0.0")))}]" +
+                            $"\n    per frame CPU main ms [{string.Join(", ", mainThread.ConvertAll(v => v.ToString("0.0")))}]" +
+                            $"\n    opponent copies loaded at sample (±1, lights on then) [{string.Join(", ", Copies.ConvertAll(c => $"#{c.frame} ({c.lights})"))}]";
+                return line;
+            }
+
+            // mean / p50 / p99 / max.
+            private static string Stats(List<float> values)
+            {
+                if (values.Count == 0) return "-";
+                var sorted = new List<float>(values);
+                sorted.Sort();
+                double sum = 0d;
+                foreach (float v in sorted) sum += v;
+                return $"{sum / sorted.Count:0.##}/{Percentile(sorted, 0.5f):0.##}/{Percentile(sorted, 0.99f):0.##}/{sorted[sorted.Count - 1]:0.##}";
+            }
         }
 
         // ---- helpers -------------------------------------------------------------------------------
