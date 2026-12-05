@@ -10,6 +10,20 @@
 
 ---
 
+## 2026-12-05 · 규칙 문서를 도구·코드에 맞춤 — 실행 기록 환경 검사·`Enemy` 카테고리 폐기 반영 (`docs/verification-env-enemy-sync`)
+
+- **결정 (사용자 2026-12-05 "ㄱㄱ", HANDOFF 2절 7번 "검증·테스트 도구" 첫 줄 + 5번 "보호 파일 `!Enemy` 문구 정비")**:
+  - **A** `docs/RULES/VERIFICATION.md` §4-4 "실행 기록": "`Assets/` 만 비교한다" → `Assets/` 와 환경을 비교한다. `-Last` 는 실행 에디터 버전(`Editor.log`) ≠ 지금 `ProjectVersion.txt` 이거나 `Packages/manifest.json`·`packages-lock.json`·`ProjectSettings/**` 해시가 다르면 재사용을 거부하고, `HEAD` 기준 버전 차이·`ProjectVersion.txt` 읽기 실패·구형 기록은 경고만 한다 — 경고가 난 통과는 환경 일치 확인으로 보고하지 않는다(`tools/test-runs.ps1:233-238`, `:367-421`; Codex 지적 반영). 위 2026-12-05 "테스트 실행 기록 환경 차이 검사 보강" 이 `dev` 에 들어와(`9a46d7c`) "하네스 보호 문서 정합화" 의 보류 사유가 풀렸다.
+  - **B** `Enemy` 카테고리 언급 제거: `CLAUDE.md` §9-2 병합 조건·마일스톤 조건의 `Enemy` 제외 문구와 `Enemy` 설명 줄, `VERIFICATION.md` §4-4 게이트 전체·Lap 선택의 `"!Enemy"`, `README.md`·`docs/ARCHITECTURE.md` 메뉴 설명. 근거: `Assets/_Project` 에 `Enemy` 0건(2026-12-05 grep), 메뉴는 `RunPlayMode("!Device", "!NetEndReplay")`(`ChainRushSceneBuilder.cs:247`). `VERIFICATION.md` Lap 대상 목록과 `docs/RULES/SUBAGENTS.md` §7-5 "리뷰 규모" Tier 1 ②·Tier 2 경로 목록에서 지워진 `RunRules.cs`·`CourseTarget.cs` 도 뺐다(Glob 0건, 2026-12-04 Phase A·B; SUBAGENTS 는 작업 중 발견해 사용자 2026-12-05 "같이 넣기").
+  - **재사용 조건** (Codex 지적, 사용자 2026-12-05 "두 줄 모두 고치기"·"경고는 보고에 옮기기"): `CLAUDE.md` §9-2 "작업 중 실행을 다시 쓴다" 와 `VERIFICATION.md` §4-4 "다시 돌리는 범위" 에 — `-Last -Passed` 판정이 "재사용 불가"(환경 변경 포함)면 재사용하지 않고, 경고는 원문을 보고에 옮기며 환경 일치 확인으로 쓰지 않는다. "경고가 있으면 재사용 금지" 는 버렸다 — 이 PC(6000.3.19f1)는 `HEAD` 기준(6000.3.25f1)과 달라 경고가 늘 나서(`test-runs.ps1:379-381`) 재사용이 영구히 막힌다.
+  - `docs/PROPOSAL_PERF_PROFILE.md:83` 의 앞으로 할 검증 단계 `EditMode (!Enemy)` → `EditMode`(Codex 지적, 사용자 "지우기").
+- **이유**: 규칙이 없는 카테고리·파일과 옛 도구 동작을 말하면 EditMode 실행 필터와 재사용 판단을 틀리게 안내한다.
+- **검토했으나 버린 대안**: `"!Enemy"` 는 걸리는 테스트가 없어 남겨도 무해하다 — 그래도 "보류 중인 카테고리가 있다" 는 잘못된 사실을 전하므로 지웠다. `NetRemoteTests.cs:244` 옛 주석은 `Assets/` 에 닿아 Unity 검증이 필요하므로 이 브랜치에서 뺐다. 과거 기록(DECISIONS·archive·`DESIGN.md` 과거 분석·`ARCHITECTURE.md:21` v0.6 수치)은 그때의 사실이라 고치지 않았다.
+- **검증**: 문서 검증(CLAUDE.md §9-2) — 병합 보고에 붙인다.
+- **Codex 독립 검토 1회** (companion `adversarial-review --scope working-tree`, 미커밋 작업 트리, 2026-12-05): `needs-attention` 3건 — [medium] `VERIFICATION.md:96`·`CLAUDE.md:300` 재사용 조건이 `Assets/` 만 봄 → 반영(위 "재사용 조건"). [medium] 기록 버전은 `Editor.log` 의 실행 에디터이고 경고만 하는 경우(읽기 실패·구형·`HEAD` 기준 차이)가 빠짐 → `VERIFICATION.md` "실행 기록" 문구 수정. [low] `PROPOSAL_PERF_PROFILE.md:83` → 반영. `Enemy` 메뉴 필터·삭제 파일 두 개는 "실제 코드와 일치" 판정. 반영분 재리뷰는 하지 않았다(§7-5, 지시 있을 때만).
+- **남은 것**: `NetRemoteTests.cs:244` 구형 주석 정리(선택, Unity 검증 브랜치에서).
+- **구현·검토**: `구현: claude`, `검토: codex` + 사용자 승인(하네스 파일, `docs/RULES/SUBAGENTS.md` §7-6).
+
 ## 2026-12-05 · 테스트 실행 기록 환경 차이 검사 보강 (`feature/test-runs-env-check`, T1=(a))
 
 - **결정 (사용자 2026-12-05 "ㄱㄱ")**:

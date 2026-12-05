@@ -126,7 +126,7 @@ Claude Code와 Codex로 개발하고 있습니다. 에이전트가 지킬 규칙
 
 메뉴 `ProtoHarness > Chain Rush`
 
-- `Run PlayMode Tests`: 마일스톤용 PlayMode 전체 (`Device`·`Enemy`·`NetEndReplay` 제외)
+- `Run PlayMode Tests`: 마일스톤용 PlayMode 전체 (`Device`·`NetEndReplay` 제외)
 - `Run Device Input Tests`: 가상 키보드·마우스 입력
 - `tools/select-tests.ps1`: 바뀐 파일을 기준으로 돌릴 테스트 후보 출력
 - `tools/test-runs.ps1 -Record`: 결과 XML과 실행 시점 기록. `-Last -Passed`로 마지막 통과 뒤 바뀐 파일 확인. [테스트 실행 절차](docs/RULES/VERIFICATION.md)
