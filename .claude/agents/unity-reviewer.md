@@ -37,7 +37,7 @@ effort: high
 - [ ] ScriptableObject 에 `[CreateAssetMenu]` 가 있는가
 - [ ] 위치가 폴더 지도(§1-2)에 맞는가
 
-**§5 실패는 시끄럽게**
+**§5 실패는 시끄럽게** — 원문은 `docs/RULES/CONVENTIONS.md` §5(초기화·예외·계약, `OnValidate()` 포함)다. 리뷰 전에 읽는다.
 - [ ] 직렬화 참조 null 을 기본값으로 때우지 않고 `Debug.LogError(msg, this)` + `enabled = false` 로 처리하는가
 - [ ] `Debug.LogError` 두 번째 인자에 `this` 를 넘기는가
 - [ ] `try/catch` 에 실제 복구 계획이 있는가. 없으면 잡지 말아야 한다
