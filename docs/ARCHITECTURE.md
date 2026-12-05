@@ -105,7 +105,7 @@ CharacterController.Move로 충돌을 처리하고, `RunnerMotor.Step`에서 중
 | 처음 만들기 | Unity 메뉴 `ProtoHarness > Chain Rush > Create Test Bench Scene` (작업대), `Create Circuit Scene` (서킷), `Create <트랙> Track` (트랙 정의), `Create/Rebuild <트랙> Exterior` (장식). 기존 게임 씬을 덮어쓰지 않는다. |
 | 실행 | 로비에서 모드 → 속도 → 트랙 → 러너 → 입장(Enter). 달리는 씬을 바로 열었으면 Enter 로 3·2·1 카운트다운 |
 | 조작 | ↑ 가속(떼면 감속, 부스터가 끊긴다), ←/→ 조향(봉 스윙 중에는 줄 길이), ↓ 브레이크·후진 / 그래플 해제, 왼쪽 Alt 지상 점프 · 공중 그래플(떼면 해제), 왼쪽 Shift 코너 봉 스윙(누르는 동안), 왼쪽 Ctrl 체인 액션(부스터 / 그래플 중 강화), Space 공격(서킷에는 대상이 없다), Esc 일시정지, M 음소거 (`Control/KeyboardMouseInputSource.cs:31-41`, `ChainRushGame.cs:163-164`, `Audio/ChainRushAudio.cs:162`) |
-| 테스트 | `ProtoHarness > Chain Rush > Run PlayMode Tests` (병합 조건용, `Device`·`Enemy`·`NetEndReplay` 카테고리 제외) / `Run Device Input Tests` (가상 키보드 테스트만) |
+| 테스트 | `ProtoHarness > Chain Rush > Run PlayMode Tests` (병합 조건용, `Device`·`NetEndReplay` 카테고리 제외) / `Run Device Input Tests` (가상 키보드 테스트만) |
 | 테스트 결과 | Unity 프로세스의 `Path.GetTempPath()` 아래 `ChainRush-PlayMode-results.xml` (EditMode 결과도 같은 파일에 덮어쓴다). 경로는 머신마다 다르므로 실행할 때 `Unity_RunCommand` 로 `Path.GetTempPath()` 를 읽어 확인한다 |
 
 HUD·로비·타이틀은 IMGUI 와 OS 동적 폰트(Malgun Gothic/Arial, 카운트다운은 Bahnschrift), 효과음은 메모리 안에서 합성한 AudioClip 과 CC0 녹음 3개(봉 걸림·그래플·스윙 루프, `Audio/Chain_*.mp3`), 트랙 음악·환경음은 `TrackLook` 이 든다. 러너 애니메이션은 Transform 관절의 절차 애니메이션이고 `Animator` 는 쓰지 않는다.

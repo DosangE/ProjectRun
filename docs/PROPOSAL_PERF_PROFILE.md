@@ -80,7 +80,7 @@
   - docs/DECISIONS.md (실측 결과 표·해상도·포커스·미확인 항목 기록)
 새로 만들 것: 없음 (P1=(a) 기본값; P1=(b) 선택 시 신규 파일 + select-tests.ps1 Tier 1 별도 합의)
 검증 방법:
-  1) 컴파일 에러 0 + EditMode (!Enemy) 통과
+  1) 컴파일 에러 0 + EditMode 통과
   2) PlayMode: ChainRushRaceFieldTests 기존 테스트 통과 + [Explicit] 3종을 전체 테스트 이름으로 실행
      (tools/test-runs.ps1 -Record + XML 값 보고; 기본 게이트 전체 skipped 확인은 마일스톤 ③)
   3) 수치·해상도·포커스·재빌드 정점 vs 화면 정점 원문 보고 + 독립 검토(§7-6, 구현 모델 확정 후 지정)
