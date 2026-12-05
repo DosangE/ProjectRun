@@ -446,10 +446,12 @@ namespace ProtoHarness.Tests.PlayMode
         private const string BenchLobby = "Assets/_Project/Scenes/ChainRushLobby.unity";
         private const string SkywayStreets = "16 Ground streets";
         private static readonly string[] BenchTracks = { "STADIUM", "SKYWAY LOOP", "FINGER LANES", "PALM COAST", "SUMMIT DROP" };
+        private static readonly string[] BenchMinimapTracks = { "FINGER LANES", "STADIUM", "PALM COAST" };
 
         private GameSettings benchSettings;
         private GameSettings benchPriorSettings;
         private GameObject benchStreets;
+        private ChainRushHud benchMinimapHud;
         private FrameSampler benchSampler;
         private UnityEngine.Events.UnityAction<Scene, LoadSceneMode> benchLoaded;
 
@@ -543,6 +545,44 @@ namespace ProtoHarness.Tests.PlayMode
 #endif
         }
 
+        // ④ Minimap on/off/off/on (ABBA) in a bot race of four (docs/PROPOSAL_UI_MINIMAP.md §3: FINGER, STADIUM, PALM,
+        // target p99 <= 0.5 ms and GC 0 B). Each pass reloads the race from the same start line and samples the same
+        // 20 s bot segment so track geometry and opponent density match across ON and OFF. Toggles ChainRushHud.showMinimap
+        // via SerializedObject without changing runtime code.
+        [UnityTest, Explicit, Timeout(300000)]
+        public IEnumerator Bench_Frame_Minimap([ValueSource(nameof(BenchMinimapTracks))] string title)
+        {
+#if UNITY_EDITOR
+            RaceSetup alone = default;
+            yield return BenchLobbySetup(title, chosen => alone = chosen);
+            RaceSetup setup = new RaceSetup(alone.Track, alone.Title, alone.EnvironmentScene, RaceMode.Bots, alone.Speed, alone.Runner,
+                alone.Look, difficulty: BotDifficulty.Normal).WithOpponents(Profile("Beta"), Profile("Theta"), Profile("Delta"));
+            var results = new List<FrameSampler>();
+            var reached = new List<string>();
+            foreach (bool on in new[] { true, false, false, true })
+            {
+                yield return BenchLoad(setup, null);
+                Assert.That(assembler.Field, Is.Not.Null, "The bot race has no field.");
+                Assert.That(assembler.Field.Opponents.Count, Is.EqualTo(3));
+                ChainRushHud hud = Find<ChainRushHud>(SceneManager.GetActiveScene());
+                SetShowMinimap(hud, on);
+                benchMinimapHud = hud;
+                player.Game.SetInputSource(new RaceBot(player.Game, player.Player, player.Grapple, player.Circuit, BotTuning.Normal));
+                yield return BenchWaitForGo();
+                Assert.That(hud.ShowsMinimap, Is.EqualTo(on), $"ChainRushHud.ShowsMinimap did not become {on}.");
+                yield return BenchSample("bot race of four, minimap " + (on ? "on" : "off"), player.Player, BenchSamples, BenchDriveSeconds, results);
+                reached.Add($"{player.Circuit.Laps.Progress:0}");
+                SetShowMinimap(hud, true);
+                benchMinimapHud = null;
+            }
+            string scene = $"minimap same-segment ABBA, player reached {string.Join("/", reached)} m";
+            BenchReport(title, scene, results);
+#else
+            Assert.Fail("Race field tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
         // The lobby's, HUD's and camera's settings are a bench's own (ChainRushProbeTests keeps the lobby's apart the same
         // way): a Tab pressed while it runs moves only this store's minimap, and the player's speed view is not used.
         private void BenchUseOwnSettings()
@@ -556,17 +596,27 @@ namespace ProtoHarness.Tests.PlayMode
         // Called from TearDown: whatever a bench left on, put back.
         private void BenchCleanUp()
         {
-            benchSampler?.Stop();
-            benchSampler = null;
-            if (benchLoaded != null) SceneManager.sceneLoaded -= benchLoaded;
-            benchLoaded = null;
-            if (benchStreets != null) benchStreets.SetActive(true);
-            benchStreets = null;
-            if (benchSettings == null) return;
-            LobbyMenu.DefaultSettings = benchPriorSettings;
-            benchSettings.Clear();
-            benchSettings = null;
-            benchPriorSettings = null;
+            try
+            {
+                benchSampler?.Stop();
+                benchSampler = null;
+                if (benchLoaded != null) SceneManager.sceneLoaded -= benchLoaded;
+                benchLoaded = null;
+                if (benchStreets != null) benchStreets.SetActive(true);
+                benchStreets = null;
+                if (benchMinimapHud != null) SetShowMinimap(benchMinimapHud, true);
+                benchMinimapHud = null;
+            }
+            finally
+            {
+                if (benchSettings != null)
+                {
+                    LobbyMenu.DefaultSettings = benchPriorSettings;
+                    benchSettings.Clear();
+                    benchSettings = null;
+                    benchPriorSettings = null;
+                }
+            }
         }
 
 #if UNITY_EDITOR
@@ -603,6 +653,12 @@ namespace ProtoHarness.Tests.PlayMode
             }
             if (loading != null)
             {
+                // Capture the final opponent copy's settle frames right after LoadLapRace completes.
+                for (int extra = 0; extra < 2; extra++)
+                {
+                    yield return null;
+                    loading.Sample();
+                }
                 loading.Stop();
                 benchSampler = null;
                 SceneManager.sceneLoaded -= benchLoaded;
@@ -660,6 +716,17 @@ namespace ProtoHarness.Tests.PlayMode
             }
             Debug.Log($"ChainRush bench {title} (Unity {Application.unityVersion}, Fast, {scene}):\n" + string.Join("\n", lines));
             Assert.That(unfocused, Is.EqualTo(0), "The editor lost focus while sampling; these numbers do not count. Run it again in front.");
+        }
+
+        private static void SetShowMinimap(ChainRushHud hud, bool on)
+        {
+#if UNITY_EDITOR
+            var serialized = new SerializedObject(hud);
+            SerializedProperty prop = serialized.FindProperty("showMinimap");
+            Assert.That(prop, Is.Not.Null, "ChainRushHud has no serialized field 'showMinimap'.");
+            prop.boolValue = on;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+#endif
         }
 
         private static GameObject FindIn(Scene scene, string name)
@@ -723,16 +790,20 @@ namespace ProtoHarness.Tests.PlayMode
             private readonly List<float> statsRender = new List<float>(BenchSamples * 4);
             private readonly List<float> mainThread = new List<float>(BenchSamples * 4);
             private readonly List<float> renderThread = new List<float>(BenchSamples * 4);
+            private readonly List<float> gpuFrame = new List<float>(BenchSamples * 4);
+            private readonly List<float> waitPresent = new List<float>(BenchSamples * 4);
+            private readonly List<float> waitTargetFps = new List<float>(BenchSamples * 4);
             private readonly List<float> physics = new List<float>(BenchSamples * 4);
             private readonly List<float> gui = new List<float>(BenchSamples * 4);
             private readonly List<float> gcBytes = new List<float>(BenchSamples * 4);
             private readonly List<float> batches = new List<float>(BenchSamples * 4);
             private readonly List<float> setPass = new List<float>(BenchSamples * 4);
             private readonly List<float> vertices = new List<float>(BenchSamples * 4);
-            private ProfilerRecorder mainRecorder, renderRecorder, physicsRecorder, guiRecorder, gcRecorder;
+            private ProfilerRecorder mainRecorder, renderRecorder, gpuRecorder, presentRecorder, targetFpsRecorder, physicsRecorder, guiRecorder, gcRecorder;
             private bool recording;
             private float startedAt;
             private int swinging, boosting, drafting;
+            private int presentObserved, targetFpsObserved;
             private int width, height;
 
             public FrameSampler(string label, RunnerMotor runner)
@@ -751,11 +822,22 @@ namespace ProtoHarness.Tests.PlayMode
 
             public void Start()
             {
-                mainRecorder = Begin(ProfilerCategory.Render, "CPU Main Thread Frame Time");
-                renderRecorder = Begin(ProfilerCategory.Render, "CPU Render Thread Frame Time");
-                physicsRecorder = Begin(ProfilerCategory.Physics, "Physics.Simulate");
-                guiRecorder = Begin(ProfilerCategory.Gui, "GUI.Repaint");
-                gcRecorder = Begin(ProfilerCategory.Memory, "GC Allocated In Frame");
+                try
+                {
+                    mainRecorder = Begin(ProfilerCategory.Render, "CPU Main Thread Frame Time");
+                    renderRecorder = Begin(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+                    gpuRecorder = Begin(ProfilerCategory.Render, "GPU Frame Time");
+                    presentRecorder = Begin(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+                    targetFpsRecorder = Begin(new ProfilerCategory("VSync"), "WaitForTargetFPS");
+                    physicsRecorder = Begin(ProfilerCategory.Physics, "Physics.Simulate");
+                    guiRecorder = Begin(ProfilerCategory.Gui, "GUI.Repaint");
+                    gcRecorder = Begin(ProfilerCategory.Memory, "GC Allocated In Frame");
+                }
+                catch
+                {
+                    DisposeRecorders();
+                    throw;
+                }
                 recording = true;
                 width = Screen.width;
                 height = Screen.height;
@@ -768,11 +850,19 @@ namespace ProtoHarness.Tests.PlayMode
                 if (!recording) return;
                 recording = false;
                 Seconds = Time.realtimeSinceStartup - startedAt;
-                mainRecorder.Dispose();
-                renderRecorder.Dispose();
-                physicsRecorder.Dispose();
-                guiRecorder.Dispose();
-                gcRecorder.Dispose();
+                DisposeRecorders();
+            }
+
+            private void DisposeRecorders()
+            {
+                if (mainRecorder.Valid) mainRecorder.Dispose();
+                if (renderRecorder.Valid) renderRecorder.Dispose();
+                if (gpuRecorder.Valid) gpuRecorder.Dispose();
+                if (presentRecorder.Valid) presentRecorder.Dispose();
+                if (targetFpsRecorder.Valid) targetFpsRecorder.Dispose();
+                if (physicsRecorder.Valid) physicsRecorder.Dispose();
+                if (guiRecorder.Valid) guiRecorder.Dispose();
+                if (gcRecorder.Valid) gcRecorder.Dispose();
             }
 
             private static ProfilerRecorder Begin(ProfilerCategory category, string name)
@@ -799,6 +889,17 @@ namespace ProtoHarness.Tests.PlayMode
 #endif
                 mainThread.Add((float)(mainRecorder.LastValueAsDouble / 1e6));
                 renderThread.Add((float)(renderRecorder.LastValueAsDouble / 1e6));
+                gpuFrame.Add((float)(gpuRecorder.LastValueAsDouble / 1e6));
+                if (presentRecorder.Count > 0)
+                {
+                    presentObserved++;
+                    waitPresent.Add(presentRecorder.LastValue / 1e6f);
+                }
+                if (targetFpsRecorder.Count > 0)
+                {
+                    targetFpsObserved++;
+                    waitTargetFps.Add(targetFpsRecorder.LastValue / 1e6f);
+                }
                 physics.Add(physicsRecorder.LastValue / 1e6f);
                 gui.Add(guiRecorder.LastValue / 1e6f);
                 gcBytes.Add(gcRecorder.LastValue);
@@ -812,7 +913,8 @@ namespace ProtoHarness.Tests.PlayMode
             {
                 string line = $"  [{label}] {delta.Count} frames over {Seconds:0.0} s at {width}x{height}, out of focus {Unfocused} | " +
                               $"dt ms {Stats(delta)} | statsFrame {Stats(statsFrame)} | statsRender {Stats(statsRender)} | " +
-                              $"CPU main {Stats(mainThread)} | CPU render {Stats(renderThread)} | Physics.Simulate {Stats(physics)} | " +
+                              $"CPU main {Stats(mainThread)} | CPU render {Stats(renderThread)} | GPU {Stats(gpuFrame)} | " +
+                              $"waitPresent {OptionalStats(waitPresent, presentObserved)} | waitTargetFPS {OptionalStats(waitTargetFps, targetFpsObserved)} | Physics.Simulate {Stats(physics)} | " +
                               $"GUI.Repaint {Stats(gui)} | GC B/frame {Stats(gcBytes)} | batches {Stats(batches)} | setPass {Stats(setPass)} | " +
                               $"verts {Stats(vertices)}";
                 if (runner != null)
@@ -823,6 +925,9 @@ namespace ProtoHarness.Tests.PlayMode
                             $"\n    opponent copies loaded at sample (±1, lights on then) [{string.Join(", ", Copies.ConvertAll(c => $"#{c.frame} ({c.lights})"))}]";
                 return line;
             }
+
+            private static string OptionalStats(List<float> values, int observed)
+                => observed == 0 ? "unobserved" : $"{Stats(values)} (n={observed})";
 
             // mean / p50 / p99 / max.
             private static string Stats(List<float> values)
