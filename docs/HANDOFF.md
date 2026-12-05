@@ -77,6 +77,6 @@
 ## 5. 환경 메모
 
 - **리포 이름 `ProjectRun`**(코드·`productName` 은 `ProtoHarness` 유지; D:/PCUBE remote URL 확인).
-- **두 PC 에디터 버전 차**: `D:/PCUBE` 6000.3.25f1(결정) vs `C:/Users/User/Desktop/PCUBE` 6000.3.19f1 — 자동 변경(`ProjectVersion.txt`·`packages-lock.json`·`ProjectSettings.asset`·`ProtoHarness.slnx`) 커밋 금지, 보고에 실제 버전 명시. 시작 전 `git fetch`·`git status -sb`.
+- **두 PC 에디터 버전 차**: `D:/PCUBE` 6000.3.25f1(결정, Unity 6.3 LTS) vs `C:/Users/User/Desktop/PCUBE` 6000.3.19f1 — 자동 변경(`ProjectVersion.txt`·`packages-lock.json`·`ProjectSettings.asset`·`ProtoHarness.slnx`) 커밋 금지, 보고에 실제 버전 명시. `tools/test-runs.ps1` 이 에디터 버전·`Packages/`·`ProjectSettings/` 변경 시 재사용을 거부하고 저장소 `HEAD` 기준 버전 불일치를 경고한다(`DECISIONS.md` 2026-12-05). 시작 전 `git fetch`·`git status -sb`.
 - **에디터·테스트 주의**: Refresh·테스트 전 `EditorApplication.isPlayingOrWillChangePlaymode` 확인(플레이 중 금지). 에디터 닫힘 시 `Temp/UnityLockfile` 확인 후 batch mode(§4-3 B). 결과 XML 은 `Path.GetTempPath()/ChainRush-PlayMode-results.xml` 단일 파일(PC 별 상이, 실행마다 `tools/test-runs.ps1 -Record`). Unity MCP 는 도메인 리로드마다 수 초 끊김·`System.Reflection` 차단, 컴파일 확인은 `Editor.log` `Tundra build`.
 - **빌드·git 기타**: 플레이어 빌드는 `ProjectSettings`·`Assets/Settings/*.asset` 를 자동 변경(파일 지정 복구). `Assets/DefaultNetworkPrefabs.asset` 커밋됨, `.codex/agents/` 수정 표시는 `autocrlf`. 세션 기록 보존은 사용자 `~/.claude/settings.json` `cleanupPeriodDays: 365`(양 PC 적용). GitHub Desktop `.git/index.lock` 은 실행 중인 `git.exe` 없을 때만 삭제.

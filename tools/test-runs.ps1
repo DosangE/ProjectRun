@@ -1,8 +1,9 @@
 ﻿<#
   테스트 실행 기록 — ProtoHarness
 
-  실행이 끝날 때마다 결과 XML 사본과 그 실행의 기준점(HEAD, 커밋하지 않은 Assets/ 파일의 해시), 필터, 에디터 버전을
-  묶어 남기고, "마지막 통과 이후 Assets/ 에서 바뀐 파일" 을 계산해 보여 준다 (docs/RULES/VERIFICATION.md §4-4,
+  실행이 끝날 때마다 결과 XML 사본과 그 실행의 기준점(HEAD, 커밋하지 않은 Assets/ 파일의 해시,
+  Packages/·ProjectSettings/ 환경 해시, 에디터·프로젝트 버전), 필터를 묶어 남기고,
+  "마지막 통과 이후 Assets/ 및 환경에서 바뀐 파일" 을 계산해 보여 준다 (docs/RULES/VERIFICATION.md §4-4,
   docs/DECISIONS.md 2026-11-09 "테스트 실행 기록").
 
   실행 (PowerShell 도구에서. Bash 에서 부르면 출력이 cp949 다):
@@ -18,11 +19,13 @@
   기록은 리포 밖 이 PC 의 $env:LOCALAPPDATA\ProtoHarness\test-runs 에 둔다(에디터 버전이 PC 마다 달라 기록도 PC 마다 다르다).
   리포의 파일은 읽기만 한다. Assets/ 바깥에 있어야 한다(안으로 옮기면 Unity 가 컴파일한다).
 
-  "바뀐 파일" 은 Assets/ 만 본다(.meta 포함). 파일마다 기록 때의 내용(그때 커밋하지 않은 파일은 그때의 해시, 나머지는
-  기록 HEAD 의 blob)과 지금 작업 트리의 내용을 git 해시로 비교한다. 그래서 실행 뒤 같은 내용을 커밋한 것은 바뀐 것으로 치지 않는다.
-  -Last 는 고른 실행 뒤에 실패한 실행이 있으면 함께 보이고 재사용을 거부한다. Assets/ 에 내용을 받지 않은 LFS pointer 가 있으면
+  "바뀐 파일" 은 Assets/(.meta 포함)와 환경 파일(Packages/manifest.json, Packages/packages-lock.json, ProjectSettings/**)을
+  함께 본다. Assets/ 는 기록 때의 내용(그때 커밋하지 않은 파일은 그때의 해시, 나머지는 기록 HEAD 의 blob)과 지금 작업 트리의
+  내용을 git 해시로 비교한다. 그래서 실행 뒤 같은 내용을 커밋한 것은 바뀐 것으로 치지 않는다.
+  -Last 는 고른 실행 뒤에 실패한 실행이 있거나, 기록 뒤 에디터 버전(ProjectSettings/ProjectVersion.txt)이나
+  Packages/·ProjectSettings/ 가 바뀌었으면 재사용을 거부한다. 기록의 에디터 버전이 저장소 HEAD 기준 버전과 다르면 경고를
+  표시한다. 구형 기록(envHashes 없음)은 하위 호환 경고를 표시한다. Assets/ 에 내용을 받지 않은 LFS pointer 가 있으면
   -Record·-Last 모두 거부한다.
-  한계: Packages/·ProjectSettings/ 는 보지 않는다(이 PC 의 버전 드리프트가 늘 바뀐 것으로 보이기 때문. 바꾼 브랜치는 영향 평가로 본다).
   메뉴·TestRunnerApi 실행의 XML 은 이 PC 의 모든 실행이 같은 경로에 쓴다(ChainRushSceneBuilder.cs:282). 시각 검사는 "이번 실행보다
   오래된 XML" 만 막고, 같은 때 다른 ProtoHarness 에디터가 덮어쓴 XML 은 가려내지 못한다. 그래서 같은 PC 에서 두 에디터로 동시에 돌리지 않는다.
 
@@ -146,6 +149,49 @@ function Get-TreeHashes([string]$commit) {
     return $map
 }
 
+function Get-ProjectVersionFromText([string]$text) {
+    if ([string]::IsNullOrEmpty($text)) { return $null }
+    if ($text -match '(?m)^m_EditorVersion:\s*([^\r\n]+)') { return $Matches[1].Trim() }
+    return $null
+}
+
+function Get-WorktreeProjectVersion {
+    $path = Join-Path $root 'ProjectSettings\ProjectVersion.txt'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+    return Get-ProjectVersionFromText ([IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding($false))))
+}
+
+function Get-HeadProjectVersion {
+    $prevEnc = [Console]::OutputEncoding
+    $prevPref = $ErrorActionPreference
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & git -C $root show 'HEAD:ProjectSettings/ProjectVersion.txt' 2>$null
+        $code = $LASTEXITCODE
+    } finally {
+        [Console]::OutputEncoding = $prevEnc
+        $ErrorActionPreference = $prevPref
+    }
+    if ($code -ne 0) { return $null }
+    return Get-ProjectVersionFromText ((@($out) -join "`n"))
+}
+
+# 작업 트리의 Packages/manifest.json, Packages/packages-lock.json, ProjectSettings/** git blob 해시.
+function Get-EnvHashes {
+    $listed = @(Invoke-GitZ @('ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', 'Packages/manifest.json', 'Packages/packages-lock.json', 'ProjectSettings') | Sort-Object -Unique)
+    $present = @($listed | Where-Object { Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf } | Sort-Object)
+    return Get-WorktreeHashes $present
+}
+
+function Get-DirtyEnvPaths {
+    $entries = Invoke-GitZ @('status', '--porcelain=v1', '--no-renames', '-uall', '-z', '--', 'Packages/manifest.json', 'Packages/packages-lock.json', 'ProjectSettings')
+    return @($entries | ForEach-Object {
+        if ($_.Length -lt 4) { throw "git status 줄을 해석하지 못했다: '$_'" }
+        $_.Substring(3)
+    } | Sort-Object)
+}
+
 function Read-Records {
     if (-not (Test-Path -LiteralPath $StoreDir)) { return @() }
     $all = foreach ($f in (Get-ChildItem -LiteralPath $StoreDir -Filter '*.json' -File)) {
@@ -200,6 +246,9 @@ if ($Record) {
     $branch = @(Invoke-Git @('branch', '--show-current'))[0]
     $dirty = Get-DirtyAssets
     $dirtyList = @($dirty.Keys | Sort-Object | ForEach-Object { [ordered]@{ path = $_; status = $dirty[$_].Status; hash = $dirty[$_].Hash } })
+    $projectVersion = Get-WorktreeProjectVersion
+    $envMap = Get-EnvHashes
+    $envList = @($envMap.Keys | Sort-Object | ForEach-Object { [ordered]@{ path = $_; hash = $envMap[$_] } })
     $tests = @($doc.SelectNodes('//test-case') | ForEach-Object { $_.GetAttribute('fullname') })
 
     if (-not (Test-Path -LiteralPath $StoreDir)) { New-Item -ItemType Directory -Path $StoreDir | Out-Null }
@@ -208,33 +257,35 @@ if ($Record) {
     Copy-Item -LiteralPath $Xml -Destination $xmlCopy
 
     $rec = [ordered]@{
-        repoRoot      = $repoKey
-        startTime     = $startKey
-        endTime       = $run.'end-time'
-        startedAt     = $started.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
-        recordedAt    = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
-        platform      = $runPlatform
-        testcasecount = [int]$run.testcasecount
-        result        = $run.result
-        passed        = [int]$run.passed
-        failed        = [int]$run.failed
-        skipped       = [int]$run.skipped
-        inconclusive  = [int]$run.inconclusive
-        duration      = [double]$run.duration
-        filter        = $Filter
-        head          = $head
-        branch        = $branch
-        editorVersion = $editorVersion
-        editorLog     = $log
-        dirtyAssets   = $dirtyList
-        tests         = $tests
-        xmlCopy       = $xmlCopy
+        repoRoot       = $repoKey
+        startTime      = $startKey
+        endTime        = $run.'end-time'
+        startedAt      = $started.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+        recordedAt     = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+        platform       = $runPlatform
+        testcasecount  = [int]$run.testcasecount
+        result         = $run.result
+        passed         = [int]$run.passed
+        failed         = [int]$run.failed
+        skipped        = [int]$run.skipped
+        inconclusive   = [int]$run.inconclusive
+        duration       = [double]$run.duration
+        filter         = $Filter
+        head           = $head
+        branch         = $branch
+        editorVersion  = $editorVersion
+        projectVersion = $projectVersion
+        editorLog      = $log
+        dirtyAssets    = $dirtyList
+        envHashes      = $envList
+        tests          = $tests
+        xmlCopy        = $xmlCopy
     }
     $json = $rec | ConvertTo-Json -Depth 5
     [IO.File]::WriteAllText((Join-Path $StoreDir ($base + '.json')), $json, (New-Object System.Text.UTF8Encoding($false)))
 
     Write-Output "기록했다: $(Format-Run ([pscustomobject]$rec))"
-    Write-Output "  기준: $($head.Substring(0, 7)) ($branch), 커밋하지 않은 Assets/ 파일 $($dirtyList.Count)개, 에디터 $editorVersion"
+    Write-Output "  기준: $($head.Substring(0, 7)) ($branch), 커밋하지 않은 Assets/ 파일 $($dirtyList.Count)개, 환경 파일 $($envList.Count)개, 에디터 $editorVersion"
     Write-Output "  XML 사본: $xmlCopy"
     exit 0
 }
@@ -313,15 +364,66 @@ else {
 }
 Write-Output "지금 커밋하지 않은 Assets/ 변경: $($nowDirty.Count)개"
 
+# 환경 비교: 에디터 버전(ProjectVersion.txt, 저장소 HEAD 기준 버전)과 Packages/·ProjectSettings/ 해시.
+$nowProjectVersion = Get-WorktreeProjectVersion
+$headProjectVersion = Get-HeadProjectVersion
+$editorVersionMismatch = $false
+$baselineVersionWarning = $false
+
+if ([string]::IsNullOrWhiteSpace($nowProjectVersion)) {
+    Write-Output '경고: 현재 작업 트리의 ProjectSettings/ProjectVersion.txt 에서 에디터 버전을 읽지 못했다.'
+} elseif (-not [string]::IsNullOrWhiteSpace($r.editorVersion) -and $r.editorVersion -ne $nowProjectVersion) {
+    $editorVersionMismatch = $true
+    Write-Output "에디터 버전 불일치: 기록 $($r.editorVersion) ≠ 현재 작업 트리 ProjectVersion.txt ($nowProjectVersion)"
+}
+if (-not [string]::IsNullOrWhiteSpace($headProjectVersion) -and -not [string]::IsNullOrWhiteSpace($r.editorVersion) -and $r.editorVersion -ne $headProjectVersion) {
+    $baselineVersionWarning = $true
+    Write-Output "경고: 저장소 기준 에디터 버전 불일치 (기록 $($r.editorVersion) ≠ HEAD 기준 $headProjectVersion — 기준 버전 확인 필요)"
+}
+
+$hasEnvSnapshot = ($null -ne $r.PSObject.Properties['envHashes'])
+$envChanged = @()
+if ($hasEnvSnapshot) {
+    $thenEnv = @{}
+    foreach ($e in @($r.envHashes)) { $thenEnv[$e.path] = $e.hash }
+    $nowEnv = Get-EnvHashes
+    $envKeys = @{}
+    foreach ($p in $thenEnv.Keys) { $envKeys[$p] = $true }
+    foreach ($p in $nowEnv.Keys) { $envKeys[$p] = $true }
+    $envChanged = @(foreach ($p in ($envKeys.Keys | Sort-Object)) {
+        $a = $thenEnv[$p]; $b = $nowEnv[$p]
+        if ($a -ne $b) {
+            $how = if ($null -eq $a) { '새로 생김' } elseif ($null -eq $b) { '지워짐' } else { '내용 바뀜' }
+            "    $p  ($how)"
+        }
+    })
+    if ($envChanged.Count -eq 0) { Write-Output '그 뒤 Packages/·ProjectSettings/ 에서 바뀐 파일: 없음' }
+    else {
+        Write-Output "그 뒤 Packages/·ProjectSettings/ 에서 바뀐 파일: $($envChanged.Count)개"
+        $envChanged | ForEach-Object { Write-Output $_ }
+    }
+} else {
+    Write-Output '경고: 구형 테스트 기록(Packages/·ProjectSettings/ 환경 스냅샷 없음) — 환경 변경 여부를 자동 판정하지 못했다.'
+}
+
+$nowDirtyEnv = Get-DirtyEnvPaths
+Write-Output "지금 커밋하지 않은 Packages/·ProjectSettings/ 변경: $($nowDirtyEnv.Count)개"
+
+$baselineSuffix = if ($baselineVersionWarning) { " 단, 저장소 기준 에디터 버전($headProjectVersion) 미확인." } else { '' }
 if (-not (Test-RunPassed $r)) {
     Write-Output '판정: 이 실행은 실패했다. 재사용할 통과가 아니다 — 실패한 테스트와 원문을 보고한다 (CLAUDE.md §9-2).'
 } elseif ($laterFailed.Count -gt 0) {
     Write-Output "판정: 재사용 불가. 이 통과 뒤에 실패한 실행이 $($laterFailed.Count)건 있다 — 원인을 설명하기 전에는 이 통과를 쓰지 않는다 (CLAUDE.md §9-2)."
+} elseif ($editorVersionMismatch -or $envChanged.Count -gt 0) {
+    $reasons = @()
+    if ($editorVersionMismatch) { $reasons += "에디터 버전 $($r.editorVersion) → $nowProjectVersion" }
+    if ($envChanged.Count -gt 0) { $reasons += "Packages/·ProjectSettings/ $($envChanged.Count)개 변경" }
+    Write-Output "판정: 재사용 불가. 실행 이후 환경이 바뀌었다($($reasons -join ', ')) — 현재 환경에서 테스트를 다시 돌린다 (VERIFICATION §4-4)."
 } elseif ($changed.Count -gt 0) {
     Write-Output '판정: 실행한 코드와 지금 코드가 다르다. 위 파일을 읽는 테스트만 다시 돌린다 (VERIFICATION §4-4).'
-} elseif ($nowDirty.Count -gt 0) {
-    Write-Output '판정: 실행한 코드 = 지금 작업 트리. 아직 커밋하지 않았다 — 커밋한 뒤 다시 보면 커밋한 코드와 같은지 나온다.'
+} elseif ($nowDirty.Count -gt 0 -or $nowDirtyEnv.Count -gt 0) {
+    Write-Output "판정: 실행한 코드 = 지금 작업 트리. 아직 커밋하지 않은 변경이 있다(Assets/ $($nowDirty.Count)개, Packages/·ProjectSettings/ $($nowDirtyEnv.Count)개) — 커밋한 코드와 같은지 보려면 작업 트리를 정리한 뒤 다시 확인한다.$baselineSuffix"
 } else {
-    Write-Output '판정: 실행한 코드 = 지금 커밋한 코드 (CLAUDE.md §9-2 "작업 중 실행을 다시 쓴다" 의 근거).'
+    Write-Output "판정: 실행한 코드 = 지금 커밋한 코드 (CLAUDE.md §9-2 `"작업 중 실행을 다시 쓴다`" 의 근거).$baselineSuffix"
 }
 exit 0
