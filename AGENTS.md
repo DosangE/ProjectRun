@@ -14,7 +14,7 @@
 
 **규칙을 고칠 때는 그 규칙이 있는 한 곳(`CLAUDE.md` 또는 `docs/RULES/`)만 고친다.** 이 파일에 규칙을 옮겨 적지 마라.
 
-**Orca 에서 연 세션이면** — 작업 배정·모델·노력은 `docs/RULES/SUBAGENTS.md` §7-0, 메인이 아닌 트리(서브 트리)에서 할 수 있는 것은 `docs/RULES/BRANCHING.md` §9-4 6 을 먼저 읽어라. 메인 트리 경로가 아니면 Unity·Blender MCP 를 부르지 않는다. Antigravity 세션은 훅이 MCP 도구(`call_mcp_tool`·`mcp_<서버>_<도구>`·`list_resources`·`read_resource`)를 보고 서브 트리에서 거부한다(2026-12-03 시범·Codex 리뷰). Codex 세션의 훅은 MCP 호출을 보지 못한다(`.codex/hooks.json` 매처) — 규칙으로 지킨다.
+**Orca 에서 연 세션이면** — 작업 배정·모델·노력은 `docs/RULES/SUBAGENTS.md` §7-0, 메인이 아닌 트리(서브 트리)에서 할 수 있는 것은 `docs/RULES/WORKTREE.md` §9-4 6 을 먼저 읽어라. 메인 트리 경로가 아니면 Unity·Blender MCP 를 부르지 않는다. Antigravity 세션은 훅이 MCP 도구(`call_mcp_tool`·`mcp_<서버>_<도구>`·`list_resources`·`read_resource`)를 보고 서브 트리에서 거부한다(2026-12-03 시범·Codex 리뷰). Codex 세션의 훅은 MCP 호출을 보지 못한다(`.codex/hooks.json` 매처) — 규칙으로 지킨다.
 
 ---
 
