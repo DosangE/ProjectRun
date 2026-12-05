@@ -21,8 +21,8 @@
 - **검토했으나 버린 대안**: Tier 1~3 모두 Claude+Codex 이중 검토 유지(Tier 2~3 의 Claude 비용 대비 이득이 작다), 묶음 B Phase 2 를 별도 브랜치로(같은 보호 문서·같은 승인이라 나눌 이유가 없다).
 - **검증**: 문서 검증(CLAUDE.md §9-2) — `git diff --name-only dev...HEAD` 가 허용 경로 안, 바꾼 줄의 `§` 참조 전수 해석. 도구 동작 근거는 대상 SHA 의 `tools/agent-relay.ps1:832-839`·`:871`·`:986`·`:1026`, `tools/agy-run.ps1:364`·`:379-380`, `tools/harness-cost.py:628-629`.
 - **남은 것 / 확인 못 한 것**:
-  - 독립 검토: `구현: claude` → `검토: codex` + 하네스 파일 사용자 승인(§7-6). 아직 안 함.
-  - `codex --sandbox read-only review --base dev "<체크리스트 초점>"` 처럼 `--base` 와 리뷰 지시(PROMPT 인자)를 함께 준 실행은 확인 못 했다(`codex review --help` 에 `[PROMPT]` 인자가 있는 것만 봤다). 함께 받지 않으면 지시를 넣는 방법을 다시 정한다.
+  - **Codex 독립 검토 1회** (`codex --sandbox read-only review --base dev`, session `01a24460-f3c8-70b3-9494-127dfb5da501`) 지적 4건을 반영했다(`fix(rules): Codex 리뷰 지적 4건 반영`): [P1] `--base` 와 리뷰 지시(PROMPT)는 배타 — 2026-12-05 실측(`codex review --base dev --strict-config -c bogus_key_xyz=1 "x"` → `error: the argument '--base <BRANCH>' cannot be used with '[PROMPT]'`, 인자 검사에서 끝나 모델은 부르지 않았다), 체크리스트 초점은 `--base` 없이 지시에 범위를 적거나 `codex exec --sandbox read-only` 로(§7-5 "쓰는 곳"·§7-0·§7-6 문구 정합) [P2] Tier 4 `구현: claude` 를 Antigravity·Codex 메인이 병합해도 실제 Claude 가 대조 [P2] `tools/select-tests.ps1` 단독은 비-Unity(Codex 1회), `Assets/` 와 함께일 때만 Tier 1 [P3] `sub-launch.ps1 -Close -Ended -Worktree <트리>`.
+  - 남은 것: 반영 커밋의 재검토(Codex)와 하네스 파일 사용자 승인(§7-6). `codex --sandbox read-only review "<지시>"`(`--base` 없이 지시로 범위를 주는 형태)와 `codex exec --sandbox read-only` 형태는 실제로 돌려 보지 않았다.
   - `VERIFICATION.md` §4-4 test-runs 환경 검사 문구는 그 구현이 `dev` 에 들어온 뒤 갱신한다.
 
 ## 2026-12-04 · 서킷 미사용 코드 정리 Phase B (`feature/cleanup-unused-phase-b`, `PROPOSAL_UNUSED_CLEANUP.md` C1~C4=(a))
