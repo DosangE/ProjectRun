@@ -10,6 +10,27 @@
 
 ---
 
+## 2026-12-05 · 테스트 실행 기록 환경 차이 검사 보강 (`feature/test-runs-env-check`, T1=(a))
+
+- **결정 (사용자 2026-12-05 "ㄱㄱ")**:
+  - `tools/test-runs.ps1` 의 `-Record` 와 `-Last` 에 에디터 버전 및 `Packages/`·`ProjectSettings/` 환경 해시 대조를 추가한다.
+  - **`-Record`**: `ProjectSettings/ProjectVersion.txt` 의 `m_EditorVersion`(`projectVersion`)과 `Packages/manifest.json`·`Packages/packages-lock.json`·`ProjectSettings/**` 의 작업 트리 git blob 해시 목록(`envHashes`)을 기록 JSON 에 함께 저장한다.
+  - **`-Last` (T1=(a))**:
+    - 기록의 `editorVersion` 과 현재 작업 트리 `ProjectVersion.txt` 가 다르거나, `envHashes` 와 현재 작업 트리의 `Packages/`·`ProjectSettings/` 해시가 1건이라도 다르면 `판정: 재사용 불가` 로 거부한다.
+    - 기록의 `editorVersion` 이 저장소 `HEAD:ProjectSettings/ProjectVersion.txt` 기준 버전과 다르면(예: `6000.3.19f1` 드리프트 PC vs `HEAD` 기준 `6000.3.25f1`) 경고를 출력하고 판정 끝에 기준 버전 미확인 문구를 덧붙인다.
+    - `envHashes` 가 없는 구형 `.json` 기록은 오류 없이 하위 호환 경고를 출력한다.
+- **이유**: 기존 `tools/test-runs.ps1` 은 `editorVersion` 을 기록만 하고 판정에 쓰지 않았고 `Packages/`·`ProjectSettings/` 변경을 무시해, 환경이 달라진 뒤에도 테스트 통과가 재사용되는 공백이 있었다.
+- **검증 (`feature/test-runs-env-check`, `Assets/`·`Packages/`·`ProjectSettings/` 무접촉)**:
+  - PowerShell 5.1 문법·인코딩: `BOM=True ParseErrors=0`.
+  - **Codex 독립 검토 반영** (`codex --sandbox read-only review --uncommitted`, `gpt-6.2-sol`, session `01a24460`):
+    - `[P2]` 커밋하지 않은 `Packages/`·`ProjectSettings/` 변경이 있으면 `실행한 코드 = 지금 커밋한 코드` 로 판정하지 않고 `지금 작업 트리(미커밋 변경 있음)` 로 분기(`Get-DirtyEnvPaths` 추가).
+    - `[P3]` `Get-HeadProjectVersion` 에서 `HEAD:ProjectSettings/ProjectVersion.txt` 부재 시 PowerShell 5.1 `$ErrorActionPreference='Stop'` 종료를 막기 위해 `Continue` 범위로 감쌈.
+    - (로컬 `6000.3.19f1` 자동 변경·`.claude/settings.local.json` 은 커밋 제외 대상.)
+  - `-RepoRoot`·`-StoreDir` 격리 임시 git 저장소 6개 시나리오 전부 통과(S1 동일 환경 통과 / S2 `Packages/manifest.json`·`ProjectSettings/TagManager.asset` 변경 재사용 거부 / S3 `ProjectVersion.txt` 변경 재사용 거부 / S4 `6000.3.19f1` 드리프트 PC vs `HEAD` `6000.3.25f1` 미커밋 환경 분기 + 기준 버전 경고 / S5 구형 JSON 하위 호환 경고 / S6 `HEAD:ProjectVersion.txt` 부재 시 PS 5.1 비정상 종료 없음).
+  - 메인 트리 실실행(`tools/test-runs.ps1 -Last -Passed`): 기준 버전 불일치(`6000.3.19f1 ≠ HEAD 기준 6000.3.25f1`), 구형 기록 경고, 미커밋 환경 파일 수 정상 출력.
+- **남은 것**: `dev` 병합 뒤 보호 문서 `docs/RULES/VERIFICATION.md` §4-4 "실행 기록" 문구 갱신(Claude 세션·보호 파일 합의), 이 PC Unity `6000.3.25f1` 설치 통일.
+- **구현·검토**: `구현: antigravity`, `검토: codex`.
+
 ## 2026-12-04 · 서킷 미사용 코드 정리 Phase B (`feature/cleanup-unused-phase-b`, `PROPOSAL_UNUSED_CLEANUP.md` C1~C4=(a))
 
 - **결정 (사용자 2026-12-04 "Phase B ㄱㄱ", 요청서 확인 뒤 "ㄱㄱ", 두 씬 저장 코드 전문 확인 뒤 "진행")**:
