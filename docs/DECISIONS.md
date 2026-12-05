@@ -10,6 +10,21 @@
 
 ---
 
+## 2026-12-05 · CLAUDE.md 압축 — 작업 때만 필요한 절을 `docs/RULES/` 로 (`docs/claude-md-slim-merge-rules`)
+
+- **결정 (사용자 2026-12-05 "모두 네가 진행해봐", "claude.md 최대한 압축하고 docs 경로로 옮길수 있는 것 옮기는 등으로 하자 … 필요할때 이동해서 읽게")**: CLAUDE.md 에는 매 작업에 걸리는 것만 남기고, 특정 작업 때만 필요한 절은 내용 그대로 `docs/RULES/` 로 옮겨 맨 위 표의 트리거로 읽게 한다. § 번호는 그대로이고 원래 자리에는 `→` 줄이 남는다.
+  - §9-2 규칙(`--no-ff`, 테스트 3단, 병합 조건, 마일스톤 조건, 적용 범위, `HANDOFF:`·`구현:`·`검토:` 줄, 병합·푸시, 리베이스, 씬 브랜치, 설정 브랜치, 워크트리 사용 범위) → `BRANCHING.md` §9-2. 매 작업에 걸리는 두 줄(작업 시작 때 브랜치 확인·`main`/`dev` 직접 커밋 금지, 파견 프롬프트의 `브랜치:` 줄)은 CLAUDE.md §9 에 남겼다.
+  - §1-1 세 줄 선언, §2 검색 3연타, §5 코드 규칙(초기화·예외·계약) → `CONVENTIONS.md`(트리거에 "C# 코드를 쓰거나 고칠 때" 추가). §5 "에이전트도 시끄럽게" 는 남겼다.
+  - §6-1 라우터 → `LOOKUP.md`(트리거: 구조·결정·위치·영향 질문의 조회를 시작할 때). §6-4 YAML 통독 금지는 남겼다.
+  - §7-3 파견 기준 → `SUBAGENTS.md` §7-3. 기본값("사용자가 지시하지 않으면 파견하지 않는다")·착수 한 줄·병렬 절대 금지는 남겼다.
+  - `AGENTS.md` 5~8줄의 "전부 거기 있다" 를 실제 배치에 맞춰 고쳤다.
+  - (사용자 같은 날 "진행해봐" — Codex·agy 세션의 초기 로드도 줄이기) `AGENTS.md` 의 "Codex 전용 사항"·"Antigravity 전용 사항"(도구 사실 표, 21~77줄)을 새 파일 `docs/RULES/CODEX-AGY.md` 로 내용 그대로 옮기고, CLAUDE.md 표에 트리거 행(설정·훅·MCP 승인을 다루거나 그 동작을 단정하기 전, 에이전트 정의를 고치기 전)을 더했다. `SUBAGENTS.md` §7-5·§7-6 의 "설정·훅 사실은 `AGENTS.md`" 두 곳과 `HANDOFF.md` 의 "`AGENTS.md` 미확인" 을 새 경로로 고쳤다. Codex·agy 는 `AGENTS.md` 를 입구로 싣고(`SUBAGENTS.md:31`) 거기서 CLAUDE.md 를 읽으므로(`AGENTS.md:5`, agy 는 옛 `AGENTS.md:63` 세션 기록) 두 파일 축소가 모두 그쪽 초기 로드에 걸린다.
+- **이유**: `/context`(2026-12-05, Opus 5.5)에서 CLAUDE.md 가 14.1k 토큰으로 시작 컨텍스트에서 고칠 수 있는 것 중 가장 컸다. §9-2 하나가 5,870자(CLAUDE.md 의 36%)였고 병합 때만 쓰인다. 결과는 아래 "검증" 의 글자 수.
+- **검토했으나 버린 대안**: §0 금지선·§3 합의·§4-1·§8 도 트리거로 옮기기 — 매 작업 판단에 걸려 트리거를 정할 수 없어 남겼다. 새 규칙 파일(`CODING.md` 등) 만들기 — 새 파일 대신 트리거가 같은 기존 문서에 붙였다. Codex·agy 도구 사실을 `SUBAGENTS.md` §7-5·§7-6 에 붙이기 — 새 파일은 안 생기지만 이미 29k자인 `SUBAGENTS.md` 를 Claude 가 파견할 때마다 더 읽게 되어 새 파일을 골랐다.
+- **검증**: 문서 검증(CLAUDE.md §9-2) ③ — `HEAD:CLAUDE.md` 의 12자 이상 줄마다 CLAUDE.md + `docs/RULES/*.md` 에서 센 결과 중복 0, 원문 그대로 남지 않은 11줄은 위 의도한 수정(표 행 4·`→` 줄 4·§1 제목·§5 첫 문장 괄호 덧붙임·§7-3 기본값 줄). ① — CLAUDE.md·`docs/RULES/`·`AGENTS.md`·`.claude/agents/` 의 § 참조가 모두 제목으로 해석된다(`gameplay-designer.md` 의 §5-1 은 `docs/DESIGN.md` 를 가리킴). 도구·훅의 "CLAUDE.md §9-2" 문구는 `→` 줄로 해석되어 고치지 않았다. `HEAD:AGENTS.md` 의 줄도 같은 방식으로 세어 `AGENTS.md` + `CODEX-AGY.md` 에 누락 0(원문 그대로 없는 2줄은 위 5~8줄 수정), 중복은 원문에서도 두 번 있던 제목 "확인 못 한 것" 뿐. 글자 수: CLAUDE.md 16,416 → 8,453(트리거 행 포함), `AGENTS.md` 5,247 → 1,223.
+- **남은 것**: 다음 새 세션에서 `/context` 의 Memory files 값으로 실제 감소량 확인. 사용자 설정 쪽(안 쓰는 claude.ai 커넥터·동기화 스킬·Chrome 연동 끄기)은 사용자가 한다.
+- **구현·검토**: `구현: claude`. 하네스 파일이라 병합 전 독립 검토(`docs/RULES/SUBAGENTS.md` §7-6)가 필요하다 — 아직 없음.
+
 ## 2026-12-05 · 프레임 측정 Phase A — 에디터 벤치 3종·5트랙 실측 (`feature/perf-bench-phase-a`, `PROPOSAL_PERF_PROFILE.md` P1~P3=(a))
 
 - **결정 (사용자 2026-12-05 "ㄱㄱ", Codex 지적 반영 "진행")**: `ChainRushRaceFieldTests.cs` 에 `[Explicit]` 벤치 3종을 더했다 — `Bench_Frame_StartLine`·`Bench_Frame_Driving`·`Bench_Frame_BotRaceOfFour`, 각 5트랙 `[ValueSource]`. 측정 헬퍼도 함께 넣었고, 기존 테스트의 단언은 바꾸지 않았다(Tier 4). `TearDown` 에는 벤치 정리 한 줄(`BenchCleanUp`)만 더했다.
