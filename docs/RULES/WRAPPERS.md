@@ -1,0 +1,54 @@
+# 래퍼 실행 상세 — CLAUDE.md §7-5 · §7-6
+
+> **CLAUDE.md 의 일부다. 구속력은 CLAUDE.md 와 같다.** § 번호는 CLAUDE.md 의 번호를 그대로 쓴다. 2026-12-05 `docs/RULES/SUBAGENTS.md` 에서 옮겼다(`docs/DECISIONS.md` 2026-12-05 "CLAUDE.md 압축 2차 — 트리거 좁히기와 RULES 분리").
+> **읽는 시점**: `tools/codex-unity.ps1`·`tools/agy-run.ps1`·`tools/agent-relay.ps1` 을 실행하거나 그 결과·종료 코드를 다루기 전.
+> 언제 부르는지·누가 검토자인지·무엇을 맡기지 않는지는 `docs/RULES/SUBAGENTS.md` §7-5·§7-6 이 원본이다. 여기에는 실행 절차와 판정만 둔다. companion 리뷰를 기다리는 방법은 `docs/RULES/SUBAGENTS.md` §7-5 "기다리기" 에 있다.
+> 이 내용을 고칠 때는 이 파일만 고친다. CLAUDE.md·`docs/RULES/SUBAGENTS.md` 에 사본을 두지 않는다.
+
+### 7-5. codex-unity
+
+`tools/codex-unity.ps1 -PromptFile <파일> -Write` 로 Codex 에 쓰기를 맡길 때(부르는 조건은 `docs/RULES/SUBAGENTS.md` §7-5 "지키는 것").
+
+- **지시서**: git 쓰기 명령이나 `.git/`·`.codex/`·`.agents/` 경로를 적지 않는다. 적으면 스크립트가 Codex 를 띄우지 않고 종료 코드 2 로 거부한다(`tools/codex-unity.ps1:185`·`:305-308`). 파일 이동·이름 바꾸기는 Claude 가 먼저 `git mv` 로 하고(`.meta` 포함), 지시서에는 `CLAUDE-GIT-DONE: <실행한 명령>` 줄로 알린다.
+- **계약**: 스크립트가 `-Write` 지시서 앞에 계약 블록을 붙인다(`tools/codex-unity.ps1:169`). git 쓰기는 실행하지 말고 `CLAUDE-GIT:` 줄로 보고한다. 질문으로 턴을 끝내지 않는다(범위 밖일 때만 `CLAUDE-QUESTION:`). 막히면 `CLAUDE-BLOCKED:` 와 에러 원문을 적는다. 마지막 줄은 `CLAUDE-STATUS: done|git|question|blocked` 하나다.
+- **판정은 `-Write` 실행에만**: 계약을 붙이지 않은 읽기 실행은 답이 오면 0(`answer`), 아니면 13 이다.
+- **종료 코드별 복구** (`tools/codex-unity.ps1:198` `Get-Verdict` 의 판정. 마지막 줄의 `CLAUDE-STATUS` 를 먼저 보고, 그 줄과 표지 줄이 맞지 않으면 12 다)
+
+  | 코드 | 뜻 | Claude 가 하는 것 |
+  |---|---|---|
+  | 0 | 끝남 | 결과를 §7-4 대로 검토한다 |
+  | 2 | 지시서 거부, Codex 안 띄움 | git 쓰기는 직접 하고, 지시서를 고쳐 다시 부른다 |
+  | 10 | `CLAUDE-STATUS: git` 과 `CLAUDE-GIT:` 줄 | 승인 범위 안의 명령만 실행하고, 실행한 것을 `CLAUDE-GIT-DONE:` 줄로 적은 지시서를 `-ResumeLast` 로 보낸다. 범위 밖이면 멈추고 보고한다 |
+  | 11 | `CLAUDE-STATUS: question` 과 `CLAUDE-QUESTION:` 줄 | 지시서 범위 안의 세부면 답하고 `-ResumeLast` 로 이어 간다. 한 작업에 최대 2회. 범위 밖이거나 3번째면 사용자에게 묻는다 |
+  | 12 | 막힘, 또는 계약 위반(마지막 줄이 `CLAUDE-STATUS` 가 아님 — 물음표로 끝난 맨 질문 포함, 상태와 표지 줄이 맞지 않음, `.git` 쓰기 거부가 보이는데 done) | 이어 가지 않고 `.out.md` 원문을 보고한다 |
+  | 13 | 오류·사용량 소진·강제 종료 | 이어 가지 않고 `.stderr.log` 와 `reason` 원문을 보고한다(`docs/RULES/SUBAGENTS.md` §7-5 "Codex 가 실패하면 시끄럽게") |
+
+### 7-6. Claude 가 agy 를 부를 때
+
+`tools/agy-run.ps1`. 사용자의 agy 창이 아니라 새 대화에서 돈다. 맡기는 조건은 `docs/RULES/SUBAGENTS.md` §7-6 "Claude 가 agy 를 부를 때".
+
+- 실행: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/agy-run.ps1 -Role ask|fix -PromptFile <지시서> -RunId <이름> [-Allow "<고쳐도 되는 파일,…>"] [-Resume <앞 RunId>]`. 오래 걸리므로 `run_in_background` 로 띄운다.
+- 지시서: `승인:`·`브랜치:` 줄(§3-4, §9-2)과 무엇을·어디까지·판정 기준(§7-4). agy 는 이 대화를 모른다.
+- `ask` 는 읽기 전용, `fix` 는 `-Allow` 파일만 고친다. 둘 다 셸과 MCP 가 닫힌다. **시험·컴파일·git 은 Claude 가 한다.** 하네스·git·씬·프리팹·설정 파일은 `-Allow` 로 받지 않는다.
+- 열린 Orca 파견 기록(`%LOCALAPPDATA%\protoharness\sub-dispatch\`)이 1건이라도 있으면 시작하지 않고 exit 2 로 거부한다(`tools/agy-run.ps1:364`, `docs/RULES/WORKTREE.md` §9-4 6). 서브 세션이 끝난 뒤 `tools/sub-launch.ps1 -Close -Ended -Worktree <트리>` 로 닫고 부른다.
+- 실행하는 동안 그 실행의 승인된 `-Allow` 쓰기 밖에서는 아무 세션(Claude 포함)도 **어느 워크트리에서도** 작업 트리 수정·커밋·ref 변경을 하지 않는다. 앞뒤 대조가 누가 바꿨는지 구분하지 못하고, ref(`for-each-ref`)는 모든 트리가 공유한다. linked 트리에서는 공용 git 디렉터리의 `config`·`info/exclude`·`hooks` 와 그 트리의 `config.worktree`·`.git` 파일을 대조한다(`docs/RULES/WORKTREE.md` §9-4).
+- 종료 코드: 0 끝남 / 2 거부 / 10 막힘·질문 / 12 계약 위반 / 13 실행 실패. **12 면 되돌리거나 이어 가지 않고** `result.json` 의 `error` 와 `violations` 를 사용자에게 보고한다. 10 은 승인 범위 안의 세부면 `-Resume` 으로 답하고, 범위 밖이면 사용자에게 묻는다. 13 은 원문을 보고한다.
+- 왕복은 한 작업에 최대 2번이다. `-Resume` 은 앞 실행과 저장소·브랜치·역할·`-Allow`·`승인:` 줄·모델이 같아야 하고(앞 `result.json` 에 `model` 이 없거나 이번 `-Model` 과 다르면 exit 2, `tools/agy-run.ps1:379-380`), 한 실행은 한 번만 잇는다. 새 `-RunId` 로 같은 작업을 다시 시작해 늘리지 않는다(§3-4 쪼개기).
+- 결과는 믿지 않고 확인한다(§7-4): diff 를 읽고 시험을 돌린다. 커밋과 병합은 사용자가 시킬 때만 하고(§0 Git), 커밋에는 `Assisted-by: Antigravity (<모델 이름>)` 를 붙인다.
+- 거부 규칙은 지금 있는 경로에만 걸린다. `-Allow` 파일의 폴더와 저장소 루트에 **새로** 생기는 파일은 막지 못하고 실행 뒤 대조(무시 대상 포함)로 잡는다. 보지 못하는 것: 그 밖의 폴더의 무시 대상 파일, 저장소 밖의 파일, 원격 저장소.
+
+### 7-6. 자동 중계
+
+`tools/agent-relay.ps1` (`review`/`ask` 전용). 무엇으로 세는지는 `docs/RULES/SUBAGENTS.md` §7-6 "자동 중계".
+
+- 실행: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/agent-relay.ps1 -Target claude -Role review|ask -Base dev -RunId <이름> [-PromptFile <파일>] [-IncludeWorktree] [-Resume <세션ID>] [-Model <모델>] [-Effort high|medium]`
+- `-Effort` 를 생략하면 `-Role review` 는 `high`, `-Role ask` 는 `medium` 이다. 실제 값은 `result.json` 의 `effort` 와 콘솔 요약 `effort=` 에 남는다(`tools/agent-relay.ps1:832`·`:986`·`:1026`).
+- 가드:
+  - 열린 Orca 파견 기록이 1건이라도 있으면 `claude` 를 부르지 않고 exit 2 로 거부한다(`tools/agent-relay.ps1:871`, `docs/RULES/WORKTREE.md` §9-4 6).
+  - 동시 실행 잠금(`Local\protoharness-agent-relay` 뮤텍스), `--dangerously-skip-permissions`·`bypassPermissions` 금지.
+  - `-Target claude`: `--restricted --strict-mcp-config --tools "Read,Grep,Glob" --permission-mode dontAsk --permission-prompts none --add-dir <산출물폴더>` (2026-11-25 실측: `Glob`·`Grep`·`Read` 3개만 남고 `Bash`·`Edit`·`Write`·MCP 도구 모두 제거됨).
+  - `-Target agy`: 2026-11-25 실측에서 `agy --mode plan` 이 `write_file` 을 막지 못해 거부(exit 2)한다.
+  - 기본 diff 는 시작 시 한 번만 확정한 `base`·`merge-base`·`HEAD` 전체 해시와 브랜치로 만들고(`merge-base..HEAD`), 그 값을 `result.json` 에 기록한다. 미커밋·미추적 포함은 `-IncludeWorktree` 를 줄 때만. `review` 이고 `-IncludeWorktree` 가 아닐 때 `merge-base..HEAD` 변경 파일 중 하나라도 미커밋 변경(스테이지 포함)이 있으면 `claude` 를 부르지 않고 exit 2. 호출이 끝난 뒤 `HEAD` 나 브랜치가 시작과 다르면 exit 12(`verdict` `null`). git 출력은 UTF-8 스트림으로 직접 읽는다.
+  - 산출물 폴더(`%TEMP%\protoharness-agent-relay\<RunId>\`)는 잠금을 잡은 뒤에 존재를 검사하고 새로 만든다(이미 있으면 기존 내용을 손대지 않고 exit 2).
+  - 종료 코드와 판정: 정상 `PASS` 와 정상 `NEEDS_FIX` 모두 exit 0(판정은 `verdict` 로 구분). `-Role review` 응답 마지막 줄에 `RELAY-VERDICT: PASS|NEEDS_FIX` 가 없거나 JSON 필수 필드가 빠지거나 실행 중 `HEAD`/브랜치가 바뀌면 exit 12. CLI 실패·git 오류·타임아웃·stdout/stderr 읽기 시간 초과·프로세스 트리 종료/확인 실패는 exit 13(잠금을 풀기 전에 원문을 stderr 와 `result.json` `error` 에 남김). `exitCode` 가 0 이 아니면 `result.json` 과 콘솔 요약의 `verdict` 는 `null`(빈 값)이다. 남는 한계: `taskkill /PID <부모PID> /T /F` 는 부모 프로세스가 먼저 끝난 뒤 남은 손자 프로세스를 잡지 못할 수 있다.
+  - `agy` 세션 안에서 부를 때는 샌드박스 밖 실행이 필요하다.
