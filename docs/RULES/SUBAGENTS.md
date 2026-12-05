@@ -20,7 +20,8 @@
 | 검증 (Unity MCP) | `unity-verifier` | opus / medium | Agent | `배정:` |
 | 체크리스트 리뷰 | `unity-reviewer` | opus / high | Agent | §7-5 "리뷰 규모" Tier 1~3 은 병합 전 1회 지시 없이(CLAUDE.md §7-3 예외) |
 | 독립 교차 검토 — claude 구현 | Codex `adversarial-review` | `gpt-6.2-sol` / config 의 `model_reasoning_effort` | companion (§7-5) | §7-5 표대로 병합 전 1회 지시 없이(CLAUDE.md §7-3 예외) |
-| 독립 교차 검토 — antigravity·codex 구현 | Claude | `claude-opus-5-5` / high | `unity-reviewer` 또는 `agent-relay.ps1 -Target claude -Role review -Model claude-opus-5-5 -Effort high` | 병합 조건(§7-6 교차 검토 표, CLAUDE.md §9-2 `검토:`). 방식은 §7-5 "리뷰 규모" |
+| 독립 교차 검토 — antigravity 구현 | Codex 리뷰(공통 필수). §7-5 "리뷰 규모" Tier 1 `Assets/` 변경·하네스 파일 변경이면 Claude 도 | Codex `gpt-6.2-sol` / config 의 `model_reasoning_effort`, Claude `claude-opus-5-5` / high | Codex: Claude 세션은 companion `adversarial-review`, Antigravity 메인은 네이티브 `codex --sandbox read-only review`(형태는 §7-5 "쓰는 곳"). Claude: `agent-relay.ps1 -Target claude -Role review -Model claude-opus-5-5 -Effort high` 또는 Claude 세션 | 병합 조건(§7-6 교차 검토 표, CLAUDE.md §9-2 `검토:`). 방식은 §7-5 "리뷰 규모" |
+| 독립 교차 검토 — codex 구현 | Claude | `claude-opus-5-5` / high | `unity-reviewer` 또는 `agent-relay.ps1 -Target claude -Role review -Model claude-opus-5-5 -Effort high` | 병합 조건(§7-6 교차 검토 표, CLAUDE.md §9-2 `검토:`). 방식은 §7-5 "리뷰 규모" |
 | 외부 조사·시각 검수 | Antigravity 서브 세션 | `gemini-4-neon-medium` (시각 검수는 `gemini-4-neon-high`) | `tools/sub-launch.ps1` (`docs/RULES/BRANCHING.md` §9-4 6) | `배정:` |
 | 비-Unity 조사·설계 초안 (병렬, 쓰기 없음) | Claude 또는 Antigravity 서브 세션 | `claude-opus-5-5` medium / `gemini-4-neon-medium` | `tools/sub-launch.ps1` | `배정:` |
 
@@ -31,14 +32,14 @@
 - **Antigravity 가 메인 세션일 때** (사용자 2026-12-03, `docs/DECISIONS.md` 2026-12-03 "Orca Antigravity 메인 세팅"):
   - Unity 전체 메인 작업(탐색·설계·구현·Unity MCP 검증)을 메인 트리에서 직렬로 직접 한다. 표의 `unity-*` Agent 행은 메인 직접으로 읽는다. 할 수 있는 일의 범위는 §7-6 "쓰는 곳" 표의 구현 행이다.
   - `.claude/agents/` 서브에이전트는 Claude 전용이다. 비-Unity 병렬 작업은 `tools/sub-launch.ps1` 로 Claude·Antigravity Orca 서브 세션에 맡긴다(`docs/RULES/BRANCHING.md` §9-4 6).
-  - 병합 전 자동 검토(사용자 지시 없이 1회): ① Claude 독립 검토·체크리스트 — `tools/agent-relay.ps1 -Target claude -Role review -Base dev -RunId <고유ID> -PromptFile <지시서> -Model claude-opus-5-5 -Effort high`, 방식은 §7-5 "리뷰 규모" ② Codex 리뷰는 메인 세션이 아니라 `구현:` 기준으로 정한다 — `구현: antigravity` 의 §7-5 "리뷰 규모" Tier 1~3 `Assets/` 변경이거나, Antigravity 메인에서 Claude 서브에 위임해 `구현: claude` 인 변경(하네스 파일 포함) 등 §7-6 교차 검토 표에서 Codex 검토가 필요하면 `codex --sandbox read-only review --base dev`(§7-5 "쓰는 곳")를 1회 지시 없이 부른다. 누가 `검토:` 가 되는지는 §7-6 교차 검토 표다.
+  - 병합 전 자동 검토(사용자 지시 없이 1회, `docs/DECISIONS.md` 2026-12-05 "하네스 보호 문서 정합화"): ① **공통 필수 Codex** — `구현:` 에 `codex` 가 없는 모든 변경(`구현: antigravity` 의 비-Unity·Tier 1~4, Claude 서브에 위임한 `구현: claude` 포함)은 `codex --sandbox read-only review --base dev`(§7-5 "쓰는 곳")를 부른다. `구현: antigravity` 의 Tier 2~4 는 §7-5 "쓰는 곳" 의 체크리스트 초점 형태(`--base` 없이 지시에 범위를 적는다)로 부르고 이 1회로 끝낸다. ② **Claude 독립 검토·체크리스트** — `구현: antigravity` 의 §7-5 "리뷰 규모" Tier 1 `Assets/` 변경, 하네스 파일 변경(§7-6), 또는 `구현: codex` 일 때 `tools/agent-relay.ps1 -Target claude -Role review -Base dev -RunId <고유ID> -PromptFile <지시서> -Model claude-opus-5-5 -Effort high` 를 더한다. 누가 `검토:` 가 되는지는 §7-6 교차 검토 표다.
   - Antigravity 세션에서 `git` 쓰기, `tools/sub-launch.ps1`·`orca` CLI, `tools/agent-relay.ps1`, `codex --sandbox read-only review` 는 샌드박스 밖(`BypassSandbox: true`)에서 실행해야 한다.
 - 하네스 파일(§7-6 목록)을 바꾸는 배정은 어느 행이든 구현하지 않은 모델의 검토와 **사용자 승인**이 함께 필요하다(§7-6 교차 검토 표).
 
 **모델·노력을 넘기는 곳**
 - Claude 서브에이전트: frontmatter(`.claude/agents/<이름>.md`)가 기본값이다. 호출 때 넘긴 `effort` 가 frontmatter 를 이긴다(Claude Code v2.1.292 이상, 공식 문서 sub-agents). 환경 변수 `CLAUDE_CODE_EFFORT_LEVEL`·`CLAUDE_CODE_SUBAGENT_EFFORT` 는 둘 다 이기므로 설정하지 않는다. 호출 때 `model` 은 별칭만 받으므로 모델은 frontmatter 의 전체 ID 로 둔다.
 - Codex companion: `--model` 만 받는다. 노력은 `~/.codex/config.toml` 의 `model_reasoning_effort` 이고, 보고에는 "노력: config `<값>`" 으로 적는다.
-- `tools/agy-run.ps1`: `-Model`(기본 `gemini-4-neon-high`). `tools/agent-relay.ps1`: `-Model`·`-Effort`(기본 `medium` — 독립 리뷰면 `-Effort high` 를 적는다).
+- `tools/agy-run.ps1`: `-Model`(기본 `gemini-4-neon-high`). `tools/agent-relay.ps1`: `-Model`·`-Effort`(생략하면 `-Role review` 는 `high`, `-Role ask` 는 `medium`. 실제 값은 `result.json` 의 `effort` 와 콘솔 요약 `effort=` 에 남는다, `tools/agent-relay.ps1:832`·`:986`·`:1026`).
 - Orca 서브 세션: `tools/sub-launch.ps1 -Model -Effort`. 실제로 돈 모델·노력이 요청값과 같은지는 시범에서 대조한다. 확인하기 전에는 보고에 "요청값만 확인" 이라고 적는다.
 - 메인 세션의 모델·노력은 사용자의 세션 설정(`/model`)이다. 규칙은 바꾸지 않는다.
 
@@ -89,7 +90,7 @@
 |---|---|---|---|
 | 계획 반박 | `node <cc> adversarial-review --wait <초점>` | §3-2 합의 요청서를 `docs/` 파일로 둔 뒤, 승인 **전에**. 반박과 그에 대한 답을 요청서에 붙여 승인을 받는다 | 사용자가 지시할 때만 |
 | 설계·정합성 리뷰 | `node <cc> adversarial-review --wait --base dev <초점>` | `feature → dev` 병합 전. §0/§1/§5/§4-4 체크리스트는 아래 "리뷰 규모" 대로 맡는다 | **`구현:` 에 `codex` 가 없는 브랜치는 1회 지시 없이 부른다**(시각 작업을 사용자가 `antigravity` 검수 하나로 독립 검토하게 정했으면 생략해도 된다). 다시 부르는 것은 지시가 있을 때만 |
-| ↳ Antigravity 메인 세션 | 네이티브 `codex --sandbox read-only review --base dev` (플러그인 `<cc>` 는 Claude 세션 것이다. 옵션 없이 실행하면 기본 프로필의 `workspace-write` 로 돌아 읽기 전용 리뷰 규칙에 어긋난다 — 2026-12-03 실측) | `구현:` 에 `codex` 가 없고 §7-6 교차 검토 표(예: `구현: antigravity` 의 아래 "리뷰 규모" Tier 1~3 `Assets/` 변경, 또는 Antigravity 메인에서 Claude 서브에 위임한 `구현: claude` 변경)에 따라 Codex 검토가 필요할 때 `feature → dev` 병합 전 (§7-0 "Antigravity 가 메인 세션일 때") | 1회 지시 없이 부른다. 다시 부르는 것은 지시가 있을 때만 |
+| ↳ Antigravity 메인 세션 | 네이티브 `codex --sandbox read-only review --base dev` (플러그인 `<cc>` 는 Claude 세션 것이다. 옵션 없이 실행하면 기본 프로필의 `workspace-write` 로 돌아 읽기 전용 리뷰 규칙에 어긋난다 — 2026-12-03 실측) | `구현:` 에 `codex` 가 없는 모든 변경(`구현: antigravity` 의 비-Unity·Tier 1~4, Antigravity 메인에서 Claude 서브에 위임한 `구현: claude` 변경 포함)의 `feature → dev` 병합 전 (§7-0 "Antigravity 가 메인 세션일 때"). **형태**: 체크리스트 초점이 없으면(비-Unity 등) `--base dev` 만 주고 지시는 주지 않는다 — `--base` 와 리뷰 지시(PROMPT 인자)는 함께 받지 않는다(2026-12-05 실측 `the argument '--base <BRANCH>' cannot be used with '[PROMPT]'`). `구현: antigravity` 의 Tier 2~4 처럼 아래 "리뷰 규모" 체크리스트 초점을 넘길 때는 `--base` 를 빼고 `codex --sandbox read-only review "<지시>"` 의 지시에 범위 `git diff dev...HEAD` 와 `.claude/agents/unity-reviewer.md` 체크리스트를 적거나, `codex exec --sandbox read-only "<지시>"` 를 쓴다 | 1회 지시 없이 부른다. 다시 부르는 것은 지시가 있을 때만 |
 | 넓은 탐색 | `node <cc> task --wait "<읽기 전용 …>"` | §7-3 "파견한다" 에 해당할 때(독립 영역 3개 이상 등). 1–2 파일은 직접 읽는다 — Codex 는 호출 한 번의 고정비가 크다(2026-10-26 T1: 파일 2개에 입력 407k) | 사용자가 지시할 때만 (§7-3) |
 | 막혔을 때 진단 | `node <cc> task --wait "<읽기 전용 …>"` | §4-5 에서 3번 실패한 뒤, 보고하는 다음 후보 중 하나로 | 사용자가 지시할 때만 |
 
@@ -106,15 +107,15 @@
 
   | 행 | 조건 (`dev...HEAD`) | 체크리스트를 맡는 쪽 |
   |---|---|---|
-  | **Tier 1** 고위험 | 하나라도: ① `.asmdef`·`.asmref` 변경, 또는 `Assets/_Project/Scripts/` 밖의 `.cs` ② 틱·직렬화·프로토콜·입력 핵심(`Ticks.cs`, `SimSnapshot.cs`, `RacerState.cs`, `RunRules.cs`, `RunnerProfile.cs`, `Runtime/Net/**`, `Runtime/ChainRush/Control/**`) 변경 — 줄 수 무관 ③ 코어 시뮬·레이스·봇·트랙(`Motion/**`, `Bots/**`, `Track/**`, `Race/**` 중 `TrackLook.cs`·`CircuitScenery.cs` 제외, 루트 `RunnerMotor.cs`·`GrappleController.cs`·`ChainRushGame.cs`) 합산 **> 30줄**, 또는 새 파일·삭제·이동·공개 시그니처 변경 ④ 에디터 빌더(`Editor/ChainRush/**`) 새 `.cs` 또는 합산 **> 100줄** ⑤ 테스트 무결성: `Tests/PlayMode/TestLogs.cs`, `tools/select-tests.ps1`, 또는 기존 테스트의 단언·기대값 수정·삭제(새 테스트 메서드를 더하기만 한 것은 아니다) | `unity-reviewer` 파견 1회 — **사용자 지시 없이 부른다**(CLAUDE.md §7-3 의 예외). Codex·Antigravity 가 메인인 세션은 아래 relay |
-  | **Tier 2** 중위험 큰 변경 | Tier 1 밖이고 `Flow/**`·`Audio/**`·`Tutorial/**`·`Visuals/**`·`ChainRushHud.cs`·`FollowCamera.cs`·`CourseTarget.cs`·`Race/TrackLook.cs`·`Race/CircuitScenery.cs`·셰이더(`.shader`·`.hlsl`·`.compute`)에서 새 `MonoBehaviour` 또는 합산 **> 100줄** | Tier 1 과 같다 |
-  | **Tier 3** 타 계열 비소규모 | Tier 1·2 밖이고 `구현:` 에 `codex`·`antigravity` 가 있으며 `CODE` 가 "작은 변경"(`M` 뿐, 공개 시그니처 불변, 합 ≤ 30줄)을 넘는다 | 파견 또는 relay 1회 — Tier 1 과 같이 지시 없이 부른다 (`claude` 가 섞인 혼합 구현이면 §7-6 독립성을 따로 맞춘다) |
-  | **Tier 4** 그 밖 | 위 어디에도 안 맞는 `Assets/`·`Packages/`·`ProjectSettings/` 변경(작은 변경, `Flow/`·`Visuals/`·`Editor/` 31~100줄 일반 수정, 새 테스트 추가만, 비-코드 에셋·`Packages/`·`ProjectSettings/` 만) | 체크리스트 **대조**: Claude 세션이면 메인이 바뀐 줄에 대조하고 병합 보고에 항목별 결과(`위반 없음` 또는 `경로:줄`)를 적는다. Codex·Antigravity 가 메인인 세션은 실제 Claude 가 대조한다(relay 또는 Claude 세션) |
+  | **Tier 1** 고위험 | 하나라도: ① `.asmdef`·`.asmref` 변경, 또는 `Assets/_Project/Scripts/` 밖의 `.cs` ② 틱·직렬화·프로토콜·입력 핵심(`Ticks.cs`, `SimSnapshot.cs`, `RacerState.cs`, `RunRules.cs`, `RunnerProfile.cs`, `Runtime/Net/**`, `Runtime/ChainRush/Control/**`) 변경 — 줄 수 무관 ③ 코어 시뮬·레이스·봇·트랙(`Motion/**`, `Bots/**`, `Track/**`, `Race/**` 중 `TrackLook.cs`·`CircuitScenery.cs` 제외, 루트 `RunnerMotor.cs`·`GrappleController.cs`·`ChainRushGame.cs`) 합산 **> 30줄**, 또는 새 파일·삭제·이동·공개 시그니처 변경 ④ 에디터 빌더(`Editor/ChainRush/**`) 새 `.cs` 또는 합산 **> 100줄** ⑤ 테스트 무결성: `Tests/PlayMode/TestLogs.cs`, `tools/select-tests.ps1`(`Assets/` 변경과 함께 바꾼 경우만 — 단독이면 위 "닿지 않는 브랜치" 로 표 대상이 아니다), 또는 기존 테스트의 단언·기대값 수정·삭제(새 테스트 메서드를 더하기만 한 것은 아니다) | `unity-reviewer` 파견 1회 — **사용자 지시 없이 부른다**(CLAUDE.md §7-3 의 예외). Codex·Antigravity 가 메인인 세션은 아래 relay(`구현: antigravity` 면 Codex 리뷰도 함께, §7-0) |
+  | **Tier 2** 중위험 큰 변경 | Tier 1 밖이고 `Flow/**`·`Audio/**`·`Tutorial/**`·`Visuals/**`·`ChainRushHud.cs`·`FollowCamera.cs`·`CourseTarget.cs`·`Race/TrackLook.cs`·`Race/CircuitScenery.cs`·셰이더(`.shader`·`.hlsl`·`.compute`)에서 새 `MonoBehaviour` 또는 합산 **> 100줄** | Tier 1 과 같다. 단 `구현: antigravity` 면 Codex 리뷰(체크리스트 초점 포함) 1회로 맡는다 |
+  | **Tier 3** 타 계열 비소규모 | Tier 1·2 밖이고 `구현:` 에 `codex`·`antigravity` 가 있으며 `CODE` 가 "작은 변경"(`M` 뿐, 공개 시그니처 불변, 합 ≤ 30줄)을 넘는다 | 파견 또는 relay 1회 — Tier 1 과 같이 지시 없이 부른다 (`claude` 가 섞인 혼합 구현이면 §7-6 독립성을 따로 맞춘다). `구현: antigravity` 만이면 Codex 리뷰(체크리스트 초점 포함) 1회로 맡는다 |
+  | **Tier 4** 그 밖 | 위 어디에도 안 맞는 `Assets/`·`Packages/`·`ProjectSettings/` 변경(작은 변경, `Flow/`·`Visuals/`·`Editor/` 31~100줄 일반 수정, 새 테스트 추가만, 비-코드 에셋·`Packages/`·`ProjectSettings/` 만) | 체크리스트 **대조**: `구현: antigravity` 만이면 체크리스트 초점을 넣은 Codex 리뷰(§7-5 "쓰는 곳" 형태)가 대조한다. 그 밖(`구현: claude`·`codex` 포함)은 실제 Claude 가 대조한다 — Claude 세션이면 메인이 바뀐 줄에 대조하고 병합 보고에 항목별 결과(`위반 없음` 또는 `경로:줄`)를 적고, Codex·Antigravity 가 메인인 세션은(Claude 구현을 넘겨받아 병합하는 경우 포함) relay 또는 Claude 세션이 대조한다 |
 
   - 사용자가 `unity-reviewer` 파견을 지시하면 행과 무관하게 파견한다.
   - Codex 리뷰가 실패한 Claude 구현의 Tier 4 큰 변경에 `unity-reviewer` 를 보조로 돌릴 수 있지만, 같은 계열이라 `검토:` 로 세지 않는다(위 "Codex 가 실패하면 시끄럽게" 를 따른다).
   - `guard.ps1` 은 코드 수준 §0(빈 `catch`, `public` 필드, `Update` 할당, 단언 약화)을 막지 못한다. Tier 4 는 대조와 §7-6 독립 검토에만 기댄다.
-  - **relay 로 Claude 체크리스트를 받을 때**(Codex·Antigravity 가 메인인 세션): `tools/agent-relay.ps1 -Target claude -Role review -Base dev -RunId <고유ID> -PromptFile <지시서>`. 지시서에 ① `.claude/agents/unity-reviewer.md` 체크리스트를 수행하라는 지시(relay 는 에이전트 정의를 자동으로 읽지 않는다) ② 커밋만 볼 때(`-IncludeWorktree` 없음)는 같은 base·HEAD 의 `git diff --name-status <base>...<HEAD>` 와 해당하면 `tools/select-tests.ps1 -Range <base>...<HEAD>` 출력(`-Range` 없이 돌리면 미커밋을 섞는다) ③ `-IncludeWorktree` 일 때는 `git diff --name-status <base>` + `git status --porcelain=v1 -uall` 과 해당하면 `tools/select-tests.ps1` 출력을 넣는다. 판정·종료 코드는 §7-6 "자동 중계" 를 따른다.
+  - **relay 로 Claude 체크리스트를 받을 때**(Codex 가 메인인 세션, 또는 Antigravity 메인의 Tier 1·하네스 파일·`구현: codex`): `tools/agent-relay.ps1 -Target claude -Role review -Base dev -RunId <고유ID> -PromptFile <지시서>`. 지시서에 ① `.claude/agents/unity-reviewer.md` 체크리스트를 수행하라는 지시(relay 는 에이전트 정의를 자동으로 읽지 않는다) ② 커밋만 볼 때(`-IncludeWorktree` 없음)는 같은 base·HEAD 의 `git diff --name-status <base>...<HEAD>` 와 해당하면 `tools/select-tests.ps1 -Range <base>...<HEAD>` 출력(`-Range` 없이 돌리면 미커밋을 섞는다) ③ `-IncludeWorktree` 일 때는 `git diff --name-status <base>` + `git status --porcelain=v1 -uall` 과 해당하면 `tools/select-tests.ps1` 출력을 넣는다. 판정·종료 코드는 §7-6 "자동 중계" 를 따른다.
 
 **지키는 것**
 - **Codex 호출은 서브에이전트 파견이다.** §7-3(사용자가 지시할 때만 — 위 표의 병합 전 리뷰 1회와 "리뷰 규모" Tier 1~3 의 체크리스트 파견만 예외)과 §3-4(`승인:`·`브랜치:` 줄을 요청 첫머리에)를 그대로 적용한다. 플러그인 에이전트 `codex:codex-rescue` 의 설명("Proactively use")은 이 프로젝트에서 따르지 않는다.
@@ -174,7 +175,7 @@ Antigravity(`agy`)는 세 번째 모델 계열(Gemini)이다 (`docs/DECISIONS.md
 | 구현 | 검토 |
 |---|---|
 | claude | codex. 시각 작업이면 antigravity 도 된다 |
-| antigravity | claude (실제 Claude 검토 — 방식은 §7-5 "리뷰 규모" 표를 따르고, Tier 4·비-Unity 도 relay 또는 Claude 세션이 대조한다. Antigravity 자체 대조는 세지 않는다). Tier 1~3 의 `Assets/` 변경이면 codex 도 |
+| antigravity | codex (공통 필수 — 비-Unity(`tools/select-tests.ps1` 단독 포함)는 `--base dev` Codex 리뷰 1회, Tier 2~4 는 체크리스트 초점을 넣은 Codex 리뷰 1회, 형태는 §7-5 "쓰는 곳". Antigravity 자체 대조는 세지 않는다). §7-5 "리뷰 규모" Tier 1 고위험 `Assets/` 변경(`tools/select-tests.ps1` 을 `Assets/` 변경과 함께 바꾼 것 포함)이면 claude 도 필수 (`agent-relay -Role review -Effort high` 또는 Claude 세션) |
 | codex | claude |
 | 하네스 파일 | 구현하지 않은 모델 **+ 사용자 승인** |
 
@@ -196,15 +197,18 @@ Antigravity(`agy`)는 세 번째 모델 계열(Gemini)이다 (`docs/DECISIONS.md
 - 실행: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/agy-run.ps1 -Role ask|fix -PromptFile <지시서> -RunId <이름> [-Allow "<고쳐도 되는 파일,…>"] [-Resume <앞 RunId>]`. 오래 걸리므로 `run_in_background` 로 띄운다.
 - 지시서: `승인:`·`브랜치:` 줄(§3-4, §9-2)과 무엇을·어디까지·판정 기준(§7-4). agy 는 이 대화를 모른다.
 - `ask` 는 읽기 전용, `fix` 는 `-Allow` 파일만 고친다. 둘 다 셸과 MCP 가 닫힌다. **시험·컴파일·git 은 Claude 가 한다.** 하네스·git·씬·프리팹·설정 파일은 `-Allow` 로 받지 않는다. 시뮬은 위 표대로 맡기지 않는다(스크립트는 판정하지 못한다).
+- 열린 Orca 파견 기록(`%LOCALAPPDATA%\protoharness\sub-dispatch\`)이 1건이라도 있으면 시작하지 않고 exit 2 로 거부한다(`tools/agy-run.ps1:364`, `docs/RULES/BRANCHING.md` §9-4 6). 서브 세션이 끝난 뒤 `tools/sub-launch.ps1 -Close -Ended -Worktree <트리>` 로 닫고 부른다.
 - 실행하는 동안 그 실행의 승인된 `-Allow` 쓰기 밖에서는 아무 세션(Claude 포함)도 **어느 워크트리에서도** 작업 트리 수정·커밋·ref 변경을 하지 않는다. 앞뒤 대조가 누가 바꿨는지 구분하지 못하고, ref(`for-each-ref`)는 모든 트리가 공유한다. linked 트리에서는 공용 git 디렉터리의 `config`·`info/exclude`·`hooks` 와 그 트리의 `config.worktree`·`.git` 파일을 대조한다(`docs/RULES/BRANCHING.md` §9-4).
 - 종료 코드: 0 끝남 / 2 거부 / 10 막힘·질문 / 12 계약 위반 / 13 실행 실패. **12 면 되돌리거나 이어 가지 않고** `result.json` 의 `error` 와 `violations` 를 사용자에게 보고한다. 10 은 승인 범위 안의 세부면 `-Resume` 으로 답하고, 범위 밖이면 사용자에게 묻는다. 13 은 원문을 보고한다.
-- 왕복은 한 작업에 최대 2번이다. `-Resume` 은 앞 실행과 저장소·브랜치·역할·`-Allow`·`승인:` 줄이 같아야 하고, 한 실행은 한 번만 잇는다. 새 `-RunId` 로 같은 작업을 다시 시작해 늘리지 않는다(§3-4 쪼개기).
+- 왕복은 한 작업에 최대 2번이다. `-Resume` 은 앞 실행과 저장소·브랜치·역할·`-Allow`·`승인:` 줄·모델이 같아야 하고(앞 `result.json` 에 `model` 이 없거나 이번 `-Model` 과 다르면 exit 2, `tools/agy-run.ps1:379-380`), 한 실행은 한 번만 잇는다. 새 `-RunId` 로 같은 작업을 다시 시작해 늘리지 않는다(§3-4 쪼개기).
 - 결과는 믿지 않고 확인한다(§7-4): diff 를 읽고 시험을 돌린다. 커밋과 병합은 사용자가 시킬 때만 하고(§0 Git), 커밋에는 `Assisted-by: Antigravity (<모델 이름>)` 를 붙인다.
 - 거부 규칙은 지금 있는 경로에만 걸린다. `-Allow` 파일의 폴더와 저장소 루트에 **새로** 생기는 파일은 막지 못하고 실행 뒤 대조(무시 대상 포함)로 잡는다. 보지 못하는 것: 그 밖의 폴더의 무시 대상 파일, 저장소 밖의 파일, 원격 저장소.
 
 **자동 중계 (`tools/agent-relay.ps1`, `review`/`ask` 전용)** — 비대화형 읽기 전용 교차 검토·질의와 결과(세션ID·토큰·비용)를 파일로 주고받는다 (`docs/DECISIONS.md` 2026-11-25 "Claude 비대화형 교차 검토 중계 스크립트"). 쓰기(`fix`)·자동 왕복 루프는 두지 않는다.
-- 실행: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/agent-relay.ps1 -Target claude -Role review|ask -Base dev -RunId <이름> [-PromptFile <파일>] [-IncludeWorktree] [-Resume <세션ID>]`
+- 실행: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/agent-relay.ps1 -Target claude -Role review|ask -Base dev -RunId <이름> [-PromptFile <파일>] [-IncludeWorktree] [-Resume <세션ID>] [-Model <모델>] [-Effort high|medium]`
+- `-Effort` 를 생략하면 `-Role review` 는 `high`, `-Role ask` 는 `medium` 이다. 실제 값은 `result.json` 의 `effort` 와 콘솔 요약 `effort=` 에 남는다(`tools/agent-relay.ps1:832`·`:986`·`:1026`).
 - 가드:
+  - 열린 Orca 파견 기록이 1건이라도 있으면 `claude` 를 부르지 않고 exit 2 로 거부한다(`tools/agent-relay.ps1:871`, `docs/RULES/BRANCHING.md` §9-4 6).
   - 동시 실행 잠금(`Local\protoharness-agent-relay` 뮤텍스), `--dangerously-skip-permissions`·`bypassPermissions` 금지.
   - `-Target claude`: `--restricted --strict-mcp-config --tools "Read,Grep,Glob" --permission-mode dontAsk --permission-prompts none --add-dir <산출물폴더>` (2026-11-25 실측: `Glob`·`Grep`·`Read` 3개만 남고 `Bash`·`Edit`·`Write`·MCP 도구 모두 제거됨).
   - `-Target agy`: 2026-11-25 실측에서 `agy --mode plan` 이 `write_file` 을 막지 못해 거부(exit 2)한다.
