@@ -23,7 +23,14 @@
 - **검토했으나 버린 대안**: §0 금지선·§3 합의·§4-1·§8 도 트리거로 옮기기 — 매 작업 판단에 걸려 트리거를 정할 수 없어 남겼다. 새 규칙 파일(`CODING.md` 등) 만들기 — 새 파일 대신 트리거가 같은 기존 문서에 붙였다. Codex·agy 도구 사실을 `SUBAGENTS.md` §7-5·§7-6 에 붙이기 — 새 파일은 안 생기지만 이미 29k자인 `SUBAGENTS.md` 를 Claude 가 파견할 때마다 더 읽게 되어 새 파일을 골랐다.
 - **검증**: 문서 검증(CLAUDE.md §9-2) ③ — `HEAD:CLAUDE.md` 의 12자 이상 줄마다 CLAUDE.md + `docs/RULES/*.md` 에서 센 결과 중복 0, 원문 그대로 남지 않은 11줄은 위 의도한 수정(표 행 4·`→` 줄 4·§1 제목·§5 첫 문장 괄호 덧붙임·§7-3 기본값 줄). ① — CLAUDE.md·`docs/RULES/`·`AGENTS.md`·`.claude/agents/` 의 § 참조가 모두 제목으로 해석된다(`gameplay-designer.md` 의 §5-1 은 `docs/DESIGN.md` 를 가리킴). 도구·훅의 "CLAUDE.md §9-2" 문구는 `→` 줄로 해석되어 고치지 않았다. `HEAD:AGENTS.md` 의 줄도 같은 방식으로 세어 `AGENTS.md` + `CODEX-AGY.md` 에 누락 0(원문 그대로 없는 2줄은 위 5~8줄 수정), 중복은 원문에서도 두 번 있던 제목 "확인 못 한 것" 뿐. 글자 수: CLAUDE.md 16,416 → 8,453(트리거 행 포함), `AGENTS.md` 5,247 → 1,223.
 - **남은 것**: 다음 새 세션에서 `/context` 의 Memory files 값으로 실제 감소량 확인. 사용자 설정 쪽(안 쓰는 claude.ai 커넥터·동기화 스킬·Chrome 연동 끄기)은 사용자가 한다.
-- **구현·검토**: `구현: claude`. 하네스 파일이라 병합 전 독립 검토(`docs/RULES/SUBAGENTS.md` §7-6)가 필요하다 — 아직 없음.
+- **비교 기준**: 위 줄 대조의 `HEAD:` 는 첫 커밋 전 `HEAD` = `dev` `fe0d0b3` 이다.
+- **Codex 독립 검토 1회** (companion `adversarial-review --base dev`, 커밋 `7546142`, 2026-12-05): `needs-attention` 4건, 모두 인용 줄을 확인해 맞았고 사용자 "고쳐" 로 반영했다.
+  - [high] 병합 전에 이미 걸리는 §9-2 규칙(작업 중 테스트 3단, §8 세션 경계의 HANDOFF 갱신 기준)을 `BRANCHING.md` 트리거가 놓침 → CLAUDE.md 표의 `BRANCHING.md` 행에 "작업 중 테스트 범위를 정하기 전, `docs/HANDOFF.md` 를 갱신하기 전(§8 포함), 리베이스·스쿼시·태그 전" 추가, §8 세션 경계 줄에 기준 위치(`BRANCHING.md` §9-2 "`HANDOFF:` 줄" ⓐ~ⓓ) 추가. `tools/hooks/session-start.ps1` 머리 주석·알림 문구의 "CLAUDE.md §9-2" 를 실제 위치로(브랜치 확인은 CLAUDE.md §9, HANDOFF·구현/검토 줄은 `BRANCHING.md` §9-2).
+  - [medium] 읽기 전용 코드 리뷰에 §5 트리거 없음(`unity-reviewer.md` 체크리스트에 `OnValidate()` 없음) → `CONVENTIONS.md` 행 트리거에 "리뷰할 때", `unity-reviewer.md` §5 머리에 원문 위치 한 줄, `tools/sync-agents.ps1` 로 `.codex/agents/unity-reviewer.toml` 재생성.
+  - [medium] CLAUDE.md 표에 "Codex 로 검증 에이전트를 돌리기 전" 조건 없음 → `CODEX-AGY.md` 행과 `SUBAGENTS.md` §7-5 첫 문단에 추가.
+  - [medium] 옮긴 줄의 "이 파일" 이 `AGENTS.md` → `CODEX-AGY.md` 로 뜻이 바뀜(글자 대조로는 못 잡음) → "`AGENTS.md` 와 `CLAUDE.md`" 로 고쳐 원래 뜻을 지켰다(의도한 수정 1줄).
+  - 안 한 것: `tools/agent-relay.ps1:503` 리뷰 지시문 — 리뷰 트리거로 `CONVENTIONS.md` 를 읽게 되어 고치지 않았다. 반영분 재리뷰는 하지 않았다(§7-5, 지시 있을 때만).
+- **구현·검토**: `구현: claude`, `검토: codex`(위 1회, 하네스 파일 `docs/RULES/SUBAGENTS.md` §7-6).
 
 ## 2026-12-05 · 프레임 측정 Phase A — 에디터 벤치 3종·5트랙 실측 (`feature/perf-bench-phase-a`, `PROPOSAL_PERF_PROFILE.md` P1~P3=(a))
 

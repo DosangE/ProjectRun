@@ -31,7 +31,7 @@
 |---|---|
 | `tools` / `model` 권한 제한을 Codex 에이전트 TOML 에서 표현하는 키 | **확인 못 함.** `sync-agents.ps1` 은 이 둘을 **주석으로만** 남긴다. 즉 Codex 쪽에서는 도구 권한이 **강제되지 않는다** |
 | `approval_mode` 의 `auto` 가 정확히 무엇을 하는지 | **확인 못 함.** 문서가 뜻을 적은 값은 `writes`("읽기 전용 표시가 없는 도구는 묻는다")뿐이다. `approve` 는 뜻이 문서에 없고 위 표의 동작만 실측했다 |
-| `/codex:review` 가 이 파일과 `CLAUDE.md` 를 읽고 리뷰하는지 | **확인 못 함.** `adversarial-review` 는 2026-10-26 실행 로그에 `Get-Content CLAUDE…` 가 찍혀 읽은 것을 봤다. 규칙 체크리스트가 필요하면 `adversarial-review` 초점에 적는다 (`docs/RULES/SUBAGENTS.md` §7-5) |
+| `/codex:review` 가 `AGENTS.md` 와 `CLAUDE.md` 를 읽고 리뷰하는지 | **확인 못 함.** `adversarial-review` 는 2026-10-26 실행 로그에 `Get-Content CLAUDE…` 가 찍혀 읽은 것을 봤다. 규칙 체크리스트가 필요하면 `adversarial-review` 초점에 적는다 (`docs/RULES/SUBAGENTS.md` §7-5) |
 
 위 표의 첫 항목이 중요하다. `unity-verifier` 는 Claude Code 에서 `tools:` 로 쓰기 도구가 구조적으로 차단되지만,
 **Codex 에서는 그 차단이 걸려 있지 않다.** 그러니 Codex 로 검증 에이전트를 돌릴 때는

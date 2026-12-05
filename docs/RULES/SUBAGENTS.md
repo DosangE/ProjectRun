@@ -96,7 +96,7 @@
 
 ### 7-5. Codex
 
-`codex` 플러그인(`/codex:*`)은 다른 모델 계열의 에이전트를 부른다. 구현자(Claude)와 다른 눈이 필요한 곳에만 쓴다 (`docs/DECISIONS.md` 2026-10-26 "Codex 역할"). Codex 쪽 설정·훅 사실은 `docs/RULES/CODEX-AGY.md` 에 있다.
+`codex` 플러그인(`/codex:*`)은 다른 모델 계열의 에이전트를 부른다. 구현자(Claude)와 다른 눈이 필요한 곳에만 쓴다 (`docs/DECISIONS.md` 2026-10-26 "Codex 역할"). Codex 쪽 설정·훅 사실은 `docs/RULES/CODEX-AGY.md` 에 있다. Codex 로 검증 에이전트(`unity-verifier` 등)를 돌리기 전에는 그 문서를 읽는다 — Codex 에서는 `tools:` 쓰기 차단이 걸리지 않는다.
 
 **쓰는 곳** — 모두 읽기 전용이다.
 

@@ -1,12 +1,12 @@
 ﻿<#
   SessionStart 훅 — 세션 시작 때 사실 몇 줄을 컨텍스트에 넣는다. 읽기 전용.
 
-    · 현재 브랜치가 main/dev 인가           (CLAUDE.md §9-2)
-    · HANDOFF 를 고치지 않은 dev 병합이 있나 (CLAUDE.md §9-2 "병합 메시지와 보고에 HANDOFF: 줄")
+    · 현재 브랜치가 main/dev 인가           (CLAUDE.md §9)
+    · HANDOFF 를 고치지 않은 dev 병합이 있나 (docs/RULES/BRANCHING.md §9-2 "병합 메시지와 보고에 HANDOFF: 줄")
       -Ref(기본 dev)의 first-parent 병합을 최신부터 최대 30개 본다. docs/HANDOFF.md 를 바꾼 병합에서
       멈추고, 그 사이에서 HANDOFF 를 바꾸지 않았고 메시지에 "HANDOFF: 안 고침" 줄도 없는 병합을 알린다.
       로컬 ref 만 본다(네트워크 없음). -Ref 가 없으면 보지 못했다고 알린다.
-    · 독립 검토가 없는 dev 병합이 있나      (CLAUDE.md §9-2 "병합 메시지와 보고에 구현:·검토: 줄")
+    · 독립 검토가 없는 dev 병합이 있나      (docs/RULES/BRANCHING.md §9-2 "병합 메시지와 보고에 구현:·검토: 줄")
       -ReviewCutoff(도입 기준 커밋) 뒤의 first-parent 병합을 최대 30개 본다. 구현:·검토: 줄이 각각 하나가
       아니거나, 모르는 이름이 있거나, 구현 쪽에 없는 검토자가 없으면 알린다. "검토: 없음 — <이유>" 와, 뒤의
       병합에 "사후 검토: <해시> 구현 <이름> 검토 <이름>" 이 있는 병합은 알리지 않는다.
@@ -61,7 +61,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "현재 브랜치를 읽지 못했다: $branch" }
     $branch = ([string]$branch).Trim()
     if ($branch -eq 'main' -or $branch -eq 'dev') {
-        $lines.Add("[하네스] 현재 브랜치: $branch (보호 브랜치). 직접 커밋 금지 — 브랜치부터 만든다 (CLAUDE.md §9-2).")
+        $lines.Add("[하네스] 현재 브랜치: $branch (보호 브랜치). 직접 커밋 금지 — 브랜치부터 만든다 (CLAUDE.md §9).")
     }
 
     $handoff = 'docs/HANDOFF.md'
@@ -98,7 +98,7 @@ try {
             $lines.Add("[하네스] $Ref 병합 $($stale.Count)건이 $handoff 를 고치지 않았다 — 메시지에 'HANDOFF: 안 고침' 줄도 없다$($more):")
             foreach ($s in ($stale | Select-Object -First 5)) { $lines.Add("  $s") }
             if ($stale.Count -gt 5) { $lines.Add("  … 외 $($stale.Count - 5)건") }
-            $lines.Add("  작업 전에 HANDOFF 를 갱신하거나 사용자에게 알린다 (CLAUDE.md §9-2 'HANDOFF: 줄').")
+            $lines.Add("  작업 전에 HANDOFF 를 갱신하거나 사용자에게 알린다 (docs/RULES/BRANCHING.md §9-2 'HANDOFF: 줄').")
         }
 
         # 기준 커밋이 -Ref 에 없으면 검사할 수 없다. 조용히 건너뛰지 않고 알린다.
@@ -154,7 +154,7 @@ try {
                 $lines.Add("[하네스] $Ref 병합 $($unreviewed.Count)건에 독립 검토 기록이 없다 (구현:·검토: 줄 없음, 또는 구현한 쪽만 검토):")
                 foreach ($s in ($unreviewed | Select-Object -First 5)) { $lines.Add("  $s") }
                 if ($unreviewed.Count -gt 5) { $lines.Add("  … 외 $($unreviewed.Count - 5)건") }
-                $lines.Add("  사용자에게 알린다. 검토했으면 다음 병합 메시지에 '사후 검토: <해시> 구현 <이름> 검토 <이름>' (CLAUDE.md §9-2).")
+                $lines.Add("  사용자에게 알린다. 검토했으면 다음 병합 메시지에 '사후 검토: <해시> 구현 <이름> 검토 <이름>' (docs/RULES/BRANCHING.md §9-2).")
             }
         }
     }
