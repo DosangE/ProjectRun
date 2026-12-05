@@ -10,6 +10,77 @@
 
 ---
 
+## 2026-12-05 · 프레임 측정 Phase A — 에디터 벤치 3종·5트랙 실측 (`feature/perf-bench-phase-a`, `PROPOSAL_PERF_PROFILE.md` P1~P3=(a))
+
+- **결정 (사용자 2026-12-05 "ㄱㄱ", Codex 지적 반영 "진행")**: `ChainRushRaceFieldTests.cs` 에 `[Explicit]` 벤치 3종을 더했다 — `Bench_Frame_StartLine`·`Bench_Frame_Driving`·`Bench_Frame_BotRaceOfFour`, 각 5트랙 `[ValueSource]`. 측정 헬퍼도 함께 넣었고, 기존 테스트의 단언은 바꾸지 않았다(Tier 4). `TearDown` 에는 벤치 정리 한 줄(`BenchCleanUp`)만 더했다.
+  - **조건**:
+    - 로드: 로비와 같은 경로(`ChainRushFlowTests.LobbyLapSetup`·`LoadLapRace` — 장식 씬·`TrackLook`), Alpha·Fast, timeScale 1.
+    - 격리: 기록·고스트를 떼어 놓았다. 설정은 로비(`LobbyMenu.DefaultSettings`)와 레이스의 HUD·카메라(`ChainRushHud.Settings`·`FollowCamera.Settings`)에 벤치 전용 `GameSettings` 를 넣었다.
+    - 표본: 카운트다운이 끝나고 `Elapsed ≥ 1.5 s`(`GO!` 1 s, `ChainRushHud.cs:94`)부터 워밍업 60프레임 뒤 매 프레임. 주행·봇전은 600프레임과 20 s 를 둘 다 채운다. 레이스가 멈춘 프레임은 표본에 넣지 않고, 기준을 못 채우면 실패한다.
+    - 포커스: 포커스를 잃은 프레임이 하나라도 있으면 수치를 남긴 뒤 실패한다.
+    - 정리: 벤치가 바꾼 설정·SKYWAY 거리·기록기·`sceneLoaded` 구독은 `TearDown` 이 되돌린다. 중간 실패나 시간 초과로 벤치의 `finally` 가 돌지 않아도 남지 않는다.
+  - **표본 항목**:
+    - `Time.unscaledDeltaTime`.
+    - `UnityStats`: frameTime·renderTime·batches·setPass·vertices.
+    - `ProfilerRecorder` 5종: `CPU Main Thread Frame Time`·`CPU Render Thread Frame Time`(Double, ns), `Physics.Simulate`·`GUI.Repaint`(Int64, ns), `GC Allocated In Frame`(Int64, bytes). 이름·자료형·단위는 이 에디터에서 `ProfilerRecorderHandle.GetAvailable` 로 읽었다(5,260개 중; `Render Thread` 라는 이름은 없다).
+  - **요청서와 다르게 한 것**:
+    - 주행·봇전은 600프레임에 더해 20 s 이상 잰다. 600프레임은 이 PC 에서 5~11 s 라 스윙·부스터 표본이 적다.
+    - 장식은 정점 수 대신 켜진 렌더러 수를 적는다. 정적 배칭에서는 `MeshFilter.sharedMesh` 가 합친 메시를 돌려줘 합계가 틀린다. 재빌드 정점 수는 기존 기록(PALM 2단계 `855,540`, 2026-12-01)을 본다.
+- **결과 (2차, 유효 측정)**: 2026-12-05 05:17~05:26Z. `C:/Users/User/Desktop/PCUBE`, 에디터 **6000.3.25f1**, Game View **865×487**, 15건 모두 포커스 이탈 0(SKYWAY 출발선은 재측정값). 값은 dt mean/p99 ms 이고 `main` 은 CPU main mean, `bat` 는 batches p50 이다.
+
+  | 트랙 | ① 출발선 dt | main | bat | ② 주행 20 s dt | main | bat | ③ 봇전 4명 dt | main | bat | 드래프트 프레임 |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | STADIUM | 8.37/11.18 | 3.42 | 581 | 8.91/18.25 | 4.11 | 526 | 11.36/19.92 | 6.22 | 629 | 334 |
+  | SKYWAY | 14.21/18.02 | 8.10 | 725 | 13.95/18.17 | 7.52 | 1,024 | 15.63/26.59 | 9.47 | 1,030 | 97 |
+  | FINGER | 9.99/12.96 | 4.47 | 682 | 10.53/16.22 | 5.36 | 1,095 | 12.87/21.75 | 7.74 | 1,166 | 192 |
+  | PALM | 10.26/13.51 | 4.53 | 1,013 | 10.83/18.92 | 5.53 | 778 | 12.39/21.42 | 7.07 | 879 | 245 |
+  | SUMMIT | 9.52/12.76 | 4.28 | 882 | 10.73/21.28 | 5.83 | 616 | 11.90/30.00 | 6.81 | 877 | 241 |
+
+  - **SKYWAY `16 Ground streets` ABBA**: 출발선에서, 같은 레이스 안에서 런타임 `SetActive` 로 켜고 껐다.
+    - dt: 켬 14.21 → 끔 11.61 → 끔 11.20 → 켬 14.19 ms. CPU main 8.10 / 5.11 / 5.01 / 7.94.
+    - 화면 정점 2.47M ↔ 1.73M, batches 725 ↔ 707.
+    - 순서를 바꿔도 거리 그룹이 dt 약 2.6~3.0 ms·CPU main 약 3 ms 를 더한다. 1차(1281×721)에서도 3~4 ms 로 같은 방향이었다.
+  - **봇전 − 혼자 주행** (같은 트랙, 경로·카메라 자세는 맞추지 않음):
+    - dt +2.45 / +1.68 / +2.34 / +1.56 / +1.17 ms.
+    - batches p50 +103 / +6 / +71 / +101 / +261(STADIUM / SKYWAY / FINGER / PALM / SUMMIT).
+    - 두 시나리오의 차이일 뿐, 상대 러너를 그리는 비용만 떼어 낸 값이 아니다.
+  - **봇전 로딩 (P3)**: 3.4~4.4 s 동안 9프레임.
+    - dt 가 큰 프레임은 셋이다. 표본 #1 이 1,478~2,069 ms 로 가장 크고, 상대 복사본이 하나도 로드되기 전이다. 레이스 씬과 장식 씬의 로드 구간이다. #5·#7 은 470~648 ms 다.
+    - 복사본 3개는 표본 #4·#6·#8 근처(±1)에서 로드됐다. 각 복사본은 로드 시점(`sceneLoaded`: Awake 뒤, `HideAllButTheRunner` 를 부르는 Start 전)에 켜진 `Light` 가 1개였다.
+    - #5·#7 은 첫째·둘째 복사본 로드와 겹친다. 셋째 복사본의 비용이 든 프레임은 조립이 끝나 표본 밖이다(`LoadLapRace` 가 그 앞에서 끝남).
+    - 주행 중 모든 씬에서 켜진 `Light` 는 1개다. 상대 조명은 레이스가 돌 때 꺼져 있다.
+    - 로딩 중 한 프레임에서 `GUI.Repaint` 584~651 ms, `GC Allocated In Frame` 65~73 MB 가 나왔다.
+  - **모든 장면 공통**:
+    - `GC Allocated In Frame` 평균 약 21 KB/프레임(출발선 정지 포함), `GUI.Repaint` 평균 1.5~3.2 ms. 에디터 자신의 할당·IMGUI 가 섞인 값이라 게임 몫은 가르지 못했다.
+    - CPU main 은 dt 의 41~61% 다.
+  - **1차 측정 (참고)**: 같은 날 04:43~04:50Z, 1281×721. 15건 모두 통과했다. 그때 벤치는 HUD·카메라가 플레이어 설정을 썼고 주행 20 s 를 강제하지 않았다(Codex 지적 전). 해상도도 달라 2차와 직접 비교하지 않는다. 값: 출발선 STADIUM 11.74, SKYWAY 18.32, FINGER 13.30, PALM 13.24, SUMMIT 14.64 ms.
+- **확인 못 함**:
+  - dt 중 CPU main 밖의 39~59% 가 어디서 오는지. GPU 시간·present 대기(`GPU Frame Time`, `Gfx.WaitForPresentOnGfxThread`)는 재지 않았다.
+  - CPU 프레임 시간 카운터를 프레임 단위로 dt 와 맞출 수 있는지. 로딩 표본에서 CPU main 최대값이 dt 최대 프레임과 다른 프레임에 찍혔다(예: STADIUM dt #1 1,478 ms ↔ main #5 1,326 ms). 몇 프레임 늦게 들어오는 것으로 보이지만 확인하지 않았다. 프레임별 귀속에는 dt 만 쓴다.
+  - 2026-11-20 기준선(3.4~5.3 ms)·2026-11-22 SKYWAY `9.40 ms` 와는 비교하지 않는다. 그때는 해상도 미기록·6000.3.19f1·`EditorApplication.update` 탐침으로 조건이 달라, 회귀로 볼 근거가 없다.
+  - PALM 출발선 p99 스파이크: 1차 30.85 ms 는 2차에서 13.51 ms 로 재현되지 않았다. SUMMIT 봇전 p99 는 두 번 모두 30 ms 안팎(32.99 → 30.00)이었다. 원인은 둘 다 모른다.
+  - `UnityStats.renderTime` 이 한 프레임에서 수백만 ms 를 낸 적이 있다(1차 SKYWAY 봇전 2,132,365, 2차 FINGER 봇전 4,193,571). 평균이 오염되므로 이 값은 p50 으로만 읽는다.
+  - 해상도 대조(768×432·1600×900)와 `showMinimap` 켬/끔은 하지 않았다.
+- **병목 후보 (측정에서 읽은 것, 최적화는 별도 합의)**:
+  1. 봇전 로딩의 레이스 씬·장식 씬 로드 프레임 1.5~2.1 s, 복사본 로드 프레임 0.47~0.65 s, 그 사이의 `GUI.Repaint`·GC 급증.
+  2. SKYWAY 가 세 장면 모두 가장 무겁고, 그중 거리 그룹이 출발선 기준 약 3 ms 다.
+  3. SUMMIT 봇전 p99 30 ms.
+  4. 공통 GC 21 KB/프레임·`GUI.Repaint` — 플레이어 빌드(Phase B)에서 에디터 몫을 뺀 뒤 판단한다.
+- **검증** (에디터 6000.3.25f1, 모두 `tools/test-runs.ps1 -Record`):
+  - 컴파일: `Tundra build success (5.48 seconds)`, Console Error 0.
+  - `ChainRushRaceFieldTests` 클래스(`!Device !NetEndReplay !^Lap$`): `testcasecount=23 result=Passed passed=6 failed=0 skipped=17`. 1차는 04:39:51Z, 수정 뒤는 05:17:01Z. skipped 17 = 기존 `Measure_DrawBatches` 2 + 새 벤치 15, 모두 `Explicit`.
+  - 1차 벤치: `1 Passed`(04:43:04Z), `14 Passed`(04:43:54Z).
+  - 2차 벤치 15건: `testcasecount=15 result=Failed(Child) passed=14 failed=1`(05:17:47Z~05:24:06Z). 실패는 `Bench_Frame_StartLine("SKYWAY LOOP")` 의 `The editor lost focus while sampling; these numbers do not count. Run it again in front. Expected: 0 But was: 67`(마지막 "켬" 구간). 같은 코드로 다시 돌려 `testcasecount=1 Passed`(05:25:23Z). 코드 결함이 아니라 포커스 이탈이라 재측정으로 대체했다.
+- **Codex 독립 검토** (companion `adversarial-review --scope working-tree`, 1차 측정 뒤): `needs-attention`, medium 5건을 모두 반영했다.
+  1. 중첩 iterator 실패·시간 초과 때 정리가 빠짐 → `TearDown` 의 `BenchCleanUp`.
+  2. HUD·카메라가 플레이어 설정을 씀(`ChainRushHud.cs:231`, `FollowCamera.cs:37`) → 벤치 설정을 넣음.
+  3. 20 s 를 강제하지 않고 timeScale 을 이어받음 → 둘 다 강제.
+  4. 로딩 최대 프레임을 복사본 로드로 단정함 → 프레임별 표본과 복사본 위치 기록. 결과는 복사본이 아니었다.
+  5. batches 증가 "+150~300" 이 틀림 → 위 값으로 정정.
+  - 첫 호출은 `--help` 가 초점으로 들어가고 출력이 파이프에서 끊겨 15분간 멈췄다. 취소한 뒤 §7-5 "기다리기" 절차(파일 출력 + `codex-wait.ps1`)로 다시 불렀다. 반영분 재검토는 하지 않았다.
+- **남은 것**: GPU·present 대기 마커, 해상도 ABBA, `showMinimap` 켬/끔(미니맵 합격 기준 p99 ≤ 0.5 ms·GC 0 B), 봇전 셋째 복사본 프레임 표본, Phase B(플레이어 빌드·D:/PCUBE), 위 병목 후보의 원인 조사(별도 합의).
+- **구현·검토**: `구현: claude`, `검토: codex`.
+
 ## 2026-12-05 · 규칙 문서를 도구·코드에 맞춤 — 실행 기록 환경 검사·`Enemy` 카테고리 폐기 반영 (`docs/verification-env-enemy-sync`)
 
 - **결정 (사용자 2026-12-05 "ㄱㄱ", HANDOFF 2절 7번 "검증·테스트 도구" 첫 줄 + 5번 "보호 파일 `!Enemy` 문구 정비")**:
