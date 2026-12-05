@@ -10,6 +10,21 @@
 
 ---
 
+## 2026-12-05 · 하네스 보호 문서 정합화 — 교차 검토 대칭화(R1)·Orca 프리셋 exit 0 실증·묶음 B Phase 2 (docs/harness-rules-sync)
+
+- **결정 (사용자 2026-12-05 "ㄱㄱ" — R1=(a), T1=(a), 묶음 B Phase 2 합류, 보호 문서 3종 + DECISIONS/HANDOFF 갱신)**:
+  - **R1=(a) 교차 검토 대칭화** (`docs/RULES/SUBAGENTS.md` §7-0 표·"Antigravity 가 메인 세션일 때", §7-5 "쓰는 곳"·"리뷰 규모", §7-6 교차 검토 표): `구현: antigravity` 의 공통 필수 독립 검토자를 `codex` 로 통일한다. Tier 2~4 와 비-Unity(`tools/`·`docs/`)는 체크리스트 초점을 넣은 Codex 리뷰 1회로 끝내고, §7-5 Tier 1 `Assets/` 변경과 하네스 파일 변경에만 Claude(`agent-relay -Role review -Effort high` 또는 Claude 세션)를 더한다. Antigravity 메인의 `codex --sandbox read-only review --base dev` 조건은 "Tier 1~3 `Assets/`" 에서 "`구현:` 에 `codex` 가 없는 모든 변경" 으로 넓혔다. `구현: claude`·`구현: codex`·하네스 파일 행은 그대로다.
+  - **묶음 B Phase 2** (`docs/PROPOSAL_ORCA_BUNDLE_B.md` B5=(a) 의 보호 문서, Phase 1 은 2026-12-04 "Orca 묶음 B Phase 1"): `SUBAGENTS.md` §7-0 "모델·노력을 넘기는 곳"·§7-6 자동 중계에 `agent-relay` `-Effort` 기본값(`review`=`high`, `ask`=`medium`)과 `effort` 기록, 열린 파견 exit 2 거부를, §7-6 agy-run 에 열린 파견 exit 2·`-Resume` 모델 대조를, `BRANCHING.md` §9-4 5·6 에 `harness-cost.py --all-worktrees`·복수 `--root` 와 반대 방향 열린 파견 거부를 적었다. 브랜치는 요청서의 `docs/orca-bundle-b-rules` 대신 이 브랜치에 합쳤다.
+  - **Orca 프리셋 exit 0 실증** (`BRANCHING.md` §9-4 7 "시범"): 2026-12-05 Orca UI 프리셋 "ProtoHarness 비-Unity (§9-4)" + `wait-for-setup` 으로 만든 이 트리에서 `orca-setup.ps1` 이 exit 0(`tools/hooks/orca-setup.ps1:122` 의 "이미 승인 목록의 sparse 트리다 — 확인만 했다")으로 끝난 직후 Claude Code(`Opus 5.5 medium`)가 시작됐다. cone 목록 `.agents`·`.claude`·`.codex`·`docs`·`tools` 5개, `Assets`·`Packages`·`ProjectSettings`·`art-src` 없음(2026-12-05 `git sparse-checkout list`·`ls`).
+  - **보류 — `VERIFICATION.md` §4-4 "실행 기록"** (지시서 3번): `tools/test-runs.ps1` 의 에디터 버전·`Packages/`·`ProjectSettings/` 환경 해시 대조는 대상 SHA `a1f4426` 의 `tools/test-runs.ps1`(`:25` "한계: Packages/·ProjectSettings/ 는 보지 않는다")에도, `feature/test-runs-env-check`(`dev` 와 같은 커밋, 미커밋 변경 없음)에도 없었다. 없는 동작을 규칙에 쓰지 않으려고(CLAUDE.md §4-1) 이 브랜치에서 고치지 않았다.
+- **이유**: 표마다 `구현: antigravity` 의 검토자가 Claude·Codex 로 갈려 있었다(§7-0 은 Claude, §7-5 는 Tier 1~3 만 Codex). 다른 계열 하나(Codex)를 공통으로 두고 고위험만 Claude 를 더해 Claude 토큰을 아끼면서 Tier 1 에는 두 계열의 눈을 남긴다. 묶음 B Phase 1 병합 뒤 규칙 문서와 코드가 어긋난 기간(요청서 3-2 위험 2)을 닫는다.
+- **검토했으나 버린 대안**: Tier 1~3 모두 Claude+Codex 이중 검토 유지(Tier 2~3 의 Claude 비용 대비 이득이 작다), 묶음 B Phase 2 를 별도 브랜치로(같은 보호 문서·같은 승인이라 나눌 이유가 없다).
+- **검증**: 문서 검증(CLAUDE.md §9-2) — `git diff --name-only dev...HEAD` 가 허용 경로 안, 바꾼 줄의 `§` 참조 전수 해석. 도구 동작 근거는 대상 SHA 의 `tools/agent-relay.ps1:832-839`·`:871`·`:986`·`:1026`, `tools/agy-run.ps1:364`·`:379-380`, `tools/harness-cost.py:628-629`.
+- **남은 것 / 확인 못 한 것**:
+  - **Codex 독립 검토 1회** (`codex --sandbox read-only review --base dev`, session `01a24460-f3c8-70b3-9494-127dfb5da501`) 지적 4건을 반영했다(`fix(rules): Codex 리뷰 지적 4건 반영`): [P1] `--base` 와 리뷰 지시(PROMPT)는 배타 — 2026-12-05 실측(`codex review --base dev --strict-config -c bogus_key_xyz=1 "x"` → `error: the argument '--base <BRANCH>' cannot be used with '[PROMPT]'`, 인자 검사에서 끝나 모델은 부르지 않았다), 체크리스트 초점은 `--base` 없이 지시에 범위를 적거나 `codex exec --sandbox read-only` 로(§7-5 "쓰는 곳"·§7-0·§7-6 문구 정합) [P2] Tier 4 `구현: claude` 를 Antigravity·Codex 메인이 병합해도 실제 Claude 가 대조 [P2] `tools/select-tests.ps1` 단독은 비-Unity(Codex 1회), `Assets/` 와 함께일 때만 Tier 1 [P3] `sub-launch.ps1 -Close -Ended -Worktree <트리>`.
+  - 남은 것: 반영 커밋의 재검토(Codex)와 하네스 파일 사용자 승인(§7-6). `codex --sandbox read-only review "<지시>"`(`--base` 없이 지시로 범위를 주는 형태)와 `codex exec --sandbox read-only` 형태는 실제로 돌려 보지 않았다.
+  - `VERIFICATION.md` §4-4 test-runs 환경 검사 문구는 그 구현이 `dev` 에 들어온 뒤 갱신한다.
+
 ## 2026-12-04 · 서킷 미사용 코드 정리 Phase B (`feature/cleanup-unused-phase-b`, `PROPOSAL_UNUSED_CLEANUP.md` C1~C4=(a))
 
 - **결정 (사용자 2026-12-04 "Phase B ㄱㄱ", 요청서 확인 뒤 "ㄱㄱ", 두 씬 저장 코드 전문 확인 뒤 "진행")**:
