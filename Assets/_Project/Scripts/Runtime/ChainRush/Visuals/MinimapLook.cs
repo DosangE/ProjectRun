@@ -47,6 +47,9 @@ namespace ProtoHarness.ChainRush.Visuals
         // TriangleStep shorter, pointing up from the map's centre.
         public const int TriangleColumns = 9;
         public const float TriangleColumn = 2.5f, TriangleBase = 18f, TriangleStep = 2f;
+        // Baked player-triangle texture square in HUD pixels (centred on the map centre) and its 2x supersampled texel size.
+        public const float PlayerTriangleHudSize = 32f;
+        public const int PlayerTriangleTextureSize = 64;
 
         public static int OpponentColorCount => OpponentColors.Length;
 
@@ -73,6 +76,34 @@ namespace ProtoHarness.ChainRush.Visuals
             float ahead = dx * sin + dz * cos;
             float right = dx * cos - dz * sin;
             return new Vector2(right * pixelsPerMetre, -ahead * pixelsPerMetre);
+        }
+
+        // Same as ToMap, using precomputed sin/cos of yawDegrees and rejecting points outside worldReach before rotating.
+        // Returns false when the point lies past worldReach; true with onMap in HUD pixels (y down) when inside.
+        public static bool TryToMap(Vector2 worldXZ, Vector2 centreXZ, float sin, float cos, float perMetre,
+            float worldReach, float worldReachSq, out Vector2 onMap)
+        {
+            float dx = worldXZ.x - centreXZ.x;
+            if (dx > worldReach || dx < -worldReach)
+            {
+                onMap = default;
+                return false;
+            }
+            float dz = worldXZ.y - centreXZ.y;
+            if (dz > worldReach || dz < -worldReach)
+            {
+                onMap = default;
+                return false;
+            }
+            if (dx * dx + dz * dz > worldReachSq)
+            {
+                onMap = default;
+                return false;
+            }
+            float ahead = dx * sin + dz * cos;
+            float right = dx * cos - dz * sin;
+            onMap = new Vector2(right * perMetre, -ahead * perMetre);
+            return true;
         }
 
         // Whether a point on the map (ToMap) is within radius px of its centre.
@@ -173,6 +204,59 @@ namespace ProtoHarness.ChainRush.Visuals
             texture.SetPixels32(pixels);
             texture.Apply(false, true);
             return texture;
+        }
+
+        // Pre-baked player triangle (centred in PlayerTriangleHudSize, pointing up) so the HUD draws it in 1 call instead
+        // of 19 stacked rows. Caller owns (and destroys) the returned texture.
+        public static Texture2D BuildPlayerTriangle(Color ink, Color fill)
+        {
+            const int Size = PlayerTriangleTextureSize;
+            float scale = Size / PlayerTriangleHudSize;
+            float centre = (Size - 1) * 0.5f;
+            var pixels = new Color32[Size * Size];
+            Color32 ink32 = ink;
+            Color32 fill32 = fill;
+            float bottomHud = TriangleColumns * TriangleColumn * 0.5f;
+
+            for (int i = 0; i <= TriangleColumns; i++)
+            {
+                float wide = TriangleBase + MarkEdge * 2f - i * TriangleStep;
+                float topHud = bottomHud + MarkEdge - (i + 1) * TriangleColumn;
+                FillHudRect(pixels, Size, centre, scale, -wide * 0.5f, topHud, wide, TriangleColumn, ink32);
+            }
+            for (int i = 0; i < TriangleColumns; i++)
+            {
+                float wide = TriangleBase - i * TriangleStep;
+                float topHud = bottomHud - (i + 1) * TriangleColumn;
+                FillHudRect(pixels, Size, centre, scale, -wide * 0.5f, topHud, wide, TriangleColumn, fill32);
+            }
+
+            var texture = new Texture2D(Size, Size, TextureFormat.RGBA32, false)
+            {
+                name = "Minimap Player Triangle",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+                hideFlags = HideFlags.DontSave,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
+        }
+
+        // Paints a HUD-relative rect (origin at centre, y down) into a Texture2D pixel buffer (y up).
+        private static void FillHudRect(Color32[] pixels, int size, float centre, float scale,
+            float xHud, float yTopHud, float widthHud, float heightHud, Color32 color)
+        {
+            int xMin = Mathf.Max(0, Mathf.FloorToInt(centre + xHud * scale));
+            int xMax = Mathf.Min(size, Mathf.CeilToInt(centre + (xHud + widthHud) * scale));
+            // HUD y runs down; Texture2D y runs up.
+            int yMin = Mathf.Max(0, Mathf.FloorToInt(centre - (yTopHud + heightHud) * scale));
+            int yMax = Mathf.Min(size, Mathf.CeilToInt(centre - yTopHud * scale));
+            for (int y = yMin; y < yMax; y++)
+            {
+                int row = y * size;
+                for (int x = xMin; x < xMax; x++) pixels[row + x] = color;
+            }
         }
     }
 }

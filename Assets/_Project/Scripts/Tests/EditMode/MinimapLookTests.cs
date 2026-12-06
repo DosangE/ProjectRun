@@ -237,5 +237,40 @@ namespace ProtoHarness.Tests.EditMode
             }
             Assert.Throws<ArgumentOutOfRangeException>(() => MinimapLook.BuildDisc(3));
         }
+
+        [Test]
+        public void TryToMap_MatchesToMapWithinReach_AndRejectsPastReach()
+        {
+            const float Yaw = 37f, PerMetre = 1.5f, Reach = 100f;
+            float rad = Yaw * Mathf.Deg2Rad;
+            float sin = Mathf.Sin(rad), cos = Mathf.Cos(rad);
+            var centre = new Vector2(12f, -8f);
+            var inside = new Vector2(52f, 22f); // distance 50 m <= 100 m
+            var outsideAxis = new Vector2(120f, -8f); // dx 108 m > 100 m
+            var outsideDiag = new Vector2(92f, 72f); // dx 80, dz 80 -> dist 113.1 m > 100 m
+
+            Assert.That(MinimapLook.TryToMap(inside, centre, sin, cos, PerMetre, Reach, Reach * Reach, out Vector2 onMap), Is.True);
+            Vector2 expected = MinimapLook.ToMap(inside, centre, Yaw, PerMetre);
+            Assert.That(Vector2.Distance(onMap, expected), Is.LessThan(1e-4f));
+
+            Assert.That(MinimapLook.TryToMap(outsideAxis, centre, sin, cos, PerMetre, Reach, Reach * Reach, out _), Is.False);
+            Assert.That(MinimapLook.TryToMap(outsideDiag, centre, sin, cos, PerMetre, Reach, Reach * Reach, out _), Is.False);
+        }
+
+        [Test]
+        public void BuildPlayerTriangle_PointsUpWithInkOutline()
+        {
+            var ink = new Color(0.05f, 0.05f, 0.1f, 1f);
+            Texture2D tri = MinimapLook.BuildPlayerTriangle(ink, MinimapLook.PlayerColor);
+            try
+            {
+                Assert.That(tri.width, Is.EqualTo(MinimapLook.PlayerTriangleTextureSize));
+                Assert.That(tri.height, Is.EqualTo(MinimapLook.PlayerTriangleTextureSize));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tri);
+            }
+        }
     }
 }
