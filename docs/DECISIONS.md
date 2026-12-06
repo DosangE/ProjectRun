@@ -10,6 +10,42 @@
 
 ---
 
+## 2026-12-06 · 하네스 후속 Phase A — relay 종료 코드 문구·`OnValidate` 영향 평가·`unity-architect` 금지·셸 읽기 집계 (`docs/harness-followup-a`)
+
+- **결정 (사용자 2026-12-06 "진행해봐" — `docs/PROPOSAL_HARNESS_FOLLOWUP.md` Phase A, H1=(b), H2=(a), 그리고 `tools/harness-cost.py` 셸 읽기 집계)**: Claude 세션이 sparse 트리에서 했다(메인 트리는 agy 사용 중).
+  1. `docs/RULES/WRAPPERS.md` "자동 중계" 의 종료 코드 줄(옛 `SUBAGENTS.md:163`)을 `tools/agent-relay.ps1` 실제 계약에 맞췄다: 우선순위 `13 > 12 > 0`(가드는 CLI 없이 2, `:22-27`), CLI 종료 코드 ≠ 0 또는 `is_error=true` 면 JSON 이 깨지거나 필드가 빠져도 13(`:758`·`:771`·`:795`), 13 은 실행 중 `HEAD` 변경으로 12 가 되지 않음(`:937`), `-Role ask` 의 `verdict` 는 늘 `null`(`:789`), `files.*` 는 실제로 생긴 파일만(`:994-1002`). 한 덩어리 줄을 코드별 하위 항목으로 나눴다.
+  2. `docs/RULES/VERIFICATION.md` §4-4 영향 평가 다음에 한 줄: SO `OnValidate` 를 바꾸면 `CreateInstance<그 타입>` 과 그 타입을 만드는 공용 fixture 를 grep 해 값을 직접 넣는 테스트를 더한다(`RunnerProfile` 사례, 2026-11-30 "`tools/select-tests.ps1` 테스트 선택 표 누락 6건 보강").
+  3. `.claude/agents/unity-architect.md` "절대 쓰지 않는 곳" 에 `docs/RULES/` 와 이유 한 줄(하네스 파일 → 제안만) → `tools/sync-agents.ps1` 로 `.codex/agents/unity-architect.toml` 재생성.
+  4. `tools/harness-cost.py`: Bash/PowerShell 의 `cat`·`head`·`tail`·`sed`·`Get-Content`(`gc`) 로 파일을 읽은 것도 파일 읽기(`읽기 분류`·세션 초반 읽기)로 센다. 파이프 뒤 조각·리다이렉트 대상·heredoc/here-string 본문·`sed -i`·변수/와일드카드 인자는 빼고, `(Get-Content f).Count` 의 괄호 뒤는 떼어 낸다. 새 절 "docs/RULES 문서별 읽기"(메인 + 서브, 전체 요청: 횟수 Read/셸/통째, 읽은 메인 세션 수, 지금 리포 파일 글자 수, 같은 `tool_use` id 재기록은 한 번). 셸 읽기는 `read_deltas`(통째 Read 뒤 증가)에 넣지 않는다. 출력 이름 `Read 분류` → `읽기 분류 (Read + 셸 읽기 N)`, `세션 초반 문서 Read` → `세션 초반 문서 읽기 … Read + 셸` — **이 날 이전 기준선의 Read 수와 직접 비교하지 않는다**.
+- **이유**: 1·2·3 은 요청서 1절의 확인된 불일치. 4 는 `harness-cost.py` 가 Read 도구만 세어 RULES 읽기 빈도가 적게 나왔다(`HANDOFF.md` 7번 "보강 후보") — 실제로 전체 기간 셸 읽기가 2,145건이고, `BRANCHING.md` 읽기의 60%(70/116)가 셸이었다.
+- **검토했으나 버린 대안**: 셸 명령을 진짜 파서(bashlex 등)로 해석 — 표준 라이브러리만 쓰는 도구 원칙과 PowerShell 혼용 때문에 버리고 문자열 근사로 두었다(독스트링에 명시). H1=(a)(5종 삭제)는 별도 일괄 승인 몫으로 남겼다. RULES 분할은 아래 측정을 근거로 다음 합의에서 정한다.
+- **RULES 문서별 읽기 실측** (`python -I -B tools/harness-cost.py --all-worktrees`, 이 PC, 루트 12개·요청 있는 세션 144, 이 세션 포함; 크기는 지금 리포 글자 수):
+
+  | 문서 | 크기 | 전체 기간 읽기 (Read/셸/통째) · 읽은 세션 | 2026-12-05 이후 (`--since 2026-12-05`, 세션 8) |
+  |---|---|---|---|
+  | `SUBAGENTS.md` | 24,501 | 98 (56/42/37) · 63/144 | 17 (11/6/3) · 6/8 |
+  | `WORKTREE.md` | 15,355 | 3 (1/2/0) · 3/144 | 3 (1/2/0) · 3/8 |
+  | `VERIFICATION.md` | 10,222 | 87 (40/47/48) · 68/144 | 4 (2/2/3) · 3/8 |
+  | `BRANCHING.md` | 7,115 | 116 (46/70/79) · 98/144 | 15 (10/5/2) · 7/8 |
+  | `WRAPPERS.md` | 6,372 | 2 (1/1/1) · 2/144 | 2 (1/1/1) · 2/8 |
+  | `CODEX-AGY.md` | 4,550 | 4 (2/2/3) · 3/144 | 4 (2/2/3) · 3/8 |
+  | `CONVENTIONS.md` | 3,922 | 48 (25/23/31) · 38/144 | 3 (1/2/0) · 3/8 |
+  | `LOOKUP.md` | 2,248 | 9 (6/3/8) · 8/144 | 1 (1/0/1) · 1/8 |
+
+  - 읽기: `WORKTREE.md`·`WRAPPERS.md` 는 2026-12-05 에 생겼으므로 전체 기간 수는 그 뒤만이다. 12-05 이전 `SUBAGENTS.md`·`BRANCHING.md` 읽기는 분리 전(더 큰) 내용이다. 분리 뒤에도 `SUBAGENTS.md` 는 가장 크고 8세션 중 6세션이 읽었다(통째는 3회, 나머지는 부분 읽기). `WORKTREE.md` 는 3/8 세션이 모두 부분 읽기만 했다. 표본 8세션이라 분할 판단에는 이 수치와 함께 며칠 더 쌓는 것을 권한다.
+- **`agent-relay` 실제 `claude` CLI 실패 1회 실측** (요청서 Phase A 4, 2026-12-06, Claude Code 2.1.337, 이 sparse 트리, 열린 Orca 파견 기록 없음):
+  - 명령: `tools/agent-relay.ps1 -Target claude -Role ask -RunId harness-followup-a-realfail1 -Prompt "ping" -Resume 00000000-0000-4000-8000-000000000000 -Model claude-haiku-5-5 -TimeoutSec 120`
+  - 결과: 프로세스 exit **13**, 1.51 s. 콘솔 `agent-relay 오류(exit 13): claude 종료 코드 1 (stderr 참고: …\stderr.log)` · `exit=13 verdict= session=`. `stderr.log` 원문 `No conversation found with session ID: 00000000-0000-4000-8000-000000000000`. `result.json`: `exitCode 13`, `verdict null`, `sessionId null`, `usage null`, `costUsd null`, `error` 위 문구.
+  - `files.*`: `dir`·`sent`(4 B)·`out`(0 B)·`stderr`(76 B)·`raw`(0 B)·`result` 모두 실제로 있었고, `diff` 는 `ask` 라 `null`. stdout 이 비어 JSON 을 해석하지 못했고 CLI 코드가 1 이라 `:758` 의 13 경로였다. `out.md`·`raw.json` 은 0 바이트 파일로 생겨 "있음" 으로 기록된다.
+  - 구분: 2026-11-28 의 25건은 모의 `claude.cmd`, 이 1건이 실제 CLI 가 시작된 뒤 실패한 첫 관측이다. 토큰은 쓰지 않았다(세션 없음).
+- **검증** (문서 검증, `Assets/`·`Packages/`·`ProjectSettings/` 무변경):
+  - `tools/sync-agents.ps1` exit 0 → `-Check` `동기화 상태: 일치` exit 0, `git diff -- .codex` 는 `unity-architect.toml` 의 같은 두 줄뿐.
+  - `python -I -B tools/test_harness_cost.py` 20개 OK(기존 17 + 새 3: 셸 읽기 해석 20경우, scan 집계·재기록·`read_deltas` 제외, CLI 출력 절).
+  - `tools/harness-cost.py --all-worktrees`, `--since 2026-12-05` 실제 실행(위 표). 첫 실행에서 `docs/RULES/SUBAGENTS.md).Count` 같은 키가 나와 괄호 처리를 더하고 다시 돌렸다.
+  - 바꾼 문서의 `§`·파일 참조: `SUBAGENTS.md` §7-6 "하네스 파일"(`:184`), `DECISIONS.md` 2026-11-30 항목 제목, `agent-relay.ps1` 줄 근거를 이 브랜치 파일에서 확인했다. `harness-cost.py` 를 가리키는 줄 근거를 `git grep` 해, 이번 변경으로 밀린 `docs/RULES/WORKTREE.md:53` 의 `:628-629`(`--root`·`--all-worktrees` 인자)를 `:791-792` 로 고쳤다(승인 목록 밖이지만 4 의 직접 결과인 줄 근거 수정). DECISIONS·요청서의 옛 줄 근거는 그때 SHA 기준이라 두었다.
+- **남은 것**: RULES 분할(`SUBAGENTS.md`·`WORKTREE.md`) 여부 다음 합의, H1=(a) 5종 삭제(별도 승인), Phase B `select-tests.ps1` 보강(메인 트리), `docs/PROPOSAL_HARNESS_FOLLOWUP.md` 에 Phase A 끝 표시 안 함(승인 범위 밖). `harness-cost.py` 셸 읽기는 문자열 근사 — `python -c` 안의 `open()`·`Select-String` 결과 읽기·`git show <SHA>:<경로>` 는 세지 않는다.
+- **구현·검토**: `구현: claude`, 검토는 병합 전 Codex `adversarial-review` 1회(아래 덧붙임).
+
 ## 2026-12-05 · 프레임 측정 Phase A-2 — GPU·present 마커·미니맵 동일 구간 ABBA·셋째 복사본 실측 (`feature/perf-bench-phase-a2`)
 
 - **결정 (사용자 2026-12-05 "ㄱㄱ", Codex 지적 반영 "반영")**: `Assets/_Project/Scripts/Tests/PlayMode/ChainRushRaceFieldTests.cs` 의 프레임 벤치마크(Phase A)에 세 보강 항목을 추가해 실측했다(런타임 코드·`ChainRushHud.cs`·`select-tests.ps1` 무변경, Tier 4).

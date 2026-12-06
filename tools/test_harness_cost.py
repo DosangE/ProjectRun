@@ -175,6 +175,82 @@ class ReadAttributionTests(unittest.TestCase):
             self.assertEqual(info['read_deltas'], [('docs/ZERO.md', 0), ('docs/NEG.md', -200)])
 
 
+def _shell_use(tid, cmd, name='Bash'):
+    return {'type': 'tool_use', 'id': tid, 'name': name, 'input': {'command': cmd}}
+
+
+class ShellReadTests(unittest.TestCase):
+    def test_shell_read_parsing(self):
+        cases = [
+            ('cat docs/RULES/WRAPPERS.md', [('/docs/RULES/WRAPPERS.md', True)]),
+            ('head -n 40 docs/A.md', [('/docs/A.md', False)]),
+            ('tail -20 ./docs/B.md', [('/docs/B.md', False)]),
+            ("sed -n '1,20p' docs/RULES/X.md", [('/docs/RULES/X.md', False)]),
+            ("sed -e 's/a/b/' docs/C.md", [('/docs/C.md', False)]),
+            ("sed -i 's/a/b/' docs/C.md", []),  # 고치기
+            ('Get-Content docs\\RULES\\Y.md -Encoding utf8', [('/docs/RULES/Y.md', True)]),
+            ('gc -TotalCount 10 docs/D.md', [('/docs/D.md', False)]),
+            ('Get-Content -LiteralPath "C:\\r\\docs\\E.md"', [('C:/r/docs/E.md', True)]),
+            ('$l = Get-Content docs/F.md -Encoding utf8; $l.Count', [('/docs/F.md', True)]),
+            ('cat a.md b.md', [('/a.md', True), ('/b.md', True)]),
+            ('git log | head -5', []),                       # 파이프 뒤는 출력 거르기
+            ('cat docs/G.md | head -3', [('/docs/G.md', True)]),
+            ("cat > out.md <<'EOF'\ncat docs/BODY.md\nEOF", []),  # 리다이렉트 대상·heredoc 본문
+            ("git commit -F - <<'EOF'\nhead x.md\nEOF\ncat docs/H.md", [('/docs/H.md', True)]),
+            ("$m = @'\ncat docs/IN.md\n'@\ngc docs/I.md", [('/docs/I.md', True)]),
+            ('cat $f docs/*.md', []),                        # 변수·와일드카드
+            ('category docs/J.md', []),
+            ('cd tools && cat ../docs/K.md', [('/../docs/K.md', True)]),
+            ('(Get-Content docs/RULES/L.md).Count', [('/docs/RULES/L.md', True)]),
+        ]
+        for cmd, exp in cases:
+            self.assertEqual(hc.shell_reads(cmd), exp, cmd)
+
+    def test_scan_counts_shell_reads_as_file_reads_and_rules(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, 's.jsonl')
+            rows = [
+                _assistant('m0', 1000, [_shell_use('t1', 'cat docs/RULES/WRAPPERS.md docs/HANDOFF.md'),
+                                        _read_use('t2', '/repo/docs/RULES/WRAPPERS.md', offset=10, limit=5)]),
+                # 같은 tool_use id 재기록은 docs/RULES 집계에서 한 번만
+                _assistant('m0', 1000, [_shell_use('t1', 'cat docs/RULES/WRAPPERS.md docs/HANDOFF.md')]),
+                _tool_result('t1'),
+                _tool_result('t2'),
+                _assistant('m1', 2000, [_shell_use('t3', 'Get-Content docs/RULES/VERIFICATION.md -TotalCount 5', 'PowerShell')]),
+                _tool_result('t3'),
+                # 셸 읽기만 있는 턴은 증가(read_deltas)에 넣지 않는다
+                _assistant('m2', 3000, [_shell_use('t4', 'cat docs/RULES/BRANCHING.md')]),
+                _tool_result('t4'),
+                _assistant('m3', 4000),
+            ]
+            _write_jsonl(p, rows)
+            st = hc.Stats()
+            info = hc.scan(p, st, set(), track_session=True)
+            self.assertEqual(info['early_reads'], ['docs/RULES/WRAPPERS.md', 'docs/HANDOFF.md', 'docs/RULES/WRAPPERS.md',
+                                                   'docs/RULES/VERIFICATION.md', 'docs/RULES/BRANCHING.md'])
+            self.assertEqual(info['read_deltas'], [])
+            self.assertEqual(info['rules_docs'], ['docs/RULES/BRANCHING.md', 'docs/RULES/VERIFICATION.md', 'docs/RULES/WRAPPERS.md'])
+            self.assertEqual(st.rules['docs/RULES/WRAPPERS.md'], 2)       # 셸 1 + Read 1 (재기록 제외)
+            self.assertEqual(st.rules_shell['docs/RULES/WRAPPERS.md'], 1)
+            self.assertEqual(st.rules_whole['docs/RULES/WRAPPERS.md'], 1)  # Read 는 부분
+            self.assertEqual(st.rules_whole['docs/RULES/VERIFICATION.md'], 0)
+            self.assertEqual(st.shell_reads, 6)  # 재기록도 Read 도구와 같이 센다(기존 st.reads 동작)
+            self.assertEqual(st.reads['docs'], 7)
+
+    def test_cli_prints_rules_section(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_jsonl(os.path.join(td, 'a.jsonl'), [
+                _assistant('a1', 100, [_shell_use('t1', 'cat docs/RULES/WRAPPERS.md')]),
+                _tool_result('t1'),
+                _assistant('a2', 200),
+            ])
+            code, out, err = _run_cli(['--root', td])
+            self.assertEqual(code, 0, err)
+            self.assertIn('[docs/RULES 문서별 읽기', out)
+            self.assertRegex(out, r'docs/RULES/WRAPPERS\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  읽은 세션 1/1  크기 [\d,]+자')
+            self.assertIn('읽기 분류 (Read + 셸 읽기 1)', out)
+
+
 class BreakdownTests(unittest.TestCase):
     def test_matches_request_ref_keep_prefix_and_repeated_and_lookalike_headings(self):
         with tempfile.TemporaryDirectory() as td:
