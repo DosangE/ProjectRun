@@ -19,8 +19,8 @@
 | 구현 (`tools/`·`docs/`·하네스 — `Assets/` 밖) | 메인 직접, 또는 Orca 서브 세션 | 세션 설정 / `claude-opus-5-5` medium·`gemini-4-neon-medium` | 메인 또는 `tools/sub-launch.ps1` | §3 합의 (+ 서브면 `배정:`) |
 | 검증 (Unity MCP) | `unity-verifier` | opus / medium | Agent | `배정:` |
 | 체크리스트 리뷰 | `unity-reviewer` | opus / high | Agent | §7-5 "리뷰 규모" Tier 1~3 은 병합 전 1회 지시 없이(CLAUDE.md §7-3 예외) |
-| 독립 교차 검토 — claude 구현 | Codex `adversarial-review` | `gpt-6.2-sol` / config 의 `model_reasoning_effort` | companion (§7-5) | §7-5 표대로 병합 전 1회 지시 없이(CLAUDE.md §7-3 예외) |
-| 독립 교차 검토 — antigravity 구현 | Codex 리뷰(공통 필수). §7-5 "리뷰 규모" Tier 1 `Assets/` 변경·하네스 파일 변경이면 Claude 도 | Codex `gpt-6.2-sol` / config 의 `model_reasoning_effort`, Claude `claude-opus-5-5` / high | Codex: Claude 세션은 companion `adversarial-review`, Antigravity 메인은 네이티브 `codex --sandbox read-only review`(형태는 §7-5 "쓰는 곳"). Claude: `agent-relay.ps1 -Target claude -Role review -Model claude-opus-5-5 -Effort high` 또는 Claude 세션 | 병합 조건(§7-6 교차 검토 표, CLAUDE.md §9-2 `검토:`). 방식은 §7-5 "리뷰 규모" |
+| 독립 교차 검토 — claude 구현 | Codex `adversarial-review`. Codex 사용량 소진(원문 확인)이면 §7-5 "Codex 가 실패하면 시끄럽게"·§7-6 교차 검토 표의 대체 검토 | `gpt-6.2-sol` / config 의 `model_reasoning_effort` | companion (§7-5) | §7-5 표대로 병합 전 1회 지시 없이(CLAUDE.md §7-3 예외) |
+| 독립 교차 검토 — antigravity 구현 | Codex 리뷰(공통 필수). §7-5 "리뷰 규모" Tier 1 `Assets/` 변경·하네스 파일 변경이면 Claude 도. Codex 사용량 소진(원문 확인)이면 §7-5 "Codex 가 실패하면 시끄럽게"·§7-6 교차 검토 표의 대체 검토 | Codex `gpt-6.2-sol` / config 의 `model_reasoning_effort`, Claude `claude-opus-5-5` / high | Codex: Claude 세션은 companion `adversarial-review`, Antigravity 메인은 네이티브 `codex --sandbox read-only review`(형태는 §7-5 "쓰는 곳"). Claude: `agent-relay.ps1 -Target claude -Role review -Model claude-opus-5-5 -Effort high` 또는 Claude 세션 | 병합 조건(§7-6 교차 검토 표, CLAUDE.md §9-2 `검토:`). 방식은 §7-5 "리뷰 규모" |
 | 독립 교차 검토 — codex 구현 | Claude | `claude-opus-5-5` / high | `unity-reviewer` 또는 `agent-relay.ps1 -Target claude -Role review -Model claude-opus-5-5 -Effort high` | 병합 조건(§7-6 교차 검토 표, CLAUDE.md §9-2 `검토:`). 방식은 §7-5 "리뷰 규모" |
 | 외부 조사·시각 검수 | Antigravity 서브 세션 | `gemini-4-neon-medium` (시각 검수는 `gemini-4-neon-high`) | `tools/sub-launch.ps1` (`docs/RULES/WORKTREE.md` §9-4 6) | `배정:` |
 | 비-Unity 조사·설계 초안 (병렬, 쓰기 없음) | Claude 또는 Antigravity 서브 세션 | `claude-opus-5-5` medium / `gemini-4-neon-medium` | `tools/sub-launch.ps1` | `배정:` |
@@ -113,6 +113,7 @@
 - 사용자는 같은 일을 슬래시 명령(`/codex:adversarial-review`·`/codex:review`·`/codex:rescue`)으로 직접 할 수 있다.
 - Codex 결과도 §7-4 와 같이 다룬다. `경로:줄` 근거가 없는 주장은 되묻는다.
 - **Codex 가 실패하면 시끄럽게** (§5): 호출이 0 이 아닌 코드로 끝나거나, 오류를 내거나(사용량 소진 포함), 결과가 비면 그 원문을 보고에 `Codex 리뷰 못 함: <원문>` 으로 적는다. 리뷰 없이 병합할지는 사용자에게 묻는다. 조용히 건너뛰거나 Claude 리뷰만으로 대신했다고 쓰지 않는다.
+  - **사용량·토큰 소진이면 대체 검토** (`docs/DECISIONS.md` 2026-12-06 "Codex 사용량 소진 때 대체 검토"): 실패 원인이 토큰·사용량 소진(quota·limit·usage exhausted 등)임이 **에러 원문으로 확인될 때만**, 리뷰 없이 병합할지 묻는 대신 그 변경을 **구현하지 않은 다른 모델 계열**로 대체 검토할 수 있다. 누가 대신하는지는 §7-6 교차 검토 표다. 이때도 `Codex 리뷰 못 함: <소진 원문>` 은 보고에 남긴다. 일반 오류·설정 오류·빈 결과·임의 생략에는 적용하지 않는다 — 그때는 위대로 사용자에게 묻는다. 구현자와 같은 계열의 리뷰(예: Claude 구현에 `unity-reviewer`)는 대체 검토가 아니다.
 - **리뷰 규모**: §0/§1/§5/§4-4 체크리스트(`.claude/agents/unity-reviewer.md`)를 누가 맡을지는 `dev...HEAD` 를 아래 표에 위에서부터 대어 **처음 맞는 행 하나**로 정한다 (`docs/DECISIONS.md` 2026-10-26 "리뷰 규모", 2026-11-28 "`unity-reviewer` 위험 우선 4단"). 누가 독립 검토자(`검토:`)인지는 이 표가 아니라 §7-6 교차 검토 표가 정한다.
   - 줄 수를 세는 대상 `CODE`: `git diff --name-status dev...HEAD -- ':(glob)Assets/**/*.cs' ':(glob)Assets/**/*.asmdef' ':(glob)Assets/**/*.asmref' ':(glob)Assets/**/*.shader' ':(glob)Assets/**/*.hlsl' ':(glob)Assets/**/*.compute' 'tools/select-tests.ps1'`. 줄 수는 그 행이 말하는 파일군 전체의 `git diff --numstat` 추가+삭제 **합계**다(파일마다 따로 세지 않는다).
   - 표의 경로: `Runtime/Net/**`·`Runtime/ChainRush/Control/**`·`Editor/ChainRush/**`·`Tests/PlayMode/TestLogs.cs` 는 `Assets/_Project/Scripts/` 기준, 그 밖의 이름(`Ticks.cs`·`Motion/**`·`Flow/**`·`ChainRushHud.cs` 등)은 `Assets/_Project/Scripts/Runtime/ChainRush/` 기준이다.
@@ -176,12 +177,13 @@ Antigravity(`agy`)는 세 번째 모델 계열(Gemini)이다 (`docs/DECISIONS.md
 
 | 구현 | 검토 |
 |---|---|
-| claude | codex. 시각 작업이면 antigravity 도 된다 |
-| antigravity | codex (공통 필수 — 비-Unity(`tools/select-tests.ps1` 단독 포함)는 `--base dev` Codex 리뷰 1회, Tier 2~4 는 체크리스트 초점을 넣은 Codex 리뷰 1회, 형태는 §7-5 "쓰는 곳". Antigravity 자체 대조는 세지 않는다). §7-5 "리뷰 규모" Tier 1 고위험 `Assets/` 변경(`tools/select-tests.ps1` 을 `Assets/` 변경과 함께 바꾼 것 포함)이면 claude 도 필수 (`agent-relay -Role review -Effort high` 또는 Claude 세션) |
+| claude | codex. 시각 작업이면 antigravity 도 된다. **Codex 사용량 소진(원문 확인, §7-5)이면** 시각 작업이 아니어도 antigravity(Gemini 모델)가 대체 검토한다 |
+| antigravity | codex (공통 필수 — 비-Unity(`tools/select-tests.ps1` 단독 포함)는 `--base dev` Codex 리뷰 1회, Tier 2~4 는 체크리스트 초점을 넣은 Codex 리뷰 1회, 형태는 §7-5 "쓰는 곳". Antigravity 자체 대조는 세지 않는다). §7-5 "리뷰 규모" Tier 1 고위험 `Assets/` 변경(`tools/select-tests.ps1` 을 `Assets/` 변경과 함께 바꾼 것 포함)이면 claude 도 필수 (`agent-relay -Role review -Effort high` 또는 Claude 세션). **Codex 사용량 소진(원문 확인, §7-5)이면** claude 가 대체 검토한다(`agent-relay.ps1 -Target claude -Role review -Effort high` 또는 Claude 세션) — Tier 2~4·비-Unity 는 `.claude/agents/unity-reviewer.md` 체크리스트를 포함한 1회, Tier 1·하네스 파일은 위 필수 claude 검토로 갈음하고 소진 원문을 보고에 함께 적는다 |
 | codex | claude |
 | 하네스 파일 | 구현하지 않은 모델 **+ 사용자 승인** |
 
 - 하네스 파일: `CLAUDE.md`, `AGENTS.md`, `.claude/settings*.json`, `.claude/agents/`, `.codex/`, `.agents/`, `tools/hooks/`, `tools/sub-launch.ps1`, `docs/RULES/`. `tools/hooks/guard.ps1` 이 파일 편집 도구로 고치는 것을 Claude 는 ask, Codex·Antigravity 는 deny 로 잡는다. 셸로 쓰는 것은 잡지 못한다 — 셸로 돌아가지 않는다 (CLAUDE.md §3-4).
+- **Codex 소진 대체 검토** (§7-5 "Codex 가 실패하면 시끄럽게"): 혼합 구현 등으로 `구현:` 에 없는 계열이 Codex 말고 남아 있지 않으면 대체할 수 없다 — 기존대로 사용자에게 묻고 `검토: 없음 — <사용자 말>` 로 적는다. 대체 검토를 했으면 병합 메시지의 `검토:` 줄 값은 기존 형식(`claude`·`antigravity`) 그대로 쓰고(`tools/hooks/session-start.ps1` 이 이름으로 읽는다), 병합 메시지 본문·보고·`docs/DECISIONS.md` 에 `Codex 리뷰 못 함: <소진 원문>` 과 대체 사유를 함께 남긴다. 사유 줄은 `검토:` 로 시작하지 않게 쓴다 — 그 스크립트는 `검토:` 로 시작하는 줄이 정확히 하나일 때만 읽고, 둘이면 기록 없음으로 알린다.
 - codex 가 구현한 브랜치에서는 §7-5 의 병합 전 Codex 리뷰가 같은 계열이라 부르지 않고 `검토:` 로도 세지 않는다. Claude 검토는 §7-5 "리뷰 규모" 표를 따른다(사용자가 Codex 를 직접 쓰는 세션이면 relay 또는 Claude 세션 대조).
 - 혼합 구현(예: `구현: claude, codex`)의 독립 검토자는 `구현:` 에 없는 모델 계열이다. 혼합에서 `unity-reviewer`·Codex 리뷰는 체크리스트·설계 보조일 뿐 `검토:` 로 세지 않는다. 혼합 구현이 하네스 파일을 바꿨으면 사용자 한 사람이 모델 검토와 승인을 겸하지 않는다 — 구현하지 않은 모델이 없을 때(세 계열 모두 구현)만 사용자가 `검토: 없음 — <사용자 말>` 로 면제한다(CLAUDE.md §9-2).
 - 검토자는 지적만 하고 고치지 않는다. 고치는 것은 구현한 쪽이거나 사용자가 정한다.
@@ -197,4 +199,4 @@ Antigravity(`agy`)는 세 번째 모델 계열(Gemini)이다 (`docs/DECISIONS.md
 
 **Claude 가 agy 를 부를 때 (`tools/agy-run.ps1`)** — 사용자가 agy 에 맡기라고 지시한 작업만 (`docs/DECISIONS.md` 2026-11-25 "Claude 가 agy 를 부르는 실행"). 시뮬은 위 표대로 맡기지 않는다(스크립트는 판정하지 못한다). 실행·지시서·실행 중 제약·종료 코드·왕복 → `docs/RULES/WRAPPERS.md` "Claude 가 agy 를 부를 때".
 
-**자동 중계 (`tools/agent-relay.ps1`, `review`/`ask` 전용)** — 비대화형 읽기 전용 교차 검토·질의와 결과(세션ID·토큰·비용)를 파일로 주고받는다 (`docs/DECISIONS.md` 2026-11-25 "Claude 비대화형 교차 검토 중계 스크립트"). 쓰기(`fix`)·자동 왕복 루프는 두지 않는다. §7-6 교차 검토 표와 다른 조합(예: 시각 작업이 아닌 `claude` 구현을 `agy` 가 검토)은 병합의 독립 검토(`검토:`)로 세지 않는다. 실행·가드·종료 코드와 판정 → `docs/RULES/WRAPPERS.md` "자동 중계".
+**자동 중계 (`tools/agent-relay.ps1`, `review`/`ask` 전용)** — 비대화형 읽기 전용 교차 검토·질의와 결과(세션ID·토큰·비용)를 파일로 주고받는다 (`docs/DECISIONS.md` 2026-11-25 "Claude 비대화형 교차 검토 중계 스크립트"). 쓰기(`fix`)·자동 왕복 루프는 두지 않는다. §7-6 교차 검토 표와 다른 조합(예: Codex 사용량 소진 대체가 아닌데 시각 작업이 아닌 `claude` 구현을 `agy` 가 검토)은 병합의 독립 검토(`검토:`)로 세지 않는다. 실행·가드·종료 코드와 판정 → `docs/RULES/WRAPPERS.md` "자동 중계".
