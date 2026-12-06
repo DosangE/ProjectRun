@@ -10,6 +10,20 @@
 
 ---
 
+## 2026-12-06 · 하네스 후속 Phase B — `tools/select-tests.ps1` 매핑 2건 보강 (`fix/select-tests-phase-b`)
+
+- **결정 (사용자 2026-12-06 "진행하라" — `docs/PROPOSAL_HARNESS_FOLLOWUP.md` Phase B)**: 메인 작업 트리에서 `tools/select-tests.ps1` 의 누락 테스트 매핑 2건을 보강했다(`Assets/`·`Packages/`·`ProjectSettings/` 무변경, Tier 표 대상 외).
+  1. `tools/select-tests.ps1:82-83`: 묶여 있던 `Track/(LapCounter|TrackDefinition)\.cs$` 행을 `Track/LapCounter\.cs$` 와 `Track/TrackDefinition\.cs$` 로 분리하고, `LapCounter.cs` 행에만 `ChainRushBotRaceTests`(`ChainRushBotRaceTests.cs:462` 가 `world.Circuit.Laps` 참조)를 추가했다.
+  2. `tools/select-tests.ps1:53,65`: `^Assets/_Project/Data/TrackLook_` 와 `Race/TrackLook\.cs$` 두 행의 `Tests` 배열에 `ChainRushFlowTests.Race_SkywayHighway_ClosesBothEndsAndJoinsRampsWithoutInteriorGuards(\(|$)` (`ChainRushFlowTests.cs:1322`)를 추가했다.
+- **이유**: `docs/PROPOSAL_HARNESS_FOLLOWUP.md` 1절 3번에 정리된 누락 매핑 2건 해소. `LapCounter` 만 바꿨을 때 `ChainRushBotRaceTests` 가 빠지고, `TrackLook` 만 바꿨을 때 SKYWAY 고가 테스트가 빠지던 공백을 메웠다.
+- **검증 (문서·도구 검증, CLAUDE.md §9-2)**:
+  - `tools/select-tests.ps1 -Range 08194c7~1..08194c7` (`LapCounter.cs`·`TrackDefinition.cs` 변경 커밋): `LapCounter.cs` 에 `ChainRushBotRaceTests` 포함, `TrackDefinition.cs` 에는 미포함(분리 확인).
+  - `tools/select-tests.ps1 -Range 1fd3d76~1..1fd3d76` (`Race/TrackLook.cs` 변경 커밋, `ChainRushFlowTests` 전체 선택에 가리지 않는 범위): 최종 `groupNames` 에 `^ProtoHarness.Tests.PlayMode.ChainRushFlowTests.Race_SkywayHighway_ClosesBothEndsAndJoinsRampsWithoutInteriorGuards(\(|$)` 출력 확인.
+  - `tools/select-tests.ps1 -Range 39b39d8~1..39b39d8` (`TrackLook_*.asset` 3종 변경 커밋): 3종 모두 동일 메서드 필터가 `groupNames` 에 포함됨 확인.
+- **Codex 독립 검토**: `codex --sandbox read-only review` (`gpt-6.2-sol`, 노력: config `high`, 세션 `01a24a40-212e-73f3-8923-39bcf3ceb3ce`): P1/P2 0건, P3 1건(`DECISIONS.md` 의 `TrackLook.cs` 검증 범위를 `89fdba9` 대신 메서드 필터가 가리지 않는 `1fd3d76` 으로 교체) → 반영 완료.
+- **남은 것**: 없음 (`docs/PROPOSAL_HARNESS_FOLLOWUP.md` Phase B 완료; Phase C 보류·관측 목록은 별도).
+- **구현·검토**: `구현: antigravity`, `검토: codex`.
+
 ## 2026-12-06 · 미니맵 IMGUI 드로우 최적화 — `GL.QUADS` 단일 배치 + 삼각형 사전 베이크 (`feature/perf-minimap-texture`)
 
 - **결정 (사용자 2026-12-06 1차 승인 "아니 요청서대로 작업 착수하라", 2차 수정안 승인 "ㄱㄱ", 정리 지시 "2번(정리)으로 간다")**: Phase A-2 에서 기준을 넘긴 미니맵 IMGUI 드로우(`setPass +180~375`, FINGER `dt p99 +3.69 ms` · PALM `+1.31 ms`)를 `PROPOSAL_UI_MINIMAP.md` M5 (b) 방식의 **`GL.QUADS` 단일 배치**와 **플레이어 삼각형 사전 베이크**로 교체했다.
