@@ -37,6 +37,8 @@
   | `CONVENTIONS.md` | 3,922 | 28 (22/6/22) +16 · 23/144 | 1 (1/0/0) +1 · 1/8 |
   | `LOOKUP.md` | 2,248 | 6 (6/0/6) +3 · 5/144 | 1 (1/0/1) +0 · 1/8 |
 
+  - 셸 읽기는 문자열 근사 — 확인된 읽기(센 횟수)는 하한, 확인 + 판별 불가는 상한이다(아래 "남은 것" 의 알려진 한계 포함).
+
   - 읽기: `WORKTREE.md`·`WRAPPERS.md` 는 2026-12-05 에 생겼으므로 전체 기간 수는 그 뒤만이다. 12-05 이전 `SUBAGENTS.md`·`BRANCHING.md` 읽기는 분리 전(더 큰) 내용이다. "읽은 세션" 은 센 읽기만이라 판별 불가만 있는 세션은 빠진다(하한). 분리 뒤에도 `SUBAGENTS.md` 는 가장 크고 가장 많이 읽혔다(센 12회, 통째 1회 — 대부분 부분 읽기). `WORKTREE.md` 는 확인된 읽기 1회(부분)와 판별 불가 3회뿐이다. 표본 8세션이라 분할 판단에는 이 수치와 함께 며칠 더 쌓는 것을 권한다.
 - **`agent-relay` 실제 `claude` CLI 실패 1회 실측** (요청서 Phase A 4, 2026-12-06, Claude Code 2.1.337, 이 sparse 트리, 열린 Orca 파견 기록 없음):
   - 명령: `tools/agent-relay.ps1 -Target claude -Role ask -RunId harness-followup-a-realfail1 -Prompt "ping" -Resume 00000000-0000-4000-8000-000000000000 -Model claude-haiku-5-5 -TimeoutSec 120`
@@ -51,9 +53,11 @@
 - **Codex 독립 검토**:
   - 1차 (`codex-companion.mjs adversarial-review --wait --base dev`, 대상 `fb20fe8`): `needs-attention` — medium 4·low 1, `0fdc07c` 에서 반영. ① 실패·거절된 호출을 셈 → 성공한 `tool_result` 만 ② 따옴표 속 `<<EOF`·주석·`Get-Content -Tail:2` ③ 한 호출 안 재읽기를 재기록으로 묶음 ④ relay 문서의 파싱 실패·`is_error` 조건과 진단 파일 보장 범위 ⑤ 크기 읽기 오류를 "없음" 으로 삼킴.
   - 2차 (같은 명령, 대상 `0fdc07c`): `needs-attention` — medium 3·low 1, 사용자 지시로 이 브랜치 파일 안에서 반영. ① 복제된 세션 기록의 같은 읽기를 두 번 셈 → 실행 전체에서 tool_use id 공유 ② 셸 호출 성공을 모든 읽기의 성공으로 봄 → 결과 확인 가능한 자리만 세고 나머지는 판별 불가 ③ 따옴표 안의 `;` 를 구분자로 봄·`-Path:"f"` 의 따옴표·줄마다 초기화되는 인용 상태와 주석 앞 here-string 인식 → `_split_commands` ④(low) relay 원문 위치 안내 → 위 1. 덧붙인 지적(`WORKTREE.md:53` 줄 근거, `WRAPPERS.md:51` 의 13 유지)도 반영(위 5·1).
-  - 3차 결과는 아래 덧붙임.
-- **남은 것**: RULES 분할(`SUBAGENTS.md`·`WORKTREE.md`) 여부 다음 합의, H1=(a) 5종 삭제(별도 승인), Phase B `select-tests.ps1` 보강(메인 트리), `docs/PROPOSAL_HARNESS_FOLLOWUP.md` 에 Phase A 끝 표시 안 함(승인 범위 밖). `harness-cost.py` 의 셸 읽기는 문자열 근사 — `python -c` 안의 `open()`·`Select-String` 결과 읽기·`git show <SHA>:<경로>` 는 세지 않고, bash 역슬래시 공백이 든 경로는 나뉜다. 복제된 세션 기록의 **토큰·요청 수·Read 도구 `읽기 분류`** 는 여전히 기록마다 따로 센다(이번 범위는 셸 읽기·RULES 집계만; 전체 중복 제거는 집계 설계 변경). PowerShell 파이프 첫 단계(`Get-Content f | Select-Object`)의 실패가 도구 결과에 드러나는지는 확인하지 않아 판별 불가로 둔다.
-- **구현·검토**: `구현: claude`, `검토: codex`.
+  - 3차 (같은 명령, 대상 `1cbd78e`, 전체 diff): `needs-attention` — medium 3. ① 백그라운드 `cat f &` 를 확인된 읽기로 셈 ② `<<END-OF-TEXT` 를 `END` 로 잘라 뒤 읽기를 본문으로 버림 ③ 복제 기록이 "읽은 세션"·세션 초반 읽기에 남음.
+  - 4차 (`--base 1cbd78e`, ①② 수정 커밋 `679fa06` 의 diff 만): `needs-attention` — medium 1·low 1, 수정이 만든 회귀(넓힌 heredoc 표식이 `<<< "$v"`·`$((1 << 2))` 를 heredoc 으로 잡아 뒤 읽기를 버림, 산술식 `$((3 & 1))` 의 `&` 를 백그라운드로 봄).
+  - 처리 (사용자 2026-12-06 ⓑ): `679fa06` 을 `git revert` 로 되돌리고, `1cbd78e` 의 medium 3(위 3차 ①②③)을 알려진 한계로 수용해 병합. 이후 커밋은 되돌림과 기록뿐이고 Codex 재검토는 더 돌리지 않았다.
+- **남은 것**: RULES 분할(`SUBAGENTS.md`·`WORKTREE.md`) 여부 다음 합의, H1=(a) 5종 삭제(별도 승인), Phase B `select-tests.ps1` 보강(메인 트리), `docs/PROPOSAL_HARNESS_FOLLOWUP.md` 에 Phase A 끝 표시 안 함(승인 범위 밖). `harness-cost.py` 의 셸 읽기는 문자열 근사 — `python -c` 안의 `open()`·`Select-String` 결과 읽기·`git show <SHA>:<경로>` 는 세지 않고, bash 역슬래시 공백이 든 경로는 나뉜다. 복제된 세션 기록의 **토큰·요청 수·Read 도구 `읽기 분류`** 는 여전히 기록마다 따로 센다(이번 범위는 셸 읽기·RULES 집계만; 전체 중복 제거는 집계 설계 변경). PowerShell 파이프 첫 단계(`Get-Content f | Select-Object`)의 실패가 도구 결과에 드러나는지는 확인하지 않아 판별 불가로 둔다. **알려진 한계(Codex 3차, 사용자 수용)**: ① 따옴표 밖 단독 `&` 를 구분자로 보지 않아 백그라운드 `cat f &` 를 확인된 읽기로 센다(파일이 없어도 Bash 는 0) ② heredoc 종료 표식을 `[A-Za-z_]\w*` 로만 잡아 `<<END-OF-TEXT` 는 `END` 로 잘리고, 종료 줄을 못 찾아 뒤 읽기를 본문으로 버린다 ③ "읽은 세션"·세션 초반 읽기는 복제된 세션 기록을 기록마다 따로 세어 부풀 수 있다(실제 로그에서 `BRANCHING.md` 의 성공한 Read id 4개가 서로 다른 세션 기록에 다시 나옴) — 세션 묶음 기준은 RULES 분할 합의 때 정한다. **셸 해석은 문자열 근사 — 더 고치려면 해석 방식부터 다시 합의한다**(1~4차 Codex 지적 추이 5 → 4 → 3 → 2, 고칠 때마다 새 경계 사례·회귀가 나왔다).
+- **구현·검토**: `구현: claude`, `검토: codex`(1~3차 전체, 마지막 전체 검토 `1cbd78e` — medium 3 남음·사용자 수용; 4차는 되돌린 수정 커밋 diff).
 
 ## 2026-12-05 · 프레임 측정 Phase A-2 — GPU·present 마커·미니맵 동일 구간 ABBA·셋째 복사본 실측 (`feature/perf-bench-phase-a2`)
 
