@@ -10,6 +10,19 @@
 
 ---
 
+## 2026-12-06 · Codex 사용량 소진 때 대체 검토 (`docs/codex-fallback-review-rule`)
+
+- **결정 (사용자 2026-12-06 "진행하라", §3-2 합의 요청서 — Claude Orca 서브 세션 파견)**: 병합 전 독립 검토를 맡은 Codex 가 **토큰·사용량 소진**으로 실패했고 그 원인이 에러 원문(quota·limit·usage exhausted 등)으로 확인되면, 리뷰 없이 병합할지 묻는 대신 그 변경을 **구현하지 않은 다른 모델 계열**로 대체 검토할 수 있다. 위치는 `docs/RULES/SUBAGENTS.md` 한 곳이다 — §7-5 "Codex 가 실패하면 시끄럽게" 하위 항목(원칙), §7-6 교차 검토 표(누가 대신하나)와 그 아래 "Codex 소진 대체 검토" 항목(기록 형식), §7-0 표 두 행·§7-6 "자동 중계" 는 연결 문구만.
+  - `구현: claude` → 시각 작업이 아니어도 antigravity(Gemini 모델).
+  - `구현: antigravity` → claude(`agent-relay.ps1 -Target claude -Role review -Effort high` 또는 Claude 세션). Tier 2~4·비-Unity 는 `.claude/agents/unity-reviewer.md` 체크리스트 포함 1회, Tier 1·하네스 파일은 원래 필수인 claude 검토로 갈음하고 소진 원문을 보고에 병기.
+  - 구현하지 않은 계열이 Codex 말고 남지 않으면(혼합 구현) 기존대로 사용자에게 묻고 `검토: 없음 — <사용자 말>`.
+  - 기록: 병합 메시지 `검토:` 줄 값은 기존 이름(`claude`·`antigravity`) 그대로, 본문·보고·이 파일에 `Codex 리뷰 못 함: <소진 원문>` 과 대체 사유. 사유 줄은 `검토:` 로 시작하지 않는다.
+- **이유**: 소진은 구현의 결함이 아니라 외부 한도라, 매번 "리뷰 없이 병합" 을 묻는 것보다 남은 다른 계열의 검토가 독립성을 더 지킨다. 일반 오류·설정 오류·빈 결과·임의 생략까지 넓히면 Codex 리뷰를 조용히 건너뛰는 길이 되므로 원문으로 확인된 소진에만 둔다.
+- **검토했으나 버린 대안**: ① 기존대로 늘 사용자에게 묻기 — 소진이 잦아지면 `검토: 없음` 병합이 쌓여 독립 검토가 사라진다. ② 같은 계열 리뷰(Claude 구현에 `unity-reviewer`)로 대신 — 교차 검토 원칙(구현 계열은 검토자가 아니다)에 어긋난다. ③ `검토:` 줄에 `claude (Codex 소진 대체)` 같은 새 표기 — `tools/hooks/session-start.ps1:38-42` 의 `ConvertTo-ReviewNames` 가 `(` 앞만 읽어 통과는 하지만 표기 규칙을 두 곳에 늘리게 되어 본문 기록으로 둔다.
+- **문서 검증**: `git diff --name-only dev...HEAD` 는 `docs/DECISIONS.md`·`docs/RULES/SUBAGENTS.md` 뿐. 바꾼 줄의 § 참조(§7-5 "Codex 가 실패하면 시끄럽게"·"쓰는 곳"·"리뷰 규모", §7-6 교차 검토 표·"자동 중계")와 경로(`.claude/agents/unity-reviewer.md`, `tools/agent-relay.ps1`, `tools/hooks/session-start.ps1`)가 실제 제목·파일로 해석된다. `docs/RULES/BRANCHING.md:43-44`(값 `claude`·`codex`·`antigravity`·`사용자`, `구현:` 에 없는 이름 하나 이상)와 `tools/hooks/session-start.ps1:34-48`·`:126-130`(`검토:` 로 시작하는 줄이 정확히 하나, 이름 집합 검사)에 맞는다 — 둘 다 고치지 않았다.
+- **확인 못 한 것**: 실제 Codex 사용량 소진 때의 에러 원문. 2026-11-14 "Codex 샌드박스 계약" 은 소진을 가짜(status 1·빈 메시지)로만 재현했다 — 소진이 빈 결과로만 나타나면 원문으로 확인할 수 없어 이 대체 룰을 쓰지 못하고 사용자에게 묻는다.
+- **구현·검토**: `구현: claude`, `검토: antigravity` (+ 보호 하네스 파일 사용자 최종 승인 2026-12-06 "진행").
+
 ## 2026-12-06 · 하네스 후속 Phase B — `tools/select-tests.ps1` 매핑 2건 보강 (`fix/select-tests-phase-b`)
 
 - **결정 (사용자 2026-12-06 "진행하라" — `docs/PROPOSAL_HARNESS_FOLLOWUP.md` Phase B)**: 메인 작업 트리에서 `tools/select-tests.ps1` 의 누락 테스트 매핑 2건을 보강했다(`Assets/`·`Packages/`·`ProjectSettings/` 무변경, Tier 표 대상 외).
