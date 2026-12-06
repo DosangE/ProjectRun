@@ -22,10 +22,13 @@
     비대화형은 첫 요청이 약 8k 라 섞으면 고정 비용 중앙값이 내려간다. 대화형의 첫·3번째·5번째 요청 컨텍스트를 따로 낸다.
   · 파일 읽기 (2026-12-06): Read 도구에 더해 Bash/PowerShell 의 cat·head·tail·sed·Get-Content(gc) 로 파일을 읽은 것도 센다.
     셸 명령을 && ; || 줄바꿈 | 로 나눈 조각 가운데 파이프 뒤가 아닌 것만, 인자 중 파일 경로로 보이는 것(변수·와일드카드 제외)만 센다.
-    리다이렉트 대상(`cat > f <<EOF` 의 f)은 읽기가 아니다. cat·Get-Content(줄 수 옵션 없음)는 통째, 나머지는 부분 읽기로 본다(문자열 근사).
+    리다이렉트 대상(`cat > f <<EOF` 의 f)·heredoc/here-string 본문·따옴표 밖 # 주석은 읽기가 아니다. cat·Get-Content(줄 수 옵션 없음)는
+    통째, 나머지는 부분 읽기로 본다(문자열 근사). 셸 읽기는 오류·거절 없이 tool_result 가 돌아온 호출만 세고, 나머지는 "세지 않은 셸 읽기" 로
+    따로 보인다. 같은 tool_use 기록이 다시 나오면 한 번만 처리하고, 한 호출 안에서 같은 파일을 두 번 읽으면 두 번 센다.
   · 세션 초반 문서 읽기 (대화형, 처음 5요청): 파일별 횟수(Read + 셸 읽기)와, Read 도구로 오프셋 없이 통째로 읽은 턴의
     다음 요청 컨텍스트 증가 중앙값(셸 읽기는 증가 계산에 넣지 않는다). 증가에는 같은 턴의 다른 도구 결과도 섞일 수 있다(근사).
-  · docs/RULES 문서별 읽기 (메인 + 서브, 전체 요청): 횟수(Read·셸·통째), 읽은 메인 세션 수, 지금 리포의 파일 크기. 같은 tool_use id 의 재기록은 한 번만 센다.
+  · docs/RULES 문서별 읽기 (메인 + 서브, 전체 요청): 성공한 호출의 횟수(Read·셸·통째), 읽은 메인 세션 수, 지금 리포의 파일 글자 수.
+    같은 tool_use 기록의 재등장은 한 번만 센다. (Read 도구의 `읽기 분류`·세션 초반 읽기는 예전처럼 실패한 호출도 센다.)
   · --breakdown: 최신 대화형 세션 첫 요청의 구성(system·도구 스키마·CLAUDE.md·MEMORY.md·Environment·MCP 지침·Skill 목록 등)을
     기록의 api-request-shape / api-request-blob 에서 글자 수로 나누고, 실측 토큰을 글자 비율로 나눠 붙인다(항목별 토큰은 근사).
 안 나오는 것: 달러 비용(토큰 종류별 단가를 반영하지 않는다), Codex 사용량(리뷰는 사용량을 남기지 않는다).
@@ -160,12 +163,18 @@ def shell_reads(cmd):
             if not quoted and tok.startswith('-') and tok != '-':
                 low = tok.lower()
                 if tool == 'get-content':
-                    if low in ('-path', '-literalpath', '-pa', '-lit'):
-                        path_next = True
-                    elif low not in GC_FLAGS:
-                        if low.startswith(GC_PARTIAL):
+                    opt, sep, val = low.partition(':')  # `-Tail:2`·`-Path:f` — 값이 붙어 있으면 다음 토큰을 건너뛰지 않는다
+                    if opt in ('-path', '-literalpath', '-pa', '-lit'):
+                        if sep:
+                            if _looks_like_path(tok[len(opt) + 1:]):
+                                seg.append(_norm_shell_path(tok[len(opt) + 1:]))
+                        else:
+                            path_next = True
+                    elif opt not in GC_FLAGS:
+                        if opt.startswith(GC_PARTIAL):
                             whole = False
-                        skip_next = True
+                        if not sep:
+                            skip_next = True
                 else:
                     if tool == 'sed' and (low.startswith('-i') or low.startswith('--in-place')):
                         in_place = True  # sed -i 는 고치기다 — 읽기로 세지 않는다
@@ -184,33 +193,55 @@ def shell_reads(cmd):
     return out
 
 
-HEREDOC_START = re.compile(r'<<-?\s*([\'"]?)([A-Za-z_]\w*)\1')
+HEREDOC_AT = re.compile(r'<<-?[ \t]*([\'"]?)([A-Za-z_]\w*)\1')
 HERESTRING_START = re.compile(r'@([\'"])[ \t]*\r?\n')
 
 
+def _scan_line(ln):
+    """따옴표 밖만 본다: (주석을 뗀 줄, heredoc 종료 표식 또는 None). 따옴표 상태는 줄마다 새로 시작한다(근사)."""
+    quote, i, term = None, 0, None
+    while i < len(ln):
+        ch = ln[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            elif ch == '\\' and quote == '"':
+                i += 1
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == '\\':
+            i += 1
+        elif ch == '#' and (i == 0 or ln[i - 1] in ' \t;|&('):
+            return ln[:i], term  # 주석
+        elif ch == '<' and ln.startswith('<<', i) and not ln.startswith('<<<', i) and term is None:
+            hm = HEREDOC_AT.match(ln, i)
+            if hm:
+                term = hm.group(2)
+                i = hm.end()
+                continue
+        i += 1
+    return ln, term
+
+
 def _strip_heredocs(cmd):
-    """bash heredoc 본문과 PowerShell here-string 본문을 지운다 — 본문 줄이 cat·head 로 시작해도 명령이 아니다."""
-    lines = cmd.split('\n')
+    """PowerShell here-string 본문, bash heredoc 본문, 따옴표 밖 # 주석을 지운다 — 본문·주석이 cat·head 로 시작해도 명령이 아니다."""
+    out, pos = [], 0
+    for hs in HERESTRING_START.finditer(cmd):
+        if hs.start() < pos:
+            continue
+        end = re.compile(r'(?m)^' + hs.group(1) + '@').search(cmd, hs.end())
+        out.append(cmd[pos:hs.start()])
+        pos = end.end() if end else len(cmd)
+    out.append(cmd[pos:])
     kept, term = [], None
-    for ln in lines:
+    for ln in ''.join(out).split('\n'):
         if term is not None:
             if ln.strip() == term:
                 term = None
             continue
-        kept.append(ln)
-        hm = HEREDOC_START.search(ln)
-        if hm:
-            term = hm.group(2)
-    text = '\n'.join(kept)
-    out, pos = [], 0
-    for hs in HERESTRING_START.finditer(text):
-        if hs.start() < pos:
-            continue
-        end = re.compile(r'(?m)^' + hs.group(1) + '@').search(text, hs.end())
-        out.append(text[pos:hs.start()])
-        pos = end.end() if end else len(text)
-    out.append(text[pos:])
-    return ''.join(out)
+        code, term = _scan_line(ln)
+        kept.append(code)
+    return '\n'.join(kept)
 
 
 def _project_dir_for_repo(repo_path):
@@ -395,7 +426,8 @@ class Stats:
         self.tool_err = collections.Counter()
         self.rejected = 0
         self.bad_lines = 0
-        self.shell_reads = 0
+        self.shell_reads = 0                      # 성공한 셸 호출의 파일 읽기
+        self.shell_dropped = collections.Counter()  # 세지 않은 셸 읽기: failed(오류·거절)·unconfirmed(결과 없음·id 없음)
         self.rules = collections.Counter()        # docs/RULES/<f> 별 읽기 횟수 (Read + 셸)
         self.rules_shell = collections.Counter()  # 그중 셸 읽기
         self.rules_whole = collections.Counter()  # 그중 통째 읽기
@@ -471,22 +503,10 @@ def scan(path, st, seen, track_session=False):
     ok_tids_by_turn = collections.defaultdict(set)
     failed_tids = set()
     turn_user_text = set()
-    rules_tids = set()    # docs/RULES 집계에서 이미 센 tool_use id (재기록 한 번만)
-    rules_docs = set()    # 이 기록에서 읽은 docs/RULES 문서
-
-    def count_rules(tid, key, whole, shell):
-        if not key.startswith(RULES_PREFIX):
-            return
-        if tid is not None:
-            if (tid, key) in rules_tids:
-                return
-            rules_tids.add((tid, key))
-        st.rules[key] += 1
-        if shell:
-            st.rules_shell[key] += 1
-        if whole:
-            st.rules_whole[key] += 1
-        rules_docs.add(key)
+    ok_tids = set()       # 오류·거절 없이 tool_result 가 돌아온 tool_use id
+    read_tids = set()     # 셸 읽기·docs/RULES 집계에서 이미 처리한 tool_use id (같은 기록의 재등장은 통째로 건너뛴다)
+    pending = []          # (tid, 셸 읽기의 read_kind 또는 None(Read 도구), 묶은 이름, 통째) — 성공한 호출만 끝에서 센다
+    rules_docs = set()    # 이 기록에서 (성공한 호출로) 읽은 docs/RULES 문서
 
     with open(path, encoding='utf-8') as f:
         for line in f:
@@ -555,15 +575,19 @@ def scan(path, st, seen, track_session=False):
                         k = read_kind(inp.get('file_path'))
                         st.reads[k] += 1
                         if k == 'index': st.lookup['index'] += 1
-                        count_rules(tid, early_read_key(inp.get('file_path')),
-                                    not inp.get('offset') and not inp.get('limit'), False)
+                        if tid is None or tid not in read_tids:
+                            if tid is not None:
+                                read_tids.add(tid)
+                            rk = early_read_key(inp.get('file_path'))
+                            if rk.startswith(RULES_PREFIX):
+                                pending.append((tid, None, rk, not inp.get('offset') and not inp.get('limit')))
                         if track_session and mid in mid_to_idx and mid_to_idx[mid] < 5:
                             if tid is None or tid not in seen_early_tids:
                                 if tid is not None:
                                     seen_early_tids.add(tid)
                                 whole = not inp.get('offset') and not inp.get('limit')
                                 rk = early_read_key(inp.get('file_path'))
-                                early_reads.append((mid_to_idx[mid], rk, whole))
+                                early_reads.append((mid_to_idx[mid], rk, whole, None))
                                 turn_reads[mid_to_idx[mid]].append((tid, rk, whole))
                     elif name == 'Grep':
                         where = f"{inp.get('path', '')} {inp.get('glob', '')}"
@@ -572,18 +596,19 @@ def scan(path, st, seen, track_session=False):
                         cmd = str(inp.get('command', ''))
                         if INDEX_SHELL.search(cmd): st.lookup['index'] += 1
                         elif file_searches(cmd): st.lookup['code:shell grep'] += 1  # 명령 단위 (Grep 도구 1회와 같은 단위)
-                        sreads = shell_reads(cmd)
+                        if tid is not None and tid in read_tids:
+                            continue  # 같은 tool_use 기록의 재등장 — 셸 읽기는 이미 처리했다
+                        if tid is not None:
+                            read_tids.add(tid)
                         early = (track_session and mid in mid_to_idx and mid_to_idx[mid] < 5
                                  and (tid is None or tid not in seen_early_tids))
                         if early and tid is not None:
                             seen_early_tids.add(tid)
-                        for sp, whole in sreads:  # 파일 단위 (Read 도구 1회와 같은 단위)
-                            st.reads[read_kind(sp)] += 1
-                            st.shell_reads += 1
+                        for sp, whole in shell_reads(cmd):  # 파일 단위 (Read 도구 1회와 같은 단위), 한 호출 안의 재읽기도 각각
                             rk = early_read_key(sp)
-                            count_rules(tid, rk, whole, True)
+                            pending.append((tid, read_kind(sp), rk, whole))
                             if early:
-                                early_reads.append((mid_to_idx[mid], rk, whole))
+                                early_reads.append((mid_to_idx[mid], rk, whole, tid if tid is not None else object()))
                     elif name in ('Agent', 'Task'):
                         st.agents[inp.get('subagent_type') or 'general-purpose'] += 1
             elif t == 'user':
@@ -606,8 +631,31 @@ def scan(path, st, seen, track_session=False):
                                 st.tool_err[id2tool.get(tuid, '?')] += 1
                                 if tuid is not None:
                                     failed_tids.add(tuid)
-                            elif track_session and 0 < req_count <= 5 and tuid is not None:
-                                ok_tids_by_turn[req_count - 1].add(tuid)
+                            else:
+                                if tuid is not None:
+                                    ok_tids.add(tuid)
+                                if track_session and 0 < req_count <= 5 and tuid is not None:
+                                    ok_tids_by_turn[req_count - 1].add(tuid)
+
+    def succeeded(tid):
+        return tid in ok_tids and tid not in failed_tids
+
+    # 셸 읽기와 docs/RULES 집계는 성공한 호출만 센다. 실패·거절은 failed, 결과가 없거나 id 가 없으면 unconfirmed.
+    for tid, skind, key, whole in pending:
+        if not succeeded(tid):
+            if skind is not None:
+                st.shell_dropped['failed' if tid in failed_tids else 'unconfirmed'] += 1
+            continue
+        if skind is not None:
+            st.reads[skind] += 1
+            st.shell_reads += 1
+        if key.startswith(RULES_PREFIX):
+            st.rules[key] += 1
+            if skind is not None:
+                st.rules_shell[key] += 1
+            if whole:
+                st.rules_whole[key] += 1
+            rules_docs.add(key)
     if track_session:
         def ctx_at(i):
             return req_ctx[i] if i < len(req_ctx) else 0
@@ -626,7 +674,8 @@ def scan(path, st, seen, track_session=False):
                     read_deltas.append((key, req_ctx[idx + 1] - req_ctx[idx]))
         return dict(req_count=req_count, branch_counts=branch_counts, notice_indices=notice_indices, last_ts=last_ts,
                     entrypoint=entrypoint, first_ctx=ctx_at(0), ctx_at_3=ctx_at(2), ctx_at_5=ctx_at(4),
-                    early_reads=[key for _, key, _ in early_reads], read_deltas=read_deltas,
+                    early_reads=[key for _, key, _, gate in early_reads if gate is None or succeeded(gate)],
+                    read_deltas=read_deltas,
                     rules_docs=sorted(rules_docs))
     return None
 
@@ -960,7 +1009,9 @@ def main():
     lk = main_st.lookup + sub_st.lookup
     rd = main_st.reads + sub_st.reads
     print(f'  인덱스 {lk["index"]}  코드 Grep 도구 {lk["code:Grep"]}  셸 grep/rg {lk["code:shell grep"]}  .cs Read {rd["code:.cs"]}')
+    dropped = main_st.shell_dropped + sub_st.shell_dropped
     print(f'  읽기 분류 (Read + 셸 읽기 {main_st.shell_reads + sub_st.shell_reads}) {dict(rd.most_common())}')
+    print(f'  세지 않은 셸 읽기: 실패·거절 {dropped["failed"]}  결과 없음 {dropped["unconfirmed"]}')
     print('\n[파견 — 메인의 Agent 호출]')
     print(f'  {dict(main_st.agents.most_common())}')
     print(f'  서브에이전트 기록 종류 {dict(sub_kind.most_common())}')
@@ -1038,8 +1089,11 @@ def main():
             try:
                 with open(fp, encoding='utf-8') as rf:
                     size = f'{len(rf.read()):,}자'
-            except OSError:
+            except FileNotFoundError:
                 size = '지금 리포에 없음'
+            except (OSError, UnicodeDecodeError) as exc:
+                print(f'harness-cost: docs/RULES 문서 크기를 재지 못했다({exc}): {fp}', file=sys.stderr)
+                size = '측정 불가'
             print(f'  {k:32} {rules[k]:4}회 (Read {rules[k] - rules_shell[k]}, 셸 {rules_shell[k]}, 통째 {rules_whole[k]})'
                   f'  읽은 세션 {rules_sess[k]}/{len(active)}  크기 {size}')
     else:

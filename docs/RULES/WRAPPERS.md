@@ -52,8 +52,10 @@
   - 산출물 폴더(`%TEMP%\protoharness-agent-relay\<RunId>\`)는 잠금을 잡은 뒤에 존재를 검사하고 새로 만든다(이미 있으면 기존 내용을 손대지 않고 exit 2).
   - 종료 코드와 판정 — 우선순위 `13 > 12 > 0`, 가드 거부는 `claude` 를 부르지 않고 바로 2 다(`tools/agent-relay.ps1:22-27`).
     - exit 0: 정상 `PASS` 와 정상 `NEEDS_FIX` 모두(판정은 `verdict` 로 구분). `-Role ask` 의 `verdict` 는 늘 `null` 이다(`:789`).
-    - exit 12: CLI 가 0 으로 끝나고 `is_error` 가 `true` 가 아닌데 JSON 을 해석하지 못하거나 필수 필드(`session_id`·`result`·`is_error`)가 빠짐, `-Role review` 응답 마지막 줄에 `RELAY-VERDICT: PASS|NEEDS_FIX` 가 없음, 실행 중 `HEAD`/브랜치가 바뀜.
-    - exit 13: CLI 종료 코드가 0 이 아니거나 `is_error` 가 `true` 면 JSON 이 깨졌거나 필드가 빠져도 13 이다(`:758`·`:771`·`:795`). 그 밖에 CLI 미설치·git 오류·타임아웃·stdin/stdout/stderr 실패·프로세스 트리 종료/확인 실패·산출물 쓰기 실패. 13 은 실행 중 `HEAD` 가 바뀌어도 12 로 내려가지 않는다(`:937`). 잠금을 풀기 전에 원문을 stderr 와 `result.json` `error` 에 남긴다.
-    - `exitCode` 가 0 이 아니면 `result.json` 과 콘솔 요약의 `verdict` 는 `null`(빈 값)이다. `result.json` 의 `files.*` 는 실제로 생긴 파일만 경로를 적고 생기지 않은 파일은 `null` 이다(`:994-1002`).
+    - JSON 을 해석하지 못하면 CLI 종료 코드만 본다 — 0 이면 12, 아니면 13(`:752-760`). 해석했는데 필수 필드(`session_id`·`result`·`is_error`)가 빠졌으면 CLI 코드가 0 이 아니거나 해석된 `is_error` 가 불리언 `true` 일 때 13, 아니면 12(`:768-781`). 필드가 다 있으면 CLI 코드 ≠ 0 또는 `is_error=true` 가 13(`:795`).
+    - exit 12 의 그 밖: `-Role review` 응답 마지막 줄에 `RELAY-VERDICT: PASS|NEEDS_FIX` 가 없음, 실행 중 `HEAD`/브랜치가 바뀜.
+    - exit 13 의 그 밖: CLI 미설치·git 오류·타임아웃·stdin/stdout/stderr 실패·프로세스 트리 종료/확인 실패·산출물 폴더/`result.json` 쓰기 실패. 13 은 실행 중 `HEAD` 가 바뀌어도 12 로 내려가지 않는다(`:937`).
+    - 진단을 보는 곳: 콘솔 stderr 에 `agent-relay 오류(exit 13): …`·`agent-relay 계약 위반(exit 12): …` 한 줄(요약), `result.json` `error` 에 같은 요약과 로그 경로, CLI 의 원문은 산출물 폴더의 `stderr.log`(CLI 실패면 이 파일이 원문이다). `result.json` 쓰기가 실패하면 그 파일은 없거나 믿을 수 없으므로 콘솔 stderr 를 근거로 쓴다(`:1005-1031`).
+    - `exitCode` 가 0 이 아니면 `result.json` 과 콘솔 요약의 `verdict` 는 `null`(빈 값)이다. `result.json` 의 `files.*` 는 실제로 생긴 파일만 경로를 적고 생기지 않은 파일은 `null` 이다(`:994-1002`). 0 바이트 파일도 "생긴 파일" 이다(2026-12-06 실측: 빈 stdout 의 `out.md`·`raw.json`).
     - 남는 한계: `taskkill /PID <부모PID> /T /F` 는 부모 프로세스가 먼저 끝난 뒤 남은 손자 프로세스를 잡지 못할 수 있다.
   - `agy` 세션 안에서 부를 때는 샌드박스 밖 실행이 필요하다.

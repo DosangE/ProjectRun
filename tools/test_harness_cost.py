@@ -202,6 +202,15 @@ class ShellReadTests(unittest.TestCase):
             ('category docs/J.md', []),
             ('cd tools && cat ../docs/K.md', [('/../docs/K.md', True)]),
             ('(Get-Content docs/RULES/L.md).Count', [('/docs/RULES/L.md', True)]),
+            # Codex 2026-12-06 지적: 따옴표 속 heredoc 표식, 주석, 붙은 옵션 값
+            ("printf '%s\\n' '<<EOF'\ncat docs/RULES/BRANCHING.md", [('/docs/RULES/BRANCHING.md', True)]),
+            ('ls  # cat docs/RULES/COMMENT.md', []),
+            ('# cat docs/RULES/COMMENT.md\ncat docs/M.md', [('/docs/M.md', True)]),
+            ('Get-Content -Tail:2 docs/RULES/WORKTREE.md', [('/docs/RULES/WORKTREE.md', False)]),
+            ('Get-Content -Path:docs/N.md', [('/docs/N.md', True)]),
+            ("sed -n 's/#x/y/p' docs/O.md", [('/docs/O.md', False)]),
+            ('head -n 10 docs/RULES/WORKTREE.md; cat docs/RULES/WORKTREE.md',
+             [('/docs/RULES/WORKTREE.md', False), ('/docs/RULES/WORKTREE.md', True)]),
         ]
         for cmd, exp in cases:
             self.assertEqual(hc.shell_reads(cmd), exp, cmd)
@@ -221,21 +230,58 @@ class ShellReadTests(unittest.TestCase):
                 # 셸 읽기만 있는 턴은 증가(read_deltas)에 넣지 않는다
                 _assistant('m2', 3000, [_shell_use('t4', 'cat docs/RULES/BRANCHING.md')]),
                 _tool_result('t4'),
-                _assistant('m3', 4000),
+                # 한 호출 안에서 부분 읽기 뒤 통째 읽기 — 둘 다 센다. 이 기록이 다시 나와도 한 번만.
+                _assistant('m3', 3500, [_shell_use('t5', 'head -n 10 docs/RULES/WORKTREE.md; cat docs/RULES/WORKTREE.md')]),
+                _assistant('m3', 3500, [_shell_use('t5', 'head -n 10 docs/RULES/WORKTREE.md; cat docs/RULES/WORKTREE.md')]),
+                _tool_result('t5'),
+                # 실패·거절·결과 없음은 셸 읽기·RULES 집계에서 뺀다
+                _assistant('m4', 4000, [_shell_use('t6', 'cat docs/RULES/FAILED.md'),
+                                        _shell_use('t7', 'cat docs/RULES/REJECTED.md'),
+                                        _read_use('t8', '/repo/docs/RULES/READFAIL.md'),
+                                        _shell_use('t9', 'cat docs/RULES/NORESULT.md')]),
+                _tool_result('t6', 'boom', is_error=True),
+                _tool_result('t7', "The user doesn't want to proceed with this tool use."),
+                _tool_result('t8', 'denied', is_error=True),
+                _assistant('m5', 4500),
             ]
             _write_jsonl(p, rows)
             st = hc.Stats()
             info = hc.scan(p, st, set(), track_session=True)
             self.assertEqual(info['early_reads'], ['docs/RULES/WRAPPERS.md', 'docs/HANDOFF.md', 'docs/RULES/WRAPPERS.md',
-                                                   'docs/RULES/VERIFICATION.md', 'docs/RULES/BRANCHING.md'])
+                                                   'docs/RULES/VERIFICATION.md', 'docs/RULES/BRANCHING.md',
+                                                   'docs/RULES/WORKTREE.md', 'docs/RULES/WORKTREE.md',
+                                                   'docs/RULES/READFAIL.md'])  # Read 도구는 예전처럼 실패도 센다
             self.assertEqual(info['read_deltas'], [])
-            self.assertEqual(info['rules_docs'], ['docs/RULES/BRANCHING.md', 'docs/RULES/VERIFICATION.md', 'docs/RULES/WRAPPERS.md'])
+            self.assertEqual(info['rules_docs'], ['docs/RULES/BRANCHING.md', 'docs/RULES/VERIFICATION.md',
+                                                  'docs/RULES/WORKTREE.md', 'docs/RULES/WRAPPERS.md'])
             self.assertEqual(st.rules['docs/RULES/WRAPPERS.md'], 2)       # 셸 1 + Read 1 (재기록 제외)
             self.assertEqual(st.rules_shell['docs/RULES/WRAPPERS.md'], 1)
             self.assertEqual(st.rules_whole['docs/RULES/WRAPPERS.md'], 1)  # Read 는 부분
             self.assertEqual(st.rules_whole['docs/RULES/VERIFICATION.md'], 0)
-            self.assertEqual(st.shell_reads, 6)  # 재기록도 Read 도구와 같이 센다(기존 st.reads 동작)
-            self.assertEqual(st.reads['docs'], 7)
+            self.assertEqual((st.rules['docs/RULES/WORKTREE.md'], st.rules_whole['docs/RULES/WORKTREE.md']), (2, 1))
+            for k in ('FAILED', 'REJECTED', 'READFAIL', 'NORESULT'):
+                self.assertEqual(st.rules[f'docs/RULES/{k}.md'], 0, k)
+            self.assertEqual(st.shell_reads, 6)  # t1 2 + t3 1 + t4 1 + t5 2 (재등장 제외)
+            self.assertEqual(dict(st.shell_dropped), {'failed': 2, 'unconfirmed': 1})
+
+    def test_rules_size_read_error_is_loud(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_jsonl(os.path.join(td, 'a.jsonl'), [
+                _assistant('a1', 100, [_shell_use('t1', 'cat docs/RULES/WRAPPERS.md')]),
+                _tool_result('t1'),
+            ])
+            real_open = open
+
+            def fake_open(path, *args, **kwargs):
+                if str(path).replace('\\', '/').endswith('docs/RULES/WRAPPERS.md'):
+                    raise PermissionError(13, 'denied')
+                return real_open(path, *args, **kwargs)
+
+            with mock.patch('builtins.open', fake_open):
+                code, out, err = _run_cli(['--root', td])
+            self.assertEqual(code, 0, err)
+            self.assertRegex(out, r'docs/RULES/WRAPPERS\.md\s+1회 .* 크기 측정 불가')
+            self.assertIn('docs/RULES 문서 크기를 재지 못했다', err)
 
     def test_cli_prints_rules_section(self):
         with tempfile.TemporaryDirectory() as td:
