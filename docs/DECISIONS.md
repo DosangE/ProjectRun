@@ -18,7 +18,7 @@
   3. `.claude/agents/unity-architect.md` "절대 쓰지 않는 곳" 에 `docs/RULES/` 와 이유 한 줄(하네스 파일 → 제안만) → `tools/sync-agents.ps1` 로 `.codex/agents/unity-architect.toml` 재생성.
   4. `tools/harness-cost.py`: Bash/PowerShell 의 `cat`·`head`·`tail`·`sed`·`Get-Content`(`gc`) 로 파일을 읽은 것도 파일 읽기(`읽기 분류`·세션 초반 읽기)로 센다.
      - 해석: 명령을 `_split_commands` 로 나눈다 — 구분자(`&&`·`||`·`;`·`|`·줄바꿈)·`#` 주석·heredoc(Bash)·here-string(PowerShell)은 따옴표 밖에서만 보고, 따옴표 상태는 줄을 넘어 이어진다. 파이프 뒤 조각·리다이렉트 대상·본문·주석·`sed -i`·변수/와일드카드 인자는 읽기가 아니다. `(Get-Content f).Count` 의 괄호 뒤를 떼고, `-Tail:2`·`-Path:"f"` 처럼 붙은 옵션 값(따옴표 포함)을 다룬다.
-     - 세는 기준: 오류·거절 없이 결과가 돌아온 호출 가운데 **그 읽기의 성공이 호출 결과에 드러나는 자리**만 센다(명령에 `||` 가 없고, 읽기 바로 뒤가 파이프가 아니며, 그 뒤 구분자가 모두 `&&`·`|`). `a; cat f; b`·`cat f | head`·`x || cat f` 는 "복합 명령(판별 불가)" 로 빼고 따로 보인다. 같은 `tool_use` 기록의 재등장은 한 번만, 한 호출 안의 재읽기는 각각, 다른 세션 기록 파일에 복제된 같은 `tool_use` id 는 "복제 기록" 으로 한 번만 센다(`scan(..., counted=)` 를 실행 전체에서 공유).
+     - 세는 기준: 오류·거절 없이 결과가 돌아온 호출 가운데 **그 읽기의 성공이 호출 결과에 드러나는 자리**만 센다(명령에 `||` 가 없고, 읽기 바로 뒤가 파이프가 아니며, 그 뒤 구분자가 모두 `&&`·`|`). `a; cat f; b`·`cat f | head`·`x || cat f`·백그라운드 `cat f &`(따옴표 밖 단독 `&`, 리다이렉트 `2>&1`·PowerShell 호출 연산자 제외)는 "복합 명령(판별 불가)" 로 빼고 따로 보인다. heredoc 종료 표식은 셸 토큰 하나로 읽고(`<<END-OF-TEXT` 처럼 하이픈 포함), `<<-` 만 종료 줄 앞 탭을 허용한다. 같은 `tool_use` 기록의 재등장은 한 번만, 한 호출 안의 재읽기는 각각, 다른 세션 기록 파일에 복제된 같은 `tool_use` id 는 "복제 기록" 으로 한 번만 센다(`scan(..., counted=)` 를 실행 전체에서 공유).
      - 새 절 "docs/RULES 문서별 읽기"(메인 + 서브, 전체 요청): 센 횟수(Read/셸/통째), 복합 명령 판별 불가 수(상한 쪽 참고값, 횟수에 안 넣음), 읽은 메인 세션 수, 지금 리포 파일 글자 수(없으면 "없음", 읽기 오류는 stderr + "측정 불가").
      - Read 도구의 `읽기 분류`·세션 초반 읽기는 예전처럼 실패한 호출도 센다(기존 동작). 셸 읽기는 `read_deltas`(통째 Read 뒤 증가)에 넣지 않는다. 출력 이름 `Read 분류` → `읽기 분류 (Read + 셸 읽기 N)`, `세션 초반 문서 Read` → `세션 초반 문서 읽기 … Read + 셸` — **이 날 이전 기준선의 Read 수와 직접 비교하지 않는다**.
   5. `docs/RULES/WORKTREE.md` §9-4 5 의 `harness-cost.py` 근거를 줄 번호 대신 사용법 독스트링·`--all-worktrees`·`--root` 옵션·`discover_all_worktree_roots` 로 가리키게 바꿨다(사용자 2026-12-06 승인 — 줄 번호가 이 브랜치에서 두 번 밀렸다).
@@ -37,6 +37,8 @@
   | `CONVENTIONS.md` | 3,922 | 28 (22/6/22) +16 · 23/144 | 1 (1/0/0) +1 · 1/8 |
   | `LOOKUP.md` | 2,248 | 6 (6/0/6) +3 · 5/144 | 1 (1/0/1) +0 · 1/8 |
 
+  - 셸 읽기는 문자열 근사 — 확인된 읽기(센 횟수)는 하한, 확인 + 판별 불가는 상한이다.
+
   - 읽기: `WORKTREE.md`·`WRAPPERS.md` 는 2026-12-05 에 생겼으므로 전체 기간 수는 그 뒤만이다. 12-05 이전 `SUBAGENTS.md`·`BRANCHING.md` 읽기는 분리 전(더 큰) 내용이다. "읽은 세션" 은 센 읽기만이라 판별 불가만 있는 세션은 빠진다(하한). 분리 뒤에도 `SUBAGENTS.md` 는 가장 크고 가장 많이 읽혔다(센 12회, 통째 1회 — 대부분 부분 읽기). `WORKTREE.md` 는 확인된 읽기 1회(부분)와 판별 불가 3회뿐이다. 표본 8세션이라 분할 판단에는 이 수치와 함께 며칠 더 쌓는 것을 권한다.
 - **`agent-relay` 실제 `claude` CLI 실패 1회 실측** (요청서 Phase A 4, 2026-12-06, Claude Code 2.1.337, 이 sparse 트리, 열린 Orca 파견 기록 없음):
   - 명령: `tools/agent-relay.ps1 -Target claude -Role ask -RunId harness-followup-a-realfail1 -Prompt "ping" -Resume 00000000-0000-4000-8000-000000000000 -Model claude-haiku-5-5 -TimeoutSec 120`
@@ -45,14 +47,15 @@
   - 구분: 2026-11-28 의 25건은 모의 `claude.cmd`, 이 1건이 실제 CLI 가 시작된 뒤 실패한 첫 관측이다. 토큰은 쓰지 않았다(세션 없음).
 - **검증** (문서 검증, `Assets/`·`Packages/`·`ProjectSettings/` 무변경):
   - `tools/sync-agents.ps1` exit 0 → `-Check` `동기화 상태: 일치` exit 0, `git diff -- .codex` 는 `unity-architect.toml` 의 같은 두 줄뿐.
-  - `python -I -B tools/test_harness_cost.py` 24개 OK(기존 17 + 새 7: 셸 읽기 해석, 결과 확인 가능 여부·따옴표 인식 분할(Codex 2차 재현 입력 포함), scan 집계·재등장·한 호출 재읽기·실패/거절/결과 없음, 복제 기록, 복합 명령 제외, CLI 출력 절, 크기 읽기 오류).
+  - `python -I -B tools/test_harness_cost.py` 26개 OK(기존 17 + 새 9 — 3차 반영의 백그라운드 `&`·하이픈 heredoc 표식 2개 포함: 셸 읽기 해석, 결과 확인 가능 여부·따옴표 인식 분할(Codex 2차 재현 입력 포함), scan 집계·재등장·한 호출 재읽기·실패/거절/결과 없음, 복제 기록, 복합 명령 제외, CLI 출력 절, 크기 읽기 오류).
   - `tools/harness-cost.py --all-worktrees`, `--since 2026-12-05` 실제 실행(위 표는 Codex 2차 반영 뒤 값).
   - 바꾼 문서의 `§`·파일 참조: `SUBAGENTS.md` §7-6 "하네스 파일"(`:184`), `DECISIONS.md` 2026-11-30 항목 제목, `agent-relay.ps1` 줄 근거(`:718-720`·`:727`·`:752-760`·`:757`·`:759`·`:768-781`·`:769`·`:772-780`·`:791`·`:795`·`:797-805`·`:937`·`:994-1002`·`:1005-1031`)를 이 브랜치 파일에서 확인했다. DECISIONS·요청서의 옛 `harness-cost.py` 줄 근거는 그때 SHA 기준이라 두었다.
 - **Codex 독립 검토**:
   - 1차 (`codex-companion.mjs adversarial-review --wait --base dev`, 대상 `fb20fe8`): `needs-attention` — medium 4·low 1, `0fdc07c` 에서 반영. ① 실패·거절된 호출을 셈 → 성공한 `tool_result` 만 ② 따옴표 속 `<<EOF`·주석·`Get-Content -Tail:2` ③ 한 호출 안 재읽기를 재기록으로 묶음 ④ relay 문서의 파싱 실패·`is_error` 조건과 진단 파일 보장 범위 ⑤ 크기 읽기 오류를 "없음" 으로 삼킴.
   - 2차 (같은 명령, 대상 `0fdc07c`): `needs-attention` — medium 3·low 1, 사용자 지시로 이 브랜치 파일 안에서 반영. ① 복제된 세션 기록의 같은 읽기를 두 번 셈 → 실행 전체에서 tool_use id 공유 ② 셸 호출 성공을 모든 읽기의 성공으로 봄 → 결과 확인 가능한 자리만 세고 나머지는 판별 불가 ③ 따옴표 안의 `;` 를 구분자로 봄·`-Path:"f"` 의 따옴표·줄마다 초기화되는 인용 상태와 주석 앞 here-string 인식 → `_split_commands` ④(low) relay 원문 위치 안내 → 위 1. 덧붙인 지적(`WORKTREE.md:53` 줄 근거, `WRAPPERS.md:51` 의 13 유지)도 반영(위 5·1).
-  - 3차 결과는 아래 덧붙임.
-- **남은 것**: RULES 분할(`SUBAGENTS.md`·`WORKTREE.md`) 여부 다음 합의, H1=(a) 5종 삭제(별도 승인), Phase B `select-tests.ps1` 보강(메인 트리), `docs/PROPOSAL_HARNESS_FOLLOWUP.md` 에 Phase A 끝 표시 안 함(승인 범위 밖). `harness-cost.py` 의 셸 읽기는 문자열 근사 — `python -c` 안의 `open()`·`Select-String` 결과 읽기·`git show <SHA>:<경로>` 는 세지 않고, bash 역슬래시 공백이 든 경로는 나뉜다. 복제된 세션 기록의 **토큰·요청 수·Read 도구 `읽기 분류`** 는 여전히 기록마다 따로 센다(이번 범위는 셸 읽기·RULES 집계만; 전체 중복 제거는 집계 설계 변경). PowerShell 파이프 첫 단계(`Get-Content f | Select-Object`)의 실패가 도구 결과에 드러나는지는 확인하지 않아 판별 불가로 둔다.
+  - 3차 (같은 명령, 대상 `1cbd78e`, 전체 diff): `needs-attention` — medium 3. ① 백그라운드 `cat f &` 를 확인된 읽기로 셈 ② `<<END-OF-TEXT` 를 `END` 로 잘라 뒤 읽기를 본문으로 버림 — 사용자 지시(ⓐ)로 둘을 고치고 회귀 테스트 1개씩 추가 ③ 복제 기록이 "읽은 세션"·세션 초반 읽기에 남음 — 지표 정의 변경이라 고치지 않고 "남은 것" 으로(사용자 지시).
+  - 4차 (수정 커밋 diff 만 대상): 결과는 병합 메시지에 적는다.
+- **남은 것**: RULES 분할(`SUBAGENTS.md`·`WORKTREE.md`) 여부 다음 합의, H1=(a) 5종 삭제(별도 승인), Phase B `select-tests.ps1` 보강(메인 트리), `docs/PROPOSAL_HARNESS_FOLLOWUP.md` 에 Phase A 끝 표시 안 함(승인 범위 밖). `harness-cost.py` 의 셸 읽기는 문자열 근사 — `python -c` 안의 `open()`·`Select-String` 결과 읽기·`git show <SHA>:<경로>` 는 세지 않고, bash 역슬래시 공백이 든 경로는 나뉜다. 복제된 세션 기록의 **토큰·요청 수·Read 도구 `읽기 분류`** 는 여전히 기록마다 따로 센다(이번 범위는 셸 읽기·RULES 집계만; 전체 중복 제거는 집계 설계 변경). PowerShell 파이프 첫 단계(`Get-Content f | Select-Object`)의 실패가 도구 결과에 드러나는지는 확인하지 않아 판별 불가로 둔다. **"읽은 세션"·세션 초반 읽기는 복제된 세션 기록을 기록마다 따로 세어 부풀 수 있다**(Codex 3차, 실제 로그에서 `BRANCHING.md` 의 성공한 Read id 4개가 서로 다른 세션 기록에 다시 나온 것을 관측) — 세션 묶음 기준은 RULES 분할 합의 때 정한다.
 - **구현·검토**: `구현: claude`, `검토: codex`.
 
 ## 2026-12-05 · 프레임 측정 Phase A-2 — GPU·present 마커·미니맵 동일 구간 ABBA·셋째 복사본 실측 (`feature/perf-bench-phase-a2`)
