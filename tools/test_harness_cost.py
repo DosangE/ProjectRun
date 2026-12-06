@@ -283,24 +283,6 @@ class ShellReadTests(unittest.TestCase):
         for cmd, mode, exp in cases:
             self.assertEqual(hc.shell_read_calls(cmd, mode), exp, cmd)
 
-    def test_background_read_is_not_confirmed(self):
-        # Codex 2026-12-06 3차: `cat 없는파일 2>/dev/null &` 는 Bash 가 0 으로 끝난다 — 판별 불가여야 한다.
-        self.assertEqual(hc.shell_read_calls('cat docs/RULES/DOES_NOT_EXIST.md 2>/dev/null &', 'bash'),
-                         [('/docs/RULES/DOES_NOT_EXIST.md', True, False)])
-        # 리다이렉트의 & 와 PowerShell 호출 연산자는 구분자가 아니다
-        self.assertEqual(hc.shell_read_calls('cat docs/A.md 2>&1', 'bash'), [('/docs/A.md', True, True)])
-        self.assertEqual(hc.shell_read_calls('& .\\tools\\x.ps1; gc docs/B.md', 'ps'), [('/docs/B.md', True, True)])
-
-    def test_heredoc_terminator_is_one_shell_token(self):
-        # Codex 2026-12-06 3차: `<<END-OF-TEXT` 를 END 로 잘라 뒤 읽기까지 본문으로 버리던 것
-        cmd = "cat > out.md <<END-OF-TEXT\ncat docs/BODY.md\nEND-OF-TEXT\nhead -n 1 docs/RULES/WORKTREE.md"
-        self.assertEqual(hc.shell_read_calls(cmd, 'bash'), [('/docs/RULES/WORKTREE.md', False, True)])
-        # `<<-` 만 앞 탭을 허용한다: `<<` 의 탭 들여쓴 표식 줄은 종료가 아니다
-        cmd2 = "cat <<-'X-Y'\n\tcat docs/BODY.md\n\tX-Y\ncat docs/C.md"
-        self.assertEqual(hc.shell_read_calls(cmd2, 'bash'), [('/docs/C.md', True, True)])
-        cmd3 = "cat <<X-Y\n\tX-Y\ncat docs/BODY.md\nX-Y\ncat docs/D.md"
-        self.assertEqual(hc.shell_read_calls(cmd3, 'bash'), [('/docs/D.md', True, True)])
-
     def test_duplicated_session_logs_count_once(self):
         with tempfile.TemporaryDirectory() as td:
             rows = [

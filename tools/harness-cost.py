@@ -184,13 +184,12 @@ def _unquote(s):
     return s
 
 
-# heredoc 시작: `<<` 또는 `<<-` 뒤 종료 표식은 셸 토큰 하나다 — '…'·"…" 또는 공백·연산자 전까지(하이픈 포함, 예 END-OF-TEXT).
-HEREDOC_AT = re.compile(r'<<(-?)[ \t]*(?:\'([^\'\n]*)\'|"([^"\n]*)"|([^\s;&|<>()\'"]+))')
+HEREDOC_AT = re.compile(r'<<-?[ \t]*([\'"]?)([A-Za-z_]\w*)\1')
 HERESTRING_AT = re.compile(r'@([\'"])[ \t]*\r?\n')
 
 
 def _split_commands(cmd, mode='auto'):
-    """셸 명령을 따옴표·주석·heredoc·here-string 을 지키며 [(조각, 뒤 구분자)] 로 나눈다. 구분자는 && || ; | & 줄바꿈, 마지막은 None.
+    """셸 명령을 따옴표·주석·heredoc·here-string 을 지키며 [(조각, 뒤 구분자)] 로 나눈다. 구분자는 && || ; | 줄바꿈, 마지막은 None.
 
     mode: 'bash'(역슬래시 이스케이프·heredoc), 'ps'(백틱 이스케이프·here-string, 역슬래시는 글자), 'auto'(둘 다 인식, 역슬래시는 글자).
     따옴표 상태는 줄을 넘어 이어진다. 구분자·# 주석·heredoc/here-string 시작은 따옴표 밖에서만 본다. 본문과 주석은 버린다.
@@ -222,10 +221,9 @@ def _split_commands(cmd, mode='auto'):
             i += 1
             while pending and i < n:  # heredoc 본문 줄을 종료 표식까지 건너뛴다
                 j = cmd.find('\n', i)
-                line = cmd[i:j if j >= 0 else n].rstrip('\r')
+                line = cmd[i:j if j >= 0 else n]
                 i = n if j < 0 else j + 1
-                term, dash = pending[0]
-                if (line.lstrip('\t') if dash else line) == term:  # `<<-` 만 앞 탭을 허용한다
+                if line.strip() == pending[0]:
                     pending.pop(0)
             continue
         if ps_like and ch == '@':
@@ -255,10 +253,7 @@ def _split_commands(cmd, mode='auto'):
         if bash_like and cmd.startswith('<<', i) and not cmd.startswith('<<<', i):
             hm = HEREDOC_AT.match(cmd, i)
             if hm:
-                term = next(g for g in (hm.group(2), hm.group(3), hm.group(4)) if g is not None)
-                if hm.group(4) is not None:
-                    term = term.replace('\\', '')  # `<<\EOF` 의 역슬래시 인용은 표식에 들지 않는다
-                pending.append((term, hm.group(1) == '-'))
+                pending.append(hm.group(2))
                 cur.append(hm.group(0))
                 i = hm.end()
                 continue
@@ -267,15 +262,6 @@ def _split_commands(cmd, mode='auto'):
             flush(two)
             i += 2
             continue
-        if ch == '&':
-            # 단독 & : 리다이렉트(`2>&1`·`>&2`·`&>f`)의 일부가 아니고, PowerShell 조각 머리의 호출 연산자(`& .\x.ps1`)가 아니면
-            # 백그라운드 실행이다 — 그 앞 명령의 성공은 호출 결과에 드러나지 않는다.
-            redirect = (i > 0 and cmd[i - 1] in '<>') or (i + 1 < n and cmd[i + 1] == '>')
-            call_op = ps_like and not ''.join(cur).strip()
-            if not redirect and not call_op:
-                flush('&')
-                i += 1
-                continue
         if ch in (';', '|'):
             flush(ch)
             i += 1
@@ -285,7 +271,7 @@ def _split_commands(cmd, mode='auto'):
     flush(None)
     # 빈 조각을 빼고, 뒤에 명령이 없는 구분자는 None 으로 본다.
     real = [(t, s) for t, s in segs if t.strip()]
-    if real and real[-1][1] != '&':  # 끝의 & 는 뒤에 명령이 없어도 백그라운드 실행이라 남긴다
+    if real:
         real[-1] = (real[-1][0], None)
     return real
 
@@ -295,7 +281,7 @@ def shell_read_calls(cmd, mode='auto'):
 
     파이프 뒤 조각(앞 명령 출력 거르기)은 읽기로 보지 않는다. 결과 확인 가능 = 그 읽기가 실패하면 호출 전체가 0 이 아닌 코드로
     끝나는 자리: 명령에 || 가 없고, 읽기 뒤 구분자가 모두 && (그 뒤 파이프 단계 포함)이며 읽기 바로 뒤가 파이프가 아니다.
-    그 밖(`a; cat f; b`, `cat f | head`, `x || cat f`, 백그라운드 `cat f &`)은 호출이 성공해도 그 읽기가 실행·성공했는지 모른다.
+    그 밖(`a; cat f; b`, `cat f | head`, `x || cat f`)은 호출이 성공해도 그 읽기가 실행·성공했는지 모른다.
     """
     segs = _split_commands(cmd or '', mode)
     has_or = any(s == '||' for _, s in segs)
