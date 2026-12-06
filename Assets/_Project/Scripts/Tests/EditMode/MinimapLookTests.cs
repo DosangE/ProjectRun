@@ -237,5 +237,60 @@ namespace ProtoHarness.Tests.EditMode
             }
             Assert.Throws<ArgumentOutOfRangeException>(() => MinimapLook.BuildDisc(3));
         }
+
+        [Test]
+        public void TryToMap_MatchesToMapWithinReach_AndRejectsPastReach()
+        {
+            const float Yaw = 37f, PerMetre = 1.5f, Reach = 100f;
+            float rad = Yaw * Mathf.Deg2Rad;
+            float sin = Mathf.Sin(rad), cos = Mathf.Cos(rad);
+            var centre = new Vector2(12f, -8f);
+            var inside = new Vector2(52f, 22f); // distance 50 m <= 100 m
+            var outsideAxis = new Vector2(120f, -8f); // dx 108 m > 100 m
+            var outsideDiag = new Vector2(92f, 72f); // dx 80, dz 80 -> dist 113.1 m > 100 m
+
+            Assert.That(MinimapLook.TryToMap(inside, centre, sin, cos, PerMetre, Reach, Reach * Reach, out Vector2 onMap), Is.True);
+            Vector2 expected = MinimapLook.ToMap(inside, centre, Yaw, PerMetre);
+            Assert.That(Vector2.Distance(onMap, expected), Is.LessThan(1e-4f));
+
+            Assert.That(MinimapLook.TryToMap(outsideAxis, centre, sin, cos, PerMetre, Reach, Reach * Reach, out _), Is.False);
+            Assert.That(MinimapLook.TryToMap(outsideDiag, centre, sin, cos, PerMetre, Reach, Reach * Reach, out _), Is.False);
+        }
+
+        [Test]
+        public void BuildPlayerTriangle_PointsUpWithInkOutline()
+        {
+            const int Size = MinimapLook.PlayerTriangleTextureSize;
+            var ink = new Color(0.05f, 0.05f, 0.1f, 1f);
+            Color32 ink32 = ink;
+            Color32 fill32 = MinimapLook.PlayerColor;
+
+            Color32[] pixels = MinimapLook.BuildPlayerTrianglePixels(ink, MinimapLook.PlayerColor);
+            Assert.That(pixels.Length, Is.EqualTo(Size * Size));
+            // Centre is white fill; corners are clear.
+            Assert.That(pixels[32 * Size + 32], Is.EqualTo(fill32), "Centre is white fill.");
+            Assert.That(pixels[0].a, Is.EqualTo(0), "Bottom-left corner is clear.");
+            Assert.That(pixels[(Size - 1) * Size + (Size - 1)].a, Is.EqualTo(0), "Top-right corner is clear.");
+            // Orientation: wide base in the lower half (y=11), narrow tip in the upper half (y=51).
+            Assert.That(pixels[11 * Size + 20], Is.EqualTo(fill32), "Wide base fills left side of lower half.");
+            Assert.That(pixels[11 * Size + 43], Is.EqualTo(fill32), "Wide base fills right side of lower half.");
+            Assert.That(pixels[51 * Size + 32], Is.EqualTo(fill32), "Narrow tip fills centre of upper half.");
+            Assert.That(pixels[51 * Size + 20].a, Is.EqualTo(0), "Upper half left of tip is clear.");
+            Assert.That(pixels[51 * Size + 43].a, Is.EqualTo(0), "Upper half right of tip is clear.");
+            // Ink outline above the tip and below the base.
+            Assert.That(pixels[54 * Size + 32], Is.EqualTo(ink32), "Ink outline caps the upward tip.");
+            Assert.That(pixels[6 * Size + 32], Is.EqualTo(ink32), "Ink outline borders the bottom base.");
+
+            Texture2D tri = MinimapLook.BuildPlayerTriangle(ink, MinimapLook.PlayerColor);
+            try
+            {
+                Assert.That(tri.width, Is.EqualTo(Size));
+                Assert.That(tri.height, Is.EqualTo(Size));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tri);
+            }
+        }
     }
 }

@@ -231,6 +231,22 @@ namespace ProtoHarness.ChainRush
             if (settings == null) settings = GameSettings.Player;
             mapDisc = MinimapLook.BuildDisc(MapDiscSize);
             dotDisc = MinimapLook.BuildDisc(DotDiscSize);
+            playerTriangle = MinimapLook.BuildPlayerTriangle(Ink, MinimapLook.PlayerColor);
+            Shader dotShader = Shader.Find("Sprites/Default");
+            if (dotShader == null)
+            {
+                Debug.LogError("ChainRushHud: Sprites/Default shader not found. The minimap is off.", this);
+                showMinimap = false;
+            }
+            else
+            {
+                dotMaterial = new Material(dotShader)
+                {
+                    name = "Minimap Dot Material",
+                    mainTexture = dotDisc,
+                    hideFlags = HideFlags.DontSave,
+                };
+            }
             // A zero or negative radius would draw nothing or a mirrored map without a word (review 2026-12-04): the
             // minimap goes off, loudly, and the rest of the HUD runs.
             if (!MinimapValuesValid)
@@ -298,6 +314,9 @@ namespace ProtoHarness.ChainRush
         private GameSettings settings;
         private Texture2D mapDisc;
         private Texture2D dotDisc;
+        private Material dotMaterial;
+        private bool dotPassErrorLogged;
+        private Texture2D playerTriangle;
         private bool minimapSideUnsaved;
         // The track's dots (MinimapLook.AddLine) for the centerline and scale they were sampled at.
         private Vector2[] trackDots;
@@ -364,9 +383,10 @@ namespace ProtoHarness.ChainRush
 
         // M4 (user 2026-12-04): a faint dark disc, the track in white dots, the ghost grey, each opponent its own colour and
         // the player a white triangle at the centre pointing where the camera looks; every mark outlined in ink.
+        // M5 (b): all track/gap dots render in one GL.QUADS batch with dotDisc on Sprites/Default (1 draw call, 0 uploads).
         private void DrawMinimap(float width, float height)
         {
-            if (Event.current.type != EventType.Repaint) return;
+            if (Event.current.type != EventType.Repaint || dotMaterial == null) return;
             CircuitRace circuit = game.Circuit;
             float perMetre = MapPerMetre;
             // Built in Start; again only if the track or the scale changed since (an inspector edit in play mode).
@@ -376,31 +396,14 @@ namespace ProtoHarness.ChainRush
             MinimapFrame = frame;
             Vector2 centre = frame.center;
             float half = minimapDiameter * 0.5f;
+
             Color previous = GUI.color;
             GUI.color = MinimapLook.Backdrop;
             GUI.DrawTexture(frame, mapDisc);
 
             Vector3 at = player.transform.position;
             var me = new Vector2(at.x, at.z);
-            float dot = MinimapLook.TrackDot, trackReach = half - dot * 0.5f;
-            int drawn = 0;
-            GUI.color = MinimapLook.TrackColor;
-            for (int i = 0; i < trackDots.Length; i++)
-            {
-                Vector2 onMap = MinimapLook.ToMap(trackDots[i], me, mapYaw, perMetre);
-                if (!MinimapLook.IsWithin(onMap, trackReach)) continue;
-                GUI.DrawTexture(new Rect(centre.x + onMap.x - dot * 0.5f, centre.y + onMap.y - dot * 0.5f, dot, dot), dotDisc);
-                drawn++;
-            }
-            float gap = MinimapLook.GapDot, gapReach = half - gap * 0.5f;
-            for (int i = 0; i < gapDots.Length; i++)
-            {
-                Vector2 onMap = MinimapLook.ToMap(gapDots[i], me, mapYaw, perMetre);
-                if (!MinimapLook.IsWithin(onMap, gapReach)) continue;
-                GUI.DrawTexture(new Rect(centre.x + onMap.x - gap * 0.5f, centre.y + onMap.y - gap * 0.5f, gap, gap), dotDisc);
-                drawn++;
-            }
-            MinimapTrackDots = drawn;
+            MinimapTrackDots = DrawTrackDotsGl(width, height, centre, half, me, perMetre);
 
             float racerReach = half - MinimapLook.RacerDot * 0.5f - MinimapLook.MarkEdge;
             GhostRunner ghost = assembler != null ? assembler.Ghost : null;
@@ -418,9 +421,69 @@ namespace ProtoHarness.ChainRush
                 }
                 MinimapOpponents = shown;
             }
-            GUI.color = previous;
+            GUI.color = Color.white;
             DrawPlayerTriangle(centre);
+            GUI.color = previous;
             MinimapShown = true;
+        }
+
+        private int DrawTrackDotsGl(float width, float height, Vector2 centre, float half, Vector2 me, float perMetre)
+        {
+            float radians = mapYaw * Mathf.Deg2Rad;
+            float sin = Mathf.Sin(radians), cos = Mathf.Cos(radians);
+            float halfDot = MinimapLook.TrackDot * 0.5f;
+            float trackWorldReach = (half - halfDot) / perMetre;
+            float halfGap = MinimapLook.GapDot * 0.5f;
+            float gapWorldReach = (half - halfGap) / perMetre;
+            int drawn = 0;
+
+            GL.PushMatrix();
+            GL.LoadPixelMatrix(0f, width, height, 0f);
+            if (!dotMaterial.SetPass(0))
+            {
+                GL.PopMatrix();
+                if (!dotPassErrorLogged)
+                {
+                    dotPassErrorLogged = true;
+                    Debug.LogError("ChainRushHud: dotMaterial.SetPass(0) failed; skipping minimap track batch.", this);
+                }
+                return 0;
+            }
+            GL.Begin(GL.QUADS);
+            GL.Color(MinimapLook.TrackColor);
+
+            if (trackWorldReach > 0f)
+            {
+                float reachSq = trackWorldReach * trackWorldReach;
+                for (int i = 0; i < trackDots.Length; i++)
+                {
+                    if (!MinimapLook.TryToMap(trackDots[i], me, sin, cos, perMetre, trackWorldReach, reachSq, out Vector2 onMap)) continue;
+                    EmitQuad(centre.x + onMap.x, centre.y + onMap.y, halfDot);
+                    drawn++;
+                }
+            }
+            if (gapWorldReach > 0f)
+            {
+                float reachSq = gapWorldReach * gapWorldReach;
+                for (int i = 0; i < gapDots.Length; i++)
+                {
+                    if (!MinimapLook.TryToMap(gapDots[i], me, sin, cos, perMetre, gapWorldReach, reachSq, out Vector2 onMap)) continue;
+                    EmitQuad(centre.x + onMap.x, centre.y + onMap.y, halfGap);
+                    drawn++;
+                }
+            }
+
+            GL.End();
+            GL.PopMatrix();
+            return drawn;
+        }
+
+        private static void EmitQuad(float x, float y, float halfSize)
+        {
+            GL.TexCoord2(0f, 0f); GL.Vertex3(x - halfSize, y - halfSize, 0f);
+            GL.TexCoord2(1f, 0f); GL.Vertex3(x + halfSize, y - halfSize, 0f);
+            GL.TexCoord2(1f, 1f); GL.Vertex3(x + halfSize, y + halfSize, 0f);
+            GL.TexCoord2(0f, 1f); GL.Vertex3(x - halfSize, y + halfSize, 0f);
         }
 
         // A racer's round mark over a slightly larger one in ink; false (nothing drawn) outside reach of the centre.
@@ -436,23 +499,11 @@ namespace ProtoHarness.ChainRush
             return true;
         }
 
-        // The player's triangle, centred on the map and pointing up: rows narrowing to the tip over one more row in ink,
-        // like DrawArrow's columns turned upright.
-        private static void DrawPlayerTriangle(Vector2 centre)
+        // The player's triangle, pre-baked in Awake so it draws in 1 call instead of 19 stacked rows.
+        private void DrawPlayerTriangle(Vector2 centre)
         {
-            const int Rows = MinimapLook.TriangleColumns;
-            const float Row = MinimapLook.TriangleColumn, Base = MinimapLook.TriangleBase, Step = MinimapLook.TriangleStep, Edge = MinimapLook.MarkEdge;
-            float bottom = centre.y + Rows * Row * 0.5f;
-            for (int i = 0; i <= Rows; i++)
-            {
-                float wide = Base + Edge * 2f - i * Step;
-                NightUi.Block(new Rect(centre.x - wide * 0.5f, bottom + Edge - (i + 1) * Row, wide, Row), Ink);
-            }
-            for (int i = 0; i < Rows; i++)
-            {
-                float wide = Base - i * Step;
-                NightUi.Block(new Rect(centre.x - wide * 0.5f, bottom - (i + 1) * Row, wide, Row), MinimapLook.PlayerColor);
-            }
+            const float Size = MinimapLook.PlayerTriangleHudSize;
+            GUI.DrawTexture(new Rect(centre.x - Size * 0.5f, centre.y - Size * 0.5f, Size, Size), playerTriangle);
         }
 
         // How dark the respawn fade has the screen right now (RespawnLook): 1 the moment a fallen runner is put back.
@@ -1379,6 +1430,8 @@ namespace ProtoHarness.ChainRush
             if (displayFont != null) Destroy(displayFont);
             if (mapDisc != null) Destroy(mapDisc);
             if (dotDisc != null) Destroy(dotDisc);
+            if (dotMaterial != null) Destroy(dotMaterial);
+            if (playerTriangle != null) Destroy(playerTriangle);
             // Leaving the race (to the lobby, or quitting) is off the running frames: a moved minimap goes to disk now.
             SaveMinimapSide();
         }

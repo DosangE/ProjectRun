@@ -31,7 +31,7 @@
    - 남은 것:
      - 측정 보강: 해상도 ABBA(768×432 vs 1600×900).
      - 원인 조사·최적화(별도 합의):
-       - **미니맵 IMGUI 비용**: 동일 구간 4회 ABBA 실측 결과 총 프레임 시간(`dt`) p99 이 STADIUM(`+0.38 ms`)은 기준 이내지만 **FINGER(`+3.69 ms`, p50 `+0.70 ms`)·PALM(`+1.31 ms`, p50 `+0.67 ms`)에서 합격 기준(p99 ≤ 0.5 ms) 초과** (`GUI.Repaint` p50 +0.68~1.68 ms·`setPass` +180~375).
+       - **미니맵 IMGUI 비용 — `GL.QUADS` 단일 배치 + 삼각형 사전 베이크 적용** (`feature/perf-minimap-texture`, `DECISIONS.md` 2026-12-06): `setPass` 를 FINGER `+375→+8.2~9.0`·PALM `+184→+6.2~10.3`·STADIUM `+180→+1.4` 로 줄였다. 합격 기준은 `GUI.Repaint` p99 ≤ 0.5 ms 그리고 `dt` p50 ≤ 0.5 ms 로 변경(사용자 2026-12-06; `dt` p99 는 같은 코드 FINGER 에서 `+1.92/−0.42 ms` 로 흔들려 판정 불가). 남은 것: **PALM 잔여 비용**(`GUI.Repaint` p99 `+0.61~0.66 ms` 미달), **`batches` 추가분**(단독 PALM `+9.5~16.7`·FINGER `+29.6~31.7`) 원인 미확인, `Sprites/Default` 플레이어 빌드 포함·GC 0 B(Phase B), 사용자 화면 시각 확인.
        - 봇전 로딩: 레이스·장식 씬 로드 프레임 1.5~3.3 s, 복사본 3개 각 0.44~0.59 s, 로딩 중 `GUI.Repaint` 0.5~0.6 s·GC 65~73 MB.
        - SKYWAY 가 가장 무겁다(`16 Ground streets` 만으로 CPU main +1.6 ms·GPU +1.9 ms, dt 약 3~4 ms).
        - SUMMIT 봇전 p99 30 ms.
@@ -59,7 +59,7 @@
      - OnGUI 문자열 `GUI.Label` 할당(`ShadowLabel` 은 두 번 부름)·HUD `GUIContent` 캐시(Codex 2026-12-02, 엔진 소스라 확인 못 함), `DrawDraftWind` 블록 182→364 의 프레임 영향 — 4번 프레임 측정과 함께.
      - 플레이어 빌드·프레임·몸 발광(선택). OMEGA 어깨 관통은 2번 러너 요청서.
    - **화면 미니맵 — 구현·리뷰 반영·사용자 플레이 확인 끝** (`feature/ui-minimap`, `docs/PROPOSAL_UI_MINIMAP.md`, `DECISIONS.md` 2026-12-04 "화면 미니맵"; 작업대 문구 `TEST BENCH` 도 반영). 남은 것:
-     - 프레임 합격 기준 실측 결과(`DECISIONS.md` 2026-12-05 "프레임 측정 Phase A-2", FINGER·STADIUM·PALM 봇전 동일 구간 ABBA): 총 프레임 시간(`dt`) p99 이 STADIUM(`+0.38 ms`)은 기준 이내지만 **FINGER(`+3.69 ms`, p50 `+0.70 ms`)·PALM(`+1.31 ms`, p50 `+0.67 ms`)에서 p99 ≤ 0.5 ms 기준 초과**(`GUI.Repaint` p50 +0.68~1.68 ms·`setPass` +180~375) → 최적화 별도 합의(4번). GC 0 B 는 에디터 공통 ~20 KB/프레임과 분리 불가해 Phase B 플레이어 빌드에서 최종 확인.
+     - 프레임 최적화(`feature/perf-minimap-texture`, `DECISIONS.md` 2026-12-06): `GL.QUADS` 단일 배치 + 플레이어 삼각형 사전 베이크 반영. 새 합격 기준(`GUI.Repaint` p99 ≤ 0.5 ms · `dt` p50 ≤ 0.5 ms)으로 FINGER 합격·PALM 미달(`+0.61~0.66 ms`, 4번). GC 0 B·`Sprites/Default` 플레이어 빌드 포함은 Phase B 에서 최종 확인.
      - 트랙 선 10 px 화면 재확인, 실제 `Tab` 키 경로·앱 재실행 뒤 자리 유지, 범위 밖 상대·고스트 제외 테스트, 지름길·고가 deck·갭 점선 실제 캡처, 반영 커밋(`a804462`·`48f915b`) 재리뷰(선택), M7 멀티 상대 연결(자리만 둠).
    - **보안(값 변조·치트 방지) 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_SECURITY.md`, 2026-11-30, 검토 `claude` PASS): 싱글 "어렵게 만들기"(HMAC-SHA256 + `BestRecords`/`GhostTrace` v2·타당성 검사·구형 초기화·격리), 멀티 M7 분리. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1).
    - **서킷 제작기 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_CIRCUIT_MAKER.md`, 2026-11-30, 검토 `claude` PASS): 공용 JSON+해시·자동 닫힘 솔버·에디터 시각 도구(`EditorWindow`·`SceneView Handles`), 2단계(인게임)는 1단계 뒤. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1).
