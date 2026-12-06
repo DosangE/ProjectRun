@@ -206,9 +206,8 @@ namespace ProtoHarness.ChainRush.Visuals
             return texture;
         }
 
-        // Pre-baked player triangle (centred in PlayerTriangleHudSize, pointing up) so the HUD draws it in 1 call instead
-        // of 19 stacked rows. Caller owns (and destroys) the returned texture.
-        public static Texture2D BuildPlayerTriangle(Color ink, Color fill)
+        // Pre-baked player triangle pixels (centred in PlayerTriangleHudSize, pointing up, y=0 bottom).
+        public static Color32[] BuildPlayerTrianglePixels(Color ink, Color fill)
         {
             const int Size = PlayerTriangleTextureSize;
             float scale = Size / PlayerTriangleHudSize;
@@ -230,7 +229,14 @@ namespace ProtoHarness.ChainRush.Visuals
                 float topHud = bottomHud - (i + 1) * TriangleColumn;
                 FillHudRect(pixels, Size, centre, scale, -wide * 0.5f, topHud, wide, TriangleColumn, fill32);
             }
+            return pixels;
+        }
 
+        // Pre-baked player triangle (centred in PlayerTriangleHudSize, pointing up) so the HUD draws it in 1 call instead
+        // of 19 stacked rows. Caller owns (and destroys) the returned texture.
+        public static Texture2D BuildPlayerTriangle(Color ink, Color fill)
+        {
+            const int Size = PlayerTriangleTextureSize;
             var texture = new Texture2D(Size, Size, TextureFormat.RGBA32, false)
             {
                 name = "Minimap Player Triangle",
@@ -238,7 +244,7 @@ namespace ProtoHarness.ChainRush.Visuals
                 wrapMode = TextureWrapMode.Clamp,
                 hideFlags = HideFlags.DontSave,
             };
-            texture.SetPixels32(pixels);
+            texture.SetPixels32(BuildPlayerTrianglePixels(ink, fill));
             texture.Apply(false, true);
             return texture;
         }

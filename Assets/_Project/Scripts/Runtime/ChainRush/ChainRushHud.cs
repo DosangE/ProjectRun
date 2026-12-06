@@ -315,6 +315,7 @@ namespace ProtoHarness.ChainRush
         private Texture2D mapDisc;
         private Texture2D dotDisc;
         private Material dotMaterial;
+        private bool dotPassErrorLogged;
         private Texture2D playerTriangle;
         private bool minimapSideUnsaved;
         // The track's dots (MinimapLook.AddLine) for the centerline and scale they were sampled at.
@@ -438,7 +439,16 @@ namespace ProtoHarness.ChainRush
 
             GL.PushMatrix();
             GL.LoadPixelMatrix(0f, width, height, 0f);
-            dotMaterial.SetPass(0);
+            if (!dotMaterial.SetPass(0))
+            {
+                GL.PopMatrix();
+                if (!dotPassErrorLogged)
+                {
+                    dotPassErrorLogged = true;
+                    Debug.LogError("ChainRushHud: dotMaterial.SetPass(0) failed; skipping minimap track batch.", this);
+                }
+                return 0;
+            }
             GL.Begin(GL.QUADS);
             GL.Color(MinimapLook.TrackColor);
 
