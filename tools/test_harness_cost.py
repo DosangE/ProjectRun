@@ -231,8 +231,8 @@ class ShellReadTests(unittest.TestCase):
                 _assistant('m2', 3000, [_shell_use('t4', 'cat docs/RULES/BRANCHING.md')]),
                 _tool_result('t4'),
                 # 한 호출 안에서 부분 읽기 뒤 통째 읽기 — 둘 다 센다. 이 기록이 다시 나와도 한 번만.
-                _assistant('m3', 3500, [_shell_use('t5', 'head -n 10 docs/RULES/WORKTREE.md; cat docs/RULES/WORKTREE.md')]),
-                _assistant('m3', 3500, [_shell_use('t5', 'head -n 10 docs/RULES/WORKTREE.md; cat docs/RULES/WORKTREE.md')]),
+                _assistant('m3', 3500, [_shell_use('t5', 'head -n 10 docs/RULES/WORKTREE.md && cat docs/RULES/WORKTREE.md')]),
+                _assistant('m3', 3500, [_shell_use('t5', 'head -n 10 docs/RULES/WORKTREE.md && cat docs/RULES/WORKTREE.md')]),
                 _tool_result('t5'),
                 # 실패·거절·결과 없음은 셸 읽기·RULES 집계에서 뺀다
                 _assistant('m4', 4000, [_shell_use('t6', 'cat docs/RULES/FAILED.md'),
@@ -264,6 +264,67 @@ class ShellReadTests(unittest.TestCase):
             self.assertEqual(st.shell_reads, 6)  # t1 2 + t3 1 + t4 1 + t5 2 (재등장 제외)
             self.assertEqual(dict(st.shell_dropped), {'failed': 2, 'unconfirmed': 1})
 
+    def test_confirmed_flag_and_quote_aware_splitting(self):
+        cases = [
+            # (명령, mode, 기대 [(경로, 통째, 결과 확인 가능)])
+            ('true || cat docs/RULES/WORKTREE.md', 'bash', [('/docs/RULES/WORKTREE.md', True, False)]),
+            ('cat missing.md; cat docs/RULES/WORKTREE.md', 'bash',
+             [('/missing.md', True, False), ('/docs/RULES/WORKTREE.md', True, True)]),
+            ('cd tools && cat ../docs/K.md', 'bash', [('/../docs/K.md', True, True)]),
+            ('cat docs/A.md && echo ok | grep ok', 'bash', [('/docs/A.md', True, True)]),
+            ('Get-Content docs/A.md | Select-Object -First 5', 'ps', [('/docs/A.md', True, False)]),
+            # Codex 2026-12-06 2차 재현 입력
+            ("Write-Output 'x; cat docs/RULES/WORKTREE.md; y'", 'ps', []),
+            ('Get-Content -Path:"docs/RULES/WORKTREE.md" -Tail:2', 'ps', [('/docs/RULES/WORKTREE.md', False, True)]),
+            ('echo "a\n<<EOF b"\ncat docs/P.md', 'bash', [('/docs/P.md', True, True)]),
+            ("# @'\ncat docs/Q.md", 'ps', [('/docs/Q.md', True, True)]),
+            ("$s = 'it''s'\n# cat docs/NO.md\ngc docs/R.md", 'ps', [('/docs/R.md', True, True)]),
+        ]
+        for cmd, mode, exp in cases:
+            self.assertEqual(hc.shell_read_calls(cmd, mode), exp, cmd)
+
+    def test_duplicated_session_logs_count_once(self):
+        with tempfile.TemporaryDirectory() as td:
+            rows = [
+                _assistant('m0', 1000, [_shell_use('t1', 'cat docs/RULES/BRANCHING.md')]),
+                _tool_result('t1'),
+                _assistant('m1', 2000),
+            ]
+            pa, pb = os.path.join(td, 'a.jsonl'), os.path.join(td, 'b.jsonl')
+            _write_jsonl(pa, rows)
+            _write_jsonl(pb, rows)
+            st, counted = hc.Stats(), set()
+            ia = hc.scan(pa, st, set(), track_session=True, counted=counted)
+            ib = hc.scan(pb, st, set(), track_session=True, counted=counted)
+            self.assertEqual(st.rules['docs/RULES/BRANCHING.md'], 1)
+            self.assertEqual(st.shell_reads, 1)
+            self.assertEqual(st.shell_dropped['duplicate'], 1)
+            self.assertEqual((ia['rules_docs'], ib['rules_docs']), (['docs/RULES/BRANCHING.md'], ['docs/RULES/BRANCHING.md']))
+            # CLI 경로도 루트 하나 안의 두 복제 기록을 한 번만 센다
+            code, out, err = _run_cli(['--root', td])
+            self.assertEqual(code, 0, err)
+            self.assertRegex(out, r'docs/RULES/BRANCHING\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 2/2')
+            self.assertIn('복제 기록 1', out)
+
+    def test_compound_reads_are_not_counted(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, 's.jsonl')
+            _write_jsonl(p, [
+                _assistant('m0', 1000, [_shell_use('t1', 'true || cat docs/RULES/WORKTREE.md'),
+                                        _shell_use('t2', 'cat missing.md; cat docs/RULES/BRANCHING.md')]),
+                _tool_result('t1'),
+                _tool_result('t2'),
+                _assistant('m1', 2000),
+            ])
+            st = hc.Stats()
+            info = hc.scan(p, st, set(), track_session=True)
+            self.assertEqual(st.rules['docs/RULES/WORKTREE.md'], 0)
+            self.assertEqual(st.rules['docs/RULES/BRANCHING.md'], 1)
+            self.assertEqual(st.shell_dropped['compound'], 2)
+            self.assertEqual(st.rules_compound['docs/RULES/WORKTREE.md'], 1)
+            self.assertEqual(st.rules_compound['docs/RULES/BRANCHING.md'], 0)
+            self.assertEqual(info['early_reads'], ['docs/RULES/BRANCHING.md'])
+
     def test_rules_size_read_error_is_loud(self):
         with tempfile.TemporaryDirectory() as td:
             _write_jsonl(os.path.join(td, 'a.jsonl'), [
@@ -293,7 +354,7 @@ class ShellReadTests(unittest.TestCase):
             code, out, err = _run_cli(['--root', td])
             self.assertEqual(code, 0, err)
             self.assertIn('[docs/RULES 문서별 읽기', out)
-            self.assertRegex(out, r'docs/RULES/WRAPPERS\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  읽은 세션 1/1  크기 [\d,]+자')
+            self.assertRegex(out, r'docs/RULES/WRAPPERS\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 1/1  크기 [\d,]+자')
             self.assertIn('읽기 분류 (Read + 셸 읽기 1)', out)
 
 
