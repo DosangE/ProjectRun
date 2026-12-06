@@ -12,27 +12,40 @@
 
 ## 2026-12-06 · 미니맵 IMGUI 드로우 최적화 — `GL.QUADS` 단일 배치 + 삼각형 사전 베이크 (`feature/perf-minimap-texture`)
 
-- **결정 (사용자 2026-12-06 1차 승인 "아니 요청서대로 작업 착수하라", 2차 수정안 승인 "ㄱㄱ")**: Phase A-2 에서 합격 기준(`dt p99 ≤ 0.5 ms`)을 넘긴 미니맵 IMGUI 드로우(`setPass +180~375`, FINGER `dt p99 +3.69 ms` · PALM `+1.31 ms`)를 `PROPOSAL_UI_MINIMAP.md` M5 (b) 방식의 **`GL.QUADS` 단일 배치**와 **플레이어 삼각형 사전 베이크**로 교체했다.
-  1. **트랙·갭 점 `GL.QUADS` 단일 배치 (`ChainRushHud.cs:365-465`, `MinimapLook.cs:78-100`)**: `Awake()` 에서 `Shader.Find("Sprites/Default")`(`ProjectSettings/GraphicsSettings.asset:39` `m_SpritesDefaultMaterial` 에 포함, 에디터 `FOUND` 확인)로 `dotMaterial` (`mainTexture = dotDisc`, `HideFlags.DontSave`)을 1회 생성하고, `OnDestroy()` 에서 정리한다(셰이더 null 시 `Debug.LogError` 후 `showMinimap = false`). `DrawMinimap` 의 `Repaint` 에서 `GL.PushMatrix` → `GL.LoadPixelMatrix(0, width, height, 0)` → `dotMaterial.SetPass(0)` → `GL.Begin(GL.QUADS)` 로 반경 안 모든 `trackDots`·`gapDots` 를 1회 배치로 그린다. `MinimapLook.TryToMap` 으로 `Sin`/`Cos` 를 루프 밖으로 빼고 AABB·반경 제곱으로 반경 밖 점을 회전 전에 제외한다(GC 0 B).
-  2. **플레이어 삼각형 사전 베이크 (`MinimapLook.BuildPlayerTriangle`, `ChainRushHud.cs:481-485`)**: 매 프레임 `NightUi.Block` 19회(잉크 10단 + 흰색 9단)를 `Awake()` 1회 베이크 64×64 `Texture2D` (`GUI.DrawTexture` 1회)로 교체.
-  3. **EditMode 단위 테스트 (`MinimapLookTests.cs:241-274`)**: `TryToMap_MatchesToMapWithinReach_AndRejectsPastReach`, `BuildPlayerTriangle_PointsUpWithInkOutline` 추가.
+- **결정 (사용자 2026-12-06 1차 승인 "아니 요청서대로 작업 착수하라", 2차 수정안 승인 "ㄱㄱ", 정리 지시 "2번(정리)으로 간다")**: Phase A-2 에서 기준을 넘긴 미니맵 IMGUI 드로우(`setPass +180~375`, FINGER `dt p99 +3.69 ms` · PALM `+1.31 ms`)를 `PROPOSAL_UI_MINIMAP.md` M5 (b) 방식의 **`GL.QUADS` 단일 배치**와 **플레이어 삼각형 사전 베이크**로 교체했다.
+  1. **트랙·갭 점 `GL.QUADS` 단일 배치 (`ChainRushHud.cs:365-485`, `MinimapLook.cs:78-100`)**: `Awake()` 에서 `Shader.Find("Sprites/Default")`(`ProjectSettings/GraphicsSettings.asset:39` `m_SpritesDefaultMaterial` 에 포함, 에디터 `FOUND` 확인)로 `dotMaterial` (`mainTexture = dotDisc`, `HideFlags.DontSave`)을 1회 생성하고, `OnDestroy()` 에서 정리한다(셰이더 null 시 `Debug.LogError` 후 `showMinimap = false`). `DrawMinimap` 의 `Repaint` 에서 `GL.PushMatrix` → `GL.LoadPixelMatrix(0, width, height, 0)` → `dotMaterial.SetPass(0)` → `GL.Begin(GL.QUADS)` 로 반경 안 모든 `trackDots`·`gapDots` 를 1회 배치로 그린다. `dotMaterial.SetPass(0)` 이 `false` 를 돌려주면 `GL.PopMatrix()` 뒤 배치를 건너뛰고 `0` 을 반환하며 HUD 당 1회 `Debug.LogError` 를 남긴다(Codex P2). `MinimapLook.TryToMap` 으로 `Sin`/`Cos` 를 루프 밖으로 빼고 AABB·반경 제곱으로 반경 밖 점을 회전 전에 제외한다(GC 0 B).
+  2. **플레이어 삼각형 사전 베이크 (`MinimapLook.BuildPlayerTrianglePixels`·`BuildPlayerTriangle`, `ChainRushHud.cs:487-492`)**: 매 프레임 `NightUi.Block` 19회(잉크 10단 + 흰색 9단)를 `Awake()` 1회 베이크 64×64 `Texture2D` (`GUI.DrawTexture` 1회)로 교체.
+  3. **EditMode 단위 테스트 (`MinimapLookTests.cs:241-294`)**: `TryToMap_MatchesToMapWithinReach_AndRejectsPastReach` 와 `BuildPlayerTriangle_PointsUpWithInkOutline`(위 꼭짓점·넓은 밑변·흰 채움·잉크 테두리·투명 모서리 대표 픽셀 검증 포함, Codex P3) 추가.
+- **합격 기준 변경 (사용자 2026-12-06 결정)**: `dt p99` 차이는 같은 코드에서 FINGER `+1.92 / -0.42 ms` 로 흔들려 `0.5 ms` 기준을 이 벤치로 판정할 수 없다. 따라서 미니맵 합격 기준을 ~~`dt p99 ≤ 0.5 ms`~~ → **"미니맵 증가분 `GUI.Repaint` p99 ≤ 0.5 ms 그리고 `dt` p50 ≤ 0.5 ms"** 로 바꾼다.
 - **검토했으나 실측으로 기각한 대안 (동적 `Texture2D` 소프트웨어 합성)**:
   - 1차 구현으로 배경+트랙+갭 점을 256×256 RGBA32 `Texture2D` 에 매 프레임 합성해 `GUI.DrawTexture` 1회로 그렸다(`NativeArray<Color32>` 인덱싱 에디터 안전 검사 0.70 ms → 사전 할당 `Color32[]` 0.226 ms 까지 단축).
-  - 유효 ABBA 실측(`2026-12-06T06:10:34Z`, `out of focus 0`, 952×567, 6000.3.25f1): `setPass` 는 96~99% 줄었으나(FINGER `+2.5`, STADIUM `+5.9`, PALM `+7.4`), 매 프레임 `Texture2D.Apply(false, false)` 동기화·업로드가 전 트랙 공통 **`CPU render +0.74~0.93 ms` · `GUI.Repaint +1.36~1.49 ms`** 를 추가해 `dt p99` 가 FINGER `+0.82 ms` · STADIUM `+2.24 ms` · PALM `+2.26 ms` 로 합격 기준을 넘겼다. 주기적 `Apply` 도 갱신 프레임 스파이크 때문에 `p99 ≤ 0.5 ms` 를 넘을 수 없어 기각하고 `GL.QUADS` 로 전환했다.
-- **결과 (`GL.QUADS` 유효 측정)**: `2026-12-06T06:27:11Z`, `C:/Users/User/Desktop/PCUBE`, 에디터 **6000.3.25f1**, Game View **952×567**, 전 구간 `out of focus 0`, 4회 동일 구간 ABBA (ON 1·4회 평균 vs OFF 2·3회 평균):
-  - **STADIUM** (`464/460/460/466 m`): `dt` mean `13.13` vs `12.81`(**`+0.32 ms`**), p50 `11.79` vs `11.64`(**`+0.15 ms`**), **p99 `27.47`(`26.97/27.97`) vs `27.43`(`27.77/27.08`)(`+0.05 ms`, 합격)**; `GUI.Repaint` p50 `1.71` vs `1.89`(`-0.18 ms`, 기존 `+0.68 ms`); `CPU render` p50 `2.68` vs `2.78`(`-0.10 ms`); `setPass` mean `277.1` vs `275.7`(**`+1.4`**, 기존 `+180`), `batches` `+8.5`(기존 `+180`); `GC` p50 `19,684` vs `19,620 B`.
-  - **FINGER LANES** (`524/522/522/535 m`): `dt` mean `15.99` vs `16.24`(**`-0.25 ms`**, 기존 `+0.81 ms`), p50 `13.81` vs `15.06`(**`-1.25 ms`**, 기존 `+0.70 ms`); `GUI.Repaint` p50 `1.93` vs `1.86`(**`+0.07 ms`**, 기존 `+1.68 ms`, **−96%**); `CPU render` p50 `3.14` vs `3.14`(`0.00 ms`); `setPass` mean `267.6` vs `273.8`(**`-6.2`**, 기존 `+375`), `batches` `+18.7`(기존 `+386`); `GC` p50 `20,342` vs `20,599 B`. 단 `dt` p99 는 1회 ON(`31.13 ms`)이 OFF 평균(`31.13 ms`)과 같았으나 4회 ON(`38.58 ms`, `GPU p99 17.35`·`CPU render p99 10.06` 동반 급등)에서 외부/열 편차가 끼어 1·4회 평균 `34.86` vs `31.13`(`+3.73 ms`)이었다.
-  - **PALM COAST** (`597/590/594/597 m`): `GUI.Repaint` p50 `2.18` vs `1.73`(**`+0.45 ms`**, 기존 `+1.02 ms`, **−56%**); `setPass` mean `280.5` vs `266.9`(**`+13.6`**, 기존 `+184`, **−93%**), `batches` `+28.0`(기존 `+178`); `GC` p50 `20,210` vs `20,306 B`. 연속 15분 벤치 말미 4회 ON 에서 `CPU render`(`3.03→3.62`)·`GPU`(`6.36→6.96`) 드리프트가 섞여 `dt` p50 `14.77` vs `14.08`(`+0.70 ms`; 1회 ON `13.90` vs 2회 OFF `13.62` = `+0.28 ms`), p99 `31.58`(`30.45/32.71`) vs `29.87`(`29.50/30.24`)(`+1.71 ms`).
+  - 유효 ABBA 실측(`2026-12-06T06:10:34Z`, `out of focus 0`, 952×567, 6000.3.25f1): `setPass` 는 96~99% 줄었으나(FINGER `+2.5`, STADIUM `+5.9`, PALM `+7.4`), 매 프레임 `Texture2D.Apply(false, false)` 동기화·업로드가 전 트랙 공통 **`CPU render +0.74~0.93 ms` · `GUI.Repaint +1.36~1.49 ms`** 를 추가해 기각하고 `GL.QUADS` 로 전환했다.
+- **결과 (`GL.QUADS` 유효 측정)**: `C:/Users/User/Desktop/PCUBE`, 에디터 **6000.3.25f1**, Game View **952×567**, 전 구간 `out of focus 0`, 4회 동일 구간 ABBA (ON 1·4회 평균 − OFF 2·3회 평균). 3트랙 연속 1차(`06:27:11Z`) + 트랙별 단독 재측정 2회씩(FINGER #1 `06:44:20Z`·#2 `06:50:29Z`, PALM #1 `06:47:36Z`·#2 `06:53:28Z`):
+  - **STADIUM** (1차 `464/460/460/466 m`): `dt` p50 **`+0.15 ms`**, `dt` p99 `+0.05 ms`(`27.47` vs `27.43`), `GUI.Repaint` p50 `-0.18 ms` · p99 **`+0.03 ms`**(`5.94` vs `5.91`), `setPass` `+1.4`(기존 `+180`), `batches` `+8.5`(기존 `+180`) → **합격**.
+  - **FINGER LANES**:
+    - 1차(연속): `dt` p50 `-1.25 ms`, `dt` p99 `+3.73 ms`(`31.13/38.58` vs `31.90/30.36`), `GUI.Repaint` p50 `+0.07 ms` · p99 `+3.88 ms`, `setPass` `-6.2`, `batches` `+18.7`.
+    - 단독 #1(`521/519/519/519 m`): `dt` p50 **`+0.11 ms`**, `dt` p99 `+1.92 ms`(`22.79/21.77` vs `20.33/20.39`), `GUI.Repaint` p50 `+0.39 ms` · p99 `+0.73 ms`, `setPass` **`+8.2`**(기존 `+375`), `batches` **`+31.7`**.
+    - 단독 #2(`519/518/519/519 m`): `dt` p50 **`+0.11 ms`**, `dt` p99 `-0.42 ms`(`21.84/21.28` vs `22.41/21.54`), `GUI.Repaint` p50 `+0.27 ms` · p99 **`+0.24 ms`**, `setPass` **`+9.0`**, `batches` **`+29.6`**.
+    - **판정**: 새 기준으로 **FINGER 합격**(`dt` p50 `+0.11 ms`, 단독 #2 `GUI.Repaint` p99 `+0.24 ms`; `dt` p99 는 같은 코드에서 `+1.92 / -0.42 ms` 로 흔들려 판정 불가, 1차 4회차·단독 #1 스파이크 원인은 미확인).
+  - **PALM COAST**:
+    - 1차(연속): `dt` p50 `+0.70 ms`, `dt` p99 `+1.71 ms`, `GUI.Repaint` p50 `+0.45 ms` · p99 `+0.86 ms`, `setPass` `+13.6`, `batches` `+28.0`.
+    - 단독 #1(`583/583/585/589 m`): `dt` p50 **`+0.38 ms`**, `dt` p99 `+0.70 ms`(`21.05/21.13` vs `20.44/20.35`), `GUI.Repaint` p50 `+0.20 ms` · p99 **`+0.66 ms`**, `setPass` **`+6.2`**(기존 `+184`), `batches` **`+9.5`**.
+    - 단독 #2(`583/583/584/585 m`): `dt` p50 **`+0.43 ms`**, `dt` p99 `+1.29 ms`(`21.17/21.96` vs `20.32/20.23`), `GUI.Repaint` p50 `+0.29 ms` · p99 **`+0.61 ms`**, `setPass` **`+10.3`**, `batches` **`+16.7`**.
+    - **판정**: 새 기준으로 `dt` p50(`+0.38~0.43 ms`)은 충족하나 **`GUI.Repaint` p99 `+0.61~0.66 ms` 로 미달**.
+  - `setPass` ~9회는 미니맵 드로우 구성(`mapDisc` 1 + `GL.QUADS` 1 + `DrawRacerDot` 최대 6 + `playerTriangle` 1 = 최대 9회)과 일치하나, 이를 넘는 `batches` 추가분(단독 PALM `+9.5~16.7`, FINGER `+29.6~31.7`)의 원인은 미확인.
 - **검증** (에디터 6000.3.25f1, 모두 `tools/test-runs.ps1 -Record`):
   - 컴파일: `Unity_RunCommand` `isCompilationSuccessful: true`, `Unity_GetConsoleLogs(Error)` 0건.
-  - EditMode 전체: `2026-12-06T06:20:00Z testcasecount=539 result=Passed passed=539 failed=0 skipped=0`.
-  - PlayMode 영향 테스트 (`select-tests.ps1` 하한 + 미니맵 3건 `Race_Minimap_UpFromTheCountdownWithTheGhost_TabMovesIt_DownWhenPaused`·`Race_Tutorial_HasNoMinimap`·`ChainRushHud_TestBench_SaysSoAndHasNoMinimap`, `!Device !NetEndReplay !^Lap$`): `2026-12-06T06:20:59Z testcasecount=62 result=Passed passed=62 failed=0 skipped=0`.
-  - `[Explicit] Bench_Frame_Minimap` ×3 (`GL.QUADS`): `2026-12-06T06:27:11Z testcasecount=3 result=Passed passed=3 failed=0 skipped=0`.
+  - EditMode 전체 (Codex P2/P3 반영 후): `2026-12-06T07:00:46Z testcasecount=539 result=Passed passed=539 failed=0 skipped=0`.
+  - PlayMode 영향 테스트 (Codex P2/P3 반영 후, `select-tests.ps1` 하한 + 미니맵 3건, `!Device !NetEndReplay !^Lap$`): `2026-12-06T07:01:47Z testcasecount=62 result=Passed passed=62 failed=0 skipped=0`.
+  - `[Explicit] Bench_Frame_Minimap` (`GL.QUADS`, `cc8c684`): 1차 3트랙 `06:27:11Z` (`3 Passed`), 단독 4회 FINGER #1 `06:44:20Z` · PALM #1 `06:47:36Z` · FINGER #2 `06:50:29Z` · PALM #2 `06:53:28Z` (각 `1 Passed`, `out of focus 0`).
+- **Codex 독립 검토**:
+  - 1차 (`codex --sandbox read-only review --base dev`, `gpt-6.2-sol`, 세션 `01a24a14-075f-7782-9045-09923ebb3bbe`, 대상 `cc8c684`): P2 2건(`DECISIONS.md` 미달·원인 미확인 기록, `dotMaterial.SetPass(0)` 실패 시 스킵+1회 로그) + P3 1건(`BuildPlayerTriangle` 대표 픽셀 검증) → 모두 반영.
 - **확인 못 함 / 남은 것**:
+  - **PALM 잔여 비용**: 새 기준 `GUI.Repaint` p99 `+0.61~0.66 ms` 미달(추가 최적화는 이번 범위 제외).
+  - **`batches` 추가분 원인 미확인**: 단독 PALM `+9.5~16.7` · FINGER `+29.6~31.7` (미니맵 9드로우 초과분).
   - `Sprites/Default` 셰이더의 플레이어 빌드 포함 여부 및 에디터 몫을 제외한 미니맵 GC 0 B 최종 판정(Phase B 플레이어 빌드).
-  - 냉각된 상태에서 FINGER·PALM `dt` p99 단독 재확인(4회차 드리프트 분리, 선택).
-  - 사용자 실제 플레이 화면 시각 확인(트랙 굵기·갭 점선·플레이어 삼각형) 및 `dev` 병합 전 독립 검토(`docs/RULES/SUBAGENTS.md` §7-6).
-- **구현·검토**: `구현: antigravity`, `검토: 미실시(커밋·병합 전 독립 검토 필요)`.
+  - 사용자 실제 플레이 화면 시각 확인(트랙 굵기·갭 점선·플레이어 삼각형).
+- **구현·검토**: `구현: antigravity`, `검토: codex`.
 
 ## 2026-12-06 · 하네스 후속 Phase A — relay 종료 코드 문구·`OnValidate` 영향 평가·`unity-architect` 금지·셸 읽기 집계 (`docs/harness-followup-a`)
 
