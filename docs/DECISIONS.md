@@ -21,8 +21,21 @@
 - **검토했으나 버린 대안**: ① 기존대로 늘 사용자에게 묻기 — 소진이 잦아지면 `검토: 없음` 병합이 쌓여 독립 검토가 사라진다. ② 같은 계열 리뷰(Claude 구현에 `unity-reviewer`)로 대신 — 교차 검토 원칙(구현 계열은 검토자가 아니다)에 어긋난다. ③ `검토:` 줄에 `claude (Codex 소진 대체)` 같은 새 표기 — `tools/hooks/session-start.ps1:38-42` 의 `ConvertTo-ReviewNames` 가 `(` 앞만 읽어 통과는 하지만 표기 규칙을 두 곳에 늘리게 되어 본문 기록으로 둔다.
 - **문서 검증**: `git diff --name-only dev...HEAD` 는 `docs/DECISIONS.md`·`docs/RULES/SUBAGENTS.md` 뿐. 바꾼 줄의 § 참조(§7-5 "Codex 가 실패하면 시끄럽게"·"쓰는 곳"·"리뷰 규모", §7-6 교차 검토 표·"자동 중계")와 경로(`.claude/agents/unity-reviewer.md`, `tools/agent-relay.ps1`, `tools/hooks/session-start.ps1`)가 실제 제목·파일로 해석된다. `docs/RULES/BRANCHING.md:43-44`(값 `claude`·`codex`·`antigravity`·`사용자`, `구현:` 에 없는 이름 하나 이상)와 `tools/hooks/session-start.ps1:34-48`·`:126-130`(`검토:` 로 시작하는 줄이 정확히 하나, 이름 집합 검사)에 맞는다 — 둘 다 고치지 않았다.
 - **확인 못 한 것**: 실제 Codex 사용량 소진 때의 에러 원문. 2026-11-14 "Codex 샌드박스 계약" 은 소진을 가짜(status 1·빈 메시지)로만 재현했다 — 소진이 빈 결과로만 나타나면 원문으로 확인할 수 없어 이 대체 룰을 쓰지 못하고 사용자에게 묻는다.
+- **구현·검토**: `구현: claude`, `검토: antigravity` (+ 보호 하네스 파일 사용자 최종 승인 2026-12-06 "진행").
 
----
+## 2026-12-06 · 하네스 후속 Phase B — `tools/select-tests.ps1` 매핑 2건 보강 (`fix/select-tests-phase-b`)
+
+- **결정 (사용자 2026-12-06 "진행하라" — `docs/PROPOSAL_HARNESS_FOLLOWUP.md` Phase B)**: 메인 작업 트리에서 `tools/select-tests.ps1` 의 누락 테스트 매핑 2건을 보강했다(`Assets/`·`Packages/`·`ProjectSettings/` 무변경, Tier 표 대상 외).
+  1. `tools/select-tests.ps1:82-83`: 묶여 있던 `Track/(LapCounter|TrackDefinition)\.cs$` 행을 `Track/LapCounter\.cs$` 와 `Track/TrackDefinition\.cs$` 로 분리하고, `LapCounter.cs` 행에만 `ChainRushBotRaceTests`(`ChainRushBotRaceTests.cs:462` 가 `world.Circuit.Laps` 참조)를 추가했다.
+  2. `tools/select-tests.ps1:53,65`: `^Assets/_Project/Data/TrackLook_` 와 `Race/TrackLook\.cs$` 두 행의 `Tests` 배열에 `ChainRushFlowTests.Race_SkywayHighway_ClosesBothEndsAndJoinsRampsWithoutInteriorGuards(\(|$)` (`ChainRushFlowTests.cs:1322`)를 추가했다.
+- **이유**: `docs/PROPOSAL_HARNESS_FOLLOWUP.md` 1절 3번에 정리된 누락 매핑 2건 해소. `LapCounter` 만 바꿨을 때 `ChainRushBotRaceTests` 가 빠지고, `TrackLook` 만 바꿨을 때 SKYWAY 고가 테스트가 빠지던 공백을 메웠다.
+- **검증 (문서·도구 검증, CLAUDE.md §9-2)**:
+  - `tools/select-tests.ps1 -Range 08194c7~1..08194c7` (`LapCounter.cs`·`TrackDefinition.cs` 변경 커밋): `LapCounter.cs` 에 `ChainRushBotRaceTests` 포함, `TrackDefinition.cs` 에는 미포함(분리 확인).
+  - `tools/select-tests.ps1 -Range 1fd3d76~1..1fd3d76` (`Race/TrackLook.cs` 변경 커밋, `ChainRushFlowTests` 전체 선택에 가리지 않는 범위): 최종 `groupNames` 에 `^ProtoHarness.Tests.PlayMode.ChainRushFlowTests.Race_SkywayHighway_ClosesBothEndsAndJoinsRampsWithoutInteriorGuards(\(|$)` 출력 확인.
+  - `tools/select-tests.ps1 -Range 39b39d8~1..39b39d8` (`TrackLook_*.asset` 3종 변경 커밋): 3종 모두 동일 메서드 필터가 `groupNames` 에 포함됨 확인.
+- **Codex 독립 검토**: `codex --sandbox read-only review` (`gpt-6.2-sol`, 노력: config `high`, 세션 `01a24a40-212e-73f3-8923-39bcf3ceb3ce`): P1/P2 0건, P3 1건(`DECISIONS.md` 의 `TrackLook.cs` 검증 범위를 `89fdba9` 대신 메서드 필터가 가리지 않는 `1fd3d76` 으로 교체) → 반영 완료.
+- **남은 것**: 없음 (`docs/PROPOSAL_HARNESS_FOLLOWUP.md` Phase B 완료; Phase C 보류·관측 목록은 별도).
+- **구현·검토**: `구현: antigravity`, `검토: codex`.
 
 ## 2026-12-06 · 미니맵 IMGUI 드로우 최적화 — `GL.QUADS` 단일 배치 + 삼각형 사전 베이크 (`feature/perf-minimap-texture`)
 
