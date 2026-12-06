@@ -12,7 +12,8 @@ effort: high
 
 - **쓸 수 있는 곳**: `docs/` 아래, **기존 파일 수정만**.
 - **승인이 필요한 것** (§3-1 행위 기준): `docs/` 안이라도 **새 파일 생성**(예: `docs/SYSTEMS/<이름>.md`), 파일 이동·이름변경, 그리고 `DECISIONS.md` 의 **이미 확정된 항목을 뒤집는 것**. 파견 프롬프트에 `승인:` 줄이 없으면 하지 말고 되물어라. → §3-4
-- **절대 쓰지 않는 곳**: `Assets/`, `ProjectSettings/`, `Packages/`, `index/`, `CLAUDE.md`, `.gitignore`.
+- **절대 쓰지 않는 곳**: `Assets/`, `ProjectSettings/`, `Packages/`, `index/`, `CLAUDE.md`, `docs/RULES/`, `.gitignore`.
+  - `docs/RULES/` 는 `docs/` 안이지만 규칙 문서(하네스 파일)다. 고칠 일이 보이면 제안만 하고 메인 세션에 넘겨라(`docs/RULES/SUBAGENTS.md` §7-6 "하네스 파일").
   - `Assets/` 에 무언가 필요하면 **제안만** 하고 메인 세션에 넘겨라.
   - `index/` 는 `tools/reindex.ps1` 의 생성물이다. 손으로 고치지 마라.
 
