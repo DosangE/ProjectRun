@@ -2021,6 +2021,29 @@ namespace ProtoHarness.Tests.PlayMode
             });
         }
 
+        // Every track the lobby offers races under its own look's light (user 2026-11-30, all five tracks lit by their
+        // look): the saved entry's real TrackLook asset, not a test look, reaches the race scene's sun and ambient.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Race_EveryLobbyTrack_LightsTheRaceWithItsLooksOwnLight(
+            [Values("STADIUM", "SKYWAY LOOP", "FINGER LANES", "PALM COAST", "SUMMIT DROP")] string title)
+        {
+            RaceSetup setup = default;
+            yield return Load(LobbyPath, loaded => setup = LobbyLapSetup(Find<LobbyMenu>(loaded), title, SpeedClass.Fast, runner));
+            TrackLook look = setup.Look;
+            Assert.That(look.OwnLight, Is.True, $"{look.name} has its own light.");
+            RaceAssembler assembler = null;
+            yield return LoadLapRace(setup, TestRecords(), ghosts, loaded => assembler = loaded);
+            Light sun = RenderSettings.sun;
+            Assert.That(sun, Is.Not.Null, "The race scene has a sun (Lighting > Sun Source).");
+            Assert.That(sun.gameObject.scene, Is.EqualTo(assembler.gameObject.scene), "The sun is the race scene's.");
+            Assert.That(sun.color, Is.EqualTo(look.SunColor), $"The sun is {look.name}'s colour.");
+            Assert.That(sun.intensity, Is.EqualTo(look.SunIntensity), $"The sun is {look.name}'s intensity.");
+            Assert.That(RenderSettings.ambientMode, Is.EqualTo(UnityEngine.Rendering.AmbientMode.Trilight));
+            Assert.That(RenderSettings.ambientSkyColor, Is.EqualTo(look.AmbientSky), $"The ambient overhead is {look.name}'s.");
+            Assert.That(RenderSettings.ambientEquatorColor, Is.EqualTo(look.AmbientEquator), $"The ambient from the sides is {look.name}'s.");
+            Assert.That(RenderSettings.ambientGroundColor, Is.EqualTo(look.AmbientGround), $"The ambient from below is {look.name}'s.");
+        }
+
         private static readonly Color LookSun = new Color(0.9f, 0.6f, 0.3f, 1f);
         private static readonly Color LookAmbientSky = new Color(0.2f, 0.7f, 0.4f, 1f);
         private static readonly Color LookAmbientEquator = new Color(0.6f, 0.3f, 0.5f, 1f);

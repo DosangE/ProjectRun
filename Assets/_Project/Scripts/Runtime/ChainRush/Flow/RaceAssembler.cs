@@ -107,13 +107,15 @@ namespace ProtoHarness.ChainRush.Flow
                 StopAssembling("a bot race needs opponents.");
                 return;
             }
-            // An opponent's world has nothing to show from its own camera or hear through its own listener, even when it
-            // fails to assemble below: two AudioListeners log on every frame they are both on.
+            // An opponent's world has nothing to show from its own camera, hear through its own listener or light with its
+            // own sun, even when it fails to assemble below: two AudioListeners log on every frame they are both on, and a
+            // copy's sun beside the player's lights the player's world twice until Start hides the rest.
             if (setup.IsOpponentWorld)
                 foreach (GameObject root in gameObject.scene.GetRootGameObjects())
                 {
                     foreach (AudioListener listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
                     foreach (Camera camera in root.GetComponentsInChildren<Camera>(true)) camera.enabled = false;
+                    foreach (Light lamp in root.GetComponentsInChildren<Light>(true)) lamp.enabled = false;
                 }
             // Only what the simulation can race today: multi is locked in the lobby.
             if (setup.Mode == RaceMode.Multi)

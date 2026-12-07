@@ -194,6 +194,31 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(roads, Is.GreaterThan(0), "The player's world draws the road.");
         }
 
+        // An opponent's world lights nothing from the moment it is loaded (sceneLoaded: after its Awake, before the Start
+        // that hides the rest), as its camera and listener: a copy's sun on beside the player's would light the player's
+        // world twice for as long as it stays on.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Race_WithThreeOpponents_EachWorldHasItsLightsOffOnceLoaded()
+        {
+            var lightsOnLoad = new List<int>();
+            UnityEngine.Events.UnityAction<Scene, LoadSceneMode> loaded = (scene, mode) =>
+            {
+                if (mode == LoadSceneMode.Additive && scene.name == RaceLaunch.RaceScene) lightsOnLoad.Add(EnabledLights(scene));
+            };
+            SceneManager.sceneLoaded += loaded;
+            try
+            {
+                yield return LoadRace(Setup(RaceMode.Bots).WithOpponents(Profile("Beta"), Profile("Theta"), Profile("Delta")));
+            }
+            finally
+            {
+                SceneManager.sceneLoaded -= loaded;
+            }
+            Assert.That(lightsOnLoad.Count, Is.EqualTo(3), "Every opponent's world was loaded.");
+            for (int i = 0; i < lightsOnLoad.Count; i++)
+                Assert.That(lightsOnLoad[i], Is.EqualTo(0), "Opponent copy " + i + " had lights on once loaded.");
+        }
+
         // An opponent's world that fails to assemble itself (here its runner's look does not fit the runner model, so the
         // copy's RaceAssembler refuses it and switches its game off) must stop the race, loudly, as every other failure to
         // assemble does: no field, no count-in, and the copies already loaded go away.
