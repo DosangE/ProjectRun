@@ -352,6 +352,320 @@ namespace ProtoHarness.Tests.PlayMode
             Debug.Log($"BotBench Trace {track} {difficulty}: botTicks={world.Game.Tick}, ghostTicks={(ghost == null ? 0 : ghost.Count)}, file={path}.");
         }
 
+        // Phase B diagnosis: classify every contact swing break in the 16 Normal/Hard races (draft boost, draft charge,
+        // mutual swing, or other no-draft; main road vs shortcut) and check shortcut usage including ShortcutBot solo.
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Diagnose_RaceBreaksAndShortcuts()
+        {
+            var difficulties = new[] { BotDifficulty.Normal, BotDifficulty.Hard };
+            var tracks = new[] { "SummitDrop", "Stadium" };
+            int totalBreaks = 0, totalDraftBoost = 0, totalDraftCharge = 0, totalMutualSwing = 0, totalOther = 0;
+            int totalOnShortcut = 0, totalOnMain = 0;
+            foreach (BotDifficulty difficulty in difficulties)
+            {
+                foreach (string track in tracks)
+                {
+                    int cBreaks = 0, cDraftBoost = 0, cDraftCharge = 0, cMutualSwing = 0, cOther = 0, cShortcut = 0, cMain = 0;
+                    int shortcutEntries = 0, shortcutSecondSwings = 0, shortcutExitsWithoutSecond = 0;
+                    for (int seed = 1; seed <= 4; seed++)
+                    {
+                        RaceWorld player = null;
+                        RaceField field = null;
+                        yield return RaceBotTests.LoadRace(track, difficulty, true, seed, (w, f) => { player = w; field = f; });
+                        field.DraftEnabled = true;
+                        field.CatchupEnabled = true;
+                        var worlds = new[] { player, field.Opponents[0], field.Opponents[1], field.Opponents[2] };
+                        for (int i = 0; i < 4; i++)
+                        {
+                            IInputSource source = RaceBotTests.InputFor(worlds[i], difficulty);
+                            worlds[i].Game.SetInputSource(source);
+                            if (source is RaceBot bot) bot.Observe(field, i);
+                        }
+                        player.Game.StartRun();
+                        var seenBreaks = new int[4];
+                        var prePos = new Vector3[4];
+                        var preBranch = new int[4];
+                        var preS = new double[4];
+                        var preDraftBoost = new int[4];
+                        var preDraftCharge = new int[4];
+                        var preSwing = new int[4];
+                        var inShortcut = new bool[4];
+                        var sawSecondSwing = new bool[4];
+                        var prevBranch = new[] { -1, -1, -1, -1 };
+                        var shortcutBreakBuckets = new System.Collections.Generic.Dictionary<int, int>();
+                        var draftBoostBuckets = new System.Collections.Generic.Dictionary<int, int>();
+                        for (int tick = 0; tick < TickLimit && player.Game.IsRunning; tick++)
+                        {
+                            for (int i = 0; i < 4; i++)
+                            {
+                                prePos[i] = worlds[i].Player.transform.position;
+                                worlds[i].Game.Track.Locate(prePos[i], out TrackCoord c, out int b);
+                                preS[i] = c.S;
+                                preBranch[i] = b;
+                                RacerState r = worlds[i].Game.Racer;
+                                preDraftBoost[i] = r.DraftBoostTicks;
+                                preDraftCharge[i] = r.DraftChargeTicks;
+                                preSwing[i] = r.SwingTicks;
+                            }
+                            RaceBotTests.StepField(field);
+                            for (int i = 0; i < 4; i++)
+                            {
+                                Vector3 postPos = worlds[i].Player.transform.position;
+                                int now = field.ContactSwingBreaks(i);
+                                if (now > seenBreaks[i])
+                                {
+                                    int delta = now - seenBreaks[i];
+                                    seenBreaks[i] = now;
+                                    // Contact resolves after movement (RaceField.cs:218); use post-tick nearest racer as heuristic.
+                                    int partner = -1;
+                                    float bestDist = float.MaxValue;
+                                    for (int j = 0; j < 4; j++)
+                                    {
+                                        if (j == i) continue;
+                                        float dist = Vector3.Distance(postPos, worlds[j].Player.transform.position);
+                                        if (dist < bestDist) { bestDist = dist; partner = j; }
+                                    }
+                                    bool boost = preDraftBoost[i] > 0 || (partner >= 0 && preDraftBoost[partner] > 0);
+                                    bool charge = !boost && (preDraftCharge[i] > 0 || (partner >= 0 && preDraftCharge[partner] > 0));
+                                    bool mutual = !boost && !charge && partner >= 0 && preSwing[partner] > 0;
+                                    cBreaks += delta;
+                                    if (boost) cDraftBoost += delta;
+                                    else if (charge) cDraftCharge += delta;
+                                    else if (mutual) cMutualSwing += delta;
+                                    else cOther += delta;
+                                    if (preBranch[i] >= 0) cShortcut += delta; else cMain += delta;
+                                    int bucket = (int)(Math.Floor(preS[i] / 50d) * 50d);
+                                    shortcutBreakBuckets[bucket] = (shortcutBreakBuckets.TryGetValue(bucket, out int cnt) ? cnt : 0) + delta;
+                                    if (boost) draftBoostBuckets[bucket] = (draftBoostBuckets.TryGetValue(bucket, out int bcnt) ? bcnt : 0) + delta;
+                                }
+                                worlds[i].Game.Track.Locate(postPos, out TrackCoord postC, out int postB);
+                                if (postB >= 0 && prevBranch[i] < 0)
+                                {
+                                    shortcutEntries++;
+                                    inShortcut[i] = true;
+                                    sawSecondSwing[i] = false;
+                                }
+                                else if (inShortcut[i] && postB >= 0)
+                                {
+                                    if (worlds[i].Game.Racer.SwingTicks > 0 && preSwing[i] == 0) sawSecondSwing[i] = true;
+                                }
+                                else if (inShortcut[i] && postB < 0)
+                                {
+                                    if (worlds[i].Game.Racer.SwingTicks > 0 && preSwing[i] == 0) sawSecondSwing[i] = true;
+                                    if (sawSecondSwing[i]) shortcutSecondSwings++;
+                                    else shortcutExitsWithoutSecond++;
+                                    inShortcut[i] = false;
+                                }
+                                prevBranch[i] = postB;
+                            }
+                            if (tick % 200 == 0) yield return null;
+                        }
+                        Assert.That(player.Game.HasFinished, Is.True, $"Diagnose_RaceBreaksAndShortcuts did not finish {track} {difficulty} seed={seed}.");
+                        var buckets = new System.Text.StringBuilder();
+                        foreach (var kv in shortcutBreakBuckets) buckets.Append($"s{kv.Key}:{kv.Value} ");
+                        var dbBuckets = new System.Text.StringBuilder();
+                        foreach (var kv in draftBoostBuckets) dbBuckets.Append($"s{kv.Key}:{kv.Value} ");
+                        if (buckets.Length > 0)
+                            Debug.Log($"BotDiag Breaks {track} {difficulty} seed={seed}: all=[{buckets.ToString().Trim()}], draftBoost=[{dbBuckets.ToString().Trim()}]");
+                    }
+                    totalBreaks += cBreaks; totalDraftBoost += cDraftBoost; totalDraftCharge += cDraftCharge;
+                    totalMutualSwing += cMutualSwing; totalOther += cOther;
+                    totalOnShortcut += cShortcut; totalOnMain += cMain;
+                    Debug.Log($"BotDiag BreaksSummary {track} {difficulty}: total={cBreaks}, draftBoost={cDraftBoost}, draftCharge={cDraftCharge}, mutualSwing={cMutualSwing}, otherNoDraft={cOther}, onShortcut={cShortcut}, onMain={cMain}, shortcutEntries={shortcutEntries}, extraSwingStarts={shortcutSecondSwings}, exitsNoExtraSwing={shortcutExitsWithoutSecond}.");
+                }
+            }
+            Debug.Log($"BotDiag BreaksGrandTotal (16 races): total={totalBreaks}, draftBoost={totalDraftBoost}, draftCharge={totalDraftCharge}, mutualSwing={totalMutualSwing}, otherNoDraft={totalOther}, onShortcut={totalOnShortcut}, onMain={totalOnMain}.");
+
+            // ShortcutBot solo check on tracks with shortcuts.
+            foreach (string track in new[] { "SummitDrop", "FingerLanes" })
+            {
+                RaceWorld world = null;
+                yield return RaceBotTests.LoadRace(track, BotDifficulty.Normal, false, 0, (w, _) => world = w);
+                var sbot = new ShortcutBot(world.Game, world.Player, world.Circuit.Definition);
+                world.Game.SetInputSource(sbot);
+                world.Game.StartRun();
+                for (int tick = 0; tick < TickLimit && world.Game.IsRunning; tick++)
+                {
+                    world.Game.StepTick(sbot);
+                    if (tick % 200 == 0) yield return null;
+                }
+                Assert.That(world.Game.HasFinished, Is.True, $"ShortcutBot did not finish {track}.");
+                Debug.Log($"BotDiag ShortcutBot {track}: finished={world.Game.HasFinished}, ticks={world.Game.Tick}, taken={sbot.Taken}, missed={sbot.Missed}.");
+            }
+        }
+
+        // Phase B diagnosis: trace SummitDrop Hard 4-bot spread on high-spread seeds (seed 2 and seed 4).
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Diagnose_SummitHardSpread([Values(2, 4)] int seed)
+        {
+            RaceWorld player = null;
+            RaceField field = null;
+            yield return RaceBotTests.LoadRace("SummitDrop", BotDifficulty.Hard, true, seed, (w, f) => { player = w; field = f; });
+            field.DraftEnabled = true;
+            field.CatchupEnabled = true;
+            var worlds = new[] { player, field.Opponents[0], field.Opponents[1], field.Opponents[2] };
+            for (int i = 0; i < 4; i++)
+            {
+                IInputSource source = RaceBotTests.InputFor(worlds[i], BotDifficulty.Hard);
+                worlds[i].Game.SetInputSource(source);
+                if (source is RaceBot bot) bot.Observe(field, i);
+            }
+            player.Game.StartRun();
+            double lastLoggedSpread = 0d;
+            var prevBranch = new[] { -1, -1, -1, -1 };
+            for (int tick = 0; tick < TickLimit && player.Game.IsRunning; tick++)
+            {
+                RaceBotTests.StepField(field);
+                double front = double.MinValue, back = double.MaxValue;
+                bool branchChanged = false;
+                var branches = new int[4];
+                var sVals = new double[4];
+                for (int i = 0; i < 4; i++)
+                {
+                    double p = field.Progress(i);
+                    if (p > front) front = p;
+                    if (p < back) back = p;
+                    worlds[i].Game.Track.Locate(worlds[i].Player.transform.position, out TrackCoord c, out int b);
+                    branches[i] = b;
+                    sVals[i] = c.S;
+                    if (b != prevBranch[i]) { branchChanged = true; prevBranch[i] = b; }
+                }
+                double spread = front - back;
+                bool bigJump = spread - lastLoggedSpread >= 25d;
+                if (bigJump || branchChanged || (tick + 1) % 300 == 0 || !player.Game.IsRunning)
+                {
+                    if (bigJump) lastLoggedSpread = spread;
+                    var sb = new System.Text.StringBuilder();
+                    sb.Append($"BotDiag Spread SummitDrop Hard seed={seed} tick={tick + 1} spread={Number(spread)}m{(bigJump ? " [JUMP]" : "")}: ");
+                    for (int i = 0; i < 4; i++)
+                    {
+                        RacerState r = worlds[i].Game.Racer;
+                        sb.Append($"R{i}(prog={field.Progress(i):F1},s={sVals[i]:F1},br={branches[i]},spd={worlds[i].Player.HorizontalSpeed:F1},sw={r.SwingTicks},brk={field.ContactSwingBreaks(i)},hc={r.HookCooldownTicks},cu={field.CatchupShare(i):F2},db={r.DraftBoostTicks}) ");
+                    }
+                    Debug.Log(sb.ToString().Trim());
+                }
+                if (tick % 200 == 0) yield return null;
+            }
+            Assert.That(player.Game.HasFinished, Is.True, $"Diagnose_SummitHardSpread did not finish seed={seed}.");
+        }
+
+        // Phase B diagnosis: steering anomalies (actualYawRate > TurnLimit, SUMMIT s452/s708, PALM s1775),
+        // booster end-tick TurnLimit jump (36.7 -> 59.6 deg/s), Stadium Hard corner entries, PalmCoast Normal pacing.
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Diagnose_SteeringAndBoosterJump()
+        {
+            var cases = new[]
+            {
+                ("SummitDrop", BotDifficulty.Hard),
+                ("SummitDrop", BotDifficulty.Normal),
+                ("PalmCoast", BotDifficulty.Normal),
+                ("Stadium", BotDifficulty.Hard),
+            };
+            foreach (var (track, difficulty) in cases)
+            {
+                RaceWorld world = null;
+                yield return RaceBotTests.LoadRace(track, difficulty, false, 0, (w, _) => world = w);
+                var spy = new LastInputSpy(RaceBotTests.InputFor(world, difficulty));
+                world.Game.SetInputSource(spy);
+                world.Game.StartRun();
+                int excessLogged = 0, excessCount = 0, excessWithBoost = 0, excessNearEdge = 0, excessCarryover = 0, jumpLogged = 0, jumpCount = 0;
+                float maxExcessYaw = 0f, maxJump = 0f;
+                int prevSwing = 0, cornerEntries = 0, carryDecayTicks = 0, boostZoneTicks = 0, totalSwings = 0, boostedSwings = 0;
+                float prevCurv = 0f;
+                bool checkPostJump = false;
+                int postJumpTick = 0;
+                float postJumpPreLimit = 0f, postJumpPostLimit = 0f, postJumpPreYaw = 0f, postJumpSpeed = 0f;
+                double postJumpS = 0d;
+                for (int tick = 0; tick < TickLimit && world.Game.IsRunning; tick++)
+                {
+                    RunnerMotor motor = world.Player;
+                    RacerState racer = world.Game.Racer;
+                    float preHeading = motor.Heading;
+                    float preSpeed = motor.HorizontalSpeed;
+                    float preTurnLimit = motor.TurnLimit;
+                    float preTurnRate = Mathf.Abs(racer.TurnRate);
+                    bool preGrounded = motor.IsGrounded;
+                    int preSlingTicks = racer.SlingTicks;
+                    int preDraftTicks = racer.DraftBoostTicks;
+                    int preSwingTicks = racer.SwingTicks;
+                    Vector3 prePos = motor.transform.position;
+                    world.Game.Track.Locate(prePos, out TrackCoord preCoord, out TrackFrame preFrame, out int preBranch);
+                    float halfWidth = preBranch >= 0
+                        ? world.Circuit.Definition.Shortcuts[preBranch].HalfWidth
+                        : world.Circuit.Definition.HalfWidthAt(preCoord.S);
+
+                    world.Game.StepTick(spy);
+
+                    float actualYawRate = Mathf.Abs(Mathf.DeltaAngle(preHeading, motor.Heading)) / Ticks.Seconds;
+                    if (checkPostJump)
+                    {
+                        if (jumpLogged < 8)
+                        {
+                            Debug.Log($"BotDiag BoosterJump {track} {difficulty} tick={postJumpTick} s={postJumpS:F1} spd={postJumpSpeed:F2}: preLimit={postJumpPreLimit:F2} -> postLimit={postJumpPostLimit:F2} (jump={postJumpPostLimit - postJumpPreLimit:F2}), preYaw={postJumpPreYaw:F2} -> nextYaw={actualYawRate:F2}, steer={spy.Last.Steer:F3}");
+                            jumpLogged++;
+                        }
+                        checkPostJump = false;
+                    }
+
+                    // 1) Excess yaw rate while grounded and not swinging
+                    bool groundRun = preGrounded && preSwingTicks == 0 && racer.SwingTicks == 0 && !world.Grapple.IsAttached;
+                    bool inProbeWindow = (track == "SummitDrop" && ((preCoord.S >= 440d && preCoord.S <= 465d) || (preCoord.S >= 695d && preCoord.S <= 720d)))
+                        || (track == "PalmCoast" && preCoord.S >= 1760d && preCoord.S <= 1790d);
+                    if (groundRun && (actualYawRate > preTurnLimit + 0.5f || (inProbeWindow && actualYawRate > 45f)))
+                    {
+                        if (actualYawRate > preTurnLimit + 0.5f)
+                        {
+                            excessCount++;
+                            if (preSlingTicks > 0 || preDraftTicks > 0) excessWithBoost++;
+                            if (Mathf.Abs(preCoord.D) >= halfWidth - 0.6f) excessNearEdge++;
+                            if (preTurnRate > preTurnLimit + 0.5f) excessCarryover++;
+                            if (actualYawRate > maxExcessYaw) maxExcessYaw = actualYawRate;
+                        }
+                        if (excessLogged < 15)
+                        {
+                            Debug.Log($"BotDiag ExcessYaw {track} {difficulty} tick={world.Game.Tick} s={preCoord.S:F1} d={preCoord.D:F2}/{halfWidth:F2} spd={preSpeed:F2} preLimit={preTurnLimit:F2} preRate={preTurnRate:F2} actualYaw={actualYawRate:F2} sling={preSlingTicks} draft={preDraftTicks} steer={spy.Last.Steer:F3} curv={preFrame.Curvature:F4}{(inProbeWindow ? " [WINDOW]" : "")}");
+                            excessLogged++;
+                        }
+                    }
+
+                    // 2) Exact booster end tick
+                    if (preSlingTicks == 1 && racer.SlingTicks == 0 && groundRun)
+                    {
+                        float postLimit = motor.TurnLimit;
+                        float jump = postLimit - preTurnLimit;
+                        jumpCount++;
+                        if (jump > maxJump) maxJump = jump;
+                        checkPostJump = true;
+                        postJumpTick = world.Game.Tick;
+                        postJumpS = preCoord.S;
+                        postJumpSpeed = preSpeed;
+                        postJumpPreLimit = preTurnLimit;
+                        postJumpPostLimit = postLimit;
+                        postJumpPreYaw = actualYawRate;
+                    }
+
+                    // 3) Stadium Hard corner entry & PalmCoast Normal pacing stats
+                    if (racer.SwingTicks > 0 && prevSwing == 0)
+                    {
+                        totalSwings++;
+                        if (racer.SlingTicks > 0) boostedSwings++;
+                    }
+                    if (racer.SwingCarrySpeed > 0f) carryDecayTicks++;
+                    if (racer.BoostZoneCarrySpeed > 0f) boostZoneTicks++;
+                    if (track == "Stadium" && difficulty == BotDifficulty.Hard && prevCurv == 0f && preFrame.Curvature != 0f && cornerEntries < 12)
+                    {
+                        cornerEntries++;
+                        Debug.Log($"BotDiag StadiumCorner tick={world.Game.Tick} s={preCoord.S:F1} d={preCoord.D:F2} spd={preSpeed:F2} sling={preSlingTicks} gauge={motor.Gauge:F2} curv={preFrame.Curvature:F4}");
+                    }
+                    prevCurv = preFrame.Curvature;
+                    prevSwing = racer.SwingTicks;
+                    if (tick % 200 == 0) yield return null;
+                }
+                Assert.That(world.Game.HasFinished, Is.True, $"Diagnose_SteeringAndBoosterJump did not finish {track} {difficulty}.");
+                Debug.Log($"BotDiag SteeringSummary {track} {difficulty}: ticks={world.Game.Tick} ({Number(world.Game.Tick * (double)Ticks.Seconds)}s), excessCount={excessCount} (withBoost={excessWithBoost}, nearEdge={excessNearEdge}, carryover={excessCarryover}, maxYaw={maxExcessYaw:F2}), boosterJumps={jumpCount} (maxJump={maxJump:F2}), swings={totalSwings} (boosted={boostedSwings}), carryTicks={carryDecayTicks}, boostZoneTicks={boostZoneTicks}.");
+            }
+        }
+
         private sealed class LastInputSpy : IInputSource
         {
             private readonly IInputSource inner;

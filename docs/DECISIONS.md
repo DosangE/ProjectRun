@@ -10,6 +10,26 @@
 
 ---
 
+## 2026-12-07 · 봇전·드래프트·견인·조향 후속 Phase B — 회차 25 기준선 재측정과 이상치 4종 진단 (`feature/bot-followup-phase-b`)
+
+- **결정 (사용자 2026-12-07 "권고대로" — `docs/PROPOSAL_BOT_BALANCE_FOLLOWUP.md` Phase B, Q1=(a) 현행 `dev` 기준선·진단만, 런타임/시뮬 무변경)**:
+  - **회차 25 공식 기준선 (`docs/BOT_TUNING_LOG.tsv`, `dev` `304259a`, 6000.3.25f1)**:
+    - Solo 5트랙 (`falls=0, unfinished=0`, `Hard < Normal < Easy` 전 트랙 유지): Easy `86.70 / 170.80 / 159.36 / 186.34 / 100.68 s`, Normal `66.68 / 135.84 / 114.58 / 143.60 / 81.60 s`, Hard `59.78 / 110.54 / 89.32 / 127.22 / 68.98 s` (Stadium/Skyway/FingerLanes/PalmCoast/SummitDrop).
+    - Race 4시드 × 2트랙 (`drafts=true, catchups=true`, `falls=0, unfinished=0`): Easy SUMMIT 중앙 `96.20`(최악 `96.34`)·STADIUM `82.71`(`83.18`)·끊김 `0`, Normal SUMMIT `78.57`(`78.86`)·STADIUM `62.46`(`63.90`)·끊김 `28`(15+13), Hard SUMMIT `66.87`(`67.56`)·STADIUM `58.52`(`59.30`)·끊김 `90`(67+23). Normal+Hard 16레이스 끊김 합계 `118`건.
+  - **`[Explicit]` 진단 3종 추가 (`Assets/_Project/Scripts/Tests/PlayMode/BotLapBenchTests.cs:355-669`) 및 원인 실측**:
+    1. **16레이스 스윙 끊김 `118`건 원인 분리 (`Diagnose_RaceBreaksAndShortcuts`, 접촉 직후 최근접 상대 휴리스틱)**: `draftBoost=63`(53.4%), `draftCharge=18`(15.3%), `mutualSwing=18`(15.3%), `otherNoDraft=19`(16.1%); 본선 `111`건·지름길 `7`건. `draftBoost` 별도 버킷 실측 결과 **`SummitDrop Hard` 54건 중 48건이 4시드 모두 `s50:4, s150:2, s300:2, s450:2, s600:2`**(나머지 6건은 `s1200~s1250`)에 집중된다.
+    2. **지름길 추가 스윙 & `SUMMIT Hard` 대형 격차 (`Diagnose_SummitHardSpread`)**: `seed=4`(`240.70 m`)·`seed=2`(`100.17 m`) 모두 낙하 없이 tick ~1955~1964(`s≈1235` 지름길 입구)에서 1대가 **지름길에 진입하지 못하고 본선 우회(`br=-1`)** 한 결과 격차가 `39 m → 193 m` 로 벌어졌다 — `seed=4` R1 은 `hc=22, db=42`(접촉 훅 쿨타임 + 드래프트 부스트), `seed=2` R3 는 `hc=0, db=34`(쿨타임 없음, 드래프트 부스트) 상태였다. 지름길에 진입한 경우 분기 내 추가 스윙 시작(`extraSwingStarts`, `Stage.SecondSwing` 완료 자체는 미계측)은 `SummitDrop Hard` `14/14`(`exitsNoExtraSwing=0`), `SummitDrop Normal` `15/16`(`exitsNoExtraSwing=1`). `ShortcutBot` 단독은 SUMMIT `taken=1, missed=0`·FINGER `taken=4, missed=0`.
+    3. **부스터 22~24 m/s 64~66 °/s 출처 및 부스터 끝 틱 조향 점프 (`Diagnose_SteeringAndBoosterJump`)**: `actualYawRate > preTurnLimit + 0.5` 초과 틱은 `SummitDrop Normal` `183`(withBoost `183`, nearEdge `183`, carryover `28`, max `66.21`), `SummitDrop Hard` `93`(`93`/`93`/`10`, max `63.45`), `PalmCoast Normal` `91`(`91`/`91`/`9`, max `63.58`), `Stadium Hard` `0`건이다. 초과 틱 100%가 부스터(`sling > 0`) 중 외측 가드 인접(`|d| ≥ halfWidth - 0.6 m`)에서 발생했고 대부분 `carryover` 없이 `60.00~66.21 °/s` 를 기록해 `RunnerMotor.cs:361-366` `GuardContact.TurnOut(60 °/s)` + 충돌 슬라이드와 부합한다(런타임 무변경 유지를 위해 `RunnerMotor.hitGuard` 직접 계측은 미실행). 부스터 종료 틱(`SlingTicks 1→0`) `TurnLimit` 은 1틱에 `30.6~36.7 → 59.59 °/s`(`+23.14~+28.94 °/s`) 뛰지만, 실제 `actualYawRate` 는 `TurnAcceleration` 덕분에 직선 구간에서 `+3~4 °/s` 증가에 그친다.
+    4. **Hard STADIUM 코너 진입 & Normal PALM**: Hard STADIUM 은 12회 진입 중 8회 `19.64~21.18 m/s`(`d=3.56~3.85 m`), 4회 부스터 진입 `31.72~31.73 m/s`(`d=2.44~2.49 m`), `actualYawRate > preTurnLimit + 0.5` 초과 틱 0건. Normal PALM 은 `swings=32`(부스터 10), `carryTicks=3758`, 부스터 외측 인접 초과 회전 `91`틱을 확인(회차 22 이전 원판과의 1:1 틱 대조는 미실행).
+- **이유**: Phase C(난이도·봇 성향·추월/코너 끊김 완화·지름길·B1/B2/B3)에 들어가기 전에 현행 `dev` 기준선과 모든 이상치의 원인을 런타임 무변경 상태에서 실측 데이터로 확정한다.
+- **검토했으나 버린 대안**: 과거 리비전(`13134f6`) 체크아웃 재현(조향 상한 이후 `90.38 s` 이상치가 이미 `78.86 s` 로 해소되어 생략, Q1=(a)), `RunnerMotor.cs` 에 `hitGuard`/`TryFindGuardAhead` 프로브 추가(런타임 무변경·Tier 4 유지 위해 제외).
+- **리뷰**: Codex Tier 4 체크리스트·정합성 리뷰(`codex exec --sandbox read-only`, `gpt-6.2-sol`, 노력: `high`): §0·§1 위반 없음, §4-4 선택표 정합(`select-tests.ps1:74`), 회차 25·118건 문서 일치 확인. 지적 4건(`NEEDS_FIX`) — ① 접촉 직후 최근접 상대 + `draftBoost` 별도 버킷 분리 ② `extraSwingStarts` 명칭·`HookCooldownTicks` 로깅으로 단정 완화 ③ `nearEdge`·`carryover` 분리 및 `hitGuard` 미계측 명시 ④ 모든 진단 루프 `HasFinished` 단언 추가 — 전부 반영 후 4건 재실행 통과(재리뷰는 선택).
+- **검증** (에디터 `6000.3.25f1`, 모든 실행 `tools/test-runs.ps1 -Record`, Console `Error` 0):
+  - `BotLapBenchTests.Solo_FiveTracks(Easy|Normal|Hard)` (`2026-12-07T14:22:37Z`): `testcasecount=3 result=Passed passed=3 failed=0 skipped=0`.
+  - `BotLapBenchTests.Race_FourSeedsTwoTracks(Easy|Normal|Hard)` (`2026-12-07T14:24:01Z`): `testcasecount=3 result=Passed passed=3 failed=0 skipped=0`.
+  - `BotLapBenchTests.Diagnose_RaceBreaksAndShortcuts|Diagnose_SummitHardSpread(2,4)|Diagnose_SteeringAndBoosterJump` 1차 (`2026-12-07T14:28:48Z`): `4/4 Passed`; `Diagnose_RaceBreaksAndShortcuts` 보정 재실행 (`2026-12-07T14:32:19Z`): `1/1 Passed`; **Codex 리뷰 4건 반영 후 최종 4건 재실행** (`2026-12-07T14:43:26Z`): `testcasecount=4 result=Passed passed=4 failed=0 skipped=0`.
+- **남은 것**: Phase C(진단 기반 개선 — SUMMIT Hard 초반 `draftBoost` 추돌 54건 완화, 지름길 진입 지연·2번째 스윙 상한+`OnLoop` 복구, 난이도 폭·트랙별 차이·봇 성향 디벨롭, B1/B2/B3 및 플레이·시각·음향 확인), 과거 리비전(`13134f6`·회차 22 이전 PALM) 대조는 미실행.
+
 ## 2026-12-07 · 봇전·드래프트·견인·조향 후속 Phase A — `Centerline.Locate` 투영 통합과 테스트 공백 3건 (`feature/bot-followup-phase-a`)
 
 - **결정 (사용자 2026-12-07 "추천대로 ㄱㄱ" → Codex 공동 검토 반영, B1=(b)·B2=(a)·B3=(a) 유지, `docs/PROPOSAL_BOT_BALANCE_FOLLOWUP.md` Phase A)**:
