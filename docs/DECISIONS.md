@@ -10,6 +10,27 @@
 
 ---
 
+## 2026-12-07 · 봇전·드래프트·견인·조향 후속 Phase A — `Centerline.Locate` 투영 통합과 테스트 공백 3건 (`feature/bot-followup-phase-a`)
+
+- **결정 (사용자 2026-12-07 "추천대로 ㄱㄱ" → Codex 공동 검토 반영, B1=(b)·B2=(a)·B3=(a) 유지, `docs/PROPOSAL_BOT_BALANCE_FOLLOWUP.md` Phase A)**:
+  - `Assets/_Project/Scripts/Runtime/ChainRush/Track/Centerline.cs`: 조각 선택(`SelectPiece`)을 공통화하고 `TryBranchAt` 에 `out int branchIndex` 를 추가해 `branches.IndexOf` 선형 탐색을 제거. `Locate(Vector3, out TrackCoord, out int)` 와 `Locate(Vector3, out TrackCoord, out TrackFrame, out int)` 오버로드 2종을 추가(`Project`·`Frame`·`BranchAt` 와 비트 단위 동치 유지).
+  - `Assets/_Project/Scripts/Runtime/ChainRush/Race/RaceField.cs:260-264` (`FindDrafts` 투영 3회 → `track.Locate` 1회), `Assets/_Project/Scripts/Runtime/ChainRush/Bots/RaceBot.cs:211-227` (`PassAhead` 투영 2회 → `track.Locate` 1회, 거리 필터 순서 유지).
+  - 테스트 공백 3건 보강 + `Place` 헬퍼 통합:
+    - `Assets/_Project/Scripts/Tests/EditMode/CenterlineTests.cs:585-680`: `Locate_OpenLoopBranchesAndFocus_MatchesProjectFrameAndBranchAtBitForBit` (열린 끝단·루프 이음매·`MainHalfWidth` 경계/동률·분기 동률·>300 m 오버패스 포커스 필터링의 독립 기하 단언 + raw bit 비교).
+    - `Assets/_Project/Scripts/Tests/PlayMode/ChainRushRaceFieldTests.cs:234-266`: `Field_Initialize_RefusesUnsupportedCatchupSpeedClassScale` (플레이어·2번 상대 `0.01f` 거부·`ParamName`·`LoadRace` 정상 대조군).
+    - `Assets/_Project/Scripts/Tests/PlayMode/RaceBotTests.cs`: `Place` `internal static` 승격(`ChainRushContactTests.cs:650`·`ChainRushDraftTests.cs:272` 중복 제거), `ObservingFourNormalBots_DraftAndPass_RepeatsAllPositionHashes` (4인 Normal 드래프트+추월 600틱 결정성), `DraftPass_BoostingNearACornerPole_HoldsOffCornerHookUntilClear`, `DraftPass_OnAShortcut_ClampsToTheShortcutsHalfWidth` (양쪽 부호).
+- **이유**: Phase B 기준선 재측정·이상치 진단과 Phase C 튜닝에 들어가기 전에, 시뮬·봇 동작을 바꾸지 않는 구조 정비와 테스트 공백을 분리해 원인과 효과를 가른다.
+- **검토했으나 버린 대안**: `BotTuning.ContactRehookTicks` 즉시 제거(B1=(a), 25 vs 26틱·복귀 시 리셋 동작 변경), `FindDrafts` 와 `PassAhead` 간 투영 결과 공유(포커스·기준 월드 변경 위험), `FrameAt(coord.S)` 재조회(분기·끝단 접선 변경 위험).
+- **리뷰**:
+  - **Codex 공동 사전 검토** (`codex exec --sandbox read-only`, `gpt-6.2-sol`, 노력: `high`, `dev` `5460af8`): 요청서 정합성(서킷 지문 `0x1E5504DE6FBF58B6`·과거 리비전) 및 Phase A/B/C 설계 검토(B1(b)·B2(a)·B3(a) 동의).
+  - **Codex Tier 1 리뷰** (`codex --sandbox read-only review --base dev`, `a9f49e4`): 런타임 코드 결함 없음. 테스트 보강 4건 — ① P2 `dev` 기준선 대조(런타임 수정 전 `5460af8` 실행 결과와 비트 일치 확인, 아래 검증 줄) ② P2 `CenterlineTests` 독립 기하 단언 추가 ③ P3 오버패스 300 m+ 분리로 포커스 필터링 실증 ④ P3 `RaceField` 프로브가 `assembler.Field` 소유 월드를 덮지 않도록 제거 — ②~④ `d645395` 반영·재검증.
+  - **Claude 리뷰 생략(사용자 2026-12-07 B안 면제)**: Claude CLI 5시간 사용량 한도 소진(`You've hit your 5-hour limit · resets 11:40pm (Asia/Seoul) · out of usage credits`)으로 `agent-relay` 실패(exit 13). Antigravity 읽기 전용 서브에이전트 체크리스트 보조 리뷰로 §1-3 테스트 메서드명 3절 보정(`CenterlineTests.cs:586`)을 잡아 반영했으며, 같은 계열(Gemini)이므로 `검토:` 에는 `codex` 만 기록한다.
+- **검증** (에디터 `6000.3.25f1`, 모든 실행 `tools/test-runs.ps1 -Record`):
+  - **수정 전·후 4인 Normal 드래프트+추월 600틱 대조**: `5460af8`(수정 전, `13:19:47Z`) `draftTicks 843, hashes 9FC7F6D587DD3CBB,A1643FABD2CE7E48,E9CAAA92033203CC,69E49E74B48FFA59` == 수정 후(`13:25:53Z`·`13:39:47Z`) 완전 일치.
+  - **PlayMode 6클래스** (`ChainRushRaceFieldTests`·`RaceBotTests`·`ChainRushContactTests`·`ChainRushDraftTests`·`ChainRushReplayTests`·`ChainRushRollbackTests`, `!Device,!NetEndReplay,!^Lap$`): 1차(`13:25:53Z`) `87건(passed=64 failed=2 skipped=21)` — 서킷 지문 **`0x1E5504DE6FBF58B6`** 및 기존 5클래스 통과(실패 2건은 새 지름길 테스트 `PassOffset`/`|at.D-own.D|` 배치 수정 전); 2차 `RaceBotTests`(`13:35:01Z`) `18건(passed=16 failed=2)`; 3차 `RaceBotTests`(`13:39:47Z`) `18/18 Passed`; 리뷰 대응 `Field_Initialize_RefusesUnsupportedCatchupSpeedClassScale`(`13:58:24Z`) `1/1 Passed`.
+  - **EditMode 전체**: `13:23:49Z` `540/540 Passed`, `13:56:45Z` `540/540 Passed`, 메서드명 수정 후 최종 재실행 `540/540 Passed`.
+- **남은 것**: Phase B(현행 `dev` 회차 25 기준선 재측정 + `[Explicit]` 이상치 진단), Phase C(진단 기반 난이도·성향·지름길 2번째 스윙·B1/B2/B3), `d645395`·메서드명 수정 커밋의 Codex 사후 재리뷰(선택).
+
 ## 2026-12-07 · 하네스 점검 — `/loop` 와 형식 틀린 파견 기록 실제 세션 차단 (`docs/harness-check-2026-12-07`)
 
 - **결정**: 하네스 후속 2차 Phase 1·3 의 "남은 것" 두 건을 실증으로 닫는다. 규칙·도구는 바꾸지 않는다. Phase 4 의 실제 작업 시범은 다음 `Assets/` 작업의 `배정:` 에 붙인다(사용자 2026-12-07 "권장" — 작업 없이 만든 시범은 Phase 4 의 EditMode 시범 3회와 같은 것만 잰다).

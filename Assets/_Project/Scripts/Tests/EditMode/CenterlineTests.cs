@@ -583,7 +583,7 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
-        public void Locate_MatchesProjectFrameAndBranchAtBitForBit()
+        public void Locate_OpenLoopBranchesAndFocus_MatchesProjectFrameAndBranchAtBitForBit()
         {
             // 1) Open course ends (negative S and past EndS), unfocused and focused.
             var open = new Centerline(new Vector3(0f, 20f, 0f), 0f);
