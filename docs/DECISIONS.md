@@ -10,6 +10,17 @@
 
 ---
 
+## 2026-12-07 · `select-tests.ps1` `TrackLook` 규칙에 5트랙 실제 look 조명 테스트 추가 (`fix/select-tests-tracklook-light`)
+
+- **결정 (사용자 2026-12-07 "진행하라")**: `tools/select-tests.ps1` 의 `TrackLook_*.asset` 규칙(`:53`)과 `TrackLook.cs` 규칙(`:65`)의 `Tests` 배열에 `'ChainRushFlowTests.Race_EveryLobbyTrack_LightsTheRaceWithItsLooksOwnLight(\(|$)'` 을 추가했다(`Fingerprint = $false` 유지).
+- **이유**: `feature/track-lighting-followup`(2026-12-07)에서 5트랙 실제 `TrackLook` 조명 단언 테스트(`ChainRushFlowTests.cs:2027`)를 추가했으나, 기존 접두사 `Race_WithATrackLook` 에 걸리지 않아 `TrackLook` 변경 시 선택기에서 빠졌다(Codex 리뷰 지적).
+- **검토했으나 버린 대안**: 테스트 메서드 이름을 `Race_WithATrackLook*` 로 바꾸기(`Assets/` 를 건드려 Unity 재검증이 필요해진다).
+- **검증** (`Assets/`·`Packages/`·`ProjectSettings/` 무변경, 도구 실제 실행):
+  - `tools/select-tests.ps1 -Range 39b39d89^..39b39d89`(`TrackLook_*.asset` 변경 커밋): `groupNames` 에 `"^ProtoHarness.Tests.PlayMode.ChainRushFlowTests.Race_EveryLobbyTrack_LightsTheRaceWithItsLooksOwnLight(\\(|$)"` 포함, 경고 0건, 지문 없음 유지.
+  - `tools/select-tests.ps1 -Range 89fdba9f^..89fdba9f`(`TrackLook.cs` 변경 커밋): `TrackLook.cs` 행에 새 테스트 포함, 경고 0건.
+  - `tools/select-tests.ps1` 파일 머리 UTF-8 BOM(`239,187,191`) 유지.
+- **남은 것**: 없음.
+
 ## 2026-12-07 · `sub-launch.ps1` `-Status`·`-Close` 는 파견문을 빼고 요약만 낸다, RULES 분할 잔여 정리 (`docs/harness-followup-c`)
 
 - **결정 (사용자 2026-12-07 "네 권장 다 ㄱㄱ" → 합의 요청서 "ㄱㄱ")**: `tools/sub-launch.ps1` 의 `-Status`·`-Close` 가 기록 JSON 전체(파견문 전문 `prompt` 포함)를 내던 것을 요약 줄로 바꿨다 — 트리·브랜치·시작 HEAD(`startHead`, 검토 범위의 시작 `WORKTREE.md` §9-4 6)·대상 SHA·에이전트·모델·노력·커밋·허용 경로·승인·시작 시각, 파견문은 `N자, sha256 앞 12자리, 사본 경로(있음|없음)` 한 줄. 기록 파일 형식·삭제 순서·종료 코드는 그대로다(`guard.ps1`·`agent-relay.ps1`·`agy-run.ps1` 은 기록 파일을 직접 읽고 화면 출력을 파싱하지 않는다). 기록을 JSON 으로 읽지 못하면 stderr 에 원인을 쓰고 원문을 그대로 낸다 — 망가진 기록도 `-Close -Ended` 로 닫을 수 있어야 해 거부하지 않는다.
