@@ -62,9 +62,19 @@ $record = Get-DispatchRecordPath $wt
 function Write-RecordSummary([string]$raw) {
     $r = $null; $why = '빈 기록'
     try { $r = $raw | ConvertFrom-Json } catch { $r = $null; $why = $_.Exception.Message }
+    if ($r -is [System.Management.Automation.PSCustomObject]) {
+        # 요약만 보고 판단하는 값(검토 시작점 startHead, guard.ps1 이 보는 branch·commit·allow)이 온전한지 본다.
+        # 빠졌거나 틀리면 요약이 정상처럼 보이므로 요약 대신 원문을 낸다 (Codex 리뷰 2026-12-07).
+        $bad = @()
+        foreach ($k in @('worktree', 'branch')) { if ([string]::IsNullOrWhiteSpace([string]$r.$k)) { $bad += $k } }
+        foreach ($k in @('startHead', 'sha')) { if ([string]$r.$k -notmatch '^[0-9a-f]{40}$') { $bad += $k } }
+        if ([string]$r.commit -ne '허용' -and [string]$r.commit -ne '금지') { $bad += 'commit' }
+        if ($null -eq $r.PSObject.Properties['allow']) { $bad += 'allow' }
+        if ($bad.Count) { $why = "필드가 없거나 형식이 틀렸다($($bad -join ', '))"; $r = $null }
+    }
     if ($r -isnot [System.Management.Automation.PSCustomObject]) {
         # 망가진 기록도 -Close 로 닫을 수 있어야 하므로 거부하지 않고, 알린 뒤 원문을 낸다.
-        [Console]::Error.WriteLine("sub-launch: 기록을 JSON 으로 읽지 못했다: $why — 원문을 그대로 낸다: $record")
+        [Console]::Error.WriteLine("sub-launch: 기록을 요약하지 못했다: $why — 원문을 그대로 낸다: $record")
         Write-Output $raw
         return
     }
