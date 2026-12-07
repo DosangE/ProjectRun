@@ -69,7 +69,11 @@ function Write-RecordSummary([string]$raw) {
         foreach ($k in @('worktree', 'branch')) { if ([string]::IsNullOrWhiteSpace([string]$r.$k)) { $bad += $k } }
         foreach ($k in @('startHead', 'sha')) { if ([string]$r.$k -notmatch '^[0-9a-f]{40}$') { $bad += $k } }
         if ([string]$r.commit -ne '허용' -and [string]$r.commit -ne '금지') { $bad += 'commit' }
-        if ($null -eq $r.PSObject.Properties['allow']) { $bad += 'allow' }
+        # allow 는 작성기(아래 $rec)가 늘 배열로 쓴다. 문자열·null·객체·빈 문자열 원소는 정상 기록이 아니다. 커밋 허용이면 경로가 하나 이상이다(4. 파견문 검사의 '없음인데 커밋을 허용' 거부와 같은 조건).
+        # 직접 대입한다 — `$x = if (...) { $r.allow }` 는 파이프라인이 배열을 펼쳐 1개짜리는 문자열, 0개는 $null 이 된다.
+        $al = $null
+        if ($null -ne $r.PSObject.Properties['allow']) { $al = $r.allow }
+        if ($al -isnot [array] -or @($al | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -gt 0 -or ([string]$r.commit -eq '허용' -and $al.Count -eq 0)) { $bad += 'allow' }
         if ($bad.Count) { $why = "필드가 없거나 형식이 틀렸다($($bad -join ', '))"; $r = $null }
     }
     if ($r -isnot [System.Management.Automation.PSCustomObject]) {
