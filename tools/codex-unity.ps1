@@ -22,6 +22,8 @@
 # below in front: report git writes as CLAUDE-GIT lines, never end the turn on a bare question, and end with one CLAUDE-STATUS
 # line. The run's last message is sorted into an exit code and a result file, which a caller can wait for (docs/RULES/SUBAGENTS.md §7-5):
 #   0 done   2 prompt refused (Codex not started)   10 git writes for Claude   11 question   12 blocked   13 error or exhausted
+# A 13 whose stderr log carries a usage-exhaustion message (tools/codex-exhausted.ps1) has kind 'exhausted' and the line in
+# exhaustedLine; any other 13 has kind 'error' (or 'killed').
 # Next to <name>.md the run leaves <name>.<RunId>.sent.md (what was sent), .out.md (Codex's last message), .stderr.log and,
 # last of all, .result.json. The watcher writes the result file too when this script is killed before it can. A run without
 # -Write gets no contract, so it is only sorted into 0 (an answer came) or 13.
@@ -253,6 +255,30 @@ function Get-Verdict($run, [bool]$contracted) {
     $verdict
 }
 
+# An error (13) whose stderr carries a usage-exhaustion message becomes kind 'exhausted' with that line, so the caller can
+# quote it for the fallback review (docs/RULES/CROSS-REVIEW.md §7-5). The code stays 13. tools/codex-exhausted.ps1 holds the
+# one list of exhaustion messages. A failed check is written into the reason and the kind stays 'error'.
+function Add-Exhaustion($verdict, [string]$log) {
+    try {
+        $global:LASTEXITCODE = $null
+        $found = & (Join-Path $PSScriptRoot 'codex-exhausted.ps1') -Log $log -Json
+        $checkExit = $LASTEXITCODE
+        if ($checkExit -eq 0) {
+            $line = ($found | ConvertFrom-Json).line
+            $verdict.kind = 'exhausted'; $verdict.exhaustedLine = $line
+        }
+        elseif ($checkExit -ne 1) {
+            $verdict.reason = "$($verdict.reason) The exhaustion check (codex-exhausted.ps1) failed with exit $checkExit."
+            [Console]::Error.WriteLine("codex-unity: exhaustion check failed with exit $checkExit")
+        }
+    }
+    catch {
+        # The run's own verdict is kept; only the check's failure is added to it.
+        $verdict.reason = "$($verdict.reason) The exhaustion check (codex-exhausted.ps1) threw: $($_.Exception.Message)"
+        [Console]::Error.WriteLine("codex-unity: exhaustion check threw: $($_.Exception.Message)")
+    }
+}
+
 # node's own streams, read as UTF-8 so Korean survives (PowerShell 5.1 redirection would re-encode them).
 function Invoke-Node([string[]]$argv) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
@@ -328,6 +354,7 @@ try {
         $run = Invoke-Node $arguments
         [System.IO.File]::WriteAllText($errFile, $run.Err, $utf8)
         $result = Get-Verdict $run ([bool]$Write)
+        if ($result.code -eq 13) { Add-Exhaustion $result $errFile }
     }
 }
 catch {

@@ -10,6 +10,22 @@
 
 ---
 
+## 2026-12-07 · 하네스 후속 2차 Phase 2 — Codex 소진 판정 도구와 agy 대체 검토 형태 (`docs/harness-followup-2-phase2`)
+
+- **결정 (사용자 2026-12-07 "ㄱㄱ 권장대로" — `docs/PROPOSAL_HARNESS_FOLLOWUP_2.md` 4절, D7~D10 모두 (a))**:
+  - 새 `tools/codex-exhausted.ps1 -Log <파일> [-Json]` 이 소진 문구의 **단일 목록**이다(찾으면 그 줄 출력·exit 0, 없으면 1, 파일 없음·읽기 실패 2). 문구는 `codex-cli 0.174.0` `codex.exe` 문자열에서 뽑았다: `hit your usage limit`·`reached your usage limit`·`usage limit reached`·`workspace is out of credits`·`Quota exceeded. Check your plan`·`usage_limit_exceeded`·`usageLimitExceeded`·`quota_exceeded`·`QuotaExceeded`. rate limit·429·overloaded·context window·session budget·spend limit 은 넣지 않는다. companion 이 Codex 가 실행한 명령을 되풀이하는 줄(`[codex] Running command|tool:`)은 읽지 않는다(agy 시범 지적 4).
+  - `tools/codex-unity.ps1` 은 판정이 13 일 때 `.stderr.log` 를 그 스크립트로 보고, 소진이면 `kind: 'exhausted'`·`exhaustedLine` 을 더한다. **종료 코드는 13 그대로**(D8). 검사 자체가 실패하면 원래 판정을 지키고 사유에 덧붙이며 stderr 로 알린다(`Add-Exhaustion`).
+  - 규칙: `docs/RULES/WRAPPERS.md` 13 행(`kind exhausted`)·§7-6 "Codex 소진 대체 검토로 부를 때"(`agy-run -Role ask`, diff 동봉, 20,000자 상한, `VERDICT:` 는 `AGY-STATUS:` 바로 앞 줄, 체크리스트는 넘기지 않음), `docs/RULES/CROSS-REVIEW.md` §7-5 소진 항목에 판정 도구 한 줄.
+- **이유**: 소진은 Codex 리뷰(companion `adversarial-review`)에서 주로 날 텐데 판정이 `codex-unity` 안에만 있으면 그 경로를 못 덮는다. 문구 목록을 한 곳에 두면 Codex 업데이트 때 고칠 곳이 하나다. 13 을 유지하면 기존 호출자의 "원문 보고" 처리가 그대로 맞는다.
+- **검토했으나 버린 대안**: 새 종료 코드 14(호출자·표를 모두 고쳐야 한다), `codex-unity` 안에만 판정(리뷰 경로 누락), 판정 없이 사람이 원문을 읽기(지금 상태 — 원문 줄을 찾는 일이 매번 반복된다).
+- **검증**:
+  - `codex-exhausted.ps1` 가짜 로그(`%TEMP%`): 소진 7줄(4-1 의 문장 4종 + 오류 이름 3종) exit 0·출력 줄이 원문과 같음, 비소진 6줄(rate limit·429·context window·API key spend limit·server_overloaded·`Disk quota exceeded`)과 빈 파일 exit 1, 없는 경로 exit 2, `-Json` 출력 확인. 수정 뒤 재실행 14/14 + 명령 반향 줄만 있는 로그 exit 1, 반향 줄 + 실제 소진 줄 exit 0.
+  - `codex-unity.ps1` 의 `Get-Verdict`·`Add-Exhaustion` 을 AST 로 꺼내 가짜 companion 결과로 실행: 소진 → `13/exhausted`+원문 줄, rate limit → `13/error`, JSON 아님+소진 → `13/exhausted`, 로그 없음 → `13/error`+사유에 "exit 2", `-Write` done → `0/done`(호출 안 함), 판정 스크립트가 없어 예외 → `13/error`, 원래 사유 유지 + "threw" 덧붙임.
+  - **래퍼 전체 실행(실제 companion)은 검증 안 됨** — 실제 소진을 만들 수 없다. 문구가 companion stderr 로 나온다는 것은 코드 읽기(`lib/codex.mjs:537-539` → `lib/tracked-jobs.mjs:126` `[codex] ` 접두 stderr)뿐이다.
+  - **agy 대체 검토 시범 1회** (D9, `agy-run -Role ask -RunId p2-fallback-trial-1`, `gemini-4-neon-high`, 지시서 16,184자): exit 0·`done`, `VERDICT: NEEDS_FIX` — 필수 3(① 지시한 `VERDICT:` 마지막 줄이 `agy-run.ps1:452-455` 의 `AGY-STATUS:` 마지막 줄 계약과 충돌 ② `Add-Exhaustion` 예외 시 바깥 `catch` 가 원래 판정을 덮음 ③ `WRAPPERS.md` 에 `구현: antigravity` 의 Tier 2~4 체크리스트 규칙이 섞임·20,000자 상한 미언급), 경미 3(④ 명령 반향 줄 오탐 ⑤ `Invoke-Node` 주석 위치 ⑥ `WRAPPERS.md` 의 `codex-unity.ps1` 줄 번호 밀림). 6건 모두 코드와 대조해 맞았고 반영했다. 응답은 지시와 달리 `VERDICT:` 다음 줄에 `AGY-STATUS: done` 을 스스로 붙여 12 를 피했다 — ① 의 실증이다. 시범이라 `검토:` 로 세지 않는다.
+- **확인 못 한 것**: 실제 소진 원문과 그것이 나오는 자리(첫 실제 발생 때 이 항목에 덧붙인다), companion 리뷰 stderr 에 문구가 실제로 실리는지.
+- **구현·검토**: `구현: claude`. 정식 검토는 병합 전 Codex(하네스 파일 포함 — 사용자 승인 필요).
+
 ## 2026-12-07 · 하네스 후속 2차 Phase 1 — Claude 메인 세션 시작 컨텍스트 줄이기 (`docs/harness-followup-2`)
 
 - **결정 (사용자 2026-12-07 "하네스 관련해서 계속 개선해보자 …" → "ㄱㄱ 권장 순서대로, 요청서 파일도 만들어" → 요청서 `docs/PROPOSAL_HARNESS_FOLLOWUP_2.md` D1~D6 "권고대로 ㄱㄱ" → D5 "메모리 두 개 지워도 돼 ㄱㄱ" → 재측정 뒤 "네 추천대로 진행해봐")**: 프로젝트 `.claude/settings.json`(D4=(a))에 세 가지를 넣었다.
