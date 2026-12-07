@@ -231,6 +231,40 @@ namespace ProtoHarness.Tests.PlayMode
                 "The player's sun shines once the field is gathered.");
         }
 
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Field_Initialize_RefusesUnsupportedCatchupSpeedClassScale()
+        {
+            yield return LoadRace(Setup(RaceMode.Bots).WithOpponents(Profile("Beta"), Profile("Theta")));
+            IReadOnlyList<RaceWorld> opponents = assembler.Field.Opponents;
+            var inputs = new IInputSource[] { new InputReplay(new InputLog()), new InputReplay(new InputLog()) };
+            float supported = SpeedScale.Of(SpeedClass.Fast);
+            const float unsupported = 0.01f;
+
+            var host = new GameObject("RaceFieldCatchupProbe");
+            RaceField probe = host.AddComponent<RaceField>();
+            try
+            {
+                player.Player.Configure(player.Player.Profile, unsupported);
+                var playerEx = Assert.Throws<ArgumentException>(() => probe.Initialize(player.Game, opponents, inputs));
+                Assert.That(playerEx.ParamName, Is.EqualTo("playerGame"));
+                player.Player.Configure(player.Player.Profile, supported);
+
+                opponents[1].Player.Configure(opponents[1].Player.Profile, unsupported);
+                var opponentEx = Assert.Throws<ArgumentException>(() => probe.Initialize(player.Game, opponents, inputs));
+                Assert.That(opponentEx.ParamName, Is.EqualTo("opponentWorlds"));
+                opponents[1].Player.Configure(opponents[1].Player.Profile, supported);
+
+                Assert.DoesNotThrow(() => probe.Initialize(player.Game, opponents, inputs));
+            }
+            finally
+            {
+                player.Player.Configure(player.Player.Profile, supported);
+                opponents[1].Player.Configure(opponents[1].Player.Profile, supported);
+                probe.enabled = false;
+                UnityEngine.Object.Destroy(host);
+            }
+        }
+
         // An opponent's world that fails to assemble itself (here its runner's look does not fit the runner model, so the
         // copy's RaceAssembler refuses it and switches its game off) must stop the race, loudly, as every other failure to
         // assemble does: no field, no count-in, and the copies already loaded go away.

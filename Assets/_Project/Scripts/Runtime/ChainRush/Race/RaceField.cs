@@ -259,7 +259,8 @@ namespace ProtoHarness.ChainRush.Race
                 if (!CanDraft(i)) continue;
                 Centerline track = games[i].Track;
                 Vector3 at = observedPositions[i];
-                spots[i] = new Slipstream.Spot(at, track.Project(at), track.BranchAt(at), Vector3.Dot(observedVelocities[i], track.Frame(at).Forward));
+                track.Locate(at, out TrackCoord coord, out TrackFrame frame, out int branch);
+                spots[i] = new Slipstream.Spot(at, coord, branch, Vector3.Dot(observedVelocities[i], frame.Forward));
             }
             double lap = game.Track.IsLoop ? game.Circuit.Definition.LapLength : 0d;
             for (int i = 0; i < RacerCount; i++)

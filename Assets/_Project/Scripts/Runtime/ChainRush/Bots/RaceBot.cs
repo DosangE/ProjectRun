@@ -209,8 +209,7 @@ namespace ProtoHarness.ChainRush.Bots
             if (!boosting && racer.DraftChargeTicks == 0) return target;
             float reach = boosting ? Tuning.PassLookAhead : Tuning.PassCloseDistance;
             Centerline track = game.Track;
-            TrackCoord own = track.Project(position);
-            int road = track.BranchAt(position);
+            track.Locate(position, out TrackCoord own, out int road);
             double lap = track.IsLoop ? circuit.Definition.LapLength : 0d;
             int nearest = -1;
             float nearestDistance = float.MaxValue, nearestD = 0f;
@@ -222,8 +221,8 @@ namespace ProtoHarness.ChainRush.Bots
                 float distance = Mathf.Sqrt(x * x + z * z);
                 // An exact tie keeps the lower field index, never the input visitation order.
                 if (distance > reach || distance >= nearestDistance) continue;
-                if (track.BranchAt(other) != road) continue;
-                TrackCoord at = track.Project(other);
+                track.Locate(other, out TrackCoord at, out int otherRoad);
+                if (otherRoad != road) continue;
                 double gap = at.S - own.S;
                 if (lap > 0d) gap -= Math.Floor(gap / lap + 0.5d) * lap;
                 if (gap < Slipstream.MinRoadGap || gap > Slipstream.MaxRoadGap) continue;
