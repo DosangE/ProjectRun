@@ -13,7 +13,7 @@ Unity 6 (6000.3.25f1) / URP 3D 하네싱 연습용 프로젝트.
 | 컴파일·테스트를 돌리거나, "된다"·"통과"를 보고하기 전 | `docs/RULES/VERIFICATION.md` |
 | 구조·결정·위치·영향 질문에 답하려고 조회를 시작할 때, `index/symbols.tsv` 를 쓰기 전 | `docs/RULES/LOOKUP.md` |
 | 서브에이전트·Orca 서브 세션을 파견하기 전, 파견·서브 세션의 에이전트·모델·노력을 정할 때 | `docs/RULES/SUBAGENTS.md` |
-| Codex·Antigravity 를 부르기 전, 그 둘로 작업하거나 교차 검토하기 전, 병합 전 리뷰 규모(Tier 1~4)·독립 검토자를 정할 때 | `docs/RULES/CROSS-REVIEW.md` |
+| Codex·Antigravity 를 부르기 전, 그 둘로 작업하거나 교차 검토하기 전, 병합 전 리뷰 규모(Tier 1~4)·독립 검토자를 정할 때, 하네스 파일(§7-6 목록)을 고치거나 그 보호 규칙을 확인하기 전 | `docs/RULES/CROSS-REVIEW.md` |
 | Codex·Antigravity 의 설정·훅·MCP 승인을 다루거나 그 동작을 단정하기 전, 에이전트 정의를 고치기 전, Codex 로 검증 에이전트를 돌리기 전 | `docs/RULES/CODEX-AGY.md` |
 | `tools/codex-unity.ps1`·`tools/agy-run.ps1`·`tools/agent-relay.ps1` 을 실행하거나 그 결과·종료 코드를 다루기 전 | `docs/RULES/WRAPPERS.md` |
 | 브랜치를 만들거나 병합하기 전, 작업 중 테스트 범위를 정하기 전, 리베이스·스쿼시·태그 전. 병합 없이 `docs/HANDOFF.md` 만 갱신할 때(§8)는 §9-2 "`HANDOFF:` 줄" 항목만 | `docs/RULES/BRANCHING.md` |
