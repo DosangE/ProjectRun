@@ -10,6 +10,32 @@
 
 ---
 
+## 2026-12-07 · 미니맵 PALM 잔여 비용 원인 분리 — 부분별 ProfilerMarker 실측 (`feature/perf-minimap-palm`)
+
+- **결정 (사용자 2026-12-07 "ㄱㄱ" — §3-2 요청서 Phase 1: 원인 분리만, 최적화 없음; 같은 말에 "병렬 작업 … antigravity 보내서" 로 조사 서브 1건)**: 2026-12-06 "미니맵 IMGUI 드로우 최적화" 의 남은 것(PALM `GUI.Repaint` p99 `+0.61~0.66 ms` 미달, `batches` 추가분 원인 미확인)을 부분별 실측으로 나눴다.
+  1. **`ChainRushHud.cs`**: `DrawMinimap` 을 네 부분(배경 원·트랙 점 `GL` 배치·상대/고스트 점·플레이어 삼각형)으로 나눠 `static readonly ProfilerMarker`(`ProfilerCategory.Gui`, 이름은 `public const` `ChainRushHud.Marker*`)로 감쌌다. 그리는 내용·순서는 그대로다.
+  2. **`ChainRushRaceFieldTests.cs`**: `BenchSample`·`FrameSampler` 에 선택 인자 `ChainRushHud hud` 를 더해, `Bench_Frame_Minimap` 이 네 마커 시간(`ProfilerRecorder.LastValue`)과 그린 트랙 점 수(`MinimapTrackDots`)를 구간별로 보고한다. 보고 시점에는 앞 구간의 씬이 내려가 Unity `==` 가 HUD 를 null 로 보므로 `ReferenceEquals` 로 판정한다.
+- **결과** (`C:/Users/User/Desktop/PCUBE`, 에디터 **6000.3.25f1**, Game View 952×567, ABBA = ON 1·4 평균 − OFF 2·3 평균, 모두 `out of focus 0`):
+  - **PALM #A** (`04:20:34Z`, `589/590/590/589 m`): `dt` p50 **`−0.32 ms`**, `GUI.Repaint` p50 `+0.18 ms` · p99 **`−0.35 ms`**, `batches` `+20.6`, `setPass` `+11.8`.
+  - **PALM #B** (`04:48:21Z`, `588/587/587/588 m`): `dt` p50 **`−0.05 ms`**, `GUI.Repaint` p50 `+0.21 ms` · p99 **`+0.25 ms`**, `batches` `+15.2`, `setPass` `+8.7`.
+  - **FINGER** (`04:48:21Z`, `525/524/525/522 m`): `dt` p50 **`−0.28 ms`**, `GUI.Repaint` p50 `+0.47 ms` · p99 **`−0.26 ms`**, `batches` `+28.4`, `setPass` `+10.2`.
+  - **부분별 마커 (ON 구간, 평균/p99 ms)**: PALM 트랙 점 `0.09/0.20~0.21`·상대 점 `0.03/0.07~0.08`·배경·삼각형 각 `≤0.01`(그린 점 평균 `160~161`, 최대 `256`). FINGER 트랙 점 `0.15~0.16/0.34~0.37`·상대 점 `0.03/0.07~0.09`(그린 점 평균 `347~349`, 최대 `455`).
+  - **판정 — PALM 합격 (사용자 2026-12-07 "합격처리 ㄱㄱ", Phase 2 최적화 안 함)**: 2026-12-06 합격 기준(`GUI.Repaint` p99 ≤ 0.5 ms 그리고 `dt` p50 ≤ 0.5 ms)으로 **PALM 두 번 모두 충족**(p99 `−0.35`·`+0.25`). 어제의 `+0.61~0.66 ms` 와 오늘 값이 `−0.35~+0.66` 로 흩어지므로, 프레임 전체 `GUI.Repaint` p99(약 6.5~8 ms, 에디터 몫 포함)의 ON−OFF 차이는 0.5 ms 단위 판정에 잡음이 크다. 미니맵 코드가 직접 쓰는 시간은 마커 합 평균 PALM `~0.12 ms`·FINGER `~0.20 ms`, p99 합(상한) PALM `~0.3 ms`·FINGER `~0.5 ms` 다.
+  - **H1(트랙 점 GL 호출 비용) 기각**: 트랙 점 마커 p99 가 PALM `0.21 ms` 로 초과분을 설명하지 못한다. 단 `GUI.Repaint` p50 차이(PALM `+0.18~0.21`, FINGER `+0.47`)가 마커 합 평균보다 `0.06~0.27 ms` 커서, 마커 밖 미니맵 관련 비용(IMGUI 상태·`GL` 경계 등)이 조금 있다 — 출처는 확인 못 함.
+  - **`batches` 추가분**: `batches − setPass` 증가분이 FINGER `~+18`(점 ~349) > PALM `~+6.5~8.8`(점 ~160)로 점 수와 같이 커진다. Antigravity 조사의 가설 1(`GL.Begin(GL.QUADS)` 즉시 모드가 한 `SetPass` 안에서 여러 draw 로 나뉨)과 맞지만, 분할 기준은 엔진 C++ 비공개라 **확인 못 함** — Frame Debugger 로 미니맵 `Sprites/Default` 드로우 이벤트 수를 봐야 한다. 벤치의 `batches`·`setPass` 는 프레임 전체 `UnityStats`(`ChainRushRaceFieldTests.cs` `FrameSampler.Sample`)라 3D 씬 변동이 섞인다(PALM `+9.5`·`+16.7`·`+20.6`·`+15.2`).
+- **Antigravity 조사** (Orca 서브 세션, `gemini-4-neon-medium`(터미널 표시로 확인), sparse 트리 `docs/research-minimap-batches`, 읽기 전용 + 보고서 1개, 커밋 금지): `GL.QUADS` 는 쿼드당 삼각형 2개로 에뮬레이션(6000.3 `MeshTopology.Quads` 문서), `GUI.DrawTexture` 는 호출마다 `Graphics.Internal_DrawTexture` 로 즉시 제출(UnityCsReference `master`, 6000.3.25f1 태그와 일치 확인 못 함), `UnityStats.batches` 는 프레임 총 배치. 보고서 원본은 커밋하지 않았다(서브 트리 미추적 파일).
+- **검증** (에디터 6000.3.25f1, 모두 `tools/test-runs.ps1 -Record`):
+  - 컴파일: `Tundra build success (3.25 seconds)`·벤치 수정 뒤 `(3.07 seconds)`, `Unity_GetConsoleLogs(Error)` 0건.
+  - PlayMode 영향 테스트 (`select-tests.ps1` 하한 + `Race_Minimap_*`·`Race_Tutorial_HasNoMinimap`·`ChainRushHud_TestBench_SaysSoAndHasNoMinimap`, `!Device !NetEndReplay !^Lap$`): `2026-12-07T04:14:30Z testcasecount=64 result=Passed passed=44 failed=0 skipped=20`(건너뜀 20 = `ChainRushRaceFieldTests` 의 `[Explicit]` 벤치·측정 전부).
+  - EditMode 전체: `2026-12-07T04:16:25Z testcasecount=539 result=Passed passed=539 failed=0 skipped=0`.
+  - `[Explicit] Bench_Frame_Minimap`: PALM 1차 `04:17:07Z` **`Failed`**(`The editor lost focus while sampling … Expected: 0 But was: 74`, 셋째 구간) — 다음 실행이 XML 을 덮어 `-Record` 못 함. 그 실행에서 앞 구간 마커 줄 누락을 발견해 위 `ReferenceEquals` 로 고침. PALM #A `04:20:34Z` `1 Passed`, PALM #B + FINGER `04:48:21Z` `2 Passed`.
+- **확인 못 함 / 남은 것**:
+  - 미니맵 `batches` 분할 기준 — Frame Debugger 수동 확인(사용자 화면, 정지 프레임에서 `showMinimap` ON/OFF 대조).
+  - 마커 밖 미니맵 비용 `0.06~0.27 ms`(p50 기준)의 출처.
+  - 벤치 보고의 `frames swinging …` 도 앞 구간에서 같은 이유(`runner == null`)로 빠진다 — 이전부터, 이번 범위 밖이라 고치지 않음.
+  - Phase B(플레이어 빌드 GC 0 B·`Sprites/Default` 포함)는 그대로 남음.
+- **구현·검토**: `구현: claude` (조사 보조 antigravity, 코드 쓰기 없음).
+
 ## 2026-12-06 · Codex 사용량 소진 때 대체 검토 (`docs/codex-fallback-review-rule`)
 
 - **결정 (사용자 2026-12-06 "진행하라", §3-2 합의 요청서 — Claude Orca 서브 세션 파견)**: 병합 전 독립 검토를 맡은 Codex 가 **토큰·사용량 소진**으로 실패했고 그 원인이 에러 원문(quota·limit·usage exhausted 등)으로 확인되면, 리뷰 없이 병합할지 묻는 대신 그 변경을 **구현하지 않은 다른 모델 계열**로 대체 검토할 수 있다. 위치는 `docs/RULES/SUBAGENTS.md` 한 곳이다 — §7-5 "Codex 가 실패하면 시끄럽게" 하위 항목(원칙), §7-6 교차 검토 표(누가 대신하나)와 그 아래 "Codex 소진 대체 검토" 항목(기록 형식), §7-0 표 두 행·§7-6 "자동 중계" 는 연결 문구만.

@@ -6,6 +6,7 @@ using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using ProtoHarness.ChainRush.Tutorial;
 using ProtoHarness.ChainRush.Visuals;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -309,6 +310,17 @@ namespace ProtoHarness.ChainRush
             minimapSideUnsaved = false;
         }
 
+        // The minimap's parts as profiler markers (GUI category), so a bench can split its cost
+        // (docs/DECISIONS.md 2026-12-06 "미니맵 IMGUI 드로우 최적화", PALM 잔여 비용). One sample of each per repaint.
+        public const string MarkerBackdrop = "ChainRushHud.Minimap.Backdrop";
+        public const string MarkerTrackDots = "ChainRushHud.Minimap.TrackDots";
+        public const string MarkerRacerDots = "ChainRushHud.Minimap.RacerDots";
+        public const string MarkerPlayer = "ChainRushHud.Minimap.Player";
+        private static readonly ProfilerMarker BackdropMarker = new ProfilerMarker(ProfilerCategory.Gui, MarkerBackdrop);
+        private static readonly ProfilerMarker TrackDotsMarker = new ProfilerMarker(ProfilerCategory.Gui, MarkerTrackDots);
+        private static readonly ProfilerMarker RacerDotsMarker = new ProfilerMarker(ProfilerCategory.Gui, MarkerRacerDots);
+        private static readonly ProfilerMarker PlayerMarker = new ProfilerMarker(ProfilerCategory.Gui, MarkerPlayer);
+
         private const int MapDiscSize = 256;
         private const int DotDiscSize = 16;
         private GameSettings settings;
@@ -398,31 +410,41 @@ namespace ProtoHarness.ChainRush
             float half = minimapDiameter * 0.5f;
 
             Color previous = GUI.color;
-            GUI.color = MinimapLook.Backdrop;
-            GUI.DrawTexture(frame, mapDisc);
+            using (BackdropMarker.Auto())
+            {
+                GUI.color = MinimapLook.Backdrop;
+                GUI.DrawTexture(frame, mapDisc);
+            }
 
             Vector3 at = player.transform.position;
             var me = new Vector2(at.x, at.z);
-            MinimapTrackDots = DrawTrackDotsGl(width, height, centre, half, me, perMetre);
+            using (TrackDotsMarker.Auto())
+                MinimapTrackDots = DrawTrackDotsGl(width, height, centre, half, me, perMetre);
 
-            float racerReach = half - MinimapLook.RacerDot * 0.5f - MinimapLook.MarkEdge;
-            GhostRunner ghost = assembler != null ? assembler.Ghost : null;
-            if (ghost != null && ghost.Visible
-                && DrawRacerDot(centre, MinimapLook.ToMap(ghost.Position, at, mapYaw, perMetre), racerReach, MinimapLook.GhostColor))
-                MinimapGhosts = 1;
-            if (botField != null)
+            using (RacerDotsMarker.Auto())
             {
-                IReadOnlyList<RaceWorld> opponents = botField.Opponents;
-                int shown = 0;
-                for (int i = 0; i < opponents.Count; i++)
+                float racerReach = half - MinimapLook.RacerDot * 0.5f - MinimapLook.MarkEdge;
+                GhostRunner ghost = assembler != null ? assembler.Ghost : null;
+                if (ghost != null && ghost.Visible
+                    && DrawRacerDot(centre, MinimapLook.ToMap(ghost.Position, at, mapYaw, perMetre), racerReach, MinimapLook.GhostColor))
+                    MinimapGhosts = 1;
+                if (botField != null)
                 {
-                    Vector2 onMap = MinimapLook.ToMap(opponents[i].Player.transform.position, at, mapYaw, perMetre);
-                    if (DrawRacerDot(centre, onMap, racerReach, MinimapLook.OpponentColor(i))) shown++;
+                    IReadOnlyList<RaceWorld> opponents = botField.Opponents;
+                    int shown = 0;
+                    for (int i = 0; i < opponents.Count; i++)
+                    {
+                        Vector2 onMap = MinimapLook.ToMap(opponents[i].Player.transform.position, at, mapYaw, perMetre);
+                        if (DrawRacerDot(centre, onMap, racerReach, MinimapLook.OpponentColor(i))) shown++;
+                    }
+                    MinimapOpponents = shown;
                 }
-                MinimapOpponents = shown;
             }
-            GUI.color = Color.white;
-            DrawPlayerTriangle(centre);
+            using (PlayerMarker.Auto())
+            {
+                GUI.color = Color.white;
+                DrawPlayerTriangle(centre);
+            }
             GUI.color = previous;
             MinimapShown = true;
         }

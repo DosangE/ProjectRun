@@ -570,7 +570,7 @@ namespace ProtoHarness.Tests.PlayMode
                 player.Game.SetInputSource(new RaceBot(player.Game, player.Player, player.Grapple, player.Circuit, BotTuning.Normal));
                 yield return BenchWaitForGo();
                 Assert.That(hud.ShowsMinimap, Is.EqualTo(on), $"ChainRushHud.ShowsMinimap did not become {on}.");
-                yield return BenchSample("bot race of four, minimap " + (on ? "on" : "off"), player.Player, BenchSamples, BenchDriveSeconds, results);
+                yield return BenchSample("bot race of four, minimap " + (on ? "on" : "off"), player.Player, BenchSamples, BenchDriveSeconds, results, hud);
                 reached.Add($"{player.Circuit.Laps.Progress:0}");
                 SetShowMinimap(hud, true);
                 benchMinimapHud = null;
@@ -680,9 +680,11 @@ namespace ProtoHarness.Tests.PlayMode
 
         // BenchWarmup frames, then a frame sample each frame the run is still going, until at least minFrames frames and
         // minSeconds; a run that stops first fails.
-        private IEnumerator BenchSample(string label, RunnerMotor runner, int minFrames, float minSeconds, List<FrameSampler> results)
+        // Given a HUD, also samples the minimap's part markers and its track dots drawn.
+        private IEnumerator BenchSample(string label, RunnerMotor runner, int minFrames, float minSeconds, List<FrameSampler> results,
+            ChainRushHud hud = null)
         {
-            var sampler = new FrameSampler(label, runner);
+            var sampler = new FrameSampler(label, runner, hud);
             results.Add(sampler);
             for (int f = 0; f < BenchWarmup; f++) yield return null;
             benchSampler = sampler;
@@ -799,17 +801,26 @@ namespace ProtoHarness.Tests.PlayMode
             private readonly List<float> batches = new List<float>(BenchSamples * 4);
             private readonly List<float> setPass = new List<float>(BenchSamples * 4);
             private readonly List<float> vertices = new List<float>(BenchSamples * 4);
+            // The minimap's parts (ChainRushHud.Marker*) and the track dots it drew, only when given a HUD.
+            private readonly ChainRushHud hud;
+            private readonly List<float> mapBackdrop = new List<float>(BenchSamples * 4);
+            private readonly List<float> mapTrackDots = new List<float>(BenchSamples * 4);
+            private readonly List<float> mapRacerDots = new List<float>(BenchSamples * 4);
+            private readonly List<float> mapPlayer = new List<float>(BenchSamples * 4);
+            private readonly List<float> mapDotsDrawn = new List<float>(BenchSamples * 4);
             private ProfilerRecorder mainRecorder, renderRecorder, gpuRecorder, presentRecorder, targetFpsRecorder, physicsRecorder, guiRecorder, gcRecorder;
+            private ProfilerRecorder backdropRecorder, trackDotsRecorder, racerDotsRecorder, playerRecorder;
             private bool recording;
             private float startedAt;
             private int swinging, boosting, drafting;
             private int presentObserved, targetFpsObserved;
             private int width, height;
 
-            public FrameSampler(string label, RunnerMotor runner)
+            public FrameSampler(string label, RunnerMotor runner, ChainRushHud hud = null)
             {
                 this.label = label;
                 this.runner = runner;
+                this.hud = hud;
             }
 
             public int Count => delta.Count;
@@ -832,6 +843,13 @@ namespace ProtoHarness.Tests.PlayMode
                     physicsRecorder = Begin(ProfilerCategory.Physics, "Physics.Simulate");
                     guiRecorder = Begin(ProfilerCategory.Gui, "GUI.Repaint");
                     gcRecorder = Begin(ProfilerCategory.Memory, "GC Allocated In Frame");
+                    if (hud != null)
+                    {
+                        backdropRecorder = Begin(ProfilerCategory.Gui, ChainRushHud.MarkerBackdrop);
+                        trackDotsRecorder = Begin(ProfilerCategory.Gui, ChainRushHud.MarkerTrackDots);
+                        racerDotsRecorder = Begin(ProfilerCategory.Gui, ChainRushHud.MarkerRacerDots);
+                        playerRecorder = Begin(ProfilerCategory.Gui, ChainRushHud.MarkerPlayer);
+                    }
                 }
                 catch
                 {
@@ -863,6 +881,10 @@ namespace ProtoHarness.Tests.PlayMode
                 if (physicsRecorder.Valid) physicsRecorder.Dispose();
                 if (guiRecorder.Valid) guiRecorder.Dispose();
                 if (gcRecorder.Valid) gcRecorder.Dispose();
+                if (backdropRecorder.Valid) backdropRecorder.Dispose();
+                if (trackDotsRecorder.Valid) trackDotsRecorder.Dispose();
+                if (racerDotsRecorder.Valid) racerDotsRecorder.Dispose();
+                if (playerRecorder.Valid) playerRecorder.Dispose();
             }
 
             private static ProfilerRecorder Begin(ProfilerCategory category, string name)
@@ -903,6 +925,14 @@ namespace ProtoHarness.Tests.PlayMode
                 physics.Add(physicsRecorder.LastValue / 1e6f);
                 gui.Add(guiRecorder.LastValue / 1e6f);
                 gcBytes.Add(gcRecorder.LastValue);
+                if (hud != null)
+                {
+                    mapBackdrop.Add(backdropRecorder.LastValue / 1e6f);
+                    mapTrackDots.Add(trackDotsRecorder.LastValue / 1e6f);
+                    mapRacerDots.Add(racerDotsRecorder.LastValue / 1e6f);
+                    mapPlayer.Add(playerRecorder.LastValue / 1e6f);
+                    mapDotsDrawn.Add(hud.MinimapShown ? hud.MinimapTrackDots : 0);
+                }
                 if (runner == null) return;
                 if (runner.IsSwinging) swinging++;
                 if (runner.IsSlingPulling) boosting++;
@@ -917,6 +947,10 @@ namespace ProtoHarness.Tests.PlayMode
                               $"waitPresent {OptionalStats(waitPresent, presentObserved)} | waitTargetFPS {OptionalStats(waitTargetFps, targetFpsObserved)} | Physics.Simulate {Stats(physics)} | " +
                               $"GUI.Repaint {Stats(gui)} | GC B/frame {Stats(gcBytes)} | batches {Stats(batches)} | setPass {Stats(setPass)} | " +
                               $"verts {Stats(vertices)}";
+                // Not `hud != null`: by the report a sampled pass's HUD is destroyed with its scene, and Unity's == says null.
+                if (!ReferenceEquals(hud, null))
+                    line += $" | minimap ms backdrop {Stats(mapBackdrop)} | track dots {Stats(mapTrackDots)} | racer dots {Stats(mapRacerDots)} | " +
+                            $"player {Stats(mapPlayer)} | track dots drawn {Stats(mapDotsDrawn)}";
                 if (runner != null)
                     line += $" | frames swinging {swinging}, booster pulling {boosting}, drafting {drafting}";
                 if (Copies.Count > 0 || label.Contains("loading"))
