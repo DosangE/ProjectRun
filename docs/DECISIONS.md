@@ -10,6 +10,24 @@
 
 ---
 
+## 2026-12-07 · 하네스 후속 2차 Phase 4 — `unity-verifier` 가 테스트 실행을 맡는다 (`docs/harness-followup-2-phase4`)
+
+- **결정 (사용자 2026-12-07 "Agy에게도 검토시켜봐 Agy도 에이전트를 쓰니깐" → agy 사전 검토 2회 → "진행하라", 시범 1회 뒤 "권고대로" — `docs/PROPOSAL_HARNESS_FOLLOWUP_2.md` 6절 D15~D19 (a), D20 은 F1 로 바꿈)**:
+  - `.claude/agents/unity-verifier.md`: 허용하는 실행을 셋으로 못박았다 — ① 조회 ② 파견문이 적은 `AssetDatabase.Refresh`/지정 경로 `ImportAsset(ForceUpdate)` ③ 파견문 Filter 원문 그대로 `TestRunnerApi.Execute`(②③ 은 `승인:`·`브랜치:` 관문, 같은 호출 안에서 `isPlayingOrWillChangePlaymode` 면 거부). 테스트 고르기와 `tools/test-runs.ps1 -Record` 는 메인 몫. 착수·끝 `git status` 를 붙이고 `Assets/`·`Packages/`·`ProjectSettings/` 아래 새 변경만 `판단 불가`. "구조로 보장" 문구를 사실대로 정정(Bash·`Unity_RunCommand` 는 규칙으로만 막힌다, Codex 는 `tools:` 미강제). `.codex/agents/unity-verifier.toml` 재생성.
+  - `docs/RULES/SUBAGENTS.md`: §7-0 검증 행을 둘로(테스트 실행은 `배정:` 기본 `unity-verifier`, 컴파일·Console 단발과 요청서 없는 작업은 메인 직접), Antigravity 메인 줄에 "테스트 실행 포함"(메인 직접), §7-1 표 쓰기 칸과 "`unity-verifier` 로 테스트를 돌릴 때" 불릿(파견문 필수 항목, 파견 전 코드 전문 공개, 파견~메인의 마지막 `-Record` 동안 Unity MCP·`Assets/`·`Packages/`·`ProjectSettings/`·브랜치·Codex `-Unity` 금지, 메인의 `-Record`·대조).
+  - `CLAUDE.md` §0 `Unity_RunCommand` 줄에 한 구절: 승인된 `배정:` 의 verifier 테스트 실행·재임포트는 그 승인으로 갈음하고 메인이 파견 전에 코드 전문을 보인다. `docs/RULES/CODEX-AGY.md` 의 Codex `tools:` 미강제 문단에 이 허용도 지시문으로만 지켜진다는 한 문장.
+  - 나머지 4종(`unity-explorer`·`unity-architect`·`unity-implementer`·`gameplay-designer`)은 그대로 둔다. 규칙 동기화 유지보수 비용은 감수한다. 지시 없는 파견 예외는 만들지 않았다(기존 `배정:` 승인 경로).
+  - **CLAUDE.md 를 더 줄이는 안(사용자 질문)은 하지 않는다**: 후보 A(§0 "Unity MCP 도구" 690바이트 → `VERIFICATION.md` 트리거)는 메인 트리의 Unity·Blender MCP 를 `tools/hooks/guard.ps1:861-875` 가 그대로 통과시켜 금지선을 트리거 뒤로 뺄 수 없고(워크트리 금지 목록은 guard 가 막아서 옮길 수 있었다), 이득은 ~0.2k 토큰(첫 요청 38,368 의 ~0.5%). 후보 B(§3·§6-4·§7·§8·§9)는 매 작업 판단에 걸리거나 몇 줄뿐이다(2026-12-05 "CLAUDE.md 압축" 의 버린 대안과 같은 이유).
+- **이유**: 세션 기록 146개에서 파견 세션 수 `unity-reviewer` 28 · `blender-artist` 9 · `unity-implementer` 3 · `unity-explorer`·`unity-architect`·`gameplay-designer` 2 · `unity-verifier` 1, 메인 직접 `Unity_RunCommand` 1,896회(70세션). verifier 는 정의가 상태 변경·플레이 모드 토글을 막아 테스트를 못 돌렸고, 컴파일 확인만으로는 메인이 한 번 부르는 것보다 비쌌다. 테스트 실행(XML 대기·로그)이 메인 컨텍스트에 쌓이던 몫을 넘기려는 것이다.
+- **검토했으나 버린 대안**: verifier 를 지금대로 두기(쓸 일이 없다), `unity-reviewer` 처럼 지시 없이 부르는 예외(승인 경로가 이미 있다), 4종 삭제(다른 정의가 참조, 유지 비용 작음), verifier `tools:` 에 `PowerShell`(D20 — 시범에서 실패, 아래), Bash quoted heredoc 으로 `-Record`(역슬래시 보존 미검증).
+- **agy 사전 검토** (`agy-run -Role ask`, `gemini-4-neon-high`, 둘 다 exit 0 `VERDICT: NEEDS_FIX`): 1회차 `phase4-precheck` — `CLAUDE.md:59` 코드 전문 의무와 충돌, verifier 에 `승인:`·`브랜치:` 관문 없음, Bash 만 있어 `test-runs.ps1:9` cp949·`-Filter` 이스케이프, 실행~`-Record` 사이 `Assets/` 금지(`test-runs.ps1:17`), §7-1 표·Antigravity 줄·`CODEX-AGY.md` 누락, "구조로 보장" 문구, PlayMode 2차 시범·총 토큰 판정·정의 재로드 — 모두 반영. 내가 반려한 "HANDOFF 의 H1=(a) 5종 삭제" 는 2회차 `phase4-precheck-r2` 가 `docs/HANDOFF.md:43` 줄 끝 원문으로 반박했고 **agy 가 맞았다**(줄 앞부분만 봤다). 2회차 추가 — 관문을 허용 종류별로, `PowerShell` 이 실제로 붙는지 시범 확인, 판정 기준은 "파견 전 상태 대비 새 변경". CLAUDE.md 줄이기 질문은 위 결정과 같은 판단.
+- **검증**:
+  - `tools/sync-agents.ps1` 뒤 `-Check` "동기화 상태: 일치", `git diff -- .codex` 는 `unity-verifier.toml` 하나.
+  - **시범 1회** (verifier `claude-opus-5-5`/medium, EditMode `TicksTests` Filter 1개, 파견 전 사용자에게 코드 전문 공개): 결과 XML `testcasecount="15" result="Passed" passed="15" failed="0" start-time="2026-12-07 11:56:07Z"`(메인이 파일과 대조), 서브 40,321 토큰·115초. **고친 정의는 같은 세션에서 바로 쓰였다**(새 응답 칸으로 답함). **`PowerShell` 도구는 붙지 않았다** — frontmatter `tools:` 에 넣었지만 서브가 받은 목록에 없었다. 그래서 Bash 로 `-Record` 를 불렀고 기록의 Filter 에서 역슬래시가 한 겹 사라졌다(`%LOCALAPPDATA%\ProtoHarness\test-runs\20261207T115607Z-EditMode-281fc32.json` 15줄, 값·XML 은 맞음 — F3 로 지우지 않고 남겼다). 판정 `판단 불가` — 끝날 때 `docs/PROPOSAL_HARNESS_FOLLOWUP_2.md` 가 새로 생겼는데 **메인(나)이 시범 중에 고친 것**이다. 메인 금지 범위(`Assets/` 등)와 verifier 판정 범위(모든 변경)가 어긋났다 → F1(a) `-Record` 는 메인, F2(a) 판정은 `Assets/`·`Packages/`·`ProjectSettings/` 만(사용자 "권고대로").
+  - **시범 재실행** (같은 Filter): XML `testcasecount="15" result="Passed" passed="15" failed="0" start-time="2026-12-07 12:00:23Z"`, git status 착수·끝 동일(14줄), 판정 통과, 서브 33,178 토큰·40초·도구 6회. verifier 는 "사본을 만드는 것은 금지된 쓰기" 로 읽어 사본 경로를 안 돌려줬다 — 사본은 `TestCallbacks` 가 쓰는데 문구가 모호했다 → "에디터가 이미 만들어 둔 사본을 `ls` 로 고르기만" 으로 고쳤다. 메인이 사본 `ChainRush-PlayMode-results-20261207T120024559Z-61b71c.xml` 로 PowerShell 도구에서 `-Record` → exit 0 `기록했다: 2026-12-07T12:00:23Z (EditMode) testcasecount=15 result=Passed passed=15 failed=0 skipped=0`, 기록 JSON 의 Filter 가 원문(`\\.`)과 같다.
+  - **검증 안 됨**: PlayMode 실행·`Refresh` 경로(2차 시범), 고친 사본 문구로 verifier 가 경로를 돌려주는지, 메인 컨텍스트 절감량(이번 시범은 서브 3.3~4.0만 토큰 대 메인이 받은 보고 수 k — `harness-cost.py` 비교는 2차 시범 뒤), 한 파견에 Filter 여럿, Codex 쪽 verifier 동작.
+- **남은 것**: 다음 `Assets/` 작업의 테스트 실행을 `배정:` 에 verifier 로 넣어 2차 시범(PlayMode 포함) → 메인 증가량·서브 포함 총 토큰으로 유지·되돌림 판정.
+
 ## 2026-12-07 · 하네스 후속 2차 Phase 3 — 파견 기록 형식 검증 공용화와 메인/서브 조합 표 (`docs/harness-followup-2-phase3`)
 
 - **결정 (사용자 2026-12-07 "Agy파견보내서 괜찮은지 검증 후 진행" → "진행하라" — `docs/PROPOSAL_HARNESS_FOLLOWUP_2.md` 5절 D11~D14 (a), agy 사전 검증 지적 반영)**:

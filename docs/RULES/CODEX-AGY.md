@@ -35,7 +35,7 @@
 
 위 표의 첫 항목이 중요하다. `unity-verifier` 는 Claude Code 에서 `tools:` 로 쓰기 도구가 구조적으로 차단되지만,
 **Codex 에서는 그 차단이 걸려 있지 않다.** 그러니 Codex 로 검증 에이전트를 돌릴 때는
-`developer_instructions` 의 금지 조항이 유일한 방어선이다. 더 강한 보장이 필요하면 Codex 쪽 권한 설정을 먼저 확인하라.
+`developer_instructions` 의 금지 조항이 유일한 방어선이다. 2026-12-07 부터 `unity-verifier` 는 승인된 파견에서 테스트 실행·재임포트(`Unity_RunCommand`)를 허용받았다(`-Record` 는 메인)(`docs/DECISIONS.md` 2026-12-07 "하네스 후속 2차 Phase 4"). Codex 에서는 그 허용 목록·`승인:` 관문도 지시문으로만 지켜지고, `.codex/hooks.json` 은 MCP 호출을 보지 않는다. 더 강한 보장이 필요하면 Codex 쪽 권한 설정을 먼저 확인하라.
 
 ---
 

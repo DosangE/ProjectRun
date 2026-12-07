@@ -56,7 +56,7 @@ Unity 6 (6000.3.25f1) / URP 3D 하네싱 연습용 프로젝트.
 - 테스트를 통과시키려고 테스트를 고치거나 특수 케이스를 넣지 않는다.
 
 **Unity MCP 도구** (연결 상태에서만 해당)
-- `Unity_RunCommand` 는 에디터에서 C#을 컴파일해 **즉시 실행**한다. 읽기/조회 용도는 자유, **상태를 바꾸는 코드는 승인 후에만**. 실행 전에 코드 전문을 보여준다.
+- `Unity_RunCommand` 는 에디터에서 C#을 컴파일해 **즉시 실행**한다. 읽기/조회 용도는 자유, **상태를 바꾸는 코드는 승인 후에만**. 실행 전에 코드 전문을 보여준다. 승인된 `배정:` 의 `unity-verifier` 테스트 실행·재임포트(`docs/RULES/SUBAGENTS.md` §7-1)는 그 승인으로 갈음하고, 메인이 파견 전에 실행할 코드 전문을 보여 준다.
 - `Unity_RunCommand` 로 에셋 삭제, `AssetDatabase.DeleteAsset`, ProjectSettings 변경, 패키지 설치/제거, 씬 저장 금지. → §0 위반
 - `Unity_AssetGeneration_GenerateAsset` 은 생성형 AI 호출이다(비용 발생). 사용자가 명시적으로 요청할 때만 호출한다.
 - MCP가 돌아오는 Console 로그는 **근거**다. 요약하지 말고 에러 원문을 그대로 옮긴다.
