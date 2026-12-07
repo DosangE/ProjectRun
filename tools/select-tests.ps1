@@ -50,7 +50,7 @@ $explicitOnly = @('NetworkRaceTests', 'ChainRushProbeTests', 'BotLapBenchTests')
 $rules = @(
     # Lap eligibility is separate from the ordinary test table; see VERIFICATION §4-4 (one rule source).
     @{ Pattern = '^Assets/_Project/Data/Circuit_(Stadium|Skyway|FingerLanes|PalmCoast|SummitDrop)\.asset$'; Classes = @('ChainRushCircuitTests'); LapAsset = $true; Why = '트랙 정의: 해당 트랙의 Lap 칸' }
-    @{ Pattern = '^Assets/_Project/Data/TrackLook_'; Tests = @('ChainRushFlowTests.Race_WithATrackLook', 'ChainRushFlowTests.Race_FingerLanesLook_', 'ChainRushFlowTests.Race_SkywayHighway_ClosesBothEndsAndJoinsRampsWithoutInteriorGuards(\(|$)'); Fingerprint = $false; Why = '트랙 표현 SO (주행 시뮬 참조 없음)' }
+    @{ Pattern = '^Assets/_Project/Data/TrackLook_'; Tests = @('ChainRushFlowTests.Race_WithATrackLook', 'ChainRushFlowTests.Race_EveryLobbyTrack_LightsTheRaceWithItsLooksOwnLight(\(|$)', 'ChainRushFlowTests.Race_FingerLanesLook_', 'ChainRushFlowTests.Race_SkywayHighway_ClosesBothEndsAndJoinsRampsWithoutInteriorGuards(\(|$)'); Fingerprint = $false; Why = '트랙 표현 SO (주행 시뮬 참조 없음)' }
     # The runner's model, clips' controller, looks, materials and portraits (docs/PROPOSAL_RUNNER_UNITY.md, DECISIONS
     # 2026-11-16 "러너 캐릭터 Unity 반영 1·2단계"). Before the decoration line, which would take the runner's materials
     # and textures. No colliders in them; the fingerprint stays in, as the user asked when the model was swapped.
@@ -62,7 +62,7 @@ $rules = @(
     @{ Pattern = '^Assets/_Project/Art/Models/(CabinKit|CityTowerKit|CoastKit|RoadsideKit|RoadsideNatureKit|RockKit|SkylineTowerKit|StadiumKit|TownHouseKit|TreeKit)\.fbx(\.meta)?$'; Classes = @(); Fingerprint = $false; Why = '장식 킷 FBX (장식 빌더만 읽는다, 시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/(.*EnvironmentBuilder|CityTowerAssembly|ExteriorAssets|ExteriorKit|RoadCorridor|TownHouseAssembly)\.cs$'; Classes = @(); Fingerprint = $false; Why = '장식 빌더 (침범 검사와 구조 테스트로 확인)' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/ChainRushCircuitSceneBuilder\.cs$'; Classes = @('ChainRushCircuitTests'); LapTracks = @('*'); Why = '트랙 생성: 개별 Create...Track만 바뀌었으면 영향 평가로 그 트랙만 좁힌다' }
-    @{ Pattern = '^' + $runtime + 'Race/TrackLook\.cs$'; Tests = @('ChainRushFlowTests.Race_WithATrackLook', 'ChainRushFlowTests.Race_FingerLanesLook_', 'ChainRushFlowTests.Race_SkywayHighway_ClosesBothEndsAndJoinsRampsWithoutInteriorGuards(\(|$)'); Fingerprint = $false; Why = '도로·벽·차선 표현 (시뮬 참조 없음)' }
+    @{ Pattern = '^' + $runtime + 'Race/TrackLook\.cs$'; Tests = @('ChainRushFlowTests.Race_WithATrackLook', 'ChainRushFlowTests.Race_EveryLobbyTrack_LightsTheRaceWithItsLooksOwnLight(\(|$)', 'ChainRushFlowTests.Race_FingerLanesLook_', 'ChainRushFlowTests.Race_SkywayHighway_ClosesBothEndsAndJoinsRampsWithoutInteriorGuards(\(|$)'); Fingerprint = $false; Why = '도로·벽·차선 표현 (시뮬 참조 없음)' }
     @{ Pattern = '^' + $runtime + 'Race/CircuitScenery\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushRoadTests'); CheckPaint = $true; Why = '도로 깔기·가드 틈과 차선 칠을 diff로 구분' }
     @{ Pattern = '^(Packages|ProjectSettings)/';                    All = $true;  Why = '패키지·프로젝트 설정' }
     @{ Pattern = '^Assets/_Project/(Data|Scenes)/';                 All = $true;  Why = 'SO 값·씬은 시뮬에 들어간다' }
