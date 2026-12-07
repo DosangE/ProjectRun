@@ -1,6 +1,6 @@
 # Codex·Antigravity·교차 검토 — CLAUDE.md §7-5 · §7-6
 
-> **CLAUDE.md 의 일부다. 구속력은 CLAUDE.md 와 같다.** § 번호는 CLAUDE.md 의 번호를 그대로 쓴다. 2026-12-07 `docs/RULES/SUBAGENTS.md` 에서 옮겼다(`docs/DECISIONS.md` 2026-12-07 "RULES 분할 2단계 — SUBAGENTS.md 2분할과 복제 기록 제외").
+> **CLAUDE.md 의 일부다. 구속력은 CLAUDE.md 와 같다.** § 번호는 CLAUDE.md 의 번호를 그대로 쓴다. 2026-12-07 `docs/RULES/SUBAGENTS.md` 에서 옮겼다(`docs/DECISIONS.md` 2026-12-07 "RULES 분할 2단계 — SUBAGENTS.md 2분할").
 > **읽는 시점**: Codex·Antigravity 를 부르기 전, 그 둘로 작업하거나 교차 검토하기 전, 병합 전 리뷰 규모(Tier 1~4)·독립 검토자(`검토:`)·하네스 파일 규칙을 확인할 때.
 > 파견·배정·7종·파견 기준(§7-0~§7-4)은 `docs/RULES/SUBAGENTS.md` 에 있다. 래퍼 실행 상세는 `docs/RULES/WRAPPERS.md`, 도구 사실은 `docs/RULES/CODEX-AGY.md` 다.
 > 이 내용을 고칠 때는 이 파일만 고친다. CLAUDE.md·`docs/RULES/SUBAGENTS.md` 에 사본을 두지 않는다.

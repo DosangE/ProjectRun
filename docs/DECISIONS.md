@@ -10,6 +10,15 @@
 
 ---
 
+## 2026-12-07 · `sub-launch.ps1` `-Status`·`-Close` 는 파견문을 빼고 요약만 낸다, RULES 분할 잔여 정리 (`docs/harness-followup-c`)
+
+- **결정 (사용자 2026-12-07 "네 권장 다 ㄱㄱ" → 합의 요청서 "ㄱㄱ")**: `tools/sub-launch.ps1` 의 `-Status`·`-Close` 가 기록 JSON 전체(파견문 전문 `prompt` 포함)를 내던 것을 요약 줄로 바꿨다 — 트리·브랜치·시작 HEAD(`startHead`, 검토 범위의 시작 `WORKTREE.md` §9-4 6)·대상 SHA·에이전트·모델·노력·커밋·허용 경로·승인·시작 시각, 파견문은 `N자, sha256 앞 12자리, 사본 경로(있음|없음)` 한 줄. 기록 파일 형식·삭제 순서·종료 코드는 그대로다(`guard.ps1`·`agent-relay.ps1`·`agy-run.ps1` 은 기록 파일을 직접 읽고 화면 출력을 파싱하지 않는다). 기록을 JSON 으로 읽지 못하면 stderr 에 원인을 쓰고 원문을 그대로 낸다 — 망가진 기록도 `-Close -Ended` 로 닫을 수 있어야 해 거부하지 않는다.
+  - RULES 분할 잔여(Codex 3차 `adversarial-review` 권고): `docs/RULES/CROSS-REVIEW.md:3` 의 인용 제목을 지금 제목 "RULES 분할 2단계 — SUBAGENTS.md 2분할" 로, `docs/PROPOSAL_RULES_SPLIT.md` 4절(처음 범위 — S3 포함, `agy-run.ps1` 고치지 않음)에 '옛 기록' 표시.
+- **이유**: Orca 서브 세션을 쓸 때마다 메인 컨텍스트에 파견문 전문(~4k자)이 `-Status`·`-Close` 로 두 번 더 들어왔다. 파견문은 메인이 직접 쓴 파일이라 다시 볼 필요가 없고, 메인이 기록에서 쓰는 값은 `startHead` 와 허용·커밋 상태뿐이다.
+- **검토했으나 버린 대안**: 기록 파일에서 `prompt` 를 빼기(기록 형식을 바꾸면 guard·relay·agy-run 쪽 회귀 확인이 필요하고, 파견 사실의 원본이 사라진다), `-Full` 스위치로 전문 보기(쓸 곳이 없다 — 전문은 `.prompt.md`·기록 파일에 있다), 읽기 실패 시 거부(망가진 기록을 닫을 방법이 사라진다).
+- **검증** (문서 검증 + 도구 실제 실행, `Assets/`·`Packages/`·`ProjectSettings/` 무변경): `LOCALAPPDATA` 를 스크래치로 바꾸고 가짜 기록(`.json`·`.prompt.md`·`.launch.txt`, 파견문 3,990자)으로 실행 — 바꾸기 전 `-Status` 4,578자·`-Close -Ended` 4,666자(파견문 포함) → 바꾼 뒤 647자·735자(파견문 없음, 모두 exit 0). `-Close` 만(‑Ended 없음) exit 2 거부 유지, `-Close -Ended` 뒤 부속 파일 포함 0개, 기록 없음 `파견 기록 없음` exit 0, 깨진 JSON(`{ broken`) → stderr `기록을 JSON 으로 읽지 못했다: Invalid object passed in, ':' or '}' expected. (8): { broken — 원문을 그대로 낸다` + 원문, `-Close -Ended` 로 닫힘(0개). 파일 머리 UTF-8 BOM(`239,187,191`) 유지. `CROSS-REVIEW.md:3` 이 인용한 제목이 이 파일 2026-12-07 항목 제목과 같음(grep).
+- **남은 것**: 실제 Orca 파견에서 `-Status`·`-Close` 출력 확인(다음 서브 세션 때).
+
 ## 2026-12-07 · RULES 분할 2단계 — SUBAGENTS.md 2분할 (`docs/rules-split`)
 
 - **결정 (사용자 2026-12-07 "1~3 실행 허욧ㅇ" — 요청서 `docs/PROPOSAL_RULES_SPLIT.md` 권장값과 5절 합의 요청서; 2026-12-07 "가" 로 S3 되돌림)**: S1=(b) 2분할, S2=(a) `WORKTREE.md` 현행 유지, ~~S3=(b) 엄격 부분집합 제외~~ (이번 병합에서 되돌림, 판정 방식부터 다시 합의).

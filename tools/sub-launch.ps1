@@ -18,7 +18,8 @@
   파견문 전체에서도 다섯 키의 줄은 각각 한 번만 나온다. 본문은 기록 옆 .prompt.md 로 두고 세션에는 그 파일을 읽으라는 한 줄만 보낸다
   (터미널 표면은 여러 줄 프롬프트의 첫 줄만 넘긴다).
 
-  -Close 는 메인이 서브 세션이 끝난 것을 확인한 뒤 -Ended 와 함께 부른다(기록 내용을 출력하고 지운다).
+  -Close 는 메인이 서브 세션이 끝난 것을 확인한 뒤 -Ended 와 함께 부른다(기록 요약을 출력하고 지운다).
+  -Status·-Close 는 파견문 전문을 내지 않는다 — 길이·해시·사본 경로만 낸다(전문은 기록 파일과 .prompt.md 에 있다).
   종료 코드: 0 띄움(또는 -DryRun 통과·-Close·-Status) / 2 거부 / 13 orca 실행 실패 / 14 Antigravity 권한 모드 확인 실패·전체 권한(터미널을 닫음)
   Codex 는 받지 않는다 — 기존 companion(읽기 전용 샌드박스)으로 부른다 (SUBAGENTS.md §7-5).
 
@@ -56,14 +57,38 @@ try { $wt = [System.IO.Path]::GetFullPath($Worktree).TrimEnd([char]92, [char]47)
 $g = $wt.Replace('\', '/')
 $record = Get-DispatchRecordPath $wt
 
+# 기록 요약을 낸다. 파견문 전문(prompt)은 내지 않는다 — -Status·-Close 마다 메인 컨텍스트에 ~4k자가 들어왔다(2026-12-07).
+# 전문은 기록 파일과 옆 .prompt.md 에 그대로 있고, 기록 파일 형식은 바꾸지 않는다(guard.ps1·agent-relay·agy-run 이 파일을 직접 읽는다).
+function Write-RecordSummary([string]$raw) {
+    $r = $null; $why = '빈 기록'
+    try { $r = $raw | ConvertFrom-Json } catch { $r = $null; $why = $_.Exception.Message }
+    if ($r -isnot [System.Management.Automation.PSCustomObject]) {
+        # 망가진 기록도 -Close 로 닫을 수 있어야 하므로 거부하지 않고, 알린 뒤 원문을 낸다.
+        [Console]::Error.WriteLine("sub-launch: 기록을 JSON 으로 읽지 못했다: $why — 원문을 그대로 낸다: $record")
+        Write-Output $raw
+        return
+    }
+    $allowText = if (@($r.allow).Count) { @($r.allow) -join ', ' } else { '없음' }
+    $effortText = if ($r.effort) { $r.effort } else { '(기본)' }
+    $snap = $record + '.prompt.md'
+    $promptText = if ($null -eq $r.prompt) { '기록에 없음' } else { "$(([string]$r.prompt).Length)자" }
+    $hashText = if ($r.promptSha256) { ([string]$r.promptSha256).Substring(0, [Math]::Min(12, ([string]$r.promptSha256).Length)) } else { '없음' }
+    Write-Output "파견 기록: $record"
+    Write-Output "  트리 $($r.worktree) / 브랜치 $($r.branch) / 시작 HEAD $($r.startHead) / 대상 SHA $($r.sha)"
+    Write-Output "  $($r.agent) $($r.model) / 노력 $effortText / 커밋 $($r.commit) / 허용 $allowText"
+    Write-Output "  승인: $($r.approval)"
+    Write-Output "  시작: $($r.startedAt)"
+    Write-Output "  파견문: $promptText, sha256 $hashText…, 사본 $snap ($(if (Test-Path -LiteralPath $snap) { '있음' } else { '없음' }))"
+}
+
 if ($Status) {
-    if (Test-Path -LiteralPath $record) { Write-Output ([System.IO.File]::ReadAllText($record, $utf8)) } else { Write-Output "파견 기록 없음: $wt" }
+    if (Test-Path -LiteralPath $record) { Write-RecordSummary ([System.IO.File]::ReadAllText($record, $utf8)) } else { Write-Output "파견 기록 없음: $wt" }
     exit 0
 }
 if ($Close) {
     if (-not $Ended) { Exit-Refuse '-Close 는 서브 세션이 끝난 것을 확인한 뒤 -Ended 와 함께 부른다. 열린 세션의 기록을 지우면 guard.ps1 이 그 세션의 허용 경로·커밋 금지를 더 보지 못한다.' }
     if (-not (Test-Path -LiteralPath $record)) { Write-Output "파견 기록 없음: $wt"; exit 0 }
-    Write-Output ([System.IO.File]::ReadAllText($record, $utf8))
+    Write-RecordSummary ([System.IO.File]::ReadAllText($record, $utf8))
     # 부속 파일을 먼저 지우고 예약(기록)을 마지막에 푼다 — 예약이 남아 있는 동안 새 파견이 같은 이름의 파견문을 쓰지 못하고,
     # 부속 파일 삭제가 실패하면 기록이 남아 같은 -Close 를 다시 할 수 있다 (Codex 리뷰 2026-12-03).
     foreach ($side in @('.launch.txt', '.prompt.md')) { if (Test-Path -LiteralPath ($record + $side)) { Remove-Item -LiteralPath ($record + $side) -ErrorAction Stop } }
