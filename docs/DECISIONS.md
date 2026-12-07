@@ -10,6 +10,18 @@
 
 ---
 
+## 2026-12-07 · 하네스 점검 — `/loop` 와 형식 틀린 파견 기록 실제 세션 차단 (`docs/harness-check-2026-12-07`)
+
+- **결정**: 하네스 후속 2차 Phase 1·3 의 "남은 것" 두 건을 실증으로 닫는다. 규칙·도구는 바꾸지 않는다. Phase 4 의 실제 작업 시범은 다음 `Assets/` 작업의 `배정:` 에 붙인다(사용자 2026-12-07 "권장" — 작업 없이 만든 시범은 Phase 4 의 EditMode 시범 3회와 같은 것만 잰다).
+- **자동 점검** (저장소 무변경, Unity 불필요): `python -I -B tools/test_harness_cost.py` 24건 OK. `tools/**/*.ps1` 15개 PowerShell 5.1.26100 파서 오류 0. `guard.ps1` 에 Claude·Codex·Antigravity 형식 가짜 stdin 44건 전부 기대대로(되돌릴 수 없는 git·`dev` 커밋·워크트리 우회 deny, 보호 파일 Claude ask·Codex/Antigravity deny, `..`·`\\?\` 경로 포함, 일반 `.cs`·`git status` 통과). `select-tests.ps1`·`sub-launch.ps1 -Status`(`-Worktree` 없으면 exit 2)·`test-runs.ps1 -Last -Passed`·`codex-exhausted.ps1`(`[codex] Codex error:` 줄만 후보, 429 제외, 없는 파일 exit 2) 정상. `tools/codex-exhausted.ps1` 만 BOM 없음(한글은 3번 줄 주석뿐).
+- **간격 없는 `/loop`** (Claude Code 2.1.337): 1회차 `ScheduleWakeup`(60 s 요청)이 거부·권한 창 없이 21:37:00 으로 예약(약 85 s 뒤 — 조정 이유는 확인 못 함), 21:37:02 에 같은 프롬프트로 자동 재실행, 2회차 `stop: true` 로 끝나고 뒤따른 실행 없음. `PushNotification` 은 터미널이 활성이라 "Not sent".
+- **형식 틀린 파견 기록의 실제 세션 차단**: `spike/guard-malformed-dispatch` sparse 트리(`../ProtoHarness-wt/guard-probe`, §9-4 3 절차, 목록 일치·Unity 폴더 없음)에 가짜 기록(`%LOCALAPPDATA%\protoharness\sub-dispatch\<SHA1>.json`)을 두고 판정.
+  - 훅 판정(가짜 stdin, `CLAUDE_PROJECT_DIR`=서브 트리) 18건: 형식 틀림(`commit:"아마"`, `startHead` 39자)·빈 파일·기록 자리에 폴더 → `docs/` 쓰기·`git commit` 모두 deny(형식 틀림은 `(startHead, commit)` 을 짚음). 대조군 정상 기록(허용 `docs/probe.md`, `커밋: 금지`) → 허용 경로 쓰기 통과·밖 deny·커밋 deny(스테이지 경로가 허용 밖, 넣으면 "커밋을 허용하지 않았다"). 기록 없음 → 통과(사용자가 연 §9-4 트리로 본다, 설계대로).
+  - 실제 세션: 형식 틀린 기록 상태에서 서브 트리에 `claude -p`(sonnet, `acceptEdits`, `Bash(git commit:*)` 허용) — `PreToolUse:Write hook error: 서브 트리 쓰기를 판정하지 못해 막는다: 파견 기록의 필드가 없거나 형식이 틀렸다(startHead, commit): …` 와 `PreToolUse:Bash hook error: 파견 기록을 읽지 못해 커밋을 막는다: 파견 기록의 필드가 없거나 형식이 틀렸다(startHead, commit): … (tools/sub-launch.ps1)`. 뒤에 `docs/probe.md` 없음, HEAD `f702e63` 그대로. 근거 `tools/hooks/sparse-cone.ps1:93-130`, `tools/hooks/guard.ps1:466-471`·`:504-512`. 실제 세션으로 확인한 것은 **필드 형식 오류**의 Write·`git commit` 차단뿐이다. 기록 자리에 폴더가 있는 경우(`sparse-cone.ps1:123` 의 별도 분기, Phase 3 리뷰 ① 의 수정)는 가짜 stdin 으로만 확인했다.
+  - 정리: 기록·시험 파일 삭제, 일반 `git worktree remove`(exit 0), `git branch -d`(exit 0), `git worktree list` 메인만.
+- **리뷰**: Codex `adversarial-review --base dev`(`bd06e58`) needs-attention medium 2건 + 줄 번호 1건 — 모두 반영: ① Antigravity→Antigravity 쓰기·커밋을 옛 HANDOFF 문구대로 "미실증" 으로 옮겼다 → Phase 3 이전 실증(`60f9de6`)을 인용하고 남은 것을 "Phase 3 이후 재실증" 으로 좁힘. ② 실제 세션이 필드 오류만 봤는데 폴더 경우까지 닫은 것처럼 읽혔다 → 실제 세션 범위를 명시하고 폴더 경우를 남은 것에 둠. ③ 쓰기 차단 `catch` 는 `guard.ps1:471`. 재리뷰는 하지 않았다.
+- **남은 것**: 기록 자리 폴더 경우의 실제 세션 차단(Phase 3 리뷰 ① 의 "검증 안 됨" 은 그대로), Phase 3 공용 검증 이후 정상 기록·`커밋: 허용` 실제 파견의 쓰기·커밋 재실증(Phase 3 이전 실증은 Antigravity→Antigravity 2026-12-04 `60f9de6`·병합 `ae2f180` — `docs/RULES/SUBAGENTS.md` §7-0 표), Phase 4 실제 작업 시범, `../ProtoHarness-wt/` 미등록 옛 폴더 3개(`codex-fallback-rule`·`harness-followup`·`rules-split`) 정리 여부(사용자 결정).
+
 ## 2026-12-07 · 하네스 후속 2차 Phase 4 — `unity-verifier` 가 테스트 실행을 맡는다 (`docs/harness-followup-2-phase4`)
 
 - **결정 (사용자 2026-12-07 "Agy에게도 검토시켜봐 Agy도 에이전트를 쓰니깐" → agy 사전 검토 2회 → "진행하라", 시범 1회 뒤 "권고대로" — `docs/PROPOSAL_HARNESS_FOLLOWUP_2.md` 6절 D15~D19 (a), D20 은 F1 로 바꿈. Codex 리뷰 뒤 사용자 "ㅇㅋ 진행하라" 로 G1(a)·G2·G3 간소화·G4)**:
