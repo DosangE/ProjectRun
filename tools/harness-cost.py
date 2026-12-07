@@ -34,6 +34,14 @@
     같은 tool_use 기록의 재등장은 한 번만 센다. (Read 도구의 `읽기 분류`·세션 초반 읽기는 예전처럼 실패한 호출도 센다.)
   · --breakdown: 최신 대화형 세션 첫 요청의 구성(system·도구 스키마·CLAUDE.md·MEMORY.md·Environment·MCP 지침·Skill 목록 등)을
     기록의 api-request-shape / api-request-blob 에서 글자 수로 나누고, 실측 토큰을 글자 비율로 나눠 붙인다(항목별 토큰은 근사).
+  · 복제 세션 기록 제외 (2026-12-07, docs/DECISIONS.md "RULES 분할 2단계"): 기간 조건을 통과한 메인 세션 기록마다
+    (합성 `<synthetic>` 이 아닌 assistant 줄의) message.id 집합을 만든다. 집합이 비어 있지 않고 다른 기록 집합의
+    진부분집합이면 그 기록은 다른 기록의 복제 전신으로 보고 세션 집계(세션 수·토큰·요청·초반 읽기·읽은 세션)에서 뺀다.
+    같은 집합이 여럿이면 세션 ID(파일 이름) 사전순 → 루트 키 순으로 가장 앞선 하나만 남긴다. 진부분집합을 품은 기록이
+    여럿이면 가장 큰 것(같으면 같은 순서로 앞선 것)을 남는 기록으로 삼는다. 뺀 기록의 서브에이전트 기록은 버리지 않고
+    남는 기록에 붙여 센다(남는 기록에 같은 파일 이름의 서브에이전트 기록이 있으면 그것만 센다). 뺀 건수와 쌍을 출력한다.
+    message.id 가 없는 기록은 비교하지 않고 그대로 센다. 양쪽 모두에 고유 message.id 가 있는 공유 쌍(진짜 분기)은
+    둘 다 세고 경고만 낸다.
 안 나오는 것: 달러 비용(토큰 종류별 단가를 반영하지 않는다), Codex 사용량(리뷰는 사용량을 남기지 않는다).
 """
 import argparse, collections, glob, hashlib, json, os, re, statistics, subprocess, sys
@@ -552,6 +560,63 @@ def _has_user_text(content):
     return False
 
 
+def session_message_ids(path):
+    """기록의 (합성이 아닌) assistant message.id 집합. 깨진 줄은 건너뛴다(scan 이 따로 센다)."""
+    ids = set()
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(d, dict) or d.get('type') != 'assistant':
+                continue
+            m = d.get('message')
+            if not isinstance(m, dict) or m.get('model') == '<synthetic>':
+                continue
+            mid = m.get('id')
+            if isinstance(mid, str) and mid:
+                ids.add(mid)
+    return ids
+
+
+def find_clone_records(records):
+    """records: [(정렬 키, message.id 집합)]. 복제 전신 기록과 진짜 분기 쌍을 찾는다.
+
+    반환 (excluded, forks):
+      excluded — {뺄 기록의 키: 남는 기록의 키}. 빈 집합은 비교하지 않는다. 같은 집합이면 키가 가장 앞선 하나만 남기고,
+                 다른 기록의 진부분집합이면 그 상위 집합 중 가장 큰 것(같으면 키가 앞선 것)을 남는 기록으로 삼는다.
+      forks    — [(키 a, 키 b, 공유 수, a 고유 수, b 고유 수)]: 남는 기록끼리 message.id 를 공유하지만 양쪽에 고유 id 가 있는 쌍.
+    """
+    groups = collections.OrderedDict()
+    for key, ids in sorted(records, key=lambda r: r[0]):
+        if ids:
+            groups.setdefault(frozenset(ids), []).append(key)
+    excluded = {}
+    reps = []  # (대표 키, 집합)
+    for ids, keys in groups.items():
+        reps.append((keys[0], ids))
+        for k in keys[1:]:
+            excluded[k] = keys[0]
+    rep_keeper = {}
+    for key, ids in reps:
+        sup = [(len(o), okey) for okey, o in reps if okey != key and ids < o]
+        if sup:
+            best = min(sup, key=lambda x: (-x[0], x[1]))[1]
+            rep_keeper[key] = best
+            excluded[key] = best
+    for k, v in list(excluded.items()):
+        excluded[k] = rep_keeper.get(v, v)
+    survivors = [(k, ids) for k, ids in reps if k not in rep_keeper]
+    forks = []
+    for i, (ka, a) in enumerate(survivors):
+        for kb, b in survivors[i + 1:]:
+            shared = len(a & b)
+            if shared:
+                forks.append((ka, kb, shared, len(a - b), len(b - a)))
+    return excluded, forks
+
+
 def scan(path, st, seen, track_session=False, counted=None):
     """한 jsonl 을 읽어 st 에 더한다. track_session=True 이면 메인 세션별 브랜치·세션 경계 정보도 모은다."""
     id2tool = {}
@@ -981,19 +1046,39 @@ def main():
     first_ctx, sub_first_ctx, per_session = [], [], []
     sub_kind = collections.Counter()
     skipped = 0
+    eligible = []
     for rt, f in session_entries:
-        rdir = rt['path']
-        sid = os.path.basename(f)[:-6]
         start = first_timestamp(f)
         if start is None or (since and start < since):
             skipped += 1
             continue
+        eligible.append((rt, f, start))
+    # 복제 전신 기록 제외 (머리 독스트링 "복제 세션 기록 제외"). 키 = (세션 ID, 루트 키) — 같은 집합이면 이 순서로 앞선 것이 남는다.
+    rec_key = {f: (os.path.basename(f)[:-6], rt['key']) for rt, f, _ in eligible}
+    key_rec = {rec_key[f]: (rt, f) for rt, f, _ in eligible}
+    clone_of, forks = find_clone_records([(rec_key[f], session_message_ids(f)) for _, f, _ in eligible])
+
+    def rec_label(k):
+        return f'{key_rec[k][0]["label"]}/{k[0][:8]}'
+
+    extra_subs = collections.defaultdict(list)  # 남는 기록 경로 → 뺀 기록에서 넘겨받은 서브에이전트 기록
+    for ck, kk in clone_of.items():
+        (crt, cf), (krt, kf) = key_rec[ck], key_rec[kk]
+        own = {os.path.basename(p) for p in glob.glob(os.path.join(krt['path'], kk[0], 'subagents', '*.jsonl'))}
+        for sf in sorted(glob.glob(os.path.join(crt['path'], ck[0], 'subagents', '*.jsonl'))):
+            if os.path.basename(sf) not in own:
+                extra_subs[kf].append(sf)
+    for rt, f, start in eligible:
+        if rec_key[f] in clone_of:
+            continue
+        rdir = rt['path']
+        sid = os.path.basename(f)[:-6]
         n0 = len(main_st.ctx)
         sinfo = scan(f, main_st, set(), track_session=True, counted=read_counted)
         sess_ctx = main_st.ctx[n0:]
         if sinfo['first_ctx']:
             first_ctx.append(sinfo['first_ctx'])
-        subs = sorted(glob.glob(os.path.join(rdir, sid, 'subagents', '*.jsonl')))
+        subs = sorted(glob.glob(os.path.join(rdir, sid, 'subagents', '*.jsonl'))) + extra_subs.get(f, [])
         sub_in = 0
         for sf in subs:
             meta = sf[:-6] + '.meta.json'
@@ -1068,6 +1153,12 @@ def main():
         detail = ', '.join(f"{rt['label']}={by_root[rt['label']]}" for rt in roots)
         print(f'집계 루트 {len(roots)}개 (세션 있는 루트 {with_sessions}개, 미생성/건너뜀 {missing_roots}개): {detail}')
     print(f'세션 {len(per_session)}개 (요청 있는 것 {len(active)}, 건너뜀 {skipped}), 서브에이전트 기록 {sum(sub_kind.values())}개, 기간 시작 {since_str}')
+    moved_subs = sum(len(v) for v in extra_subs.values())
+    print(f'복제 기록 제외 {len(clone_of)}개 (message.id 부분집합, 넘겨받은 서브에이전트 기록 {moved_subs}개)'
+          + ''.join(f'\n  {rec_label(ck)} ⊆ {rec_label(kk)}' for ck, kk in sorted(clone_of.items())))
+    for ka, kb, shared, only_a, only_b in forks:
+        print(f'경고: 진짜 분기로 보고 둘 다 셈 — {rec_label(ka)} ↔ {rec_label(kb)}'
+              f' (공유 message.id {shared}, 고유 {only_a}/{only_b})')
     print(f'읽지 못한 줄: 메인 {main_st.bad_lines}, 서브 {sub_st.bad_lines}')
     print('\n[토큰]')
     print(f'  메인 요청 {main_st.requests}  입력 {tin(main_st):,} (캐시 읽기 {main_st.tok["cache_read_input_tokens"] * 100 / max(tin(main_st), 1):.1f}%)  출력 {main_st.tok["output_tokens"]:,}')

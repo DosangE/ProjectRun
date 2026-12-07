@@ -300,11 +300,15 @@ class ShellReadTests(unittest.TestCase):
             self.assertEqual(st.shell_reads, 1)
             self.assertEqual(st.shell_dropped['duplicate'], 1)
             self.assertEqual((ia['rules_docs'], ib['rules_docs']), (['docs/RULES/BRANCHING.md'], ['docs/RULES/BRANCHING.md']))
-            # CLI 경로도 루트 하나 안의 두 복제 기록을 한 번만 센다
+            # CLI 경로는 message.id 집합이 같은 두 기록 중 하나(b)를 복제 전신으로 빼고 한 세션으로 센다
+            # (2026-12-07 S3=(b) 로 바뀐 기대값 — 전에는 "읽은 세션 2/2"·"복제 기록 1").
+            # 기록 사이 tool_use id 중복 제거의 CLI 경로는 CloneRecordTests 의 진짜 분기 쌍이 본다.
             code, out, err = _run_cli(['--root', td])
             self.assertEqual(code, 0, err)
-            self.assertRegex(out, r'docs/RULES/BRANCHING\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 2/2')
-            self.assertIn('복제 기록 1', out)
+            self.assertRegex(out, r'docs/RULES/BRANCHING\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 1/1')
+            self.assertIn('세션 1개 (요청 있는 것 1, 건너뜀 0)', out)
+            self.assertRegex(out, r'복제 기록 제외 1개 \(message\.id 부분집합, 넘겨받은 서브에이전트 기록 0개\)\n  \S+/b ⊆ \S+/a\n')
+            self.assertIn('복제 기록 0', out)
 
     def test_compound_reads_are_not_counted(self):
         with tempfile.TemporaryDirectory() as td:
@@ -356,6 +360,79 @@ class ShellReadTests(unittest.TestCase):
             self.assertIn('[docs/RULES 문서별 읽기', out)
             self.assertRegex(out, r'docs/RULES/WRAPPERS\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 1/1  크기 [\d,]+자')
             self.assertIn('읽기 분류 (Read + 셸 읽기 1)', out)
+
+
+class CloneRecordTests(unittest.TestCase):
+    """복제 세션 기록 제외 (2026-12-07 S3=(b)): message.id 부분집합 기록은 빼고, 진짜 분기는 둘 다 두고 경고한다."""
+
+    def test_find_clone_records_subset_equal_fork_and_empty(self):
+        k = lambda s: (s, 'r')
+        # 진부분집합은 빠지고, 사슬이면 가장 큰 상위 집합으로 간다
+        ex, forks = hc.find_clone_records([(k('s1'), {'m1'}), (k('s2'), {'m1', 'm2'}), (k('s3'), {'m1', 'm2', 'm3'})])
+        self.assertEqual(ex, {k('s1'): k('s3'), k('s2'): k('s3')})
+        self.assertEqual(forks, [])
+        # 같은 집합이면 키가 앞선 하나만 남는다(입력 순서와 무관)
+        ex, forks = hc.find_clone_records([(k('b'), {'m1', 'm2'}), (k('a'), {'m2', 'm1'})])
+        self.assertEqual(ex, {k('b'): k('a')})
+        self.assertEqual(forks, [])
+        # 같은 집합 둘이 더 큰 집합의 부분집합이면 둘 다 큰 집합으로 간다
+        ex, _ = hc.find_clone_records([(k('a'), {'m1'}), (k('c'), {'m1'}), (k('b'), {'m1', 'm2'})])
+        self.assertEqual(ex, {k('a'): k('b'), k('c'): k('b')})
+        # 진짜 분기(양쪽에 고유 id)는 둘 다 남고 경고 목록에만 오른다. 상위 집합이 둘이면 큰 것으로 간다
+        ex, forks = hc.find_clone_records([(k('f1'), {'m0', 'm1'}), (k('f2'), {'m0', 'm2', 'm3'}), (k('x'), {'m0'})])
+        self.assertEqual(ex, {k('x'): k('f2')})
+        self.assertEqual(forks, [(k('f1'), k('f2'), 1, 1, 2)])
+        # message.id 가 없는 기록은 비교하지 않는다(다른 빈 기록과도 같은 집합으로 묶지 않는다)
+        ex, forks = hc.find_clone_records([(k('e1'), set()), (k('e2'), set()), (k('s'), {'m1'})])
+        self.assertEqual((ex, forks), ({}, []))
+
+    def test_session_message_ids_skips_synthetic_missing_and_broken(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, 's.jsonl')
+            syn = _assistant('syn1', 0)
+            syn['message']['model'] = '<synthetic>'
+            noid = _assistant(None, 50)
+            noid['requestId'] = 'req1'
+            _write_jsonl(p, [_assistant('m1', 10), _assistant('m1', 10), syn, noid, '{broken', _tool_result('t1')])
+            self.assertEqual(hc.session_message_ids(p), {'m1'})
+
+    def test_cli_excludes_clone_keeps_fork_and_idless_and_moves_subagents(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.join(td, 'proj')
+            read_rows = [_assistant('m0', 1000, [_shell_use('t1', 'cat docs/RULES/BRANCHING.md')]), _tool_result('t1')]
+            # orig 은 clone 의 상위 집합. 서브에이전트 기록은 clone 쪽에만 있거나(only) 둘 다에 있다(same)
+            _write_jsonl(os.path.join(root, 'orig.jsonl'), read_rows + [_assistant('m1', 2000), _assistant('m2', 3000)])
+            _write_jsonl(os.path.join(root, 'clone.jsonl'), read_rows + [_assistant('m1', 2000)])
+            _write_jsonl(os.path.join(root, 'orig', 'subagents', 'agent-same.jsonl'), [_assistant('sa1', 10)])
+            _write_jsonl(os.path.join(root, 'clone', 'subagents', 'agent-same.jsonl'), [_assistant('sa1', 10)])
+            _write_jsonl(os.path.join(root, 'clone', 'subagents', 'agent-only.jsonl'), [_assistant('so1', 20)])
+            # 진짜 분기: 같은 도구 호출 t9 를 공유하고 각자 고유 응답이 있다
+            fork_head = [_assistant('f0', 500, [_shell_use('t9', 'cat docs/RULES/LOOKUP.md')]), _tool_result('t9')]
+            _write_jsonl(os.path.join(root, 'fork1.jsonl'), fork_head + [_assistant('f1', 600)])
+            _write_jsonl(os.path.join(root, 'fork2.jsonl'), fork_head + [_assistant('f2', 700)])
+            # message.id 가 없는 기록(requestId 만) — 비교하지 않고 그대로 센다
+            noid = _assistant(None, 800)
+            noid['requestId'] = 'req-x'
+            _write_jsonl(os.path.join(root, 'noid.jsonl'), [noid])
+            out_json = os.path.join(td, 'out.json')
+            code, out, err = _run_cli(['--root', root, '--json', out_json])
+            self.assertEqual(code, 0, err)
+            self.assertIn('세션 4개 (요청 있는 것 4, 건너뜀 0), 서브에이전트 기록 2개', out)
+            self.assertIn('복제 기록 제외 1개 (message.id 부분집합, 넘겨받은 서브에이전트 기록 1개)\n  proj/clone ⊆ proj/orig\n', out)
+            self.assertIn('경고: 진짜 분기로 보고 둘 다 셈 — proj/fork1 ↔ proj/fork2 (공유 message.id 1, 고유 1/1)', out)
+            self.assertNotIn('noid ⊆', out)
+            # clone 의 m0·m1 은 다시 세지 않는다: orig 3 + fork1 2 + fork2 2 + noid 1
+            self.assertIn('메인 요청 8  입력 9,100', out)
+            # 진짜 분기 쌍이 공유한 t9 는 한 번만 세고, 두 세션 모두 읽은 세션으로 남는다
+            self.assertRegex(out, r'docs/RULES/LOOKUP\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 2/4')
+            self.assertIn('복제 기록 1', out)
+            self.assertRegex(out, r'docs/RULES/BRANCHING\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 1/4')
+            with open(out_json, encoding='utf-8') as f:
+                rows = {r['session']: r for r in json.load(f)}
+            self.assertEqual(sorted(rows), ['fork1', 'fork2', 'noid', 'orig'])
+            self.assertEqual(rows['orig']['subagents'], 2)
+            self.assertEqual(rows['orig']['subagent_input'], 30)
+            self.assertEqual(rows['noid']['requests'], 1)
 
 
 class BreakdownTests(unittest.TestCase):
