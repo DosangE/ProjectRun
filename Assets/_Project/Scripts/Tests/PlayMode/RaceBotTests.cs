@@ -452,6 +452,67 @@ namespace ProtoHarness.Tests.PlayMode
                 $"Clamped to shortcut limit rather than main road limit (pass {pass:F3}, main {expectedMain:F3}).");
         }
 
+        // A bot in Stage.Straight that exits past shortcut.ToS (e.g. delayed past the second hook) must recover cleanly to
+        // Stage.OnLoop without firing a spurious second-swing press on the main road, and remain able to hook corner poles.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Shortcut_StraightPastExit_RecoversToOnLoopWithoutSpuriousSwingPress()
+        {
+            RaceWorld world = null;
+            yield return LoadRace("SummitDrop", BotDifficulty.Normal, false, 0, (w, _) => world = w);
+            Assert.That(world.Circuit.Definition.Shortcuts.Count, Is.GreaterThan(0), "precondition: SummitDrop has a shortcut.");
+            TrackDefinition.Shortcut shortcut = world.Circuit.Definition.Shortcuts[0];
+            var bot = new RaceBot(world.Game, world.Player, world.Grapple, world.Circuit,
+                new BotTuning(4.5d, shortcutSwing: true, cornerSwing: true, insideLine: true));
+            world.Game.SetInputSource(bot);
+            world.Game.StartRun();
+
+            // Place 10 m before the shortcut entry so the bot drives smoothly into the hook window and releases into Stage.Straight.
+            double entryS = shortcut.FromS - 10d;
+            world.Game.Track.SetFocus(entryS);
+            world.Game.Racer.LastGroundedS = entryS;
+            TrackFrame entry = world.Game.Track.FrameAt(entryS);
+            float entryHeading = Mathf.Atan2(entry.Forward.x, entry.Forward.z) * Mathf.Rad2Deg;
+            Place(world, entry.Position + Vector3.up * 1.05f, entry.Forward * world.Player.RunSpeed);
+            world.Game.Racer.Heading = entryHeading;
+            bool hookedFirst = false, enteredStraight = false;
+            for (int tick = 0; tick < 250; tick++)
+            {
+                world.Game.StepTick(bot);
+                if (world.Game.Racer.SwingTicks > 0) hookedFirst = true;
+                else if (hookedFirst) { enteredStraight = true; break; }
+            }
+            Assert.That(enteredStraight, Is.True, $"precondition: bot hooked first shortcut swing (hooked={hookedFirst}) and released into Stage.Straight.");
+
+            // Teleport onto the MAIN road at shortcut.ToS - 1 m (shared S < ToS, but BranchAt != active): must recover to OnLoop
+            // without firing SecondSwing on the main road.
+            double mainNearExitS = shortcut.ToS - 1d;
+            world.Game.Track.SetFocus(mainNearExitS);
+            world.Game.Racer.LastGroundedS = mainNearExitS;
+            TrackFrame mainNearExit = world.Game.Track.FrameAt(mainNearExitS);
+            Place(world, mainNearExit.Position + Vector3.up * 1.05f, mainNearExit.Forward * world.Player.RunSpeed);
+            world.Game.Racer.Heading = Mathf.Atan2(mainNearExit.Forward.x, mainNearExit.Forward.z) * Mathf.Rad2Deg;
+            Assert.That(world.Game.Track.BranchAt(world.Player.transform.position), Is.EqualTo(-1), "precondition: main road at ToS - 1 m.");
+            TickInput onMainNearExit = bot.Consume();
+            Assert.That(onMainNearExit.SwingPressed, Is.False, $"On main road at ToS - 1 m ({mainNearExitS:F1}) must recover to OnLoop without firing SecondSwing.");
+            Assert.That(onMainNearExit.SwingHeld, Is.False);
+
+            // Now place at a corner with a reachable pole after the shortcut: recovered OnLoop bot must hook the corner pole.
+            bool foundCorner = false;
+            for (double s = shortcut.ToS + 10d; s < world.Game.Track.EndS - 20d; s += 2d)
+            {
+                world.Game.Track.SetFocus(s);
+                TrackFrame f = world.Game.Track.FrameAt(s);
+                if (f.Curvature == 0f) continue;
+                world.Game.Racer.LastGroundedS = s;
+                Place(world, f.Position + Vector3.up * 1.05f, f.Forward * world.Player.RunSpeed);
+                world.Game.Racer.Heading = Mathf.Atan2(f.Forward.x, f.Forward.z) * Mathf.Rad2Deg;
+                if (world.Player.TryFindPole(out _)) { foundCorner = true; break; }
+            }
+            Assert.That(foundCorner, Is.True, "precondition: corner with reachable pole after shortcut.");
+            TickInput atCorner = bot.Consume();
+            Assert.That(atCorner.SwingPressed, Is.True, "Recovered OnLoop bot must hook normal corner poles again.");
+        }
+
         private static IEnumerator LoadStraight(Action<RaceWorld[], RaceField> done)
         {
             RaceWorld player = null;

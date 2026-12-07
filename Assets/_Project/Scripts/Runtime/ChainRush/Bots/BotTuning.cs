@@ -44,10 +44,10 @@ namespace ProtoHarness.ChainRush.Bots
         // CircuitBot's values with every technique off: RaceBotTests checks RaceBot against CircuitBot with this. Fixed —
         // the tuning loop changes Normal and Hard only, never this or the constructor's defaults.
         public static BotTuning CircuitEquivalent => new BotTuning(4.5d);
-        // The tuning loop's current values (docs/BOT_TUNING_LOG.tsv: Normal round 18, Hard round 22). Both started at round zero
+        // The tuning loop's current values (docs/BOT_TUNING_LOG.tsv: Normal round 18, Hard round 26). Both started at round zero
         // equal to CircuitEquivalent. Both pass while drafting (DECISIONS 2026-11-26 "봇 드래프트 추월").
         public static BotTuning Normal => new BotTuning(4.5d, shortcutSwing: true, cornerSwing: true, swingHoldTicks: 38, insideLine: true, booster: true, draftPass: true);
-        public static BotTuning Hard => new BotTuning(4.5d, shortcutSwing: true, cornerSwing: true, swingHoldTicks: 45, swingCooldownTicks: 75, insideLine: true, booster: true, boosterStraight: 55d, holdThroughCorner: true, draftPass: true);
+        public static BotTuning Hard => new BotTuning(4.5d, shortcutSwing: true, cornerSwing: true, swingHoldTicks: 45, swingCooldownTicks: 75, insideLine: true, booster: true, boosterStraight: 55d, holdThroughCorner: true, draftPass: true, passLookAhead: 14f, passOffset: 3f);
 
         public BotTuning(double grappleGapJumpDistance, double jumpGapJumpDistance = 0.8d, float grappleHeight = 2.6f,
             float offsetGain = 4f, float headingClamp = 20f, float headingDivisor = 20f,

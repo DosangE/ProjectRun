@@ -16,7 +16,7 @@ namespace ProtoHarness.ChainRush.Bots
         private readonly RunnerMotor runner;
         private readonly GrappleController grapple;
         private readonly CircuitRace circuit;
-        private readonly double[] leaveS, straightEndS;
+        private readonly double[] leaveS, straightEndS, shortcutToS;
         private RaceField field;
         private int racerIndex;
         private Stage stage;
@@ -39,10 +39,12 @@ namespace ProtoHarness.ChainRush.Bots
             int count = circuit.Definition.Shortcuts.Count;
             leaveS = new double[count];
             straightEndS = new double[count];
+            shortcutToS = new double[count];
             for (int i = 0; i < count; i++)
             {
                 TrackDefinition.Shortcut shortcut = circuit.Definition.Shortcuts[i];
                 leaveS[i] = shortcut.FromS;
+                shortcutToS[i] = shortcut.ToS;
                 double along = Mathf.PI * shortcut.Radius * 0.5d + shortcut.Straight;
                 straightEndS[i] = shortcut.FromS + along / shortcut.Length * (shortcut.ToS - shortcut.FromS);
             }
@@ -128,7 +130,7 @@ namespace ProtoHarness.ChainRush.Bots
             if (waitingRetry) retryLeft--;
             if (rehookLeft > 0) { rehookLeft--; waitingRetry = true; }
             if (Tuning.ShortcutSwing)
-                ShortcutInput(coord.S, crowded || primary || waitingRetry, ref steer, out held, out press);
+                ShortcutInput(position, coord.S, crowded || primary || waitingRetry, ref steer, out held, out press);
             if (Tuning.CornerSwing && stage == Stage.OnLoop && !held)
             {
                 if (swingLeft > 0)
@@ -264,7 +266,7 @@ namespace ProtoHarness.ChainRush.Bots
             return side * Tuning.SwingSteer;
         }
 
-        private void ShortcutInput(double s, bool delay, ref float steer, out bool held, out bool press)
+        private void ShortcutInput(Vector3 position, double s, bool delay, ref float steer, out bool held, out bool press)
         {
             held = press = false;
             if (retryShortcut)
@@ -276,7 +278,7 @@ namespace ProtoHarness.ChainRush.Bots
                     turnFrom = runner.Heading;
                     retryShortcut = false;
                 }
-                else { retryShortcut = false; stage = Stage.OnLoop; }
+                else { retryShortcut = false; stage = Stage.OnLoop; active = -1; }
             }
             else if (stage == Stage.OnLoop && !delay)
             {
@@ -284,13 +286,22 @@ namespace ProtoHarness.ChainRush.Bots
                     if (s >= leaveS[i] - Tuning.HookWindow && s < leaveS[i])
                     { active = i; stage = Stage.FirstSwing; turnFrom = runner.Heading; press = true; break; }
             }
-            else if (stage == Stage.Straight && !delay && s >= straightEndS[active] - Tuning.HookWindow)
-            { stage = Stage.SecondSwing; turnFrom = runner.Heading; press = true; }
+            else if (stage == Stage.Straight)
+            {
+                // Recover to OnLoop if delayed or pushed past the shortcut exit, wrapped to a new lap, or back on the main road.
+                if (s >= shortcutToS[active] || s < leaveS[active] - Tuning.HookWindow || game.Track.BranchAt(position) != active)
+                { stage = Stage.OnLoop; active = -1; }
+                else if (!delay && s >= straightEndS[active] - Tuning.HookWindow)
+                { stage = Stage.SecondSwing; turnFrom = runner.Heading; press = true; }
+            }
             else if (stage == Stage.FirstSwing || stage == Stage.SecondSwing)
             {
-                if (pressed && game.Racer.SwingTicks == 0) stage = Stage.OnLoop;
+                if (pressed && game.Racer.SwingTicks == 0) { stage = Stage.OnLoop; active = -1; }
                 else if (game.Racer.SwingTicks == 0 || Mathf.DeltaAngle(turnFrom, runner.Heading) >= Tuning.ShortcutTurn)
-                    stage = stage == Stage.FirstSwing ? Stage.Straight : Stage.OnLoop;
+                {
+                    if (stage == Stage.FirstSwing) stage = Stage.Straight;
+                    else { stage = Stage.OnLoop; active = -1; }
+                }
             }
             pressed = press;
             held = stage == Stage.FirstSwing || stage == Stage.SecondSwing;

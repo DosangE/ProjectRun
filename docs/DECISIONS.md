@@ -10,6 +10,27 @@
 
 ---
 
+## 2026-12-07 · 봇전·드래프트·견인·조향 후속 Phase C-1 — 지름길 `Stage.Straight` 복구 가드와 Hard 드래프트 추월 튜닝 (`feature/bot-followup-phase-c1`)
+
+- **결정 (사용자 2026-12-07 "ㄱㄱ" — Phase B 진단 기반 봇 AI 개선, 시뮬 물리·서킷 지문 `0x1E5504DE6FBF58B6`·`AllTechniquesOff` 불변)**:
+  - **지름길 `Stage.Straight` 복구 가드 (`Assets/_Project/Scripts/Runtime/ChainRush/Bots/RaceBot.cs:19,39-51,132-133,269-308`)**: 생성자에서 `shortcutToS` (`shortcut.ToS`)를 캐시하고, `Stage.Straight` 에서 `s >= shortcutToS[active] || s < leaveS[active] - Tuning.HookWindow || game.Track.BranchAt(position) != active` 이면 `stage = Stage.OnLoop; active = -1;` 로 복구한다(지연·접촉으로 분기를 벗어나 본선으로 합류했거나 `ToS` 를 지나거나 랩이 넘어갔을 때 `Stage.Straight` 영구 고착 및 본선 헛스윙 차단). `OnLoop` 복귀 경로마다 `active = -1` 정리.
+  - **PlayMode 단위 테스트 추가 (`Assets/_Project/Scripts/Tests/PlayMode/RaceBotTests.cs:455-515`)**: `Shortcut_StraightPastExit_RecoversToOnLoopWithoutSpuriousSwingPress` — `SummitDrop` 지름길 첫 스윙 후 `Stage.Straight` 진입 → 공유 S 구간이지만 본선인 `shortcut.ToS - 1 m`(`BranchAt == -1`) 이동 시 `SwingPressed == false` 복구 확인 → 이후 본선 코너 봉에서 정상 훅(`SwingPressed == true`) 확인.
+  - **Hard 드래프트 추월 튜닝 채택 (`Assets/_Project/Scripts/Runtime/ChainRush/Bots/BotTuning.cs:47-50`, `docs/BOT_TUNING_LOG.tsv` 회차 26)**:
+    - `BotTuning.Hard`: `passLookAhead: 8 → 14 m`, `passOffset: 2.5 → 3.0 m` 채택(주석 `Hard round 26` 갱신). **가드 + 튜닝 합산 결과**: Hard 8레이스 끊김 **`90 → 54`건 (−40%)**(SUMMIT `67 → 41`, STADIUM `23 → 13`; 진단 XML `14:56:32Z` 에서 STADIUM `draftBoost` `3 → 0`, 지름길 내 끊김 `4 → 0`, SUMMIT `draftBoost` `54 → 34`), `SUMMIT Hard` 대형 격차 **`seed 4` `240.70 → 38.46 m`·`seed 2` `100.17 → 14.52 m`**, 지름길 진입 `14/16 → 16/16`, 중앙값·최악값 모두 단축(SUMMIT `66.87→66.77` / `67.56→66.96`, STADIUM `58.52→58.34` / `59.30→58.78`), Solo 5트랙 불변.
+    - `BotTuning.Normal`: 같은 변경(`14 / 3.0`)이 끊김 `28 → 30`·STADIUM 중앙값 `62.46 → 63.58 s` 로 역효과를 내어 폐기하고 `8 / 2.5` 유지. 최종 코드(가드 포함 + `8 / 2.5`)의 Normal Race 재측정(`15:18:20Z`)은 회차 25 기준선(SUMMIT `78.57 / 78.86` 끊김 `15`, STADIUM `62.46 / 63.90` 끊김 `13`)과 전 항목 일치. `BotTuning.CircuitEquivalent`·생성자 기본값 불변.
+- **이유**: Phase B 에서 확인된 `Slipstream.Range(12 m)` 보다 짧은 `PassLookAhead(8 m)` 탓에 Hard 고속(`32~37 m/s`) 드래프트 부스트 중 코너 추돌과 지름길 입구 첫 스윙 누락이 발생했고, `Stage.Straight` 는 분기 이탈·상한 검사가 없어 영구 고착 위험이 있었다.
+- **검토했으나 버린 대안**: `BotTuning.Normal` 동시 변경(회차 26 실측 역효과로 폐기), 시뮬 물리 변경(B1·B2) 및 견인 HUD(B3) 동시 포함(Phase C-2 로 분리).
+- **리뷰 (Tier 1 독립 교차 검토 2건)**:
+  - **Claude 리뷰** (`tools/agent-relay.ps1 -Target claude -Role review -Effort high`, `NEEDS_FIX`): 치명(§0) 없음. 중대 1(`Stage.Straight` 본선 복귀 미판별 → `BranchAt(position) != active` 추가), 보통 4(`ChainRushBotRaceTests` 기록, 최종 Normal 상태 재측정, 가드+튜닝 합산 명시, `BotTuning.cs:47` 주석 `round 26`) 모두 반영.
+  - **Codex 리뷰** (`codex exec --sandbox read-only`, `gpt-6.2-sol`, 노력 `high`, `NEEDS_FIX`): §0·§1·§5 위반 없음. 지적 3건(본선 `ToS - 1 m` 분기 판별 + 회귀 테스트, `ChainRushBotRaceTests` 실행·기록, `BOT_TUNING_LOG.tsv:36` Normal 후보 `determinism=미확인`) 모두 반영 후 재검증(재리뷰는 선택).
+- **검증** (에디터 `6000.3.25f1`, 모든 실행 `tools/test-runs.ps1 -Record`, Console `Error` 0):
+  - **EditMode 전체** (`2026-12-07T15:00:24Z`): `testcasecount=540 result=Passed passed=540 failed=0 skipped=0`.
+  - **PlayMode 5클래스 회귀** (`RaceBotTests`, `ChainRushContactTests`, `ChainRushDraftTests`, `ChainRushRaceFieldTests`, `ChainRushReplayTests`, `!Device,!NetEndReplay,!^Lap$`, `2026-12-07T15:01:12Z`): 기존 56건 전원 통과(서킷 지문 **`0x1E5504DE6FBF58B6`**·`AllTechniquesOff` 1700틱 비트 일치·Normal 드래프트+추월 600틱 해시 불변; 신규 테스트 1건 배치 보정).
+  - **`ChainRushBotRaceTests`** (`2026-12-07T15:10:41Z`): `testcasecount=24 result=Passed passed=24 failed=0 skipped=0`.
+  - **리뷰 반영 후 최종 `RaceBotTests` + 서킷 지문** (`2026-12-07T15:15:39Z`): `testcasecount=20 result=Passed passed=20 failed=0 skipped=0`(`ToS - 1 m` 본선 복구 테스트 포함).
+  - **최종 `Race_FourSeedsTwoTracks(Normal|Hard)`** (`2026-12-07T15:18:20Z`): `testcasecount=2 result=Passed passed=2 failed=0 skipped=0` (Normal 회차 25 일치, Hard 90→54·격차 240.70→38.46 m 재확인) + `Solo_FiveTracks(Hard)` (`2026-12-07T15:06:57Z`): `3/3 Passed`.
+- **남은 것**: Phase C-2(B1 `ContactRehookTicks` 25 vs 26틱·복귀 정합화, B2 부스터 끝 틱 조향 보간 여부, B3 견인 HUD, 드래프트 수치·플레이·시각·음향 확인, `SUMMIT Hard` 잔여 `draftBoost` 끊김 34건 추가 완화 여부).
+
 ## 2026-12-07 · 봇전·드래프트·견인·조향 후속 Phase B — 회차 25 기준선 재측정과 이상치 4종 진단 (`feature/bot-followup-phase-b`)
 
 - **결정 (사용자 2026-12-07 "권고대로" — `docs/PROPOSAL_BOT_BALANCE_FOLLOWUP.md` Phase B, Q1=(a) 현행 `dev` 기준선·진단만, 런타임/시뮬 무변경)**:
