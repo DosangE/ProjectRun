@@ -21,7 +21,7 @@
   -Close 는 메인이 서브 세션이 끝난 것을 확인한 뒤 -Ended 와 함께 부른다(기록 요약을 출력하고 지운다).
   -Status·-Close 는 파견문 전문을 내지 않는다 — 길이·해시·사본 경로만 낸다(전문은 기록 파일과 .prompt.md 에 있다).
   종료 코드: 0 띄움(또는 -DryRun 통과·-Close·-Status) / 2 거부 / 13 orca 실행 실패 / 14 Antigravity 권한 모드 확인 실패·전체 권한(터미널을 닫음)
-  Codex 는 받지 않는다 — 기존 companion(읽기 전용 샌드박스)으로 부른다 (SUBAGENTS.md §7-5).
+  Codex 는 받지 않는다 — 기존 companion(읽기 전용 샌드박스)으로 부른다 (CROSS-REVIEW.md §7-5).
 
   주의: UTF-8 with BOM 으로 저장한다.
 #>
@@ -65,15 +65,8 @@ function Write-RecordSummary([string]$raw) {
     if ($r -is [System.Management.Automation.PSCustomObject]) {
         # 요약만 보고 판단하는 값(검토 시작점 startHead, guard.ps1 이 보는 branch·commit·allow)이 온전한지 본다.
         # 빠졌거나 틀리면 요약이 정상처럼 보이므로 요약 대신 원문을 낸다 (Codex 리뷰 2026-12-07).
-        $bad = @()
-        foreach ($k in @('worktree', 'branch')) { if ([string]::IsNullOrWhiteSpace([string]$r.$k)) { $bad += $k } }
-        foreach ($k in @('startHead', 'sha')) { if ([string]$r.$k -notmatch '^[0-9a-f]{40}$') { $bad += $k } }
-        if ([string]$r.commit -ne '허용' -and [string]$r.commit -ne '금지') { $bad += 'commit' }
-        # allow 는 작성기(아래 $rec)가 늘 배열로 쓴다. 문자열·null·객체·빈 문자열 원소는 정상 기록이 아니다. 커밋 허용이면 경로가 하나 이상이다(4. 파견문 검사의 '없음인데 커밋을 허용' 거부와 같은 조건).
-        # 직접 대입한다 — `$x = if (...) { $r.allow }` 는 파이프라인이 배열을 펼쳐 1개짜리는 문자열, 0개는 $null 이 된다.
-        $al = $null
-        if ($null -ne $r.PSObject.Properties['allow']) { $al = $r.allow }
-        if ($al -isnot [array] -or @($al | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -gt 0 -or ([string]$r.commit -eq '허용' -and $al.Count -eq 0)) { $bad += 'allow' }
+        # 판정은 훅과 같은 함수(sparse-cone.ps1 Get-DispatchRecordProblem)다 — 요약이 정상이면 guard 도 그 기록을 받는다.
+        $bad = Get-DispatchRecordProblem $r
         if ($bad.Count) { $why = "필드가 없거나 형식이 틀렸다($($bad -join ', '))"; $r = $null }
     }
     if ($r -isnot [System.Management.Automation.PSCustomObject]) {
@@ -118,14 +111,14 @@ if ($gv) { Exit-Refuse "git 대상을 바꾸는 환경 변수 $gv 가 있다. �
 $m = $null
 if ([System.Threading.Mutex]::TryOpenExisting('Local\protoharness-agent-relay', [ref]$m)) {
     $m.Dispose()
-    Exit-Refuse 'agy-run 또는 agent-relay 가 실행 중이다. 그 실행은 모든 트리의 변경을 막는다 (SUBAGENTS.md §7-6).'
+    Exit-Refuse 'agy-run 또는 agent-relay 가 실행 중이다. 그 실행은 모든 트리의 변경을 막는다 (CROSS-REVIEW.md §7-6).'
 }
 
 # --- 2. 에이전트·모델 ---
 switch ($Agent) {
-    'antigravity' { if ($Model -notmatch '^gemini-') { Exit-Refuse "antigravity 에는 Gemini 모델만 준다(교차 검토 계열, SUBAGENTS.md §7-6). 입력: '$Model'" } }
+    'antigravity' { if ($Model -notmatch '^gemini-') { Exit-Refuse "antigravity 에는 Gemini 모델만 준다(교차 검토 계열, CROSS-REVIEW.md §7-6). 입력: '$Model'" } }
     'claude'      { if ($Model -notmatch '^claude-') { Exit-Refuse "claude 에는 claude-* 전체 ID 를 준다. 입력: '$Model'" } }
-    'codex'       { Exit-Refuse 'Codex 서브는 Orca 로 띄우지 않는다. companion(읽기 전용)으로 부른다 (SUBAGENTS.md §7-5).' }
+    'codex'       { Exit-Refuse 'Codex 서브는 Orca 로 띄우지 않는다. companion(읽기 전용)으로 부른다 (CROSS-REVIEW.md §7-5).' }
     default       { Exit-Refuse "-Agent 는 claude 또는 antigravity. 입력: '$Agent'" }
 }
 
@@ -150,7 +143,10 @@ $st = Invoke-Git @('-C', $g, 'status', '--porcelain=v1', '-uall')
 if ($st.Code -ne 0 -or $st.Out.Trim() -ne '') { Exit-Refuse "서브 트리가 깨끗하지 않다(파견 전에 커밋하거나 보고한다): $($st.Out.Trim())" }
 $br = (Invoke-Git @('-C', $g, 'branch', '--show-current')).Out.Trim()
 if ($br -eq '' -or $br -eq 'main' -or $br -eq 'dev') { Exit-Refuse "서브 트리의 브랜치가 '$br' 다. main·dev·detached 에서는 띄우지 않는다 (§9-2)." }
-$startHead = (Invoke-Git @('-C', $g, 'rev-parse', 'HEAD')).Out.Trim()
+$rp = Invoke-Git @('-C', $g, 'rev-parse', 'HEAD')
+$startHead = $rp.Out.Trim()
+# 기록의 startHead 는 검토 범위의 시작이고 guard.ps1 이 형식을 검증한다(sparse-cone.ps1 Get-DispatchRecordProblem) — 틀린 값을 기록하지 않는다.
+if ($rp.Code -ne 0 -or $startHead -cnotmatch '^[0-9a-f]{40}$') { Exit-Refuse "서브 트리의 HEAD 를 읽지 못했다: $startHead" }
 
 # 서브 트리가 이 래퍼와 같은 차단 정책(훅·매처)을 갖고 있어야 한다. 옛 dev 에서 만든 트리에는 MCP 거부가 없다.
 $myRoot = Split-Path -Parent $PSScriptRoot
@@ -181,7 +177,7 @@ foreach ($k in $keys) {
 }
 $approval = $vals['승인']; $pBranch = $vals['브랜치']; $sha = $vals['대상 SHA']; $allow = $vals['허용 경로']; $commit = $vals['커밋']
 if ($pBranch -cne $br) { Exit-Refuse "파견문의 브랜치($pBranch)와 서브 트리의 브랜치($br)가 다르다." }
-if ($sha -notmatch '^[0-9a-f]{40}$') { Exit-Refuse "대상 SHA 는 40자리 소문자 16진수로 적는다: $sha" }
+if ($sha -cnotmatch '^[0-9a-f]{40}$') { Exit-Refuse "대상 SHA 는 40자리 소문자 16진수로 적는다: $sha" }
 if ((Invoke-Git @('-C', $g, 'cat-file', '-e', "$sha^{commit}")).Code -ne 0) { Exit-Refuse "대상 SHA 가 이 저장소의 커밋이 아니다: $sha" }
 if ($commit -ne '허용' -and $commit -ne '금지') { Exit-Refuse "커밋 줄은 '허용' 또는 '금지': $commit" }
 $allowList = @()
@@ -237,7 +233,7 @@ try { $res = Invoke-Native 'orca' $orcaArgs }
 catch { $res = @{ Code = -1; Out = "orca 를 실행하지 못했다: $($_.Exception.Message)" } }
 [System.IO.File]::WriteAllText($launchFile, ("exit $($res.Code)`n" + $res.Out), $utf8)
 if ($res.Code -eq 0 -and $Agent -eq 'antigravity') {
-    # Antigravity 를 권한 확인 없이(--dangerously-skip-permissions) 돌리지 않는다(SUBAGENTS.md §7-6). 그 모드면 MCP 호출도 승인 창 없이 돈다.
+    # Antigravity 를 권한 확인 없이(--dangerously-skip-permissions) 돌리지 않는다(CROSS-REVIEW.md §7-6). 그 모드면 MCP 호출도 승인 창 없이 돈다.
     # Orca 설정(에이전트 권한 기본값·예외)에 따라 붙는다. 띄운 직후 터미널의 실행 줄을 읽어 확인하고, 붙어 있으면 바로 닫는다.
     $handle = $null
     try { $handle = ($res.Out | ConvertFrom-Json).result.outcome.handle } catch { $handle = $null }
