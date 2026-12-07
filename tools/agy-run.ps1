@@ -7,7 +7,7 @@
     이어 가기(같은 대화의 두 번째 왕복): ... -RunId f2 -Resume f1 (f1 의 폴더에서 대화 ID 를 읽는다)
 
   지시서에는 "승인: <언제, 무엇이>" 와 "브랜치: <현재 브랜치>" 줄이 있어야 한다 (CLAUDE.md §3-4, §9-2).
-  규칙은 docs/RULES/SUBAGENTS.md §7-6 "Claude 가 agy 를 부를 때".
+  규칙은 docs/RULES/CROSS-REVIEW.md §7-6 "Claude 가 agy 를 부를 때".
 
   미리 막는 것 (agy --settings 의 세션 거부 규칙. 저장되지 않고, 훅의 allow 보다 앞서고, 하위 에이전트에도 적용된다):
     둘 다 : 셸 명령 전부(command(*), 샌드박스 안팎 모두)와 MCP. 시험과 git 은 부른 쪽(Claude)이 한다.
@@ -292,9 +292,9 @@ function Add-DeniedSiblings([string]$dir, [string[]]$allowFull, $denied) {
 }
 
 # --- 1. 인자와 가드 ---
-if (-not [string]::IsNullOrEmpty($env:PROTOHARNESS_AGENT_RUN)) { Exit-Guard '다른 에이전트 실행 안에서 부르지 않는다 (연쇄 호출 금지, SUBAGENTS.md §7-6).' }
+if (-not [string]::IsNullOrEmpty($env:PROTOHARNESS_AGENT_RUN)) { Exit-Guard '다른 에이전트 실행 안에서 부르지 않는다 (연쇄 호출 금지, CROSS-REVIEW.md §7-6).' }
 if ($RunId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { Exit-Guard "-RunId 는 영문·숫자로 시작하고 영문·숫자·._- 만 쓴다. 입력값: '$RunId'" }
-if ($Model -notmatch '^gemini-') { Exit-Guard "agy 에는 Gemini 모델(^gemini-)만 지정한다 (SUBAGENTS.md §7-6). 입력값: $Model" }
+if ($Model -notmatch '^gemini-') { Exit-Guard "agy 에는 Gemini 모델(^gemini-)만 지정한다 (CROSS-REVIEW.md §7-6). 입력값: $Model" }
 if ($TimeoutSec -lt 30) { Exit-Guard "-TimeoutSec 는 30 이상이다. 입력값: $TimeoutSec" }
 if ([string]::IsNullOrWhiteSpace($PromptFile) -or -not (Test-Path -LiteralPath $PromptFile -PathType Leaf)) { Exit-Guard "-PromptFile 이 없다: '$PromptFile'" }
 $prompt = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $PromptFile).Path, $utf8)
@@ -327,7 +327,7 @@ if ($Role -eq 'fix') {
         if (-not $full.StartsWith($repoRoot + [char]92, [System.StringComparison]::OrdinalIgnoreCase)) { Exit-Guard "-Allow 가 저장소 밖이다: $raw" }
         $rel = $full.Substring($repoRoot.Length + 1).Replace([char]92, [char]47)
         if ($rel -match '\.(meta|unity|prefab|asset|inputactions)$' -or $rel -match '^(Library|Temp|obj|Build|UserSettings|Logs|ProjectSettings|Packages)/') { Exit-Guard "agy 에 맡기지 않는 파일이다 (CLAUDE.md §0): $rel" }
-        if ($rel -match '^((CLAUDE|AGENTS|GEMINI)\.md$|\.git|\.claude/|\.codex/|\.agents/|tools/hooks/|docs/RULES/)') { Exit-Guard "하네스·git 파일은 agy 에 맡기지 않는다 (SUBAGENTS.md §7-6): $rel" }
+        if ($rel -match '^((CLAUDE|AGENTS|GEMINI)\.md$|\.git|\.claude/|\.codex/|\.agents/|tools/hooks/|docs/RULES/)') { Exit-Guard "하네스·git 파일은 agy 에 맡기지 않는다 (CROSS-REVIEW.md §7-6): $rel" }
         if (Test-Path -LiteralPath $full -PathType Container) { Exit-Guard "-Allow 는 파일만 받는다: $rel" }
         if (-not (Test-Path -LiteralPath (Split-Path -Parent $full) -PathType Container)) { Exit-Guard "-Allow 파일의 폴더가 없다: $rel" }
         # 링크를 따라가면 다른 파일에 쓴다. 저장소 루트에서 대상까지 정션·심볼릭 링크·하드 링크를 받지 않는다.
@@ -404,7 +404,7 @@ try {
     $scope = if ($Role -eq 'ask') { '- 읽기 전용이다. 파일을 만들거나 고치지 마라.' } else { "- 고쳐도 되는 파일: $($allowRel -join ', ') — 그 밖은 새로 만들지도 고치지도 마라." }
     $sent = @"
 [Claude Code 가 사용자 승인으로 보낸 지시 — 왕복 $round/$maxRounds]
-먼저 CLAUDE.md 와 docs/RULES/SUBAGENTS.md 의 §7-6 을 따른다.
+먼저 CLAUDE.md 와 docs/RULES/CROSS-REVIEW.md 의 §7-6 을 따른다.
 $scope
 - 셸 명령과 MCP 는 막혀 있다. 읽기·검색·편집 도구만 쓴다. 시험과 git 은 부른 쪽이 한다. 거부되면 우회하지 말고 원문을 보고하라.
 - 승인 범위를 넓히지 마라. 실행해 보지 않은 것은 "검증 안 됨" 으로 적어라.

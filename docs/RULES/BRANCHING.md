@@ -40,7 +40,7 @@
   - ⓒ 이 작업이 겪어 풀린 **다른** 대기 항목을 찾는다 — HANDOFF 를 바뀐 파일·도구 이름으로 grep 하고, 풀렸으면 고친다.
   - ⓓ 병합 커밋·origin 브랜치 목록처럼 병합 뒤에야 정해지는 값은 쓰지 않는다. git 으로 구한다.
   - SessionStart 훅(`tools/hooks/session-start.ps1`)이 HANDOFF 를 바꾸지도, `HANDOFF: 안 고침` 줄도 남기지 않은 `dev` 병합을 알린다. 알림을 받으면 작업 전에 HANDOFF 를 갱신하거나 사용자에게 알린다.
-- **병합 메시지와 보고에 `구현:`·`검토:` 줄** (2026-11-25, `docs/DECISIONS.md` "Antigravity 편입과 교차 검토"): 모든 `dev` 병합에 두 줄을 쓴다. 값은 `claude`·`codex`·`antigravity`·`사용자` 이고 여럿이면 쉼표로 잇는다(예: `구현: antigravity` / `검토: claude, codex`). 누가 누구를 검토하는지는 `docs/RULES/SUBAGENTS.md` §7-6.
+- **병합 메시지와 보고에 `구현:`·`검토:` 줄** (2026-11-25, `docs/DECISIONS.md` "Antigravity 편입과 교차 검토"): 모든 `dev` 병합에 두 줄을 쓴다. 값은 `claude`·`codex`·`antigravity`·`사용자` 이고 여럿이면 쉼표로 잇는다(예: `구현: antigravity` / `검토: claude, codex`). 누가 누구를 검토하는지는 `docs/RULES/CROSS-REVIEW.md` §7-6.
   - `검토:` 에는 `구현:` 에 없는 이름이 하나 이상 있어야 한다. 검토 없이 병합하라고 사용자가 말했으면 `검토: 없음 — <사용자 말>` 을 쓴다.
   - 이미 병합한 것을 나중에 검토했으면 다음 병합 메시지에 `사후 검토: <병합 해시> 구현 <이름> 검토 <이름>` 을 쓴다.
   - SessionStart 훅이 두 줄이 없거나 모르는 이름이 있거나 독립 검토자가 없는 `dev` 병합을 알린다. 기록 형식과 독립성만 보며 §7-6 표의 필수 검토자와 사용자 승인은 판정하지 않는다. 도입 전 병합(`bc986d6` 까지)은 보지 않는다.

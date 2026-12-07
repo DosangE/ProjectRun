@@ -2,12 +2,12 @@
 
 > **CLAUDE.md 의 일부다. 구속력은 CLAUDE.md 와 같다.** § 번호는 CLAUDE.md 의 번호를 그대로 쓴다. 2026-12-05 `docs/RULES/SUBAGENTS.md` 에서 옮겼다(`docs/DECISIONS.md` 2026-12-05 "CLAUDE.md 압축 2차 — 트리거 좁히기와 RULES 분리").
 > **읽는 시점**: `tools/codex-unity.ps1`·`tools/agy-run.ps1`·`tools/agent-relay.ps1` 을 실행하거나 그 결과·종료 코드를 다루기 전.
-> 언제 부르는지·누가 검토자인지·무엇을 맡기지 않는지는 `docs/RULES/SUBAGENTS.md` §7-5·§7-6 이 원본이다. 여기에는 실행 절차와 판정만 둔다. companion 리뷰를 기다리는 방법은 `docs/RULES/SUBAGENTS.md` §7-5 "기다리기" 에 있다.
-> 이 내용을 고칠 때는 이 파일만 고친다. CLAUDE.md·`docs/RULES/SUBAGENTS.md` 에 사본을 두지 않는다.
+> 언제 부르는지·누가 검토자인지·무엇을 맡기지 않는지는 `docs/RULES/CROSS-REVIEW.md` §7-5·§7-6 이 원본이다. 여기에는 실행 절차와 판정만 둔다. companion 리뷰를 기다리는 방법은 `docs/RULES/CROSS-REVIEW.md` §7-5 "기다리기" 에 있다.
+> 이 내용을 고칠 때는 이 파일만 고친다. CLAUDE.md·`docs/RULES/CROSS-REVIEW.md` 에 사본을 두지 않는다.
 
 ### 7-5. codex-unity
 
-`tools/codex-unity.ps1 -PromptFile <파일> -Write` 로 Codex 에 쓰기를 맡길 때(부르는 조건은 `docs/RULES/SUBAGENTS.md` §7-5 "지키는 것").
+`tools/codex-unity.ps1 -PromptFile <파일> -Write` 로 Codex 에 쓰기를 맡길 때(부르는 조건은 `docs/RULES/CROSS-REVIEW.md` §7-5 "지키는 것").
 
 - **지시서**: git 쓰기 명령이나 `.git/`·`.codex/`·`.agents/` 경로를 적지 않는다. 적으면 스크립트가 Codex 를 띄우지 않고 종료 코드 2 로 거부한다(`tools/codex-unity.ps1:185`·`:305-308`). 파일 이동·이름 바꾸기는 Claude 가 먼저 `git mv` 로 하고(`.meta` 포함), 지시서에는 `CLAUDE-GIT-DONE: <실행한 명령>` 줄로 알린다.
 - **계약**: 스크립트가 `-Write` 지시서 앞에 계약 블록을 붙인다(`tools/codex-unity.ps1:169`). git 쓰기는 실행하지 말고 `CLAUDE-GIT:` 줄로 보고한다. 질문으로 턴을 끝내지 않는다(범위 밖일 때만 `CLAUDE-QUESTION:`). 막히면 `CLAUDE-BLOCKED:` 와 에러 원문을 적는다. 마지막 줄은 `CLAUDE-STATUS: done|git|question|blocked` 하나다.
@@ -21,11 +21,11 @@
   | 10 | `CLAUDE-STATUS: git` 과 `CLAUDE-GIT:` 줄 | 승인 범위 안의 명령만 실행하고, 실행한 것을 `CLAUDE-GIT-DONE:` 줄로 적은 지시서를 `-ResumeLast` 로 보낸다. 범위 밖이면 멈추고 보고한다 |
   | 11 | `CLAUDE-STATUS: question` 과 `CLAUDE-QUESTION:` 줄 | 지시서 범위 안의 세부면 답하고 `-ResumeLast` 로 이어 간다. 한 작업에 최대 2회. 범위 밖이거나 3번째면 사용자에게 묻는다 |
   | 12 | 막힘, 또는 계약 위반(마지막 줄이 `CLAUDE-STATUS` 가 아님 — 물음표로 끝난 맨 질문 포함, 상태와 표지 줄이 맞지 않음, `.git` 쓰기 거부가 보이는데 done) | 이어 가지 않고 `.out.md` 원문을 보고한다 |
-  | 13 | 오류·사용량 소진·강제 종료 | 이어 가지 않고 `.stderr.log` 와 `reason` 원문을 보고한다(`docs/RULES/SUBAGENTS.md` §7-5 "Codex 가 실패하면 시끄럽게") |
+  | 13 | 오류·사용량 소진·강제 종료 | 이어 가지 않고 `.stderr.log` 와 `reason` 원문을 보고한다(`docs/RULES/CROSS-REVIEW.md` §7-5 "Codex 가 실패하면 시끄럽게") |
 
 ### 7-6. Claude 가 agy 를 부를 때
 
-`tools/agy-run.ps1`. 사용자의 agy 창이 아니라 새 대화에서 돈다. 맡기는 조건은 `docs/RULES/SUBAGENTS.md` §7-6 "Claude 가 agy 를 부를 때".
+`tools/agy-run.ps1`. 사용자의 agy 창이 아니라 새 대화에서 돈다. 맡기는 조건은 `docs/RULES/CROSS-REVIEW.md` §7-6 "Claude 가 agy 를 부를 때".
 
 - 실행: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/agy-run.ps1 -Role ask|fix -PromptFile <지시서> -RunId <이름> [-Allow "<고쳐도 되는 파일,…>"] [-Resume <앞 RunId>]`. 오래 걸리므로 `run_in_background` 로 띄운다.
 - 지시서: `승인:`·`브랜치:` 줄(§3-4, §9-2)과 무엇을·어디까지·판정 기준(§7-4). agy 는 이 대화를 모른다.
@@ -39,7 +39,7 @@
 
 ### 7-6. 자동 중계
 
-`tools/agent-relay.ps1` (`review`/`ask` 전용). 무엇으로 세는지는 `docs/RULES/SUBAGENTS.md` §7-6 "자동 중계".
+`tools/agent-relay.ps1` (`review`/`ask` 전용). 무엇으로 세는지는 `docs/RULES/CROSS-REVIEW.md` §7-6 "자동 중계".
 
 - 실행: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/agent-relay.ps1 -Target claude -Role review|ask -Base dev -RunId <이름> [-PromptFile <파일>] [-IncludeWorktree] [-Resume <세션ID>] [-Model <모델>] [-Effort high|medium]`
 - `-Effort` 를 생략하면 `-Role review` 는 `high`, `-Role ask` 는 `medium` 이다. 실제 값은 `result.json` 의 `effort` 와 콘솔 요약 `effort=` 에 남는다(`tools/agent-relay.ps1:832`·`:986`·`:1026`).

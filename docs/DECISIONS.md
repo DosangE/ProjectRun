@@ -10,6 +10,23 @@
 
 ---
 
+## 2026-12-07 · RULES 분할 2단계 — SUBAGENTS.md 2분할 (`docs/rules-split`)
+
+- **결정 (사용자 2026-12-07 "1~3 실행 허욧ㅇ" — 요청서 `docs/PROPOSAL_RULES_SPLIT.md` 권장값과 5절 합의 요청서; 2026-12-07 "가" 로 S3 되돌림)**: S1=(b) 2분할, S2=(a) `WORKTREE.md` 현행 유지, ~~S3=(b) 엄격 부분집합 제외~~ (이번 병합에서 되돌림, 판정 방식부터 다시 합의).
+  1. **S1=(b)**: `docs/RULES/SUBAGENTS.md` 의 §7-5 Codex·§7-6 Antigravity·교차 검토(`@fd35422` L97-L202, 106줄·17,073자)를 내용 그대로 새 파일 `docs/RULES/CROSS-REVIEW.md` 로 옮겼다. § 번호는 그대로이고 원래 자리에는 제목과 `→` 줄을 남겼다. `SUBAGENTS.md` 25,788자(202줄) → 9,271자(103줄), `CROSS-REVIEW.md` 17,851자(113줄, 머리말 포함). `CLAUDE.md` 맨 위 표는 `SUBAGENTS.md` 행을 파견·배정으로 줄이고 `CROSS-REVIEW.md` 행(Codex·Antigravity 호출·작업·교차 검토, 병합 전 리뷰 규모·독립 검토자, 하네스 파일 보호 규칙)을 더했다(7,879 → 7,981자 + 지적 3 조건 추가). §7 `→` 줄도 나눴다.
+     - 참조 경로 수정: `SUBAGENTS.md` 본문 13줄(§7-5·§7-6 참조에 `docs/RULES/CROSS-REVIEW.md` 표기, L30 "아래 §7-6" 포함), 옮긴 본문 8줄(§7-0·§7-3·§7-4 참조에 `docs/RULES/SUBAGENTS.md` 표기 — `@fd35422` L107·108·114·125·136·158·162·166), `CODEX-AGY.md` 4곳(요청서가 빠뜨린 `:25`·`:34` 포함), `WRAPPERS.md` 6줄(머리말 `:5`·`:6`, `:10`·`:24`·`:28`·`:42`), `BRANCHING.md:43`, `WORKTREE.md:57`·`:63`·`:68`, `.claude/agents/unity-architect.md:16`(→ `tools/sync-agents.ps1` 로 `.codex/agents/unity-architect.toml` 재생성), `tools/agy-run.ps1` 5곳(`:10`·`:295`·`:297`·`:330`·`:407`, Codex 2차 재검토 지적 3 반영 — 생성 지시문 첫 줄과 도움말·거부 메시지의 `SUBAGENTS.md §7-6` → `CROSS-REVIEW.md §7-6`, 동작 무변경), `HANDOFF.md`.
+     - 고치지 않은 것: 그 밖의 훅·래퍼 안내 문구(`tools/hooks/*.ps1`, `tools/sub-launch.ps1` 등 — `SUBAGENTS.md` 의 `→` 줄로 해석, 12-05 압축 선례), `WRAPPERS.md:3` 의 "2026-12-05 `SUBAGENTS.md` 에서 옮겼다"(그때의 사실), `docs/NEXT_REQUESTS.md:238`(허용 경로 밖 — `→` 줄로 해석), `README.md:117`(§7-1 역할·권한은 그대로 `SUBAGENTS.md`), `docs/archive/`·이 파일의 지난 항목.
+  2. ~~**S3=(b)**~~ **(되돌림 — 사용자 2026-12-07 "가")**: `tools/harness-cost.py`·`tools/test_harness_cost.py` 에 복제 세션 기록 제외를 구현했다가(커밋 `2afc8e3`·`c5aca83`), Codex 재검토 2차까지 경계 사례가 계속 나와 이번 병합에서 두 파일을 `dev` 내용으로 되돌렸다. 1차 2건(이벤트·토큰·도구 결과 포함 여부 미확인, 서브에이전트 기록 이관 시 사본/분기 충돌)을 반영한 뒤에도 2차 3건(토큰 양 비교 안 함, 집계 중 늘어난 기록, 서브에이전트 종류 소실)이 새로 나왔다. S3 는 판정 방식부터 다시 합의할 후속으로 남긴다.
+- **이유**: 요청서 1~3절 — `SUBAGENTS.md` 는 12-05 이후 8/12세션에서 18회(통째 4회) 읽힌 가장 크고 잦은 RULES 문서이고, 파견·배정과 리뷰·교차 검토는 따로 읽히는 일이 많다. (b)는 §7-5 를 찢지 않는다. `WORKTREE.md` 는 빈도가 낮고 Orca 서브 운영 때 1·3·4·6 을 함께 읽어 나누면 왕복한다. S3 는 부분집합 휴리스틱으로 경계 사례가 잇따라 S1 병합을 막지 않고 따로 다시 합의한다.
+- **검토했으나 버린 대안**: S1=(a) 현행 유지, S1=(c) §7-5 "지키는 것"·MCP 를 `WRAPPERS.md` 로(판단·실행이 섞인 블록을 찢는다), S2=(b) `ORCA-SUB.md` 분리 — 요청서 3절. S3=(b) 를 추가 패치해 이번 병합에 넣기 — 1차·2차 재검토에서 경계 사례 5건이 연달아 나와 판정 방식 자체를 재설계하기로 함.
+- **검증** (문서 검증 + 도구 정적·단위 검증, `Assets/`·`Packages/`·`ProjectSettings/` 무변경):
+  - 줄 대조(`%TEMP%\rules-split-check\compare.py`, `python -I -B`, `@fd35422` 기준): 옮긴 106줄 = `CROSS-REVIEW.md` 본문 106줄(같음 98, 참조만 수정 8, 그 밖 0), 남긴 96줄 = 새 `SUBAGENTS.md` 96줄(같음 81, 참조만 수정 13, 그 밖 2 — 제목 L1·읽는 시점 L4, 의도한 수정). 정규화 멀티셋 대조에서 누락·중복은 그 2줄뿐.
+  - `tools/sync-agents.ps1` exit 0 → `-Check` `동기화 상태: 일치` exit 0, `git diff -- .codex` 는 `unity-architect.toml` 의 그 한 줄뿐.
+  - **Codex 1차 지적 3 반영(claude)**: `CLAUDE.md` 맨 위 표 `CROSS-REVIEW.md` 행 조건에 "하네스 파일(§7-6 목록)을 고치거나 그 보호 규칙을 확인하기 전" 을 더했다(목록 자체는 옮겨 적지 않음).
+  - **S3 되돌림 + Codex 2차 지적 3 반영(antigravity)**: `git diff dev -- tools/harness-cost.py tools/test_harness_cost.py` 비어 있음(`dev` 와 동일), `python -I -B tools/test_harness_cost.py` **24개 OK**(기존 테스트 통과). `tools/agy-run.ps1` PowerShell 파서 오류 0건, `SUBAGENTS.md` §7-5·§7-6 참조 grep 0건(`agy-run.ps1` 실행 검증은 메인이 한다).
+- **남은 것**: 분할 뒤 `SUBAGENTS.md`·`CROSS-REVIEW.md` 읽기 재측정(며칠 쌓은 뒤 `--since 2026-12-08`), `WORKTREE.md` 는 Orca 서브 세션 읽기가 늘면 다시 본다, **S3(`harness-cost.py` 복제 세션 기록 제외 — Codex 1·2차 지적 5건 반영 포함, 판정 방식부터 다시 합의)**, `harness-cost.py` 알려진 한계 ①②(백그라운드 `&`·하이픈 heredoc 표식)는 그대로. 병합 전 `agy-run.ps1` 실행 검증과 Codex 독립 검토(하네스 파일 — 구현하지 않은 모델 + 사용자 승인)는 메인이 한다.
+- **구현**: `구현: claude, antigravity`(Orca 서브 세션, sparse 트리 `docs/rules-split`). `검토:` 는 병합 때 적는다.
+
 ## 2026-12-07 · 트랙 조명 후속 1차 — 상대 월드 `Light` 를 `Awake` 에서 끔, 실제 look 조명 단언, STADIUM 그늘은 그대로 (`feature/track-lighting-followup`)
 
 - **결정 (사용자 2026-12-07 "아트, 조명 후속에 대해서는 설계해봐" → 설계 L1~L4 → "모두 권장으로" → 비교 렌더 "1~3 실행 허용" → "다 권장대로")**: `docs/PROPOSAL_ART_LIGHTING_FOLLOWUP.md` Phase 1 을 지금 코드로 다시 설계해 L1·L4 만 구현했다. L2(STADIUM 그늘)는 비교 렌더를 보고 **지금 값 유지**, L3(FINGER=PALM 조명)은 유지, 해 방향 스키마는 보류.
