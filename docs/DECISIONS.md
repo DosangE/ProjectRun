@@ -10,6 +10,22 @@
 
 ---
 
+## 2026-12-07 · 하네스 후속 2차 Phase 1 — Claude 메인 세션 시작 컨텍스트 줄이기 (`docs/harness-followup-2`)
+
+- **결정 (사용자 2026-12-07 "하네스 관련해서 계속 개선해보자 …" → "ㄱㄱ 권장 순서대로, 요청서 파일도 만들어" → 요청서 `docs/PROPOSAL_HARNESS_FOLLOWUP_2.md` D1~D6 "권고대로 ㄱㄱ" → D5 "메모리 두 개 지워도 돼 ㄱㄱ" → 재측정 뒤 "네 추천대로 진행해봐")**: 프로젝트 `.claude/settings.json`(D4=(a))에 세 가지를 넣었다.
+  - D1: `skillOverrides` 로 안 쓰는 스킬 18개를 `user-invocable-only`(모델 목록에서 숨기고 `/이름` 은 남김). 동기화 스킬은 접두사 `anthropic-skills:` 를 붙인 이름이 키로 맞았다.
+  - D2: `enableArtifact: false`.
+  - D3: `permissions.deny` 에 `SendFeedback`·`ScheduleWakeup`. deny 규칙을 걸면 도구 스키마가 요청에서 빠진다(아래 실측).
+  - D5: 메모리 `model-routing-plan.md`·`runner-design-blockout-b.md` 삭제(내용이 이미 리포에 있음, 리포 밖 사용자 설정). D6(큰 셸 출력 규칙)은 보류.
+- **이유**: 첫 요청 54,395 토큰 중 도구 스키마가 53.4%, Skill 목록이 16.9% 였다. Artifact 는 140세션 중 4세션, `SendFeedback`·`ScheduleWakeup` 은 0세션에서 썼다. 숨긴 스킬은 사용 기록이 없다(요청서 1-1).
+- **검토했으나 버린 대안**: cowork 플러그인 스킬 2종(`cowork-plugin-management:*`, 약 1.0k자)을 숨기는 설정 — `skillOverrides` 두 줄도, `enabledPlugins` 의 `"cowork-plugin-management@knowledge-work-plugins": false` 도 새 세션 목록에서 빼지 못해 둘 다 지웠다(효과 없는 설정을 남기지 않는다). 원인은 확인 못 했다. PowerShell 도구 끄기(74세션 사용), user 설정 변경, claude.ai 계정 동기화 해제는 요청서 "안 하는 것".
+- **검증** (`python -I -B tools/harness-cost.py --since 2026-12-07 --breakdown` + 세션 기록의 `api-request-shape.tools`·Skill 목록 전후 비교, Claude Code 2.1.337):
+  - 첫 요청 실측: `20cc46c8` **54,395** → `b4ee123e` 36,742 → `e463299b` **36,628** (−17,767, −32.7%). 도구 스키마 18개 75,767자 → 15개 39,089자(`Artifact` 26,593·`SendFeedback` 5,387·`ScheduleWakeup` 4,698 빠짐). Skill 목록 44개 24,015자 → 27개 11,515자(숨긴 17개 + `b4ee123e` 에서 새로 보인 `anthropic-skills:artifact-emulator` 빠짐, 남길 것 `orca-cli`·`orchestration`·`chrome-browser`·`code-review`·`loop`·`schedule`·codex 스킬 그대로). `ReportFindings` 는 남음(2,554자). MEMORY.md 3,644 → 3,289자.
+  - `guard.ps1` 에 가짜 PreToolUse `Edit` 입력: `.claude/settings.json`·`CLAUDE.md`·`docs/RULES/CROSS-REVIEW.md` → `permissionDecision: ask`, `docs/HANDOFF.md` → 출력 없음, 모두 exit 0. 새 세션에서 PreToolUse 훅 13회 발화. `session-start.ps1` 은 손으로 돌려 exit 0·출력 0자(이 브랜치는 알릴 것 없음) — 그래서 세션 기록에 항목이 없다.
+  - cowork 플러그인 줄을 지운 뒤의 설정은 JSON 파싱만 했다(목록에 원래 남아 있던 것이라 효과 변화 없음).
+- **리뷰**: (병합 전 Codex 독립 검토 — 아래에 덧붙인다)
+- **남은 것**: 옛 참조 `SUBAGENTS.md §7-6`(§7-6 은 2026-12-07 `docs/RULES/CROSS-REVIEW.md` 로 옮겼다)이 `tools/hooks/guard.ps1:12,116`(ask 사유 문구 포함)·`tools/sub-launch.ps1:121,126,240`·`tools/agent-relay.ps1:9,868` 에 남아 있다(기존 결함, 이번 범위 밖, 앞 둘은 보호 파일). Phase 2(④ Codex 소진 대체) 요청서. 비용은 시작 컨텍스트보다 세션 길이가 더 크다(요청당 중앙값 175k, 입력의 57% 가 200~400k 요청).
+
 ## 2026-12-07 · `select-tests.ps1` `TrackLook` 규칙에 5트랙 실제 look 조명 테스트 추가 (`fix/select-tests-tracklook-light`)
 
 - **결정 (사용자 2026-12-07 "진행하라")**: `tools/select-tests.ps1` 의 `TrackLook_*.asset` 규칙(`:53`)과 `TrackLook.cs` 규칙(`:65`)의 `Tests` 배열에 `'ChainRushFlowTests.Race_EveryLobbyTrack_LightsTheRaceWithItsLooksOwnLight(\(|$)'` 을 추가했다(`Fingerprint = $false` 유지).
