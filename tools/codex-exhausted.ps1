@@ -1,6 +1,8 @@
-# Finds a Codex usage-exhaustion message in a Codex output file (the stderr file of a companion review, or the companion job
-# log that tools/codex-unity.ps1 finds for its run) and prints the line it is on, so the "Codex 리뷰 못 함: <소진 원문>" quote and the fallback review in
-# docs/RULES/CROSS-REVIEW.md §7-5 rest on the error text itself (DECISIONS 2026-12-06 "Codex 사용량 소진 때 대체 검토").
+# Finds a CANDIDATE Codex usage-exhaustion message in the stderr file of a companion review and prints the line it is on.
+# The caller checks that line against the run's own error before treating the run as exhausted: the output is a candidate,
+# never the verdict (docs/RULES/CROSS-REVIEW.md §7-5, DECISIONS 2026-12-07 "하네스 후속 2차 Phase 2"). tools/codex-unity.ps1
+# does not call it: with `task --json` the companion writes no progress to stderr and its job log mixes runs of one thread
+# and model text, so no line there can be tied to this run.
 #
 # The patterns are the one list of what counts as exhaustion. They come from the strings in codex.exe of codex-cli 0.174.0
 # (docs/PROPOSAL_HARNESS_FOLLOWUP_2.md 4-1); a real exhaustion has not been seen yet. Left out on purpose, because they
@@ -40,9 +42,9 @@ catch {
     exit 2
 }
 
-# Only the companion's error lines are read: "[codex] Codex error: <message>" on stderr, "[<time>] Codex error: <message>" in
-# its job log (lib/codex.mjs:537-539, lib/tracked-jobs.mjs:117-130 of the codex plugin 1.0.6). Every other line can quote
-# text Codex ran or searched for ("Running command:", "Command completed:", "Searching:"), so it is never evidence.
+# Only the companion's error lines are read: "[codex] Codex error: <message>" (lib/codex.mjs:537-539, lib/tracked-jobs.mjs:
+# 117-130 of the codex plugin 1.0.6). Every other line can quote text Codex ran or searched for ("Running command:",
+# "Command completed:", "Searching:"), so it is never evidence.
 $errorLine = '^\s*\[[^\]]*\]\s+Codex error:\s*(.*)$'
 for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($lines[$i] -notmatch $errorLine) { continue }

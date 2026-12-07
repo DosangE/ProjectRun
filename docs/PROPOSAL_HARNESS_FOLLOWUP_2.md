@@ -166,3 +166,5 @@ Phase 2~4 의 요청서는 앞 Phase 가 끝난 뒤 그때 코드로 다시 쓴�
 
 배정:      전부 메인 직접 (Claude, 세션 설정). agy 는 ③ 시범 1회만
 ```
+
+> **범위 축소 (2026-12-07, 사용자 "권고대로")**: Codex 1·2차 리뷰로 `codex-unity.ps1` 자동 판정(D8)은 뺐다 — `task --json` 출력에서 이 실행의 오류 줄을 특정할 수 없다. `codex-exhausted.ps1` 은 리뷰 stderr 의 **후보** 찾기 도구로만 남는다. 상세는 `docs/DECISIONS.md` 2026-12-07 "하네스 후속 2차 Phase 2".

@@ -21,7 +21,7 @@
   | 10 | `CLAUDE-STATUS: git` 과 `CLAUDE-GIT:` 줄 | 승인 범위 안의 명령만 실행하고, 실행한 것을 `CLAUDE-GIT-DONE:` 줄로 적은 지시서를 `-ResumeLast` 로 보낸다. 범위 밖이면 멈추고 보고한다 |
   | 11 | `CLAUDE-STATUS: question` 과 `CLAUDE-QUESTION:` 줄 | 지시서 범위 안의 세부면 답하고 `-ResumeLast` 로 이어 간다. 한 작업에 최대 2회. 범위 밖이거나 3번째면 사용자에게 묻는다 |
   | 12 | 막힘, 또는 계약 위반(마지막 줄이 `CLAUDE-STATUS` 가 아님 — 물음표로 끝난 맨 질문 포함, 상태와 표지 줄이 맞지 않음, `.git` 쓰기 거부가 보이는데 done) | 이어 가지 않고 `.out.md` 원문을 보고한다 |
-  | 13 | 오류·사용량 소진·강제 종료 | 이어 가지 않고 `.stderr.log` 와 `reason` 원문을 보고한다(`docs/RULES/CROSS-REVIEW.md` §7-5 "Codex 가 실패하면 시끄럽게"). `Codex error:` 줄이 소진이면 `kind` 가 `exhausted` 이고 그 줄이 `exhaustedLine` 에 있다(`tools/codex-exhausted.ps1`) — 그 줄이 소진 원문이다. `task --json` 은 stderr 에 진행 줄을 쓰지 않아 그 줄은 companion 작업 로그에 있고, 래퍼가 `threadId` 로 찾아 `jobLog` 에 적는다. 못 찾으면 `kind` 는 `error` 이고 `reason` 에 그렇게 적힌다 |
+  | 13 | 오류·사용량 소진·강제 종료 | 이어 가지 않고 `.stderr.log` 와 `reason` 원문을 보고한다(`docs/RULES/CROSS-REVIEW.md` §7-5 "Codex 가 실패하면 시끄럽게"). `task --json` 은 stderr 에 진행 줄을 쓰지 않으므로 `.stderr.log` 가 비어 있을 수 있다. 오류 원문(`Codex error: …`)은 companion 작업 로그(`jobs/*.log`)에 있고, 래퍼는 그 로그를 이 실행과 묶지 못해 소진을 자동 판정하지 않는다 |
 
 ### 7-6. Claude 가 agy 를 부를 때
 
