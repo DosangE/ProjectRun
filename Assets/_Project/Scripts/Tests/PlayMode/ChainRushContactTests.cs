@@ -647,15 +647,7 @@ namespace ProtoHarness.Tests.PlayMode
             for (int i = 0; i < worlds.Length; i++) Place(worlds[i], new Vector3(-3f + i * 2f, 1.05f, 25f), Vector3.zero);
         }
 
-        private static void Place(RaceWorld world, Vector3 position, Vector3 velocity)
-        {
-            world.Player.SetPosition(position);
-            CharacterController capsule = world.Player.GetComponent<CharacterController>();
-            capsule.Move(Vector3.down * 0.3f);
-            world.Game.Racer.Grounded = capsule.isGrounded;
-            Physics.SyncTransforms();
-            world.Game.Racer.Velocity = velocity;
-        }
+        private static void Place(RaceWorld world, Vector3 position, Vector3 velocity) => RaceBotTests.Place(world, position, velocity);
 
         private static void AssertSeparated(RaceWorld a, RaceWorld b, float tolerance)
         {

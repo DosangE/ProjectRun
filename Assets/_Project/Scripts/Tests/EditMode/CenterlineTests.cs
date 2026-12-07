@@ -582,6 +582,137 @@ namespace ProtoHarness.Tests.EditMode
             Assert.Throws<ArgumentOutOfRangeException>(() => QuarterTurn().TryFindPole(Vector3.zero, 0f, 75f, 5f, out _, share));
         }
 
+        [Test]
+        public void Locate_OpenLoopBranchesAndFocus_MatchesProjectFrameAndBranchAtBitForBit()
+        {
+            // 1) Open course ends (negative S and past EndS), unfocused and focused.
+            var open = new Centerline(new Vector3(0f, 20f, 0f), 0f);
+            open.AppendStraight(60f, -0.2f);
+            open.AppendArc(30f, 90f, 0f);
+            open.AppendStraight(40f, 0f);
+            Vector3 openBefore = open.FrameAt(-8d).Position + open.FrameAt(-8d).Right * 2f + Vector3.up * 3f;
+            Vector3 openMid = open.FrameAt(30d).Position + Vector3.right * -1.5f + Vector3.up * 1.1f;
+            Vector3 openAfter = open.FrameAt(open.EndS + 8d).Position + open.FrameAt(open.EndS + 8d).Right * -2.5f + Vector3.up * 0.5f;
+            Vector3[] openPoints = { openBefore, openMid, openAfter };
+            foreach (Vector3 p in openPoints) AssertLocateMatches(open, p, "open unfocused");
+            // Independent geometric checks so a shared piece-selection regression cannot pass by self-comparison.
+            open.Locate(openBefore, out TrackCoord cBefore, out TrackFrame fBefore, out int bBefore);
+            Assert.That(bBefore, Is.EqualTo(-1));
+            Assert.That(cBefore.S, Is.EqualTo(-8d).Within(Tolerance));
+            Assert.That(cBefore.D, Is.EqualTo(2f).Within(Tolerance));
+            Assert.That(cBefore.H, Is.EqualTo(3f).Within(Tolerance));
+            Assert.That(fBefore.S, Is.EqualTo(-8d).Within(Tolerance));
+            open.Locate(openAfter, out TrackCoord cAfter, out TrackFrame fAfter, out int bAfter);
+            Assert.That(bAfter, Is.EqualTo(-1));
+            Assert.That(cAfter.S, Is.EqualTo(open.EndS + 8d).Within(Tolerance));
+            Assert.That(cAfter.D, Is.EqualTo(-2.5f).Within(Tolerance));
+            Assert.That(cAfter.H, Is.EqualTo(0.5f).Within(Tolerance));
+            Assert.That(fAfter.S, Is.EqualTo(open.EndS + 8d).Within(Tolerance));
+            open.SetFocus(open.EndS + 8d);
+            foreach (Vector3 p in openPoints) AssertLocateMatches(open, p, "open focused");
+
+            // 2) Loop seam (both sides of 0 / EndS) + two branches (main-branch boundary, main-branch tie, branch-branch tie).
+            var loop = new Centerline(Vector3.zero, 0f);
+            loop.AppendStraight(120f);
+            loop.AppendArc(40f, 180f);
+            loop.AppendStraight(120f);
+            loop.AppendArc(40f, 180f);
+            loop.Close();
+
+            var branchA = new Centerline(new Vector3(12f, 0f, 20f), 0f);
+            branchA.AppendStraight(60f);
+            var branchB = new Centerline(new Vector3(12f, 0f, 20f), 0f);
+            branchB.AppendStraight(60f);
+            loop.AddBranch(20d, 80d, branchA, 5f);
+            loop.AddBranch(20d, 80d, branchB, 5f);
+
+            Vector3[] loopPoints =
+            {
+                new Vector3(0.5f, 1f, 0.25f),      // just past loop seam
+                new Vector3(-0.5f, 1f, -0.25f),    // just before loop seam (wraps near EndS)
+                new Vector3(5f, 1f, 50f),          // abs(mainRight) == MainHalfWidth -> stays on main (-1)
+                new Vector3(6f, 1f, 50f),          // exact main-branch score tie (dist 6 to both) -> stays on main (-1)
+                new Vector3(7f, 1f, 50f),          // branchA vs branchB exact tie -> earlier branch (0)
+                new Vector3(12f, 1.5f, 50f),       // on branch centerline -> branch 0
+            };
+            loop.Locate(new Vector3(-0.5f, 1f, -0.25f), out TrackCoord seamCoord, out int seamBranch);
+            Assert.That(seamBranch, Is.EqualTo(-1));
+            Assert.That(seamCoord.S, Is.EqualTo(loop.EndS - 0.25d).Within(1e-2d), "just before seam wraps near EndS.");
+            loop.Locate(new Vector3(5f, 1f, 50f), out TrackCoord boundCoord, out int boundBranch);
+            Assert.That(boundBranch, Is.EqualTo(-1), "MainHalfWidth boundary stays on main.");
+            Assert.That(boundCoord.D, Is.EqualTo(5f).Within(Tolerance));
+            loop.Locate(new Vector3(6f, 1f, 50f), out _, out int mainTieBranch);
+            Assert.That(mainTieBranch, Is.EqualTo(-1), "main-branch score tie stays on main.");
+            loop.Locate(new Vector3(7f, 1f, 50f), out TrackCoord bTieCoord, out int bTieBranch);
+            Assert.That(bTieBranch, Is.EqualTo(0), "branch-branch tie picks earlier branch.");
+            Assert.That(bTieCoord.D, Is.EqualTo(-5f).Within(Tolerance));
+            Assert.That(bTieCoord.S, Is.EqualTo(50d).Within(Tolerance));
+            foreach (Vector3 p in loopPoints) AssertLocateMatches(loop, p, "loop + branches");
+
+            // 3) Overlapping road in XZ separated by > 300 m in S so the 150 m focus window actually filters candidates.
+            var overpass = new Centerline(Vector3.zero, 0f);
+            overpass.AppendStraight(200f, 0f);                     // piece 0: S [0, 200], z = 0..200 at x = 0, y = 0
+            overpass.AppendArc(50f, 90f, 0f);                      // piece 1
+            overpass.AppendArc(50f, 90f, 0.04f);                   // piece 2: climbs
+            overpass.AppendArc(50f, 90f, 0f);                      // piece 3
+            overpass.AppendStraight(200f, 0f);                     // piece 4: crosses x = 0 around z = 100, S > 435
+            Vector3 crossing = new Vector3(0f, 2f, 100f);
+
+            overpass.SetFocus(100d);
+            overpass.Locate(crossing, out TrackCoord lowerCoord, out TrackFrame lowerFrame, out int lowerBranch);
+            Assert.That(lowerBranch, Is.EqualTo(-1));
+            Assert.That(lowerCoord.S, Is.EqualTo(100d).Within(Tolerance), "lower focus selects piece 0.");
+            Assert.That(lowerFrame.Forward, Is.EqualTo(Vector3.forward));
+            AssertLocateMatches(overpass, crossing, "overpass focus lower");
+
+            overpass.SetFocus(overpass.EndS - 100d);
+            overpass.Locate(crossing, out TrackCoord upperCoord, out TrackFrame upperFrame, out int upperBranch);
+            Assert.That(upperBranch, Is.EqualTo(-1));
+            Assert.That(upperCoord.S, Is.GreaterThan(400d), "upper focus filters out piece 0 and selects the crossing deck.");
+            Assert.That(Mathf.Abs(Vector3.Dot(upperFrame.Forward, Vector3.forward)), Is.LessThan(0.1f), "upper deck crosses perpendicular to piece 0.");
+            AssertLocateMatches(overpass, crossing, "overpass focus upper");
+        }
+
+        private static void AssertLocateMatches(Centerline line, Vector3 world, string label)
+        {
+            TrackCoord expectedCoord = line.Project(world);
+            TrackFrame expectedFrame = line.Frame(world);
+            int expectedBranch = line.BranchAt(world);
+
+            line.Locate(world, out TrackCoord coord2, out int branch2);
+            line.Locate(world, out TrackCoord coord3, out TrackFrame frame3, out int branch3);
+
+            Assert.That(branch2, Is.EqualTo(expectedBranch), $"{label}: branch (2-out) at {world}");
+            Assert.That(branch3, Is.EqualTo(expectedBranch), $"{label}: branch (3-out) at {world}");
+            AssertCoordBits(coord2, expectedCoord, $"{label}: coord (2-out) at {world}");
+            AssertCoordBits(coord3, expectedCoord, $"{label}: coord (3-out) at {world}");
+            AssertFrameBits(frame3, expectedFrame, $"{label}: frame (3-out) at {world}");
+        }
+
+        private static void AssertCoordBits(TrackCoord actual, TrackCoord expected, string label)
+        {
+            Assert.That(BitConverter.DoubleToInt64Bits(actual.S), Is.EqualTo(BitConverter.DoubleToInt64Bits(expected.S)), label + " S");
+            Assert.That(BitConverter.SingleToInt32Bits(actual.D), Is.EqualTo(BitConverter.SingleToInt32Bits(expected.D)), label + " D");
+            Assert.That(BitConverter.SingleToInt32Bits(actual.H), Is.EqualTo(BitConverter.SingleToInt32Bits(expected.H)), label + " H");
+        }
+
+        private static void AssertFrameBits(TrackFrame actual, TrackFrame expected, string label)
+        {
+            Assert.That(BitConverter.DoubleToInt64Bits(actual.S), Is.EqualTo(BitConverter.DoubleToInt64Bits(expected.S)), label + " S");
+            AssertVectorBits(actual.Position, expected.Position, label + " Position");
+            AssertVectorBits(actual.Forward, expected.Forward, label + " Forward");
+            AssertVectorBits(actual.Right, expected.Right, label + " Right");
+            Assert.That(BitConverter.SingleToInt32Bits(actual.Grade), Is.EqualTo(BitConverter.SingleToInt32Bits(expected.Grade)), label + " Grade");
+            Assert.That(BitConverter.SingleToInt32Bits(actual.Curvature), Is.EqualTo(BitConverter.SingleToInt32Bits(expected.Curvature)), label + " Curvature");
+        }
+
+        private static void AssertVectorBits(Vector3 actual, Vector3 expected, string label)
+        {
+            Assert.That(BitConverter.SingleToInt32Bits(actual.x), Is.EqualTo(BitConverter.SingleToInt32Bits(expected.x)), label + ".x");
+            Assert.That(BitConverter.SingleToInt32Bits(actual.y), Is.EqualTo(BitConverter.SingleToInt32Bits(expected.y)), label + ".y");
+            Assert.That(BitConverter.SingleToInt32Bits(actual.z), Is.EqualTo(BitConverter.SingleToInt32Bits(expected.z)), label + ".z");
+        }
+
         private static Centerline StraightAlongZ(float length, float toGrade)
         {
             var line = new Centerline(Vector3.zero, 0f);

@@ -289,22 +289,17 @@ namespace ProtoHarness.ChainRush.Track
         // A point on a branch (AddBranch) gets the branch's coordinates and S; any other the loop's.
         public TrackCoord Project(Vector3 world)
         {
-            Piece piece = PieceAt(world, out float along, out float right);
-            if (TryBranchAt(world, piece, along, right, out Branch branch, out Piece onBranch, out float branchAlong, out float branchRight))
-                return new TrackCoord(WrapIfLoop(branch.MapS(onBranch.StartS + branchAlong)), branchRight, world.y - HeightOn(onBranch, branchAlong));
-            return new TrackCoord(WrapIfLoop(piece.StartS + along), right, world.y - HeightOn(piece, along));
+            Locate(world, out TrackCoord coord, out _);
+            return coord;
         }
 
         // The frame at the centerline point nearest to world (a branch's, with the branch's S, on a branch).
         public TrackFrame Frame(Vector3 world)
         {
-            Piece piece = PieceAt(world, out float along, out float right);
-            if (TryBranchAt(world, piece, along, right, out Branch branch, out Piece onBranch, out float branchAlong, out _))
-            {
-                TrackFrame own = FrameOn(onBranch, branchAlong);
-                return new TrackFrame(WrapIfLoop(branch.MapS(own.S)), own.Position, own.Forward, own.Right, own.Grade, own.Curvature);
-            }
+            Piece piece = SelectPiece(world, out float along, out _, out Branch chosen, out _);
             TrackFrame frame = FrameOn(piece, along);
+            if (chosen != null)
+                return new TrackFrame(WrapIfLoop(chosen.MapS(frame.S)), frame.Position, frame.Forward, frame.Right, frame.Grade, frame.Curvature);
             if (!isLoop) return frame;
             return new TrackFrame(Wrap(frame.S), frame.Position, frame.Forward, frame.Right, frame.Grade, frame.Curvature);
         }
@@ -315,8 +310,47 @@ namespace ProtoHarness.ChainRush.Track
         // main line.
         public int BranchAt(Vector3 world)
         {
-            Piece piece = PieceAt(world, out float along, out float right);
-            return TryBranchAt(world, piece, along, right, out Branch branch, out _, out _, out _) ? branches.IndexOf(branch) : -1;
+            SelectPiece(world, out _, out _, out _, out int branchIndex);
+            return branchIndex;
+        }
+
+        // Project and BranchAt in one piece lookup.
+        public void Locate(Vector3 world, out TrackCoord coord, out int branch)
+        {
+            Piece piece = SelectPiece(world, out float along, out float right, out Branch chosen, out branch);
+            double s = chosen != null ? WrapIfLoop(chosen.MapS(piece.StartS + along)) : WrapIfLoop(piece.StartS + along);
+            coord = new TrackCoord(s, right, world.y - HeightOn(piece, along));
+        }
+
+        // Project, Frame and BranchAt in one piece lookup.
+        public void Locate(Vector3 world, out TrackCoord coord, out TrackFrame frame, out int branch)
+        {
+            Piece piece = SelectPiece(world, out float along, out float right, out Branch chosen, out branch);
+            TrackFrame own = FrameOn(piece, along);
+            if (chosen != null)
+            {
+                double s = WrapIfLoop(chosen.MapS(own.S));
+                coord = new TrackCoord(s, right, world.y - own.Position.y);
+                frame = new TrackFrame(s, own.Position, own.Forward, own.Right, own.Grade, own.Curvature);
+                return;
+            }
+            double mainS = WrapIfLoop(own.S);
+            coord = new TrackCoord(mainS, right, world.y - own.Position.y);
+            frame = isLoop ? new TrackFrame(mainS, own.Position, own.Forward, own.Right, own.Grade, own.Curvature) : own;
+        }
+
+        private Piece SelectPiece(Vector3 world, out float along, out float right, out Branch chosenBranch, out int branchIndex)
+        {
+            Piece main = PieceAt(world, out float mainAlong, out float mainRight);
+            if (TryBranchAt(world, main, mainAlong, mainRight, out chosenBranch, out branchIndex, out Piece onBranch, out float branchAlong, out float branchRight))
+            {
+                along = branchAlong;
+                right = branchRight;
+                return onBranch;
+            }
+            along = mainAlong;
+            right = mainRight;
+            return main;
         }
 
         // A shortcut's road beside the main line, closed or open (user 2026-10-25, Finger Lanes): line is its open centerline
@@ -340,9 +374,10 @@ namespace ProtoHarness.ChainRush.Track
 
         // The branch piece a point is on, if any: only off the loop's road on the loop's nearest piece, and only nearer to
         // the branch piece (measured as NearestPiece does) than to that loop piece.
-        private bool TryBranchAt(Vector3 world, Piece main, float mainAlong, float mainRight, out Branch branch, out Piece piece, out float along, out float right)
+        private bool TryBranchAt(Vector3 world, Piece main, float mainAlong, float mainRight, out Branch branch, out int branchIndex, out Piece piece, out float along, out float right)
         {
             branch = null;
+            branchIndex = -1;
             piece = default;
             along = 0f;
             right = 0f;
@@ -359,6 +394,7 @@ namespace ProtoHarness.ChainRush.Track
                     if (score >= best) continue;
                     best = score;
                     branch = branches[b];
+                    branchIndex = b;
                     piece = own[i];
                     along = candidateAlong;
                     right = candidateRight;

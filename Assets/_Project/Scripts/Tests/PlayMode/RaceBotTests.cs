@@ -219,6 +219,53 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ObservingFourNormalBots_DraftAndPass_RepeatsAllPositionHashes()
+        {
+            ulong[] first = null;
+            for (int run = 0; run < 2; run++)
+            {
+                RaceWorld player = null;
+                RaceField field = null;
+                yield return LoadRace("Stadium", BotDifficulty.Normal, true, 2, (w, f) => { player = w; field = f; });
+                var worlds = new[] { player, field.Opponents[0], field.Opponents[1], field.Opponents[2] };
+                var hashes = new ulong[4];
+                int draftTicks = 0;
+                for (int i = 0; i < worlds.Length; i++)
+                {
+                    RaceWorld w = worlds[i];
+                    var bot = new RaceBot(w.Game, w.Player, w.Grapple, w.Circuit, BotTuning.Normal);
+                    w.Game.SetInputSource(bot);
+                    bot.Observe(field, i);
+                }
+                player.Game.StartRun();
+                for (int tick = 0; tick < 600; tick++)
+                {
+                    StepField(field);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        RacerState r = worlds[i].Game.Racer;
+                        if (r.DraftChargeTicks > 0 || r.DraftBoostTicks > 0) draftTicks++;
+                        Vector3 p = worlds[i].Player.transform.position;
+                        hashes[i] = SeedHash.SplitMix64(hashes[i] ^ (uint)BitConverter.SingleToInt32Bits(p.x));
+                        hashes[i] = SeedHash.SplitMix64(hashes[i] ^ (uint)BitConverter.SingleToInt32Bits(p.y));
+                        hashes[i] = SeedHash.SplitMix64(hashes[i] ^ (uint)BitConverter.SingleToInt32Bits(p.z));
+                        hashes[i] = SeedHash.SplitMix64(hashes[i] ^ (uint)BitConverter.SingleToInt32Bits(r.Heading));
+                        hashes[i] = SeedHash.SplitMix64(hashes[i] ^ (uint)r.DraftChargeTicks);
+                        hashes[i] = SeedHash.SplitMix64(hashes[i] ^ (uint)r.DraftBoostTicks);
+                    }
+                    if (tick % 100 == 0) yield return null;
+                }
+                Assert.That(draftTicks, Is.GreaterThan(0), "precondition: drafting and pass evaluation occurred during the race.");
+                if (run == 0) first = hashes;
+                else
+                {
+                    Assert.That(hashes, Is.EqualTo(first));
+                    Debug.Log($"RaceBot observed Normal draft+pass race: 4 x 600 ticks identical, draftTicks {draftTicks}, hashes {hashes[0]:X16},{hashes[1]:X16},{hashes[2]:X16},{hashes[3]:X16}.");
+                }
+            }
+        }
+
         // Passing while drafting (BotTuning.DraftPass) on STADIUM's opening straight: runner 0 ahead, nearly in line, runner 1's
         // bot behind it, the other two out of the way. The steering is compared with an all-off bot's on the same state, which
         // holds the centreline.
@@ -308,6 +355,103 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(pass - plain, Is.EqualTo(-Mathf.Sign(inside)).Within(0.9f), $"It steps out to the outside of the corner: pass {pass}, plain {plain}. " + at);
         }
 
+        [UnityTest, Timeout(120000)]
+        public IEnumerator DraftPass_BoostingNearACornerPole_HoldsOffCornerHookUntilClear()
+        {
+            RaceWorld[] worlds = null;
+            RaceField field = null;
+            yield return LoadStraight((w, f) => { worlds = w; field = f; });
+            Centerline track = worlds[1].Game.Track;
+            double s = 0d;
+            while (s < 400d && track.FrameAt(s).Curvature == 0f) s += 1d;
+            float curvature = track.FrameAt(s).Curvature;
+            Assert.That(curvature, Is.Not.Zero, "precondition: a corner within 400 m of the start.");
+            TrackFrame here = track.FrameAt(s + 1d), there = track.FrameAt(s + 7d);
+            float inside = Mathf.Sign(curvature) * 0.5f;
+            float speed = worlds[1].Player.RunSpeed;
+            float heading = Mathf.Atan2(here.Forward.x, here.Forward.z) * Mathf.Rad2Deg;
+            Vector3 ownPos = here.Position + Vector3.up * 1.05f;
+            Vector3 aheadPos = there.Position + there.Right * inside + Vector3.up * 1.05f;
+
+            Arrange(worlds, field, ownPos, here.Forward * speed, heading, aheadPos, there.Forward * speed);
+            Assert.That(worlds[1].Player.IsGrounded, Is.True, "precondition: runner is grounded.");
+            Assert.That(worlds[1].Grapple.IsAttached, Is.False, "precondition: grapple is free.");
+            Assert.That(worlds[1].Player.TryFindPole(out _), Is.True, "precondition: a corner pole is within reach.");
+
+            var bot = new RaceBot(worlds[1].Game, worlds[1].Player, worlds[1].Grapple, worlds[1].Circuit,
+                new BotTuning(4.5d, cornerSwing: true, draftPass: true));
+            bot.Observe(field, 1);
+
+            worlds[1].Game.Racer.DraftBoostTicks = 10;
+            TickInput whilePassing = bot.Consume();
+            Assert.That(whilePassing.SwingPressed, Is.False, "Corner hook is held off while passing a runner ahead.");
+            Assert.That(whilePassing.SwingHeld, Is.False);
+
+            // Clear the runner ahead; on the next evaluation the same bot hooks the corner pole.
+            Arrange(worlds, field, ownPos, here.Forward * speed, heading, new Vector3(-4.5f, 1.05f, -8f), Vector3.zero);
+            worlds[1].Game.Racer.DraftBoostTicks = 10;
+            TickInput whenClear = bot.Consume();
+            Assert.That(whenClear.SwingPressed, Is.True, "Once the passing candidate clears, the bot hooks the corner pole.");
+            Assert.That(whenClear.SwingHeld, Is.True);
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator DraftPass_OnAShortcut_ClampsToTheShortcutsHalfWidth([Values(1f, -1f)] float sign)
+        {
+            RaceWorld player = null;
+            RaceField field = null;
+            yield return LoadRace("SummitDrop", BotDifficulty.Normal, true, 7, (w, f) => { player = w; field = f; });
+            var worlds = new[] { player, field.Opponents[0], field.Opponents[1], field.Opponents[2] };
+            foreach (RaceWorld world in worlds) world.Game.SetInputSource(new InputReplay(new InputLog()));
+            player.Game.StartRun();
+            StepField(field);
+
+            TrackDefinition def = worlds[1].Circuit.Definition;
+            TrackDefinition.Shortcut shortcut = def.Shortcuts[0];
+            Centerline track = worlds[1].Game.Track;
+            Centerline branchLine = TrackDefinition.ShortcutLine(track, shortcut);
+            double midS = shortcut.Radius * Math.PI * 0.5d + shortcut.Straight * 0.5d;
+            TrackFrame ownFrame = branchLine.FrameAt(midS - 3d);
+            TrackFrame aheadFrame = branchLine.FrameAt(midS + 2d);
+
+            var tuning = new BotTuning(4.5d, draftPass: true, passOffset: 3.5f);
+            float shortcutLimit = Mathf.Max(0f, shortcut.HalfWidth - worlds[1].Player.ContactRadius - tuning.EdgeMargin);
+            float aheadD = -sign * 0.2f;
+            float ownD = sign * 0.8f;
+            float speed = worlds[1].Player.RunSpeed;
+            float heading = Mathf.Atan2(ownFrame.Forward.x, ownFrame.Forward.z) * Mathf.Rad2Deg;
+            Vector3 ownPos = ownFrame.Position + ownFrame.Right * ownD + Vector3.up * 1.05f;
+            Vector3 aheadPos = aheadFrame.Position + aheadFrame.Right * aheadD + Vector3.up * 1.05f;
+
+            Arrange(worlds, field, ownPos, ownFrame.Forward * speed, heading, aheadPos, aheadFrame.Forward * speed);
+            track.Locate(worlds[1].Player.transform.position, out TrackCoord ownCoord, out int ownRoad);
+            track.Locate(worlds[0].Player.transform.position, out TrackCoord aheadCoord, out int aheadRoad);
+            float mainLimit = Mathf.Max(0f, def.HalfWidthAt(ownCoord.S) - worlds[1].Player.ContactRadius - tuning.EdgeMargin);
+            float unclampedTarget = Mathf.Abs(aheadCoord.D + sign * tuning.PassOffset);
+
+            Assert.That(ownRoad, Is.EqualTo(0), "precondition: runner 1 is on shortcut 0.");
+            Assert.That(aheadRoad, Is.EqualTo(0), "precondition: runner 0 is on shortcut 0.");
+            Assert.That(Mathf.Abs(aheadCoord.D - ownCoord.D), Is.LessThan(Slipstream.HalfWidth), "precondition: runners are in line.");
+            Assert.That(shortcutLimit, Is.LessThan(mainLimit), "precondition: shortcut is narrower than the main road.");
+            Assert.That(unclampedTarget, Is.GreaterThan(shortcutLimit + 0.5f).And.LessThan(mainLimit),
+                "precondition: unclamped pass target exceeds shortcut limit while staying inside main road limit.");
+
+            worlds[1].Game.Racer.DraftBoostTicks = 10;
+            var passer = new RaceBot(worlds[1].Game, worlds[1].Player, worlds[1].Grapple, worlds[1].Circuit, tuning);
+            var allOff = new RaceBot(worlds[1].Game, worlds[1].Player, worlds[1].Grapple, worlds[1].Circuit, BotTuning.CircuitEquivalent);
+            passer.Observe(field, 1);
+            allOff.Observe(field, 1);
+            float plain = allOff.Consume().Steer;
+            float pass = passer.Consume().Steer;
+            float expectedClamped = Mathf.Clamp((sign * shortcutLimit - ownCoord.D) * tuning.OffsetGain, -tuning.HeadingClamp, tuning.HeadingClamp) / tuning.HeadingDivisor;
+            float expectedMain = Mathf.Clamp((sign * unclampedTarget - ownCoord.D) * tuning.OffsetGain, -tuning.HeadingClamp, tuning.HeadingClamp) / tuning.HeadingDivisor;
+            Assert.That(plain * sign, Is.LessThan(-0.1f), $"precondition: all-off bot steers back toward centreline (plain {plain}).");
+            Assert.That(pass, Is.EqualTo(expectedClamped).Within(0.05f),
+                $"Pass steering matches shortcut-clamped target (expected {expectedClamped:F3}, main would be {expectedMain:F3}, got {pass:F3}).");
+            Assert.That(pass * sign, Is.LessThan(expectedMain * sign - 0.15f),
+                $"Clamped to shortcut limit rather than main road limit (pass {pass:F3}, main {expectedMain:F3}).");
+        }
+
         private static IEnumerator LoadStraight(Action<RaceWorld[], RaceField> done)
         {
             RaceWorld player = null;
@@ -357,8 +501,8 @@ namespace ProtoHarness.Tests.PlayMode
             return passer.Consume().Steer;
         }
 
-        // As ChainRushDraftTests.Place: on the road, grounded, at this velocity.
-        private static void Place(RaceWorld world, Vector3 position, Vector3 velocity)
+        // Shared by ChainRushContactTests, ChainRushDraftTests and RaceBotTests: on the road, grounded, at this velocity.
+        internal static void Place(RaceWorld world, Vector3 position, Vector3 velocity)
         {
             world.Player.SetPosition(position);
             CharacterController capsule = world.Player.GetComponent<CharacterController>();
