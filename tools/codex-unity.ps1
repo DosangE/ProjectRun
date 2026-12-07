@@ -5,7 +5,7 @@
 # stays refused by default (CLAUDE.md §0). With -Unity this script gives those tools an approval in the user's
 # ~/.codex/config.toml for the length of one run and takes it back in a finally block. A separate watcher process takes it
 # back too if this script is killed before the finally runs. Only a power loss can leave it: then -Status says open and
-# -Close closes it. Pass -Unity only when the user said to let Codex use Unity MCP for this task (docs/RULES/SUBAGENTS.md §7-5).
+# -Close closes it. Pass -Unity only when the user said to let Codex use Unity MCP for this task (docs/RULES/CROSS-REVIEW.md §7-5).
 #
 # -Blender does the same for the Blender MCP server (mcp-for-blender), which stays registered with enabled = false: for one run
 # it is switched on and only the four tools blender-artist has get an approval (get_addon_status, get_scene_info,
@@ -20,7 +20,7 @@
 # A -Write run cannot write .git, .codex or .agents and cannot ask for more (approval "never"). So a -Write prompt that tells
 # Codex to run a git write or to touch those folders is refused before Codex starts, and every -Write prompt gets the contract
 # below in front: report git writes as CLAUDE-GIT lines, never end the turn on a bare question, and end with one CLAUDE-STATUS
-# line. The run's last message is sorted into an exit code and a result file, which a caller can wait for (docs/RULES/SUBAGENTS.md §7-5):
+# line. The run's last message is sorted into an exit code and a result file, which a caller can wait for (docs/RULES/CROSS-REVIEW.md §7-5):
 #   0 done   2 prompt refused (Codex not started)   10 git writes for Claude   11 question   12 blocked   13 error or exhausted
 # Next to <name>.md the run leaves <name>.<RunId>.sent.md (what was sent), .out.md (Codex's last message), .stderr.log and,
 # last of all, .result.json. The watcher writes the result file too when this script is killed before it can. A run without

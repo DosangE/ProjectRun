@@ -6,7 +6,7 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File tools/agent-relay.ps1 -Target claude -Role ask -RunId q1 -Prompt "<질문>" [-Resume <세션ID>] [-Effort medium]
     ※ -Effort 생략 시 기본값: -Role review 는 high, -Role ask 는 medium.
 
-  안전 제약 (CLAUDE.md §0, §4, §5, §9-2 / docs/RULES/SUBAGENTS.md §7-6):
+  안전 제약 (CLAUDE.md §0, §4, §5, §9-2 / docs/RULES/CROSS-REVIEW.md §7-6):
     - 읽기 전용 검토·질의(review / ask)만 지원한다 (-Role fix 및 자동 왕복 루프 없음).
     - -Target claude: --restricted --strict-mcp-config --tools "Read,Grep,Glob" --permission-mode dontAsk --permission-prompts none
       (2026-11-25 실측: 사용 가능 도구 Glob·Grep·Read 3개뿐, Bash·Edit·Write·MCP 도구 모두 제거됨).
@@ -865,7 +865,7 @@ try {
         $lockHeld = $true
     }
     if (-not $lockHeld) {
-        Exit-Guard '다른 agent-relay 실행이 이미 진행 중이다. 동시 실행은 금지한다 (SUBAGENTS.md §7-6).'
+        Exit-Guard '다른 agent-relay 실행이 이미 진행 중이다. 동시 실행은 금지한다 (CROSS-REVIEW.md §7-6).'
     }
 
     Assert-NoOpenOrcaDispatch

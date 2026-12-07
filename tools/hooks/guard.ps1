@@ -9,7 +9,7 @@
            등록된 linked 트리 루트가 아닌 곳(메인·하위 폴더·--git-dir/--work-tree/-c/GIT_* 지정)의 sparse-checkout init·set·reapply,
            승인 목록과 낱말마다 같지 않은 sparse-checkout init·set, cone 이 아닌 트리의 set
     ask  : 승인 후에만 건드릴 수 있는 파일에 Claude Edit/Write/NotebookEdit
-           (§0 파일·에셋, 설정 / 하네스 파일 §3-1, docs/RULES/SUBAGENTS.md §7-6)
+           (§0 파일·에셋, 설정 / 하네스 파일 §3-1, docs/RULES/CROSS-REVIEW.md §7-6)
            경로는 등록된 모든 워크트리(메인·linked)의 루트를 떼고 본다. 워크트리 목록을 못 읽으면 deny.
     deny : 같은 파일에 Codex apply_patch 및 Antigravity edit_file/write_file
            (Codex 는 ask 미지원. Antigravity 의 ask·force_ask 가 확인 창을 띄우는지는 확인 못 함 —
@@ -113,7 +113,7 @@ function Get-ProtectedReason([string]$path, [string]$root) {
     elseif ($p -match '^Packages/manifest\.json$')                  { return "Packages/manifest.json 변경은 승인 후에만 한다. 대상: $p (CLAUDE.md §0)" }
     elseif ($p -match '\.(unity|prefab|asset|inputactions)$')       { return "씬·프리팹·에셋·입력 YAML 은 텍스트로 수정하지 않는다. 에디터에서 한다. 대상: $p (CLAUDE.md §0)" }
     elseif ($p -match '^((CLAUDE|AGENTS)\.md$|\.claude/(settings[^/]*\.json$|agents/)|\.codex/|\.agents/|tools/hooks/|tools/sub-launch\.ps1$|docs/RULES/)') {
-        return "하네스 파일은 승인 후에만 고치고, 구현하지 않은 모델이 검토한다. 대상: $p (CLAUDE.md §3-1, SUBAGENTS.md §7-6)"
+        return "하네스 파일은 승인 후에만 고치고, 구현하지 않은 모델이 검토한다. 대상: $p (CLAUDE.md §3-1, CROSS-REVIEW.md §7-6)"
     }
     return $null
 }

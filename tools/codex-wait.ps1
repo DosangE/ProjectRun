@@ -1,6 +1,6 @@
 ﻿# Waits for one Codex run's result file (tools/codex-unity.ps1 writes <prompt>.<RunId>.result.json last of all) and comes
 # back early, and loudly, when nothing has moved for a while — so a run that hangs or thinks for long is reported within
-# minutes instead of at the wait's cap (docs/RULES/SUBAGENTS.md §7-5 "기다리기", DECISIONS 2026-11-14 "Codex 무활동 알림").
+# minutes instead of at the wait's cap (docs/RULES/CROSS-REVIEW.md §7-5 "기다리기", DECISIONS 2026-11-14 "Codex 무활동 알림").
 #
 # What counts as activity, checked every -PollSeconds:
 #   - the byte size of this run's Codex session log (<CODEX_HOME>/sessions/yyyy/MM/dd/*.jsonl, today's and yesterday's;

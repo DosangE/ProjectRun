@@ -48,7 +48,7 @@
 
 - 규칙이 `docs/RULES/SUBAGENTS.md` §7-0(배정 표, "Antigravity 가 메인 세션일 때"), `docs/RULES/WORKTREE.md` §9-4 6·7(Orca 서브 세션·새 워크트리), `docs/RULES/CROSS-REVIEW.md` §7-6(교차 검토)에 흩어져 있다. 네 칸(Claude→Claude 서브, Claude→agy 서브, agy→Claude 서브, agy→agy 서브)을 한눈에 볼 표가 없다.
 - 각 칸의 실증 여부는 Phase 3 에서 `DECISIONS.md` 시범 기록(2026-12-02~12-07 Orca 항목)으로 채운다. 지금 이 문서에서는 판정하지 않는다.
-- 함께 다룰 것: `sub-launch.ps1 -Status`·`-Close` 실제 파견 출력 확인, **파견 기록 형식 검증 공용화**(`tools/hooks/sparse-cone.ps1:115-124` `Read-DispatchRecord` 와 `tools/sub-launch.ps1:62-80` 요약이 한 함수를 쓰게 — `DECISIONS.md` 2026-12-07 "`sub-launch.ps1` `-Status`·`-Close` …" 남은 것).
+- 함께 다룰 것: `sub-launch.ps1 -Status`·`-Close` 실제 파견 출력 확인, **파견 기록 형식 검증 공용화**(`tools/hooks/sparse-cone.ps1:78-86` `Read-DispatchRecord` 와 `tools/sub-launch.ps1:62-96` 요약(줄 번호는 2026-12-07 Phase 3 착수 때 `bcffa13` 기준으로 정정)이 한 함수를 쓰게 — `DECISIONS.md` 2026-12-07 "`sub-launch.ps1` `-Status`·`-Close` …" 남은 것).
 
 ### 1-4. ③ 안 쓰는 에이전트
 
@@ -168,3 +168,28 @@ Phase 2~4 의 요청서는 앞 Phase 가 끝난 뒤 그때 코드로 다시 쓴�
 ```
 
 > **범위 축소 (2026-12-07, 사용자 "권고대로")**: Codex 1·2차 리뷰로 `codex-unity.ps1` 자동 판정(D8)은 뺐다 — `task --json` 출력에서 이 실행의 오류 줄을 특정할 수 없다. `codex-exhausted.ps1` 은 리뷰 stderr 의 **후보** 찾기 도구로만 남는다. 상세는 `docs/DECISIONS.md` 2026-12-07 "하네스 후속 2차 Phase 2".
+
+---
+
+## 5. Phase 3 합의 요청서 — ② 메인/서브 표 + 파견 기록 검증 공용화
+
+> 2026-12-07 작성 (Claude 메인, 브랜치 `docs/harness-followup-2-phase3`, `dev` `bcffa13` 기준). 사용자 "Agy파견보내서 괜찮은지 검증 후 진행" → agy 사전 검증(`agy-run -Role ask`, `NEEDS_FIX`) 지적 반영 → "진행하라". 결과·검증은 `docs/DECISIONS.md` 2026-12-07 "하네스 후속 2차 Phase 3".
+
+| # | 질문 | 결정 |
+|---|---|---|
+| D11 | 네 칸 표 자리 | (a) `docs/RULES/SUBAGENTS.md` §7-0 끝의 색인 표 — 규칙 본문은 링크만, 실증은 DECISIONS 항목 이름 |
+| D12 | 실증 빈칸 | (a) Claude 메인 → Claude 서브 읽기 전용 실제 파견 1회. 서브 트리는 이 브랜치 커밋에서 분기(정책 파일 일치 검사) |
+| D13 | 형식이 틀린 기록 | (a) 공용 `Get-DispatchRecordProblem` — `Read-DispatchRecord` 는 던짐(guard 차단), 요약은 경고 + 원문 |
+| D14 | 옛 참조 | (a) `SUBAGENTS.md §7-5/§7-6` 12줄만 `CROSS-REVIEW.md` 로. `BRANCHING.md §9-4` 46줄은 그대로 |
+
+```
+목표:      메인/서브 네 칸을 한 표로 보이고, 파견 기록 형식 검증을 함수 하나로 합쳐 훅과 요약이 같이 쓴다
+건드릴 것:  tools/hooks/sparse-cone.ps1(공용 함수·머리 주석), tools/sub-launch.ps1(요약·대상 SHA·startHead),
+           옛 참조 5파일(guard·sub-launch·agent-relay·codex-unity·codex-wait), docs/RULES/SUBAGENTS.md §7-0,
+           docs/RULES/WORKTREE.md §9-4 6, 이 문서, docs/DECISIONS.md, docs/HANDOFF.md
+새로 만들 것: 없음
+검증 방법:  가짜 기록 단위 시험(정상·비정상), sub-launch -Status/-Close/-DryRun, 파서·BOM, 실제 Orca 파견 1회,
+           병합 전 Codex 독립 검토 + 하네스 파일 사용자 승인
+안 하는 것:  BRANCHING.md §9-4 참조, Antigravity→Antigravity 실증, 기록 파일 형식 변경, TOCTOU, 자동 파견 켜기, Phase 4
+배정:      메인 직접 (Claude, 세션 설정). D12 만 Orca Claude 서브(claude-opus-5-5 / medium, 읽기 전용, 커밋 금지)
+```

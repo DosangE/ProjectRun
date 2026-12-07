@@ -36,6 +36,17 @@
   - Antigravity 세션에서 `git` 쓰기, `tools/sub-launch.ps1`·`orca` CLI, `tools/agent-relay.ps1`, `codex --sandbox read-only review` 는 샌드박스 밖(`BypassSandbox: true`)에서 실행해야 한다.
 - 하네스 파일(`docs/RULES/CROSS-REVIEW.md` §7-6 목록)을 바꾸는 배정은 어느 행이든 구현하지 않은 모델의 검토와 **사용자 승인**이 함께 필요하다(§7-6 교차 검토 표).
 
+**메인/서브 조합 (Orca 서브 세션)** — 색인이다. 규칙 본문은 각 칸이 가리키는 곳에 있고 여기에 옮겨 적지 않는다. 띄우는 법·막는 장치는 넷 모두 `docs/RULES/WORKTREE.md` §9-4 6, 병합 전 검토는 `구현:` 기준으로 `docs/RULES/CROSS-REVIEW.md` §7-6 교차 검토 표다.
+
+| 메인 → 서브 | 이 칸에서 다른 것 | 실증 (`docs/DECISIONS.md`) |
+|---|---|---|
+| Claude → Claude | — | 읽기 전용: 2026-12-02 "작업별 모델 배정과 Orca 서브 세션"(12-03 시범), 2026-12-07 "하네스 후속 2차 Phase 3" |
+| Claude → Antigravity | Gemini 모델만, Orca 권한 모드 확인(exit 14), MCP 는 `.agents/hooks.json` 매처 | 읽기 전용: 같은 12-02 항목(12-03 시범 4회). 쓰기·커밋: 2026-12-07 "RULES 분할 2단계 — SUBAGENTS.md 2분할" |
+| Antigravity → Claude | 메인이 `sub-launch.ps1`·`orca` 를 샌드박스 밖에서 실행. Antigravity 메인의 하네스 파일 처리는 `docs/RULES/CROSS-REVIEW.md` §7-6 "Antigravity 메인에서 하네스 파일을 고칠 때" | 쓰기·커밋: 2026-12-03 "Orca Antigravity 메인 세팅" |
+| Antigravity → Antigravity | 위 둘째·셋째 행의 차이를 함께 적용 | 쓰기·커밋: 2026-12-04 "3D 봉 준비 링 가림 수정 · 튜토리얼 표시 개선"(요청서 초안 `docs/PROPOSAL_ORCA_BUNDLE_B.md`, 커밋 `60f9de6`, 병합 `ae2f180` `검토: claude, codex`) |
+
+- 서브 세션이 아닌 일회성 호출(`tools/agy-run.ps1`·`tools/agent-relay.ps1`·Codex companion·네이티브 `codex review`)과의 차이는 `docs/RULES/CROSS-REVIEW.md` §7-6 "Orca 서브 세션과 `agy-run` 의 차이" 다.
+
 **모델·노력을 넘기는 곳**
 - Claude 서브에이전트: frontmatter(`.claude/agents/<이름>.md`)가 기본값이다. 호출 때 넘긴 `effort` 가 frontmatter 를 이긴다(Claude Code v2.1.292 이상, 공식 문서 sub-agents). 환경 변수 `CLAUDE_CODE_EFFORT_LEVEL`·`CLAUDE_CODE_SUBAGENT_EFFORT` 는 둘 다 이기므로 설정하지 않는다. 호출 때 `model` 은 별칭만 받으므로 모델은 frontmatter 의 전체 ID 로 둔다.
 - Codex companion: `--model` 만 받는다. 노력은 `~/.codex/config.toml` 의 `model_reasoning_effort` 이고, 보고에는 "노력: config `<값>`" 으로 적는다.
