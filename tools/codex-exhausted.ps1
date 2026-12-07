@@ -45,7 +45,7 @@ catch {
 # Only the companion's error lines are read: "[codex] Codex error: <message>" (lib/codex.mjs:537-539, lib/tracked-jobs.mjs:
 # 117-130 of the codex plugin 1.0.6). Every other line can quote text Codex ran or searched for ("Running command:",
 # "Command completed:", "Searching:"), so it is never evidence.
-$errorLine = '^\s*\[[^\]]*\]\s+Codex error:\s*(.*)$'
+$errorLine = '^\s*\[codex\]\s+Codex error:\s*(.*)$'
 for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($lines[$i] -notmatch $errorLine) { continue }
     $message = $Matches[1]
