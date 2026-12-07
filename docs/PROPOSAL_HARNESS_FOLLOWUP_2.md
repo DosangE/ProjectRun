@@ -210,6 +210,7 @@ Phase 2~4 의 요청서는 앞 Phase 가 끝난 뒤 그때 코드로 다시 쓴�
 | D18 | 나머지 4종 | (a) 그대로. 규칙 동기화 유지보수 비용은 감수 |
 | D19 | `CLAUDE.md:59` | (a) 한 구절 — 승인된 `배정:` 의 verifier 테스트 실행·재임포트는 그 승인으로 갈음, 메인이 파견 전에 코드 전문을 보인다 |
 | D20 | 도구 | (a) verifier `tools:` 에 `PowerShell`(`test-runs.ps1 -Record`) — **시범 1회에서 실패**(서브에이전트에 붙지 않음, Bash 경유 `-Filter` 역슬래시 손실). 사용자 "권고대로" 로 F1(a) `-Record` 는 메인이 부르고 `PowerShell` 은 뺀다, F2(a) `판단 불가` 는 `Assets/`·`Packages/`·`ProjectSettings/` 새 변경만, F3 틀린 기록은 남겨 둔다 |
+| G1~G4 | Codex 리뷰(needs-attention) 반영 — 사용자 "네추천안은 어떤가" → "ㅇㅋ 진행하라" | G1(a) verifier 는 EditMode 만(PlayMode 는 러너가 씬 저장·임시 씬 삭제), G2 사본은 Console `copy=`, G3 메인이 파견 직전·`-Record` 직전 `git hash-object` 비교, G4 코드 전문을 보이고 그대로 넘긴다. D17 2차 시범은 실제 작업의 EditMode 로 |
 | — | CLAUDE.md 를 더 줄이기 (사용자 질문) | 안 한다. 후보 A(§0 Unity MCP 묶음 → `VERIFICATION.md`)는 메인 트리 MCP 를 훅이 통과시켜(`tools/hooks/guard.ps1:861-875`) 금지선을 트리거 뒤로 뺄 수 없고 이득 ~0.2k 토큰. 후보 B(§3·§6-4·§7·§8·§9)는 매 작업 판단에 걸리거나 몇 줄뿐(`docs/DECISIONS.md:349`) |
 
 ```
