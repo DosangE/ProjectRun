@@ -42,8 +42,8 @@
 |---|---|---|
 | Claude → Claude | — | 읽기 전용: 2026-12-02 "작업별 모델 배정과 Orca 서브 세션"(12-03 시범), 2026-12-07 "하네스 후속 2차 Phase 3" |
 | Claude → Antigravity | Gemini 모델만, Orca 권한 모드 확인(exit 14), MCP 는 `.agents/hooks.json` 매처 | 읽기 전용: 같은 12-02 항목(12-03 시범 4회). 쓰기·커밋: 2026-12-07 "RULES 분할 2단계 — SUBAGENTS.md 2분할" |
-| Antigravity → Claude | 메인이 `sub-launch.ps1`·`orca` 를 샌드박스 밖에서 실행. Antigravity 메인의 하네스 파일 편집은 이 칸으로 넘긴다(`docs/RULES/CROSS-REVIEW.md` §7-6) | 쓰기·커밋: 2026-12-03 "Orca Antigravity 메인 세팅" |
-| Antigravity → Antigravity | 위 둘째·셋째 행의 차이를 함께 적용 | 문서 초안 작성: 2026-12-04 "3D 봉 준비 링 가림 수정 · 튜토리얼 표시 개선"(커밋·검토 기록 없음) |
+| Antigravity → Claude | 메인이 `sub-launch.ps1`·`orca` 를 샌드박스 밖에서 실행. Antigravity 메인의 하네스 파일 처리는 `docs/RULES/CROSS-REVIEW.md` §7-6 "Antigravity 메인에서 하네스 파일을 고칠 때" | 쓰기·커밋: 2026-12-03 "Orca Antigravity 메인 세팅" |
+| Antigravity → Antigravity | 위 둘째·셋째 행의 차이를 함께 적용 | 쓰기·커밋: 2026-12-04 "3D 봉 준비 링 가림 수정 · 튜토리얼 표시 개선"(요청서 초안 `docs/PROPOSAL_ORCA_BUNDLE_B.md`, 커밋 `60f9de6`, 병합 `ae2f180` `검토: claude, codex`) |
 
 - 서브 세션이 아닌 일회성 호출(`tools/agy-run.ps1`·`tools/agent-relay.ps1`·Codex companion·네이티브 `codex review`)과의 차이는 `docs/RULES/CROSS-REVIEW.md` §7-6 "Orca 서브 세션과 `agy-run` 의 차이" 다.
 

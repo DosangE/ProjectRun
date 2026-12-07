@@ -146,7 +146,7 @@ if ($br -eq '' -or $br -eq 'main' -or $br -eq 'dev') { Exit-Refuse "서브 트�
 $rp = Invoke-Git @('-C', $g, 'rev-parse', 'HEAD')
 $startHead = $rp.Out.Trim()
 # 기록의 startHead 는 검토 범위의 시작이고 guard.ps1 이 형식을 검증한다(sparse-cone.ps1 Get-DispatchRecordProblem) — 틀린 값을 기록하지 않는다.
-if ($rp.Code -ne 0 -or $startHead -cnotmatch '^[0-9a-f]{40}$') { Exit-Refuse "서브 트리의 HEAD 를 읽지 못했다: $startHead" }
+if ($rp.Code -ne 0 -or $startHead -cnotmatch '\A[0-9a-f]{40}\z') { Exit-Refuse "서브 트리의 HEAD 를 읽지 못했다: $startHead" }
 
 # 서브 트리가 이 래퍼와 같은 차단 정책(훅·매처)을 갖고 있어야 한다. 옛 dev 에서 만든 트리에는 MCP 거부가 없다.
 $myRoot = Split-Path -Parent $PSScriptRoot
@@ -177,16 +177,15 @@ foreach ($k in $keys) {
 }
 $approval = $vals['승인']; $pBranch = $vals['브랜치']; $sha = $vals['대상 SHA']; $allow = $vals['허용 경로']; $commit = $vals['커밋']
 if ($pBranch -cne $br) { Exit-Refuse "파견문의 브랜치($pBranch)와 서브 트리의 브랜치($br)가 다르다." }
-if ($sha -cnotmatch '^[0-9a-f]{40}$') { Exit-Refuse "대상 SHA 는 40자리 소문자 16진수로 적는다: $sha" }
+if ($sha -cnotmatch '\A[0-9a-f]{40}\z') { Exit-Refuse "대상 SHA 는 40자리 소문자 16진수로 적는다: $sha" }
 if ((Invoke-Git @('-C', $g, 'cat-file', '-e', "$sha^{commit}")).Code -ne 0) { Exit-Refuse "대상 SHA 가 이 저장소의 커밋이 아니다: $sha" }
 if ($commit -ne '허용' -and $commit -ne '금지') { Exit-Refuse "커밋 줄은 '허용' 또는 '금지': $commit" }
 $allowList = @()
 if ($allow -ne '없음') {
     $allowList = @($allow -split '[,，]' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
     foreach ($a in $allowList) {
-        # 폴더로 적은 것(끝이 / 이거나 cone 폴더 이름 그대로)은 그 아래 파일 하나로 바꿔 본다.
-        $probe = if ($a.EndsWith('/') -or $script:sparseSet -ccontains $a) { $a.TrimEnd('/') + '/x' } else { $a }
-        if (-not (Get-SubPathAllowed $probe)) { Exit-Refuse "허용 경로가 서브 트리 허용 목록 밖이다: $a" }
+        # 판정은 기록 검증(Get-DispatchRecordProblem)과 같은 함수다 — 여기서 못 받는 경로는 기록에 있어도 guard 가 받지 않는다.
+        if (-not (Test-DispatchAllowEntry $a)) { Exit-Refuse "허용 경로가 서브 트리 허용 목록 밖이다: $a" }
     }
 }
 if ($commit -eq '허용' -and $allowList.Count -eq 0) { Exit-Refuse '허용 경로가 없음인데 커밋을 허용했다.' }
