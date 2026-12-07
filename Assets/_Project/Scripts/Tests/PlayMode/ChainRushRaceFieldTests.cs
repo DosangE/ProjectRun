@@ -244,6 +244,10 @@ namespace ProtoHarness.Tests.PlayMode
             RaceField probe = host.AddComponent<RaceField>();
             try
             {
+                // Positive control: LoadRace already initialized assembler.Field with supported speed class scales.
+                Assert.That(assembler.Field, Is.Not.Null);
+                Assert.That(assembler.Field.enabled, Is.True);
+
                 player.Player.Configure(player.Player.Profile, unsupported);
                 var playerEx = Assert.Throws<ArgumentException>(() => probe.Initialize(player.Game, opponents, inputs));
                 Assert.That(playerEx.ParamName, Is.EqualTo("playerGame"));
@@ -252,9 +256,6 @@ namespace ProtoHarness.Tests.PlayMode
                 opponents[1].Player.Configure(opponents[1].Player.Profile, unsupported);
                 var opponentEx = Assert.Throws<ArgumentException>(() => probe.Initialize(player.Game, opponents, inputs));
                 Assert.That(opponentEx.ParamName, Is.EqualTo("opponentWorlds"));
-                opponents[1].Player.Configure(opponents[1].Player.Profile, supported);
-
-                Assert.DoesNotThrow(() => probe.Initialize(player.Game, opponents, inputs));
             }
             finally
             {

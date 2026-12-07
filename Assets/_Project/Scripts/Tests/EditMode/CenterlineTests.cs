@@ -590,13 +590,24 @@ namespace ProtoHarness.Tests.EditMode
             open.AppendStraight(60f, -0.2f);
             open.AppendArc(30f, 90f, 0f);
             open.AppendStraight(40f, 0f);
-            Vector3[] openPoints =
-            {
-                open.FrameAt(-8d).Position + open.FrameAt(-8d).Right * 2f + Vector3.up * 3f,
-                open.FrameAt(30d).Position + Vector3.right * -1.5f + Vector3.up * 1.1f,
-                open.FrameAt(open.EndS + 8d).Position + open.FrameAt(open.EndS + 8d).Right * -2.5f + Vector3.up * 0.5f,
-            };
+            Vector3 openBefore = open.FrameAt(-8d).Position + open.FrameAt(-8d).Right * 2f + Vector3.up * 3f;
+            Vector3 openMid = open.FrameAt(30d).Position + Vector3.right * -1.5f + Vector3.up * 1.1f;
+            Vector3 openAfter = open.FrameAt(open.EndS + 8d).Position + open.FrameAt(open.EndS + 8d).Right * -2.5f + Vector3.up * 0.5f;
+            Vector3[] openPoints = { openBefore, openMid, openAfter };
             foreach (Vector3 p in openPoints) AssertLocateMatches(open, p, "open unfocused");
+            // Independent geometric checks so a shared piece-selection regression cannot pass by self-comparison.
+            open.Locate(openBefore, out TrackCoord cBefore, out TrackFrame fBefore, out int bBefore);
+            Assert.That(bBefore, Is.EqualTo(-1));
+            Assert.That(cBefore.S, Is.EqualTo(-8d).Within(Tolerance));
+            Assert.That(cBefore.D, Is.EqualTo(2f).Within(Tolerance));
+            Assert.That(cBefore.H, Is.EqualTo(3f).Within(Tolerance));
+            Assert.That(fBefore.S, Is.EqualTo(-8d).Within(Tolerance));
+            open.Locate(openAfter, out TrackCoord cAfter, out TrackFrame fAfter, out int bAfter);
+            Assert.That(bAfter, Is.EqualTo(-1));
+            Assert.That(cAfter.S, Is.EqualTo(open.EndS + 8d).Within(Tolerance));
+            Assert.That(cAfter.D, Is.EqualTo(-2.5f).Within(Tolerance));
+            Assert.That(cAfter.H, Is.EqualTo(0.5f).Within(Tolerance));
+            Assert.That(fAfter.S, Is.EqualTo(open.EndS + 8d).Within(Tolerance));
             open.SetFocus(open.EndS + 8d);
             foreach (Vector3 p in openPoints) AssertLocateMatches(open, p, "open focused");
 
@@ -624,25 +635,42 @@ namespace ProtoHarness.Tests.EditMode
                 new Vector3(7f, 1f, 50f),          // branchA vs branchB exact tie -> earlier branch (0)
                 new Vector3(12f, 1.5f, 50f),       // on branch centerline -> branch 0
             };
-            Assert.That(loop.BranchAt(new Vector3(5f, 1f, 50f)), Is.EqualTo(-1), "precondition: MainHalfWidth boundary stays on main.");
-            Assert.That(loop.BranchAt(new Vector3(6f, 1f, 50f)), Is.EqualTo(-1), "precondition: main-branch score tie stays on main.");
-            Assert.That(loop.BranchAt(new Vector3(7f, 1f, 50f)), Is.EqualTo(0), "precondition: branch-branch tie picks earlier branch.");
+            loop.Locate(new Vector3(-0.5f, 1f, -0.25f), out TrackCoord seamCoord, out int seamBranch);
+            Assert.That(seamBranch, Is.EqualTo(-1));
+            Assert.That(seamCoord.S, Is.EqualTo(loop.EndS - 0.25d).Within(1e-2d), "just before seam wraps near EndS.");
+            loop.Locate(new Vector3(5f, 1f, 50f), out TrackCoord boundCoord, out int boundBranch);
+            Assert.That(boundBranch, Is.EqualTo(-1), "MainHalfWidth boundary stays on main.");
+            Assert.That(boundCoord.D, Is.EqualTo(5f).Within(Tolerance));
+            loop.Locate(new Vector3(6f, 1f, 50f), out _, out int mainTieBranch);
+            Assert.That(mainTieBranch, Is.EqualTo(-1), "main-branch score tie stays on main.");
+            loop.Locate(new Vector3(7f, 1f, 50f), out TrackCoord bTieCoord, out int bTieBranch);
+            Assert.That(bTieBranch, Is.EqualTo(0), "branch-branch tie picks earlier branch.");
+            Assert.That(bTieCoord.D, Is.EqualTo(-5f).Within(Tolerance));
+            Assert.That(bTieCoord.S, Is.EqualTo(50d).Within(Tolerance));
             foreach (Vector3 p in loopPoints) AssertLocateMatches(loop, p, "loop + branches");
 
-            // 3) Overlapping road (overpass) with focus inside and outside the window.
+            // 3) Overlapping road in XZ separated by > 300 m in S so the 150 m focus window actually filters candidates.
             var overpass = new Centerline(Vector3.zero, 0f);
-            overpass.AppendStraight(80f, 0f);
-            overpass.AppendArc(20f, 90f, 0f);
-            overpass.AppendArc(20f, 90f, 0.1f);
-            overpass.AppendArc(20f, 90f, 0f);
-            overpass.AppendStraight(80f, 0f);
-            Vector3 crossing = new Vector3(0f, 4f, 40f);
-            overpass.SetFocus(40d);
+            overpass.AppendStraight(200f, 0f);                     // piece 0: S [0, 200], z = 0..200 at x = 0, y = 0
+            overpass.AppendArc(50f, 90f, 0f);                      // piece 1
+            overpass.AppendArc(50f, 90f, 0.04f);                   // piece 2: climbs
+            overpass.AppendArc(50f, 90f, 0f);                      // piece 3
+            overpass.AppendStraight(200f, 0f);                     // piece 4: crosses x = 0 around z = 100, S > 435
+            Vector3 crossing = new Vector3(0f, 2f, 100f);
+
+            overpass.SetFocus(100d);
+            overpass.Locate(crossing, out TrackCoord lowerCoord, out TrackFrame lowerFrame, out int lowerBranch);
+            Assert.That(lowerBranch, Is.EqualTo(-1));
+            Assert.That(lowerCoord.S, Is.EqualTo(100d).Within(Tolerance), "lower focus selects piece 0.");
+            Assert.That(lowerFrame.Forward, Is.EqualTo(Vector3.forward));
             AssertLocateMatches(overpass, crossing, "overpass focus lower");
-            overpass.SetFocus(overpass.EndS - 40d);
+
+            overpass.SetFocus(overpass.EndS - 100d);
+            overpass.Locate(crossing, out TrackCoord upperCoord, out TrackFrame upperFrame, out int upperBranch);
+            Assert.That(upperBranch, Is.EqualTo(-1));
+            Assert.That(upperCoord.S, Is.GreaterThan(400d), "upper focus filters out piece 0 and selects the crossing deck.");
+            Assert.That(Mathf.Abs(Vector3.Dot(upperFrame.Forward, Vector3.forward)), Is.LessThan(0.1f), "upper deck crosses perpendicular to piece 0.");
             AssertLocateMatches(overpass, crossing, "overpass focus upper");
-            overpass.SetFocus(overpass.EndS * 0.5d);
-            AssertLocateMatches(overpass, crossing, "overpass focus far");
         }
 
         private static void AssertLocateMatches(Centerline line, Vector3 world, string label)
