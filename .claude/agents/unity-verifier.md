@@ -48,7 +48,7 @@ effort: medium
    - 실행 직전 시각(ISO 8601)을 적어 둔다.
    - ③ 을 실행한다. `Execute` 는 바로 돌아오고 결과는 나중에 XML 로 나온다. XML 경로는 `Path.GetTempPath()` 의 `ChainRush-PlayMode-results.xml` 이다(EditMode 도 같은 파일, `Assets/_Project/Scripts/Editor/ChainRush/ChainRushSceneBuilder.cs` `TestCallbacks`).
    - XML 의 수정 시각이 실행 직전 시각보다 늦어질 때까지 셸에서 기다린다. 상한은 파견문에 적힌 값(없으면 15분). 넘으면 멈추고 `검증 안 됨` 으로 보고한다.
-   - 끝나면 XML 값을 읽고, **에디터가 이미 만들어 둔** 사본의 경로를 적는다. 같은 `TestCallbacks` 가 실행마다 사본을 남기고 Console 에 `ChainRush tests: <결과>; passed=…; failed=…; XML=<경로>; copy=<사본 경로>` 를 찍는다 — `Unity_GetConsoleLogs`(`logTypes` 를 비운다 — `Debug.Log` 는 `Info` 로 돌아와 `Log` 로 거르면 안 나온다, 2026-12-07 시범)에서 이번 실행의 그 줄(실행 직전 시각 뒤에 처음 나온 것)을 찾아 `copy=` 값을 그대로 옮긴다. 사본을 만들지 않는다. 찾지 못하면 `검증 안 됨` 으로 적는다. 다음 Filter 가 원래 XML 을 덮어쓰므로 메인은 이 사본으로 `-Record` 를 부른다.
+   - 끝나면 XML 값을 읽고, **에디터가 이미 만들어 둔** 사본의 경로를 적는다. 같은 `TestCallbacks` 가 실행마다 사본을 남기고 Console 에 `ChainRush tests: <결과>; passed=…; failed=…; XML=<경로>; copy=<사본 경로>` 를 찍는다 — `Unity_GetConsoleLogs`(`logTypes` 를 비운다 — `Debug.Log` 는 `Info` 로 돌아와 `Log` 로 거르면 안 나온다, 2026-12-07 시범)에서 이번 실행의 그 줄(실행 직전 시각 뒤에 처음 나온 것)을 찾아 `copy=` 값을 그대로 옮긴다. 사본을 만들지 않는다. 찾지 못하면 `검증 안 됨` 으로 적는다. 사본의 `test-case` `fullname` 이 모두 이 실행 Filter 의 `groupNames` 정규식에 맞는지 확인한다 — 하나라도 어긋나면 다른 실행의 줄을 고른 것이니 판정은 `판단 불가`(콜백 로그에 실행 ID 가 없다). 다음 Filter 가 원래 XML 을 덮어쓰므로 메인은 이 사본으로 `-Record` 를 부른다.
    - 다음 코드 전문은 앞 실행의 `ChainRush tests:` 줄이 나온 뒤에 돌린다.
 5. **배치 (필요할 때만)** — 3D 배치 확인이 필요하면 `Unity_SceneView_CaptureMultiAngleSceneView`. 비용이 크니 남발하지 마라.
 
