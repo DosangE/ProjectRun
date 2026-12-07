@@ -590,6 +590,137 @@ namespace ProtoHarness.Tests.PlayMode
 #endif
         }
 
+        // ⑤ How one GL.QUADS immediate-mode batch splits into batches/draw calls as the quad count grows (docs/HANDOFF.md 4번
+        // "batches 분할 기준", 2026-12-07; the Frame Debugger cannot be read from a script here). A camera and one OnGUI
+        // drawer that draws like ChainRushHud.DrawTrackDotsGl (Sprites/Default, one SetPass, one GL.Begin(QUADS)) N quads
+        // per repaint; reports the per-frame median of UnityStats batches/draw calls/setPass at each N and its rise over N=0.
+        // N=0 runs again last to show drift. Measures only. Keep the editor in front with the Game view visible.
+        [UnityTest, Explicit, Timeout(300000)]
+        public IEnumerator Bench_GlQuads_BatchSplit()
+        {
+#if UNITY_EDITOR
+            int[] counts = { 0, 16, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 0 };
+            const int Warmup = 10, Frames = 60;
+            Shader shader = Shader.Find("Sprites/Default");
+            Assert.That(shader, Is.Not.Null, "Sprites/Default shader not found.");
+            var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            var cameraObject = new GameObject("GlQuadsProbeCamera");
+            var probeObject = new GameObject("GlQuadsProbe");
+            try
+            {
+                Camera camera = cameraObject.AddComponent<Camera>();
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.black;
+                camera.cullingMask = 0;
+                camera.depth = 100f;
+                GlQuadsProbe probe = probeObject.AddComponent<GlQuadsProbe>();
+                probe.Material = material;
+
+                var lines = new List<string>();
+                float baseBatches = 0f, baseDraws = 0f, baseSetPass = 0f;
+                int unfocused = 0;
+                for (int step = 0; step < counts.Length; step++)
+                {
+                    probe.Quads = counts[step];
+                    for (int i = 0; i < Warmup; i++) yield return null;
+                    probe.FramesDrawn = 0;
+                    var batches = new List<float>(Frames);
+                    var draws = new List<float>(Frames);
+                    var setPass = new List<float>(Frames);
+                    for (int i = 0; i < Frames; i++)
+                    {
+                        yield return null;
+                        batches.Add(UnityStats.batches);
+                        draws.Add(UnityStats.drawCalls);
+                        setPass.Add(UnityStats.setPassCalls);
+                        if (!UnityEditorInternal.InternalEditorUtility.isApplicationActive) unfocused++;
+                    }
+                    Assert.That(probe.Failed, Is.False, "Sprites/Default SetPass(0) failed in the probe.");
+                    if (counts[step] > 0)
+                        Assert.That(probe.FramesDrawn, Is.GreaterThanOrEqualTo(Frames * 9 / 10),
+                            $"N={counts[step]}: the probe repainted in only {probe.FramesDrawn} of {Frames} frames.");
+                    float b = Median(batches), d = Median(draws), s = Median(setPass);
+                    if (step == 0) { baseBatches = b; baseDraws = d; baseSetPass = s; }
+                    lines.Add($"  N={counts[step],5} quads ({counts[step] * 4,6} verts) | batches {b} (+{b - baseBatches}) | " +
+                              $"draw calls {d} (+{d - baseDraws}) | setPass {s} (+{s - baseSetPass}) | " +
+                              $"min/max batches {Min(batches)}/{Max(batches)} | repainted {probe.FramesDrawn}/{Frames}");
+                }
+                TestContext.Out.WriteLine(
+                    $"GL.QUADS batch split probe (Unity {Application.unityVersion}, {Screen.width}x{Screen.height}, " +
+                    $"medians of {Frames} frames, out of focus {unfocused}):");
+                foreach (string line in lines) TestContext.Out.WriteLine(line);
+                Assert.That(unfocused, Is.EqualTo(0), "The editor lost focus while sampling; numbers are not comparable.");
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(probeObject);
+                UnityEngine.Object.Destroy(cameraObject);
+                UnityEngine.Object.Destroy(material);
+            }
+#else
+            Assert.Fail("Race field tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        private static float Median(List<float> values)
+        {
+            var sorted = new List<float>(values);
+            sorted.Sort();
+            return sorted[sorted.Count / 2];
+        }
+
+        private static float Min(List<float> values)
+        {
+            float min = float.MaxValue;
+            foreach (float v in values) min = Mathf.Min(min, v);
+            return min;
+        }
+
+        private static float Max(List<float> values)
+        {
+            float max = float.MinValue;
+            foreach (float v in values) max = Mathf.Max(max, v);
+            return max;
+        }
+
+        // Draws Quads small quads in one GL.QUADS batch per repaint, the way ChainRushHud.DrawTrackDotsGl does.
+        private sealed class GlQuadsProbe : MonoBehaviour
+        {
+            public Material Material;
+            public int Quads;
+            public int FramesDrawn;
+            public bool Failed;
+
+            private void OnGUI()
+            {
+                if (Event.current.type != EventType.Repaint || Quads <= 0 || Material == null) return;
+                float width = Screen.width, height = Screen.height;
+                GL.PushMatrix();
+                GL.LoadPixelMatrix(0f, width, height, 0f);
+                if (!Material.SetPass(0))
+                {
+                    GL.PopMatrix();
+                    Failed = true;
+                    return;
+                }
+                GL.Begin(GL.QUADS);
+                GL.Color(Color.white);
+                int columns = Mathf.Max(1, Mathf.FloorToInt(width / 3f));
+                for (int i = 0; i < Quads; i++)
+                {
+                    float x = 1.5f + (i % columns) * 3f, y = 1.5f + (i / columns % Mathf.Max(1, Mathf.FloorToInt(height / 3f))) * 3f;
+                    GL.TexCoord2(0f, 0f); GL.Vertex3(x - 1f, y - 1f, 0f);
+                    GL.TexCoord2(1f, 0f); GL.Vertex3(x + 1f, y - 1f, 0f);
+                    GL.TexCoord2(1f, 1f); GL.Vertex3(x + 1f, y + 1f, 0f);
+                    GL.TexCoord2(0f, 1f); GL.Vertex3(x - 1f, y + 1f, 0f);
+                }
+                GL.End();
+                GL.PopMatrix();
+                FramesDrawn++;
+            }
+        }
+
         // The lobby's, HUD's and camera's settings are a bench's own (ChainRushProbeTests keeps the lobby's apart the same
         // way): a Tab pressed while it runs moves only this store's minimap, and the player's speed view is not used.
         private void BenchUseOwnSettings()

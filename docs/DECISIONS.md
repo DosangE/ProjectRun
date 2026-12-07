@@ -10,6 +10,29 @@
 
 ---
 
+## 2026-12-07 · `GL.QUADS` 즉시 모드는 쿼드 약 18개마다 draw 를 나눈다 — 실험 벤치·해상도 ABBA (`feature/perf-glquads-batch-probe`)
+
+- **결정 (사용자 2026-12-07 "진행하라" — 메인 실측 + Antigravity 조사 서브 병렬; Frame Debugger 를 사용자가 찾지 못해 "니가 해라" → "ㄱㄱ" 로 실험 벤치 추가)**: 2026-12-07 "미니맵 PALM 잔여 비용 원인 분리" 의 남은 것 "`batches` 분할 기준" 을 Frame Debugger 대신 실험 벤치로 잰다. `UnityEditorInternal.FrameDebuggerUtility` 는 `Unity_RunCommand` 에서 `CS0234`(접근 불가)였고 리플렉션도 막혀 스크립트로 읽을 수 없다.
+  1. **`ChainRushRaceFieldTests.cs`**: `[Explicit] Bench_GlQuads_BatchSplit` + 중첩 `GlQuadsProbe`(MonoBehaviour, `ChainRushTests.StyleProbe` 와 같은 형식). 카메라 하나와 `OnGUI` Repaint 에서 `ChainRushHud.DrawTrackDotsGl` 과 같은 방식(`Sprites/Default`, `SetPass(0)` 1회, `GL.Begin(GL.QUADS)` 1회)으로 쿼드 N 개를 그리고, N 마다 60 프레임의 `UnityStats` `batches`·`drawCalls`·`setPassCalls` 중앙값을 보고한다. 마지막에 N=0 을 다시 재 흔들림을 본다. 게임 코드는 바꾸지 않았다.
+- **결과** (`C:/Users/User/Desktop/PCUBE`, 에디터 **6000.3.25f1**, Game View 1600×900, `05:38:23Z`, `out of focus 0`, 모든 단계 min=max):
+
+  | N 쿼드 (정점) | 0 | 16 (64) | 64 (256) | 128 (512) | 256 (1,024) | 512 (2,048) | 1,024 (4,096) | 2,048 (8,192) | 4,096 (16,384) | 8,192 (32,768) | 0 (재측정) |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | batches = draw calls (N=0 대비) | 6 | +1 | +4 | +8 | +15 | +29 | +57 | +114 | +228 | +456 | 6 |
+  | setPass (N=0 대비) | 6 | +1 | +1 | +1 | +1 | +1 | +1 | +1 | +1 | +1 | 6 |
+
+  - **판정**: 한 `GL.Begin(GL.QUADS)` 블록이 **쿼드 약 18개(정점 72개)마다 draw call 1개**로 나뉜다(4,096→8,192 증가분 228/4,096 = 1/17.96). `setPass` 는 N 과 무관하게 +1 이다. 2의 거듭제곱 경계가 아니고 고정 비율이다. 왜 그 크기인지(엔진 내부 버퍼)는 **확인 못 함**.
+  - 미니맵에 대입: PALM 트랙 점 평균 ~160 → 약 9 draw, FINGER ~349 → 약 19 draw. 앞 항목의 `batches − setPass` 증가분(PALM `~+6.5~8.8`, FINGER `~+18`)과 맞는다. 즉 미니맵 `batches` 추가분의 대부분은 이 분할이다.
+- **해상도 ABBA** (`Bench_Frame_Minimap("PALM COAST")`, 코드 변경 없음, ON 1·4 평균 − OFF 2·3 평균, p50 기준): 768×432(`05:25:43Z`) `batches +15.0`·`setPass +8.0`, 1600×900(`05:28:33Z`) `batches +15.5`·`setPass +10.0`. 미니맵 프레임 합계 p99 `0.27~0.28` → `0.31~0.37 ms`(둘 다 0.5 ms 안). 미니맵의 draw 추가분은 해상도와 무관하다. 같은 해상도 안에서 OFF 두 구간끼리 평균 `batches` 가 최대 14 다르다(1600×900 `672.97` vs `658.95`) — 이 벤치의 평균으로는 점 수 비례를 가를 수 없었고, 그래서 위 실험 벤치를 따로 만들었다.
+  - **`dt` p50 기준 흔들림**: ON−OFF `dt` p50 이 768×432 `+0.75 ms`, 1600×900 `−0.69 ms` 로 같은 코드에서 부호가 바뀌었다. 2026-12-07 기준의 "`dt` p50 ≤ 0.5 ms" 가 이 벤치 잡음(±0.7 ms)보다 좁다. 기준을 바꾸지는 않았다(사용자 결정 몫).
+- **Antigravity 조사** (Orca 서브 세션, `gemini-4-neon-medium`(터미널 표시), sparse 트리 `docs/research-glquads-batching`, 읽기 전용·커밋 금지, 끝난 뒤 트리·브랜치 삭제): `GL.Begin` 의 내부 분할 조건·상한은 공개 문서·UnityCsReference 에 없다(미확인) — 위 실측이 그 빈칸을 채운다. 6000.3 Frame Debugger 는 즉시 모드를 `Draw GL` 이벤트로 표시하고(`FrameDebuggerData.cs#L32-L34`@6000.3), Details 의 항목명은 "Batch cause" 이며 SRP Batcher 에만 관련된다고 문서가 말한다. 대안: `GL` 문서는 대부분의 경우 `Graphics.RenderMesh`·`CommandBuffer` 가 더 효율적이라 하고, `Graphics.DrawMeshNow` + 미리 만든 `Mesh` 는 `OnGUI` 안 같은 자리에서 그려 그리는 순서를 지킬 수 있다(batches 1 로 줄어드는지는 추정, 실측 필요). `RenderMesh`·`RenderPrimitives` 는 카메라 큐로 가서 IMGUI 마크 사이 순서를 맞추기 어렵다. 출처 URL 은 서브 터미널 보고(커밋하지 않음).
+- **검증** (에디터 6000.3.25f1, 모두 `tools/test-runs.ps1 -Record`):
+  - 컴파일: `Tundra build success (3.60 seconds)`·`(2.42 seconds)`, `Unity_GetConsoleLogs(Error)` 0건.
+  - `[Explicit] Bench_GlQuads_BatchSplit`: `2026-12-07T05:38:23Z testcasecount=1 result=Passed passed=1 failed=0`.
+  - `[Explicit] Bench_Frame_Minimap("PALM COAST")`: 768×432 `05:25:43Z` `1 Passed`, 1600×900 `05:28:33Z` `1 Passed`(이 두 실행은 벤치 추가 전 `99fa195` 코드).
+  - 바뀐 파일을 읽는 `ChainRushRaceFieldTests` 클래스(`!Device !NetEndReplay !^Lap$`): `2026-12-07T05:38:58Z testcasecount=27 result=Passed passed=6 failed=0 skipped=21`(건너뜀 = `[Explicit]`, 이번에 1개 늘었다). EditMode 는 바뀐 파일(PlayMode 어셈블리)을 읽지 않아 돌리지 않았다.
+- **남은 것**: 미니맵 트랙 점을 `Graphics.DrawMeshNow` + 미리 만든 `Mesh`(또는 매 프레임 갱신 `Mesh`)로 바꿔 draw 9~19 → 1 이 되는지 — 별도 합의(최적화 Phase 2, 지금 기준으로는 이미 합격이라 필요성부터 사용자가 정한다). 분할 크기(약 18 쿼드)의 엔진 내부 이유 — 확인 못 함. 이 실험은 1600×900 한 번이다(min=max 라 반복 필요성은 낮다).
+
 ## 2026-12-07 · 미니맵 PALM 잔여 비용 원인 분리 — 부분별 ProfilerMarker 실측 (`feature/perf-minimap-palm`)
 
 - **결정 (사용자 2026-12-07 "ㄱㄱ" — §3-2 요청서 Phase 1: 원인 분리만, 최적화 없음; 같은 말에 "병렬 작업 … antigravity 보내서" 로 조사 서브 1건)**: 2026-12-06 "미니맵 IMGUI 드로우 최적화" 의 남은 것(PALM `GUI.Repaint` p99 `+0.61~0.66 ms` 미달, `batches` 추가분 원인 미확인)을 부분별 실측으로 나눴다.
