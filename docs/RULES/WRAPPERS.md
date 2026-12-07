@@ -21,7 +21,7 @@
   | 10 | `CLAUDE-STATUS: git` 과 `CLAUDE-GIT:` 줄 | 승인 범위 안의 명령만 실행하고, 실행한 것을 `CLAUDE-GIT-DONE:` 줄로 적은 지시서를 `-ResumeLast` 로 보낸다. 범위 밖이면 멈추고 보고한다 |
   | 11 | `CLAUDE-STATUS: question` 과 `CLAUDE-QUESTION:` 줄 | 지시서 범위 안의 세부면 답하고 `-ResumeLast` 로 이어 간다. 한 작업에 최대 2회. 범위 밖이거나 3번째면 사용자에게 묻는다 |
   | 12 | 막힘, 또는 계약 위반(마지막 줄이 `CLAUDE-STATUS` 가 아님 — 물음표로 끝난 맨 질문 포함, 상태와 표지 줄이 맞지 않음, `.git` 쓰기 거부가 보이는데 done) | 이어 가지 않고 `.out.md` 원문을 보고한다 |
-  | 13 | 오류·사용량 소진·강제 종료 | 이어 가지 않고 `.stderr.log` 와 `reason` 원문을 보고한다(`docs/RULES/CROSS-REVIEW.md` §7-5 "Codex 가 실패하면 시끄럽게"). `.stderr.log` 에 소진 문구가 있으면 `kind` 가 `exhausted` 이고 그 줄이 `exhaustedLine` 에 있다(`tools/codex-exhausted.ps1`) — 그 줄이 소진 원문이다 |
+  | 13 | 오류·사용량 소진·강제 종료 | 이어 가지 않고 `.stderr.log` 와 `reason` 원문을 보고한다(`docs/RULES/CROSS-REVIEW.md` §7-5 "Codex 가 실패하면 시끄럽게"). `Codex error:` 줄이 소진이면 `kind` 가 `exhausted` 이고 그 줄이 `exhaustedLine` 에 있다(`tools/codex-exhausted.ps1`) — 그 줄이 소진 원문이다. `task --json` 은 stderr 에 진행 줄을 쓰지 않아 그 줄은 companion 작업 로그에 있고, 래퍼가 `threadId` 로 찾아 `jobLog` 에 적는다. 못 찾으면 `kind` 는 `error` 이고 `reason` 에 그렇게 적힌다 |
 
 ### 7-6. Claude 가 agy 를 부를 때
 
@@ -35,7 +35,7 @@
 - 종료 코드: 0 끝남 / 2 거부 / 10 막힘·질문 / 12 계약 위반 / 13 실행 실패. **12 면 되돌리거나 이어 가지 않고** `result.json` 의 `error` 와 `violations` 를 사용자에게 보고한다. 10 은 승인 범위 안의 세부면 `-Resume` 으로 답하고, 범위 밖이면 사용자에게 묻는다. 13 은 원문을 보고한다.
 - 왕복은 한 작업에 최대 2번이다. `-Resume` 은 앞 실행과 저장소·브랜치·역할·`-Allow`·`승인:` 줄·모델이 같아야 하고(앞 `result.json` 에 `model` 이 없거나 이번 `-Model` 과 다르면 exit 2, `tools/agy-run.ps1:379-380`), 한 실행은 한 번만 잇는다. 새 `-RunId` 로 같은 작업을 다시 시작해 늘리지 않는다(§3-4 쪼개기).
 - 결과는 믿지 않고 확인한다(§7-4): diff 를 읽고 시험을 돌린다. 커밋과 병합은 사용자가 시킬 때만 하고(§0 Git), 커밋에는 `Assisted-by: Antigravity (<모델 이름>)` 를 붙인다.
-- **Codex 소진 대체 검토로 부를 때** (`docs/RULES/CROSS-REVIEW.md` §7-6 교차 검토 표 `구현: claude` 행): `-Role ask`. `ask` 는 셸이 닫혀 `git diff` 를 못 돌리므로 지시서에 `git diff --name-status dev...HEAD` 와 `git diff dev...HEAD` 원문을 넣는다. 지시서는 20,000자가 상한이라(넘으면 exit 2, `tools/agy-run.ps1:53`) 넘으면 diff 원문 대신 바뀐 파일 경로와 `HEAD` 를 주고 파일을 직접 읽게 한다. 체크리스트는 넘기지 않는다 — `구현: claude` 의 체크리스트는 `docs/RULES/CROSS-REVIEW.md` §7-5 "리뷰 규모" 대로 따로 맡는다. 지시서 첫머리에 `Codex 리뷰 못 함: <소진 원문>` 을 적고, 지적은 `경로:줄` 과 함께 `VERDICT: PASS|NEEDS_FIX` 줄로 판정을 적게 한다 — 래퍼가 마지막 줄을 `AGY-STATUS:` 로 요구하므로(`tools/agy-run.ps1:452-455`) `VERDICT:` 는 그 바로 앞 줄이다. Gemini 모델로 돈다(기본값).
+- **Codex 소진 대체 검토로 부를 때** (`docs/RULES/CROSS-REVIEW.md` §7-6 교차 검토 표 `구현: claude` 행): `-Role ask`. `ask` 는 셸이 닫혀 `git diff` 를 못 돌리므로 지시서에 `git diff --name-status dev...HEAD` 와 `git diff dev...HEAD` 원문을 넣는다. 지시서는 20,000자가 상한이라(넘으면 exit 2, `tools/agy-run.ps1:53`) 넘으면 merge base·`HEAD` 해시를 적은 전체 패치(`git diff -M <merge-base> <HEAD>`, 삭제·이름 바꿈 포함)를 `%TEMP%\protoharness-agy-run\` 아래 파일로 만들어 그 경로를 지시서에 적고 읽게 한다. agy 가 그 파일을 끝까지 읽었다고 답하지 않거나 범위(파일 목록)를 확인하지 못했으면 대체 검토 완료로 세지 않고 사용자에게 보고한다. 체크리스트는 넘기지 않는다 — `구현: claude` 의 체크리스트는 `docs/RULES/CROSS-REVIEW.md` §7-5 "리뷰 규모" 대로 따로 맡는다. 지시서 첫머리에 `Codex 리뷰 못 함: <소진 원문>` 을 적고, 지적은 `경로:줄` 과 함께 `VERDICT: PASS|NEEDS_FIX` 줄로 판정을 적게 한다 — 래퍼가 마지막 줄을 `AGY-STATUS:` 로 요구하므로(`tools/agy-run.ps1:452-455`) `VERDICT:` 는 그 바로 앞 줄이다. Gemini 모델로 돈다(기본값).
 - 거부 규칙은 지금 있는 경로에만 걸린다. `-Allow` 파일의 폴더와 저장소 루트에 **새로** 생기는 파일은 막지 못하고 실행 뒤 대조(무시 대상 포함)로 잡는다. 보지 못하는 것: 그 밖의 폴더의 무시 대상 파일, 저장소 밖의 파일, 원격 저장소.
 
 ### 7-6. 자동 중계

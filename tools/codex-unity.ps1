@@ -22,8 +22,8 @@
 # below in front: report git writes as CLAUDE-GIT lines, never end the turn on a bare question, and end with one CLAUDE-STATUS
 # line. The run's last message is sorted into an exit code and a result file, which a caller can wait for (docs/RULES/SUBAGENTS.md §7-5):
 #   0 done   2 prompt refused (Codex not started)   10 git writes for Claude   11 question   12 blocked   13 error or exhausted
-# A 13 whose stderr log carries a usage-exhaustion message (tools/codex-exhausted.ps1) has kind 'exhausted' and the line in
-# exhaustedLine; any other 13 has kind 'error' (or 'killed').
+# A 13 whose Codex error line (in the stderr log or the companion job log, see Add-Exhaustion) is a usage exhaustion
+# (tools/codex-exhausted.ps1) has kind 'exhausted' and the line in exhaustedLine; any other 13 has kind 'error' (or 'killed').
 # Next to <name>.md the run leaves <name>.<RunId>.sent.md (what was sent), .out.md (Codex's last message), .stderr.log and,
 # last of all, .result.json. The watcher writes the result file too when this script is killed before it can. A run without
 # -Write gets no contract, so it is only sorted into 0 (an answer came) or 13.
@@ -255,26 +255,56 @@ function Get-Verdict($run, [bool]$contracted) {
     $verdict
 }
 
-# An error (13) whose stderr carries a usage-exhaustion message becomes kind 'exhausted' with that line, so the caller can
-# quote it for the fallback review (docs/RULES/CROSS-REVIEW.md §7-5). The code stays 13. tools/codex-exhausted.ps1 holds the
-# one list of exhaustion messages. A failed check is written into the reason and the kind stays 'error'.
-function Add-Exhaustion($verdict, [string]$log) {
-    try {
-        $global:LASTEXITCODE = $null
-        $found = & (Join-Path $PSScriptRoot 'codex-exhausted.ps1') -Log $log -Json
-        $checkExit = $LASTEXITCODE
-        if ($checkExit -eq 0) {
-            $line = ($found | ConvertFrom-Json).line
-            $verdict.kind = 'exhausted'; $verdict.exhaustedLine = $line
+# An error (13) whose Codex error line is a usage exhaustion becomes kind 'exhausted' with that line, so the caller can quote
+# it for the fallback review (docs/RULES/CROSS-REVIEW.md §7-5). The code stays 13. tools/codex-exhausted.ps1 holds the one
+# list of exhaustion messages. With `task --json` the companion writes no progress to stderr (codex-companion.mjs:658-661 of
+# the codex plugin 1.0.6); its "Codex error:" line goes only to the job log, so the log is found through the job record
+# that carries this run's threadId (state/<workspace>-<hash>/jobs/<id>.json under CLAUDE_PLUGIN_DATA, else under
+# %TEMP%\codex-companion; lib/state.mjs:29-43). A check that cannot run, or a log that cannot be found, keeps kind 'error'
+# and says why in the reason.
+function Find-JobLog([string]$threadId, [datetime]$since) {
+    if (-not $threadId) { return $null }
+    $roots = @()
+    if ($env:CLAUDE_PLUGIN_DATA) { $roots += Join-Path $env:CLAUDE_PLUGIN_DATA 'state' }
+    $roots += Join-Path ([System.IO.Path]::GetTempPath()) 'codex-companion'
+    foreach ($root in $roots) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+        $jobs = Get-ChildItem -LiteralPath $root -Directory | ForEach-Object {
+            $dir = Join-Path $_.FullName 'jobs'
+            if (Test-Path -LiteralPath $dir -PathType Container) { Get-ChildItem -LiteralPath $dir -Filter '*.json' -File }
+        } | Where-Object { $_.LastWriteTime -ge $since }
+        foreach ($job in $jobs) {
+            $record = [System.IO.File]::ReadAllText($job.FullName, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            if ($record.threadId -eq $threadId -and $record.logFile) { return [string]$record.logFile }
         }
-        elseif ($checkExit -ne 1) {
-            $verdict.reason = "$($verdict.reason) The exhaustion check (codex-exhausted.ps1) failed with exit $checkExit."
-            [Console]::Error.WriteLine("codex-unity: exhaustion check failed with exit $checkExit")
+    }
+    return $null
+}
+
+function Add-Exhaustion($verdict, [string]$stderrLog, [datetime]$since) {
+    try {
+        $logs = @($stderrLog)
+        $jobLog = Find-JobLog ([string]$verdict.threadId) $since
+        if ($jobLog) { $logs += $jobLog; $verdict.jobLog = $jobLog }
+        else { $verdict.reason = "$($verdict.reason) No companion job log was found for thread '$($verdict.threadId)', so exhaustion was not checked there." }
+        foreach ($log in $logs) {
+            $global:LASTEXITCODE = $null
+            $found = & (Join-Path $PSScriptRoot 'codex-exhausted.ps1') -Log $log -Json
+            $checkExit = $LASTEXITCODE
+            if ($checkExit -eq 0) {
+                $line = ($found | ConvertFrom-Json).line
+                $verdict.kind = 'exhausted'; $verdict.exhaustedLine = $line
+                return
+            }
+            if ($checkExit -ne 1) {
+                $verdict.reason = "$($verdict.reason) The exhaustion check (codex-exhausted.ps1) failed with exit $checkExit on $log."
+                [Console]::Error.WriteLine("codex-unity: exhaustion check failed with exit $checkExit on $log")
+            }
         }
     }
     catch {
         # The run's own verdict is kept; only the check's failure is added to it.
-        $verdict.reason = "$($verdict.reason) The exhaustion check (codex-exhausted.ps1) threw: $($_.Exception.Message)"
+        $verdict.reason = "$($verdict.reason) The exhaustion check threw: $($_.Exception.Message)"
         [Console]::Error.WriteLine("codex-unity: exhaustion check threw: $($_.Exception.Message)")
     }
 }
@@ -351,10 +381,11 @@ try {
         if ($Unity) { $doors += $unityDoor }
         if ($Blender) { $doors += $blenderDoor }
         if ($doors.Count -gt 0) { Open-Door $doors; $opened = $true }
+        $runStart = (Get-Date).AddMinutes(-1)
         $run = Invoke-Node $arguments
         [System.IO.File]::WriteAllText($errFile, $run.Err, $utf8)
         $result = Get-Verdict $run ([bool]$Write)
-        if ($result.code -eq 13) { Add-Exhaustion $result $errFile }
+        if ($result.code -eq 13) { Add-Exhaustion $result $errFile $runStart }
     }
 }
 catch {

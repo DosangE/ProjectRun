@@ -1,5 +1,5 @@
-# Finds a Codex usage-exhaustion message in a Codex output file (the stderr log of tools/codex-unity.ps1, or the stderr file
-# of a companion review) and prints the line it is on, so the "Codex 리뷰 못 함: <소진 원문>" quote and the fallback review in
+# Finds a Codex usage-exhaustion message in a Codex output file (the stderr file of a companion review, or the companion job
+# log that tools/codex-unity.ps1 finds for its run) and prints the line it is on, so the "Codex 리뷰 못 함: <소진 원문>" quote and the fallback review in
 # docs/RULES/CROSS-REVIEW.md §7-5 rest on the error text itself (DECISIONS 2026-12-06 "Codex 사용량 소진 때 대체 검토").
 #
 # The patterns are the one list of what counts as exhaustion. They come from the strings in codex.exe of codex-cli 0.174.0
@@ -40,13 +40,15 @@ catch {
     exit 2
 }
 
-# Lines where the companion echoes what Codex runs ("[codex] Running command: ...", lib/codex.mjs of the codex plugin)
-# can quote any text, so they are not read: a command that merely mentions "quota_exceeded" is not an exhaustion.
-$echo = '^\s*\[codex\]\s+Running (command|tool):'
+# Only the companion's error lines are read: "[codex] Codex error: <message>" on stderr, "[<time>] Codex error: <message>" in
+# its job log (lib/codex.mjs:537-539, lib/tracked-jobs.mjs:117-130 of the codex plugin 1.0.6). Every other line can quote
+# text Codex ran or searched for ("Running command:", "Command completed:", "Searching:"), so it is never evidence.
+$errorLine = '^\s*\[[^\]]*\]\s+Codex error:\s*(.*)$'
 for ($i = 0; $i -lt $lines.Count; $i++) {
-    if ($lines[$i] -match $echo) { continue }
+    if ($lines[$i] -notmatch $errorLine) { continue }
+    $message = $Matches[1]
     foreach ($pattern in $patterns) {
-        if ($lines[$i] -match "(?i)$pattern") {
+        if ($message -match "(?i)$pattern") {
             $line = $lines[$i].Trim()
             if ($Json) { [pscustomobject]@{ found = $true; line = $line; lineNumber = $i + 1; pattern = $pattern } | ConvertTo-Json -Compress }
             else { $line }
