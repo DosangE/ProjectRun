@@ -17,7 +17,8 @@
 | 구현 (`Assets/` 의 표현·흐름, `docs/RULES/CROSS-REVIEW.md` §7-5 Tier 2·4) | `unity-implementer` | opus / medium | Agent | §3 합의 + `배정:` |
 | 구현 (`Assets/` 의 `docs/RULES/CROSS-REVIEW.md` §7-5 Tier 1 경로·공개 API) | `unity-implementer` | opus / **high** (호출 때 `effort: high`) | Agent | §3 합의 + `배정:` |
 | 구현 (`tools/`·`docs/`·하네스 — `Assets/` 밖) | 메인 직접, 또는 Orca 서브 세션 | 세션 설정 / `claude-opus-5-5` medium·`gemini-4-neon-medium` | 메인 또는 `tools/sub-launch.ps1` | §3 합의 (+ 서브면 `배정:`) |
-| 검증 (Unity MCP) | `unity-verifier` | opus / medium | Agent | `배정:` |
+| 검증 (Unity MCP) — **EditMode** 테스트 실행(CLAUDE.md §9-2 ①·②, 고르기는 메인) | `unity-verifier` (기본, §7-1 "`unity-verifier` 로 테스트를 돌릴 때") | opus / medium | Agent | `배정:` |
+| 검증 (Unity MCP) — PlayMode 테스트 실행, 컴파일·Console 단발 확인, §3-2 요청서 없는 작업 | 메인 직접 | 세션 설정 | — | 불필요 |
 | 체크리스트 리뷰 | `unity-reviewer` | opus / high | Agent | `docs/RULES/CROSS-REVIEW.md` §7-5 "리뷰 규모" Tier 1~3 은 병합 전 1회 지시 없이(CLAUDE.md §7-3 예외) |
 | 독립 교차 검토 — claude 구현 | Codex `adversarial-review`. Codex 사용량 소진(원문 확인)이면 `docs/RULES/CROSS-REVIEW.md` §7-5 "Codex 가 실패하면 시끄럽게"·§7-6 교차 검토 표의 대체 검토 | `gpt-6.2-sol` / config 의 `model_reasoning_effort` | companion (§7-5) | §7-5 표대로 병합 전 1회 지시 없이(CLAUDE.md §7-3 예외) |
 | 독립 교차 검토 — antigravity 구현 | Codex 리뷰(공통 필수). `docs/RULES/CROSS-REVIEW.md` §7-5 "리뷰 규모" Tier 1 `Assets/` 변경·하네스 파일 변경이면 Claude 도. Codex 사용량 소진(원문 확인)이면 §7-5 "Codex 가 실패하면 시끄럽게"·§7-6 교차 검토 표의 대체 검토 | Codex `gpt-6.2-sol` / config 의 `model_reasoning_effort`, Claude `claude-opus-5-5` / high | Codex: Claude 세션은 companion `adversarial-review`, Antigravity 메인은 네이티브 `codex --sandbox read-only review`(형태는 §7-5 "쓰는 곳"). Claude: `agent-relay.ps1 -Target claude -Role review -Model claude-opus-5-5 -Effort high` 또는 Claude 세션 | 병합 조건(§7-6 교차 검토 표, CLAUDE.md §9-2 `검토:`). 방식은 §7-5 "리뷰 규모" |
@@ -30,7 +31,7 @@
 - **자동 파견** — 승인된 `배정:` 에 따라 메인이 `tools/sub-launch.ps1` 로 서브 세션을 띄우는 것은 `docs/RULES/WORKTREE.md` §9-4 6 의 시범을 통과한 뒤에 켠다. 그 전에는 사용자가 지시할 때만 띄운다. `tools/agy-run.ps1` 은 자동으로 부르지 않는다(`docs/RULES/CROSS-REVIEW.md` §7-6, 실행하는 동안 모든 트리가 멈춘다).
 - **사용자가 Orca 에서 직접 연 Codex·Antigravity 세션**도 같은 표를 따른다. 입구는 `AGENTS.md` 다.
 - **Antigravity 가 메인 세션일 때** (사용자 2026-12-03, `docs/DECISIONS.md` 2026-12-03 "Orca Antigravity 메인 세팅"):
-  - Unity 전체 메인 작업(탐색·설계·구현·Unity MCP 검증)을 메인 트리에서 직렬로 직접 한다. 표의 `unity-*` Agent 행은 메인 직접으로 읽는다. 할 수 있는 일의 범위는 `docs/RULES/CROSS-REVIEW.md` §7-6 "쓰는 곳" 표의 구현 행이다.
+  - Unity 전체 메인 작업(탐색·설계·구현·Unity MCP 검증·테스트 실행)을 메인 트리에서 직렬로 직접 한다. 표의 `unity-*` Agent 행(테스트 실행 포함)은 메인 직접으로 읽는다. 할 수 있는 일의 범위는 `docs/RULES/CROSS-REVIEW.md` §7-6 "쓰는 곳" 표의 구현 행이다.
   - `.claude/agents/` 서브에이전트는 Claude 전용이다. 비-Unity 병렬 작업은 `tools/sub-launch.ps1` 로 Claude·Antigravity Orca 서브 세션에 맡긴다(`docs/RULES/WORKTREE.md` §9-4 6).
   - 병합 전 자동 검토(사용자 지시 없이 1회, `docs/DECISIONS.md` 2026-12-05 "하네스 보호 문서 정합화"): ① **공통 필수 Codex** — `구현:` 에 `codex` 가 없는 모든 변경(`구현: antigravity` 의 비-Unity·Tier 1~4, Claude 서브에 위임한 `구현: claude` 포함)은 `codex --sandbox read-only review --base dev`(`docs/RULES/CROSS-REVIEW.md` §7-5 "쓰는 곳")를 부른다. `구현: antigravity` 의 Tier 2~4 는 §7-5 "쓰는 곳" 의 체크리스트 초점 형태(`--base` 없이 지시에 범위를 적는다)로 부르고 이 1회로 끝낸다. ② **Claude 독립 검토·체크리스트** — `구현: antigravity` 의 §7-5 "리뷰 규모" Tier 1 `Assets/` 변경, 하네스 파일 변경(§7-6), 또는 `구현: codex` 일 때 `tools/agent-relay.ps1 -Target claude -Role review -Base dev -RunId <고유ID> -PromptFile <지시서> -Model claude-opus-5-5 -Effort high` 를 더한다. 누가 `검토:` 가 되는지는 §7-6 교차 검토 표다.
   - Antigravity 세션에서 `git` 쓰기, `tools/sub-launch.ps1`·`orca` CLI, `tools/agent-relay.ps1`, `codex --sandbox read-only review` 는 샌드박스 밖(`BypassSandbox: true`)에서 실행해야 한다.
@@ -62,7 +63,7 @@
 | `unity-architect` | 구조 분석 | `docs/` 만 | `claude-opus-5-5` | high |
 | `unity-reviewer` | 리뷰 (§0/§1/§5/§4-4 체크리스트) | ❌ | `claude-opus-5-5` | high |
 | `unity-implementer` | 생성 | `Assets/` | `claude-opus-5-5` | medium (§7-0 기준이면 호출 때 high) |
-| `unity-verifier` | 검증 (Unity MCP) | ❌ | `claude-opus-5-5` | medium |
+| `unity-verifier` | 검증 (Unity MCP)·테스트 실행 | 리포 ❌ (에디터가 쓰는 테스트 결과 XML 만) | `claude-opus-5-5` | medium |
 | `blender-artist` | 모델링 (Blender MCP) | `art-src/` 만 | `claude-opus-5-5` | high |
 | `gameplay-designer` | 기획 (피드백 → 가설·변경안·플레이테스트 설계·요청서 초안) | ❌ | `claude-opus-5-5` | high |
 
@@ -70,6 +71,16 @@
 
 - `gameplay-designer` 를 쓰는 때: 플레이 피드백이 들어왔거나 구현 전에 선택지가 갈릴 때. 파견 여부는 §7-3(사용자가 지시할 때)을 따른다. 파견문에는 `git rev-parse HEAD` 값을 적는다 — 이 에이전트는 Bash 가 없어 인덱스 신선도를 스스로 확인하지 못한다. 역할 경계와 응답 형식은 정의(`.claude/agents/gameplay-designer.md`)가 원본이다 (`docs/DECISIONS.md` 2026-11-09 "기획 에이전트").
 
+- **`unity-verifier` 로 테스트를 돌릴 때** (`docs/DECISIONS.md` 2026-12-07 "하네스 후속 2차 Phase 4"): 허용하는 실행과 관문은 정의(`.claude/agents/unity-verifier.md` "허용하는 실행")가 원본이다. 메인은 다음을 지킨다.
+  - EditMode 만 맡긴다. PlayMode 는 테스트 러너가 수정된 씬 저장을 묻고 임시 씬(`InitTestScene*`, `.gitignore` 대상)을 저장·삭제해 verifier 의 금지와 맞지 않는다(2026-12-07 Codex 지적, `com.unity.test-framework` `TaskList.cs`·`CreateBootstrapSceneTask.cs`·`DeleteBootstrapSceneTask.cs`).
+  - 파견문에 `승인:`·`브랜치:` 줄, Filter 마다 `Unity_RunCommand` **코드 전문**(순서대로, 한 파견에 여럿), 재임포트가 필요하면 그 코드 전문, 기다림 상한, 파견 전 `git status --porcelain=v1` 원문을 적는다. 테스트 고르기(`docs/RULES/VERIFICATION.md` §4-4 영향 평가)는 파견 전에 메인이 끝낸다.
+  - 테스트 코드 전문은 아래 그대로이고 `<Filter>` 자리만 바꾼다(`testMode` 는 `TestMode.EditMode`). 맨 앞에서 Play 중이거나 수정된 씬이 있으면 실행하지 않고 끝낸다. `Unity_RunCommand` 는 `CommandScript : IRunCommand` 를 요구하고 빠진 import 를 스스로 보정할 수 있으므로(2026-12-07 Codex 지적) using 까지 다 적은 이 전문을 쓴다: `using UnityEngine; using UnityEditor; using UnityEngine.SceneManagement; using UnityEditor.TestTools.TestRunner.Api; internal class CommandScript : IRunCommand { public void Execute(ExecutionResult result) { if (EditorApplication.isPlayingOrWillChangePlaymode) { result.LogWarning("playing — 실행 안 함"); return; } for (int i = 0; i < SceneManager.sceneCount; i++) if (SceneManager.GetSceneAt(i).isDirty) { result.LogWarning("수정된 씬 — 실행 안 함"); return; } ScriptableObject.CreateInstance<TestRunnerApi>().Execute(new ExecutionSettings(<Filter>)); result.Log("Execute 호출됨"); } }`
+  - 파견 전에 그 코드 전문을 사용자에게 보이고, 결과가 올 때까지 에디터에서 씬을 고치거나 Play·테스트를 하지 말아 달라고 알린다 — 씬 검사 뒤에도 러너의 `SaveModifiedSceneTask`(EditMode 포함)가 저장 확인 창을 띄울 수 있고, 다른 실행이 먼저 끝나면 그 결과 줄과 섞인다(메인 직접 실행에도 같은 위험). 파견문의 전문은 보인 것과 같아야 한다(CLAUDE.md §0 `Unity_RunCommand`).
+  - 파견 직전에 `git status --porcelain=v1 -uall --no-renames` 로 `Assets/`·`Packages/`·`ProjectSettings/` 아래 파일 **목록**을 펼치고 파일마다 `git hash-object` 값을 떠 둔다(쓰지 않는 읽기, `-uall` 이라 새 폴더 안 파일까지). `-Record` 직전에 같은 방법으로 다시 떠서 HEAD·경로 목록·해시 중 하나라도 다르거나 목록·해시를 뜨다 실패하면 기록하지 않고 보고한다 — `M` 표시가 그대로여도 내용이 바뀐 것을 잡는다(2026-12-07 Codex 지적, `tools/test-runs.ps1:15-17`).
+  - 파견부터 메인이 마지막 `-Record` 를 마칠 때까지 메인은 Unity MCP 를 부르지 않고(CLAUDE.md §7 병렬 절대 금지 2), `Assets/`·`Packages/`·`ProjectSettings/` 를 고치지 않으며, 브랜치를 바꾸거나 Codex `-Unity` 실행을 띄우지 않는다(`tools/test-runs.ps1:17` — 기록 시점의 작업 트리를 그 실행의 코드로 본다).
+  - 결과를 받으면 실행마다 돌려받은 XML 사본(`copy=` 경로)·실행 직전 시각·Filter 원문으로 메인이 PowerShell 도구에서 `tools/test-runs.ps1 -Record` 를 부른다(`docs/RULES/VERIFICATION.md` §4-4 "실행 기록"). verifier 는 부르지 않는다 — 서브에이전트에 `PowerShell` 도구가 붙지 않고, Bash 를 거치면 `-Filter` 의 역슬래시가 깨졌다(2026-12-07 시범).
+  - `-Record` 전에 사본 XML 의 `test-case` `fullname` 이 모두 그 실행 Filter 의 `groupNames` 정규식에 맞는지 본다. 하나라도 어긋나면 다른 실행의 결과로 보고 기록하지 않는다(콜백 로그에 실행 ID 가 없다, `ChainRushSceneBuilder.cs` `TestCallbacks` — 2026-12-07 Codex 지적).
+  - XML 값을 사본 파일과, 끝날 때 `git status` 를 파견 전 원문과 직접 대조한다(§7-4). verifier 의 `판단 불가` 는 `Assets/`·`Packages/`·`ProjectSettings/` 아래 새 변경만 센다.
 - 읽기 전용 에이전트(`unity-explorer`·`unity-reviewer`·`gameplay-designer`)는 Bash 가 없다. git 값은 메인이 파견문에 넣는다 (`docs/DECISIONS.md` 2026-11-15 "읽기 전용 에이전트의 Bash").
   - `unity-reviewer`: 메인이 `git diff <base>...HEAD` 를 scratchpad 파일로 저장하고, 파견문에 그 **파일 경로와 base·HEAD 해시**, 작업 트리가 HEAD 와 같은지, **전체 `git diff --name-status <base>...HEAD` 출력**(그리고 `tools/select-tests.ps1` 변경이나 새 PlayMode 테스트가 있으면 `tools/select-tests.ps1 -Range <base>...HEAD` 실행 출력)을 적는다. 없으면 리뷰어는 리뷰하지 않고 되묻는다. 병합 전 리뷰(`docs/RULES/CROSS-REVIEW.md` §7-5 "리뷰 규모")는 그 브랜치를 체크아웃하고 `Assets/` 에 커밋 안 한 변경이 없는 상태에서 파견한다 — 작업 트리가 HEAD 와 다르면 리뷰어가 `리뷰 미완료` 로 답하고, 그 결과는 병합 리뷰로 세지 않는다.
   - `unity-explorer`: 인덱스(`index/symbols.tsv`)를 쓰게 할 때만 `git rev-parse HEAD` 값을 적는다. 없으면 코드 `Grep` 으로 찾는다.

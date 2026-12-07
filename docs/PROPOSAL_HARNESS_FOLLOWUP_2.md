@@ -193,3 +193,32 @@ Phase 2~4 의 요청서는 앞 Phase 가 끝난 뒤 그때 코드로 다시 쓴�
 안 하는 것:  BRANCHING.md §9-4 참조, Antigravity→Antigravity 실증, 기록 파일 형식 변경, TOCTOU, 자동 파견 켜기, Phase 4
 배정:      메인 직접 (Claude, 세션 설정). D12 만 Orca Claude 서브(claude-opus-5-5 / medium, 읽기 전용, 커밋 금지)
 ```
+
+---
+
+## 6. Phase 4 합의 요청서 — ③ `unity-verifier` 테스트 실행
+
+> 2026-12-07 작성 (Claude 메인, 브랜치 `docs/harness-followup-2-phase4`, `dev` `281fc32` 기준). 사용자 "Agy에게도 검토시켜봐 Agy도 에이전트를 쓰니깐" → agy 사전 검토 2회(`agy-run -Role ask`, 둘 다 `NEEDS_FIX`, 지적 반영) → 사용자 "진행하라". 결과·검증은 `docs/DECISIONS.md` 2026-12-07 "하네스 후속 2차 Phase 4".
+
+실측 (이 프로젝트 세션 기록 146개, `"subagent_type":"<이름>"` 이 든 세션 수): `unity-reviewer` 28 · `blender-artist` 9 · `unity-implementer` 3 · `unity-explorer`·`unity-architect`·`gameplay-designer` 각 2 · `unity-verifier` 1. 메인 직접 `Unity_RunCommand` 1,896회(70세션). `unity-verifier` 가 안 쓰인 원인: 정의가 상태 변경·플레이 모드 토글을 막아 테스트(`TestRunnerApi.Execute`)를 못 돌렸다.
+
+| # | 질문 | 결정 |
+|---|---|---|
+| D15 | verifier 가 할 수 있는 일 | (a) ① 조회 ② 파견문이 적은 `Refresh`/지정 경로 `ImportAsset(ForceUpdate)` ③ 파견문 Filter 원문 그대로 `Execute`. ②③ 은 `승인:`·`브랜치:` 관문, 플레이 중이면 거부. 리포 쓰기 없음 |
+| D16 | 기본 배정 | (a) 테스트 실행(①·②)은 `배정:` 기본 `unity-verifier`, 고르기는 메인, 한 파견에 Filter 여럿. 지시 없는 파견 예외는 만들지 않는다 |
+| D17 | 시범·판정 | (a) 1회 EditMode 소규모(이번), 2회 PlayMode 포함(다음 `Assets/` 작업). 메인 증가량·서브 포함 총 토큰·XML 일치·정의 재로드·`PowerShell` 도구 |
+| D18 | 나머지 4종 | (a) 그대로. 규칙 동기화 유지보수 비용은 감수 |
+| D19 | `CLAUDE.md:59` | (a) 한 구절 — 승인된 `배정:` 의 verifier 테스트 실행·재임포트는 그 승인으로 갈음, 메인이 파견 전에 코드 전문을 보인다 |
+| D20 | 도구 | (a) verifier `tools:` 에 `PowerShell`(`test-runs.ps1 -Record`) — **시범 1회에서 실패**(서브에이전트에 붙지 않음, Bash 경유 `-Filter` 역슬래시 손실). 사용자 "권고대로" 로 F1(a) `-Record` 는 메인이 부르고 `PowerShell` 은 뺀다, F2(a) `판단 불가` 는 `Assets/`·`Packages/`·`ProjectSettings/` 새 변경만, F3 틀린 기록은 남겨 둔다 |
+| G1~G4 | Codex 리뷰(needs-attention) 반영 — 사용자 "네추천안은 어떤가" → "ㅇㅋ 진행하라" | G1(a) verifier 는 EditMode 만(PlayMode 는 러너가 씬 저장·임시 씬 삭제), G2 사본은 Console `copy=`, G3 메인이 파견 직전·`-Record` 직전 `git hash-object` 비교, G4 코드 전문을 보이고 그대로 넘긴다. D17 2차 시범은 실제 작업의 EditMode 로 |
+| — | CLAUDE.md 를 더 줄이기 (사용자 질문) | 안 한다. 후보 A(§0 Unity MCP 묶음 → `VERIFICATION.md`)는 메인 트리 MCP 를 훅이 통과시켜(`tools/hooks/guard.ps1:861-875`) 금지선을 트리거 뒤로 뺄 수 없고 이득 ~0.2k 토큰. 후보 B(§3·§6-4·§7·§8·§9)는 매 작업 판단에 걸리거나 몇 줄뿐(`docs/DECISIONS.md:349`) |
+
+```
+목표:      unity-verifier 가 승인된 배정 안에서 테스트 실행을 맡게 하고 시범한다
+건드릴 것:  CLAUDE.md:59, .claude/agents/unity-verifier.md(+ .codex toml sync), docs/RULES/SUBAGENTS.md(§7-0 검증 행·Antigravity 줄·§7-1 표·불릿),
+           docs/RULES/CODEX-AGY.md, 이 문서, docs/DECISIONS.md, docs/HANDOFF.md
+새로 만들 것: 없음
+검증 방법:  sync 뒤 git diff -- .codex, § 참조 해석, 시범 1회, 병합 전 Codex adversarial-review + 하네스 파일 사용자 승인
+안 하는 것:  나머지 4종, 지시 없는 자동 파견, 게이트 전체·Device 위임, VERIFICATION.md 본문, Codex 권한 강제, .mat 7개, CLAUDE.md 다른 절 이동
+배정:      메인 직접(Claude). 시범만 unity-verifier(claude-opus-5-5 / medium, 리포 쓰기 없음, 커밋 금지)
+```
