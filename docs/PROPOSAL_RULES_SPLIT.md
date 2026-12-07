@@ -1,6 +1,6 @@
 # RULES 분할 판단 요청서 (§3-2)
 
-> **2026-12-07 사용자 승인 S1=(b)·S2=(a)·S3=(b), 2단계 구현 `docs/rules-split`** (사용자 "1~3 실행 허욧ㅇ", 기록 `docs/DECISIONS.md` 2026-12-07 "RULES 분할 2단계 — SUBAGENTS.md 2분할과 복제 기록 제외").
+> **2026-12-07 사용자 승인 S1=(b)·S2=(a)·S3=(b), 2단계 구현 `docs/rules-split` — S3 는 2026-12-07 되돌림(후속)** (사용자 "1~3 실행 허욧ㅇ" 후 2026-12-07 "가" 로 S3 제외, 기록 `docs/DECISIONS.md` 2026-12-07 "RULES 분할 2단계 — SUBAGENTS.md 2분할").
 > 2026-12-07 작성 (Antigravity 서브 세션, 브랜치 `docs/rules-split-proposal`, 대상 SHA `63dda5c40912885c54176529b4d509028cf1a047` 기준).
 > **이 문서는 2단계(실제 분할·도구 수정) 승인이 아니다** — 보호 하네스 파일(`CLAUDE.md`, `docs/RULES/`, `.claude/agents/`) 변경을 포함하므로 0절 결정 질문(S1~S3)에 답하고 5절 합의 요청서에 명시적 승인을 받은 뒤 진행한다(`docs/RULES/SUBAGENTS.md:183-185@63dda5c`: 구현하지 않은 모델 검토 **+ 사용자 승인** 필수).
 > 근거 원본: `docs/HANDOFF.md:42@63dda5c`, `docs/DECISIONS.md:150-183,217-249@63dda5c`, `CLAUDE.md:10-25@63dda5c`, `tools/harness-cost.py` 실측(2026-12-07).

@@ -34,16 +34,6 @@
     같은 tool_use 기록의 재등장은 한 번만 센다. (Read 도구의 `읽기 분류`·세션 초반 읽기는 예전처럼 실패한 호출도 센다.)
   · --breakdown: 최신 대화형 세션 첫 요청의 구성(system·도구 스키마·CLAUDE.md·MEMORY.md·Environment·MCP 지침·Skill 목록 등)을
     기록의 api-request-shape / api-request-blob 에서 글자 수로 나누고, 실측 토큰을 글자 비율로 나눠 붙인다(항목별 토큰은 근사).
-  · 복제 세션 기록 제외 (2026-12-07, docs/DECISIONS.md "RULES 분할 2단계"): 기간 조건을 통과한 메인 세션 기록마다
-    (합성 `<synthetic>` 이 아닌 assistant 줄의) message.id 집합과 관련 이벤트(대체 requestId 요청·토큰 유무·tool_use·
-    tool_result 결과·permissionDecision·세션 경계 권고)를 모은다. message.id 는 후보 찾기에만 쓰고, 집합이 비어 있지 않고
-    다른 기록이 후보의 message.id 와 관련 이벤트를 모두 담고 있을 때만 그 후보를 복제 전신으로 보고 세션 집계(세션 수·
-    토큰·요청·초반 읽기·읽은 세션)에서 뺀다. message.id 와 관련 이벤트가 모두 같은 기록이 여럿이면 세션 ID(파일 이름)
-    사전순 → 루트 키 순으로 가장 앞선 하나만 남긴다. 상위 기록이 여럿이면 가장 큰 것(같으면 같은 순서로 앞선 것)을
-    남는 기록으로 삼는다. 뺀 기록의 서브에이전트 기록은 남는 기록의 서브에이전트 기록과 한데 모아 같은 기준으로 비교해,
-    확인된 사본은 더 완전한 쪽 하나만 남기고 갈라진 기록은 둘 다 세며 경고한다. 뺀 건수와 쌍을 출력한다.
-    message.id 가 없는 기록은 비교하지 않고 그대로 센다. message.id 를 공유하지만 어느 쪽도 관련 이벤트를 모두 담지
-    못하는 쌍(진짜 분기 또는 애매한 후보)은 둘 다 세고 경고한다.
 안 나오는 것: 달러 비용(토큰 종류별 단가를 반영하지 않는다), Codex 사용량(리뷰는 사용량을 남기지 않는다).
 """
 import argparse, collections, glob, hashlib, json, os, re, statistics, subprocess, sys
@@ -562,204 +552,6 @@ def _has_user_text(content):
     return False
 
 
-def session_record_signature(path):
-    """복제 판정용 기록 지문 (assistant message.id 집합, 관련 이벤트 Counter).
-
-    assistant_ids 는 후보 찾기에만 쓰고, 실제 제외는 관련 이벤트(대체 requestId 요청·토큰 유무·tool_use·
-    tool_result 결과·permissionDecision·세션 경계 권고)까지 모두 남는 기록에 포함됨이 확인될 때만 한다.
-    깨진 줄은 건너뛴다(scan 이 따로 센다).
-    """
-    assistant_ids = set()
-    events = collections.Counter()
-    with open(path, encoding='utf-8') as f:
-        for line in f:
-            try:
-                d = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(d, dict):
-                continue
-            t = d.get('type')
-            m = d.get('message')
-            if not isinstance(m, dict):
-                m = {}
-            if t == 'assistant':
-                is_syn = m.get('model') == '<synthetic>'
-                raw_mid = m.get('id')
-                raw_rid = d.get('requestId')
-                mid = (raw_mid if isinstance(raw_mid, str) and raw_mid else None) or (
-                    raw_rid if isinstance(raw_rid, str) and raw_rid else None
-                )
-                if not is_syn:
-                    if isinstance(raw_mid, str) and raw_mid:
-                        assistant_ids.add(raw_mid)
-                    if mid:
-                        events[('req', mid)] = 1
-                        u = m.get('usage') if isinstance(m.get('usage'), dict) else {}
-                        tok_sum = sum(
-                            u.get(k) or 0
-                            for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens')
-                        )
-                        if tok_sum > 0:
-                            events[('req_usage', mid)] = 1
-                content = m.get('content')
-                for b in content if isinstance(content, list) else []:
-                    if not isinstance(b, dict):
-                        continue
-                    bt = b.get('type')
-                    if bt == 'text':
-                        if not is_syn and mid:
-                            txt = b.get('text')
-                            if isinstance(txt, str) and BOUNDARY_LINE.search(txt):
-                                events[('boundary', mid)] = 1
-                    elif bt == 'tool_use':
-                        name = b.get('name') or '?'
-                        tid = b.get('id')
-                        if isinstance(tid, str) and tid:
-                            events[('tool_use', tid, name)] = 1
-                        else:
-                            inp = b.get('input') if isinstance(b.get('input'), dict) else {}
-                            events[('tool_use_noid', name, json.dumps(inp, sort_keys=True, ensure_ascii=False))] += 1
-            elif t == 'user':
-                pdx = d.get('permissionDecision')
-                if isinstance(pdx, dict):
-                    events[('perm', pdx.get('decision'), pdx.get('source'))] += 1
-                c = m.get('content')
-                if isinstance(c, list):
-                    for b in c:
-                        if isinstance(b, dict) and b.get('type') == 'tool_result':
-                            txt = text_of(b.get('content'))
-                            tuid = b.get('tool_use_id')
-                            if "doesn't want to proceed" in txt:
-                                outcome = 'rejected'
-                            elif b.get('is_error'):
-                                outcome = 'error'
-                            else:
-                                outcome = 'ok'
-                            if isinstance(tuid, str) and tuid:
-                                events[('tool_result', tuid, outcome)] = 1
-                            else:
-                                events[('tool_result_noid', outcome)] += 1
-    return assistant_ids, events
-
-
-def session_message_ids(path):
-    """기록의 (합성이 아닌) assistant message.id 집합. 깨진 줄은 건너뛴다(scan 이 따로 센다)."""
-    return session_record_signature(path)[0]
-
-
-def _events_contained(sub, sup):
-    """sub 의 모든 관련 이벤트가 sup 에 같은 수 이상으로 들어 있으면 True."""
-    return all(sup.get(k, 0) >= v for k, v in sub.items())
-
-
-def _events_extra_count(a, b):
-    """a 에만 더 있는 관련 이벤트 수."""
-    return sum(max(0, v - b.get(k, 0)) for k, v in a.items())
-
-
-def find_clone_records(records):
-    """records: [(정렬 키, message.id 집합)] 또는 [(정렬 키, message.id 집합, 관련 이벤트 Counter)].
-
-    복제 전신 기록과 남긴 겹침 쌍(진짜 분기·애매한 후보)을 찾는다.
-    반환 (excluded, forks):
-      excluded — {뺄 기록의 키: 남는 기록의 키}. 빈 message.id 집합은 비교하지 않는다.
-                 message.id 와 관련 이벤트가 모두 같으면 키가 가장 앞선 하나만 남기고,
-                 다른 기록이 message.id 와 관련 이벤트를 모두 담고 있으면 상위 기록 중 가장 큰 것
-                 (같으면 키가 앞선 것)을 남는 기록으로 삼는다.
-      forks    — [(키 a, 키 b, 공유 message.id 수, a 고유 message.id 수, b 고유 message.id 수)]:
-                 남는 기록끼리 message.id 를 공유하지만 포함 관계가 확인되지 않아 둘 다 남긴 쌍.
-    """
-    normalized = []
-    for rec in records:
-        if len(rec) == 2:
-            key, ids = rec
-            fids = frozenset(ids)
-            ev = collections.Counter({('req', mid): 1 for mid in fids})
-        else:
-            key, ids, raw_ev = rec
-            fids = frozenset(ids)
-            ev = raw_ev if isinstance(raw_ev, collections.Counter) else collections.Counter(raw_ev)
-        normalized.append((key, fids, ev))
-
-    groups = collections.OrderedDict()
-    for key, fids, ev in sorted(normalized, key=lambda r: r[0]):
-        if fids:
-            sig_key = (fids, frozenset(ev.items()))
-            groups.setdefault(sig_key, []).append((key, fids, ev))
-    excluded = {}
-    reps = []  # (대표 키, fids, ev)
-    for items in groups.values():
-        rep_key, rep_ids, rep_ev = items[0]
-        reps.append((rep_key, rep_ids, rep_ev))
-        for k, _, _ in items[1:]:
-            excluded[k] = rep_key
-    rep_keeper = {}
-    for key, ids, ev in reps:
-        sup = [
-            (len(oids), sum(oev.values()), okey)
-            for okey, oids, oev in reps
-            if okey != key and ids <= oids and _events_contained(ev, oev)
-        ]
-        if sup:
-            best = min(sup, key=lambda x: (-x[0], -x[1], x[2]))[2]
-            rep_keeper[key] = best
-            excluded[key] = best
-    for k, v in list(excluded.items()):
-        excluded[k] = rep_keeper.get(v, v)
-    survivors = [(k, ids, ev) for k, ids, ev in reps if k not in rep_keeper]
-    forks = []
-    for i, (ka, a, _) in enumerate(survivors):
-        for kb, b, _ in survivors[i + 1:]:
-            shared = len(a & b)
-            if shared:
-                forks.append((ka, kb, shared, len(a - b), len(b - a)))
-    return excluded, forks
-
-
-def resolve_keeper_subagents(own_subs, inherited_subs):
-    """keeper 자신의 서브에이전트 기록과 제외된 부모에게서 넘겨받은 후보를 함께 비교해 남길 목록을 고른다.
-
-    확인된 사본은 더 완전한 쪽 하나만 남기고(동치면 keeper 것 우선), 갈라지거나 애매한 기록은 둘 다 남긴다.
-    반환 (kept_paths, moved_count, sub_forks):
-      kept_paths  — keeper 에 최종 배정할 서브에이전트 jsonl 경로 목록.
-      moved_count — kept_paths 중 제외된 부모에게서 온(own_subs 밖의) 기록 수.
-      sub_forks   — [(path_a, path_b, shared, only_a, only_b, ev_only_a, ev_only_b)].
-    """
-    if not inherited_subs:
-        return list(own_subs), 0, []
-    entries = []
-    for idx, p in enumerate(own_subs):
-        entries.append(((0, os.path.basename(p), idx), p, True))
-    for idx, p in enumerate(inherited_subs):
-        entries.append(((1, os.path.basename(p), idx), p, False))
-    sigs = {}
-    records = []
-    key_to_entry = {}
-    for key, p, is_own in entries:
-        ids, ev = session_record_signature(p)
-        sigs[key] = (ids, ev)
-        records.append((key, ids, ev))
-        key_to_entry[key] = (p, is_own)
-    excluded, forks = find_clone_records(records)
-    kept = [(p, is_own) for key, p, is_own in entries if key not in excluded]
-    kept_paths = [p for p, _ in kept]
-    moved_count = sum(1 for _, is_own in kept if not is_own)
-    sub_forks = []
-    for ka, kb, shared, only_a, only_b in forks:
-        ev_a, ev_b = sigs[ka][1], sigs[kb][1]
-        sub_forks.append((
-            key_to_entry[ka][0],
-            key_to_entry[kb][0],
-            shared,
-            only_a,
-            only_b,
-            _events_extra_count(ev_a, ev_b),
-            _events_extra_count(ev_b, ev_a),
-        ))
-    return kept_paths, moved_count, sub_forks
-
-
 def scan(path, st, seen, track_session=False, counted=None):
     """한 jsonl 을 읽어 st 에 더한다. track_session=True 이면 메인 세션별 브랜치·세션 경계 정보도 모은다."""
     id2tool = {}
@@ -1189,45 +981,19 @@ def main():
     first_ctx, sub_first_ctx, per_session = [], [], []
     sub_kind = collections.Counter()
     skipped = 0
-    eligible = []
     for rt, f in session_entries:
+        rdir = rt['path']
+        sid = os.path.basename(f)[:-6]
         start = first_timestamp(f)
         if start is None or (since and start < since):
             skipped += 1
             continue
-        eligible.append((rt, f, start))
-    # 복제 전신 기록 제외 (머리 독스트링 "복제 세션 기록 제외"). 키 = (세션 ID, 루트 키) — 동치면 이 순서로 앞선 것이 남는다.
-    rec_key = {f: (os.path.basename(f)[:-6], rt['key']) for rt, f, _ in eligible}
-    key_rec = {rec_key[f]: (rt, f) for rt, f, _ in eligible}
-    rec_sigs = {rec_key[f]: session_record_signature(f) for _, f, _ in eligible}
-    clone_of, forks = find_clone_records([(k, ids, ev) for k, (ids, ev) in rec_sigs.items()])
-
-    def rec_label(k):
-        return f'{key_rec[k][0]["label"]}/{k[0][:8]}'
-
-    inherited_subs_by_keeper = collections.defaultdict(list)  # 남는 기록 경로 → 뺀 기록들의 서브에이전트 후보
-    for ck, kk in sorted(clone_of.items()):
-        crt, _ = key_rec[ck]
-        _, kf = key_rec[kk]
-        for sf in sorted(glob.glob(os.path.join(crt['path'], ck[0], 'subagents', '*.jsonl'))):
-            inherited_subs_by_keeper[kf].append(sf)
-    moved_subs = 0
-    sub_fork_warnings = []
-    for rt, f, start in eligible:
-        if rec_key[f] in clone_of:
-            continue
-        rdir = rt['path']
-        sid = os.path.basename(f)[:-6]
         n0 = len(main_st.ctx)
         sinfo = scan(f, main_st, set(), track_session=True, counted=read_counted)
         sess_ctx = main_st.ctx[n0:]
         if sinfo['first_ctx']:
             first_ctx.append(sinfo['first_ctx'])
-        own_subs = sorted(glob.glob(os.path.join(rdir, sid, 'subagents', '*.jsonl')))
-        subs, moved_here, sub_forks_here = resolve_keeper_subagents(own_subs, inherited_subs_by_keeper.get(f, []))
-        moved_subs += moved_here
-        for sf_item in sub_forks_here:
-            sub_fork_warnings.append((rec_key[f], sf_item))
+        subs = sorted(glob.glob(os.path.join(rdir, sid, 'subagents', '*.jsonl')))
         sub_in = 0
         for sf in subs:
             meta = sf[:-6] + '.meta.json'
@@ -1302,21 +1068,6 @@ def main():
         detail = ', '.join(f"{rt['label']}={by_root[rt['label']]}" for rt in roots)
         print(f'집계 루트 {len(roots)}개 (세션 있는 루트 {with_sessions}개, 미생성/건너뜀 {missing_roots}개): {detail}')
     print(f'세션 {len(per_session)}개 (요청 있는 것 {len(active)}, 건너뜀 {skipped}), 서브에이전트 기록 {sum(sub_kind.values())}개, 기간 시작 {since_str}')
-    print(f'복제 기록 제외 {len(clone_of)}개 (message.id 부분집합, 넘겨받은 서브에이전트 기록 {moved_subs}개)'
-          + ''.join(f'\n  {rec_label(ck)} ⊆ {rec_label(kk)}' for ck, kk in sorted(clone_of.items())))
-    for ka, kb, shared, only_a, only_b in forks:
-        if only_a > 0 and only_b > 0:
-            print(f'경고: 진짜 분기로 보고 둘 다 셈 — {rec_label(ka)} ↔ {rec_label(kb)}'
-                  f' (공유 message.id {shared}, 고유 {only_a}/{only_b})')
-        else:
-            ev_only_a = _events_extra_count(rec_sigs[ka][1], rec_sigs[kb][1])
-            ev_only_b = _events_extra_count(rec_sigs[kb][1], rec_sigs[ka][1])
-            print(f'경고: 애매한 복제 후보로 보고 둘 다 셈 — {rec_label(ka)} ↔ {rec_label(kb)}'
-                  f' (공유 message.id {shared}, 고유 message.id {only_a}/{only_b}, 고유 이벤트 {ev_only_a}/{ev_only_b})')
-    for kk, (pa, pb, shared, only_a, only_b, ev_only_a, ev_only_b) in sub_fork_warnings:
-        print(f'경고: 서브에이전트 기록이 겹치지만 둘 다 셈 — {rec_label(kk)}:'
-              f' {os.path.basename(pa)} ↔ {os.path.basename(pb)}'
-              f' (공유 message.id {shared}, 고유 message.id {only_a}/{only_b}, 고유 이벤트 {ev_only_a}/{ev_only_b})')
     print(f'읽지 못한 줄: 메인 {main_st.bad_lines}, 서브 {sub_st.bad_lines}')
     print('\n[토큰]')
     print(f'  메인 요청 {main_st.requests}  입력 {tin(main_st):,} (캐시 읽기 {main_st.tok["cache_read_input_tokens"] * 100 / max(tin(main_st), 1):.1f}%)  출력 {main_st.tok["output_tokens"]:,}')
