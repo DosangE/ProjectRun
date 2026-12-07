@@ -11,8 +11,7 @@
       "mcp__UnityMCP__find_gameobjects"
     ],
     "deny": [
-      "SendFeedback",
-      "ScheduleWakeup"
+      "SendFeedback"
     ]
   },
   "enableArtifact": false,
