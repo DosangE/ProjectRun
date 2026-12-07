@@ -2036,6 +2036,7 @@ namespace ProtoHarness.Tests.PlayMode
             Light sun = RenderSettings.sun;
             Assert.That(sun, Is.Not.Null, "The race scene has a sun (Lighting > Sun Source).");
             Assert.That(sun.gameObject.scene, Is.EqualTo(assembler.gameObject.scene), "The sun is the race scene's.");
+            Assert.That(sun.enabled && sun.gameObject.activeInHierarchy, Is.True, "The race scene's sun shines.");
             Assert.That(sun.color, Is.EqualTo(look.SunColor), $"The sun is {look.name}'s colour.");
             Assert.That(sun.intensity, Is.EqualTo(look.SunIntensity), $"The sun is {look.name}'s intensity.");
             Assert.That(RenderSettings.ambientMode, Is.EqualTo(UnityEngine.Rendering.AmbientMode.Trilight));

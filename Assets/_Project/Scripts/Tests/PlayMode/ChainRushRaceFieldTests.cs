@@ -201,9 +201,15 @@ namespace ProtoHarness.Tests.PlayMode
         public IEnumerator Race_WithThreeOpponents_EachWorldHasItsLightsOffOnceLoaded()
         {
             var lightsOnLoad = new List<int>();
+            var playersSunOnLoad = new List<bool>();
             UnityEngine.Events.UnityAction<Scene, LoadSceneMode> loaded = (scene, mode) =>
             {
-                if (mode == LoadSceneMode.Additive && scene.name == RaceLaunch.RaceScene) lightsOnLoad.Add(EnabledLights(scene));
+                if (mode != LoadSceneMode.Additive || scene.name != RaceLaunch.RaceScene) return;
+                lightsOnLoad.Add(EnabledLights(scene));
+                // The player's world is the active scene; its sun is the one Lighting > Sun Source names.
+                Light sun = RenderSettings.sun;
+                playersSunOnLoad.Add(sun != null && sun.enabled && sun.gameObject.activeInHierarchy
+                    && sun.gameObject.scene == SceneManager.GetActiveScene());
             };
             SceneManager.sceneLoaded += loaded;
             try
@@ -216,7 +222,13 @@ namespace ProtoHarness.Tests.PlayMode
             }
             Assert.That(lightsOnLoad.Count, Is.EqualTo(3), "Every opponent's world was loaded.");
             for (int i = 0; i < lightsOnLoad.Count; i++)
+            {
                 Assert.That(lightsOnLoad[i], Is.EqualTo(0), "Opponent copy " + i + " had lights on once loaded.");
+                Assert.That(playersSunOnLoad[i], Is.True, "The player's sun still shines as opponent copy " + i + " loads.");
+            }
+            Light playersSun = RenderSettings.sun;
+            Assert.That(playersSun != null && playersSun.enabled && playersSun.gameObject.activeInHierarchy, Is.True,
+                "The player's sun shines once the field is gathered.");
         }
 
         // An opponent's world that fails to assemble itself (here its runner's look does not fit the runner model, so the

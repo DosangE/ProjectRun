@@ -10,6 +10,16 @@
 
 ---
 
+## 2026-12-07 · 트랙 조명 후속 1차 — 상대 월드 `Light` 를 `Awake` 에서 끔, 실제 look 조명 단언, STADIUM 그늘은 그대로 (`feature/track-lighting-followup`)
+
+- **결정 (사용자 2026-12-07 "아트, 조명 후속에 대해서는 설계해봐" → 설계 L1~L4 → "모두 권장으로" → 비교 렌더 "1~3 실행 허용" → "다 권장대로")**: `docs/PROPOSAL_ART_LIGHTING_FOLLOWUP.md` Phase 1 을 지금 코드로 다시 설계해 L1·L4 만 구현했다. L2(STADIUM 그늘)는 비교 렌더를 보고 **지금 값 유지**, L3(FINGER=PALM 조명)은 유지, 해 방향 스키마는 보류.
+- **L1 상대 월드 `Light`**: 상대 복사본은 `Awake` 에서 카메라·리스너만 끄고 `Light` 는 `Start` 의 `HideAllButTheRunner` 에서 껐다. 이제 같은 루프에서 끈다(`RaceAssembler.cs:110-119`). 새 테스트 `ChainRushRaceFieldTests.Race_WithThreeOpponents_EachWorldHasItsLightsOffOnceLoaded`(`sceneLoaded`: Awake 뒤·Start 전)가 고치기 전 실패했다 — `Opponent copy 0 had lights on once loaded. Expected: 0 But was: 1`(2026-12-07T06:02:21Z). 켜진 그 순간에 화면이 실제로 그려졌는지는 확인 못 함.
+- **L4 실제 look 조명 단언**: `ChainRushFlowTests.Race_EveryLobbyTrack_LightsTheRaceWithItsLooksOwnLight`(5트랙) — 저장된 로비 항목의 실제 `TrackLook` 으로 레이스를 띄워 `OwnLight`, 해 색·세기·켜짐, Trilight 3색을 본다. 전에는 실제 에셋으로 `UseLight` 를 지나는 자동 테스트가 FINGER 음악 테스트 하나뿐이었다(2026-11-30 항목).
+- **L2 STADIUM 그늘 비교 렌더** (플레이 중 STADIUM 레이스, 임시 카메라로 랩 4등분, 수평 앰비언트만 바꾸고 `finally` 에서 `(0.24, 0.24, 0.30)` 으로 복원, 플레이 모드 종료): 왼쪽 관중석 평균 휘도 — 가장 어두운 q3 지금 `0.123` / A `(0.34,0.34,0.42)` `0.140` / B `(0.40,0.40,0.49)` `0.151`, q2 `0.178` / `0.198` / `0.212`, 화면 전체는 +3~9%. 눈으로는 B 에서 그늘 좌석 윤곽이 조금 더 보이는 정도. 뭉개짐을 확실히 풀려면 밤 느낌을 잃을 만큼 올려야 해 유지(11-30 플레이 "좋다"). 첫 촬영이 거의 같아 SH 반영 지연을 의심했으나 프레임을 넘겨 다시 찍은 A2 가 A 와 휘도가 같아 반영은 정상이었다. 사진은 세션 scratchpad `stadium_light/` 에만 있다.
+- **검증 (에디터 6000.3.25f1)**: 컴파일 `*** Tundra build success (3.28 seconds), 2 items updated, 1618 evaluated`. PlayMode `ChainRushRaceFieldTests.Race_*` + `ChainRushFlowTests.Race_EveryLobbyTrack_*` + `Race_WithATrackLook*` (`!Device !NetEndReplay !^Lap$`) `testcasecount="14" result="Passed" passed="14" failed="0" skipped="0"` (06:03:39Z), Codex 지적 반영 뒤 두 새 테스트 `testcasecount="6" result="Passed" passed="6" failed="0"` (06:14:40Z), 모두 `test-runs.ps1 -Record`. 영향 평가: `RaceAssembler.Awake` 의 상대 월드 분기 → 상대 월드를 띄우는 `ChainRushRaceFieldTests.Race_*`. 주행·시뮬은 바뀌지 않아 Lap·지문은 돌리지 않았다(VERIFICATION §4-4). Console 에러는 `Race_AnOpponentWhoseWorldFailsToAssemble_*` 가 기대하는 2건뿐.
+- **리뷰**: Tier 4(`Flow/` 소규모 + 새 테스트 메서드만) — 메인 체크리스트 대조 위반 없음. Codex `adversarial-review --base dev` needs-attention medium 2건: ① 두 새 테스트가 플레이어 해가 꺼져도 통과 — 반영(해 켜짐·활성 단언, 복사본 로드마다 플레이어 해 켜짐) ② `tools/select-tests.ps1:53-65` 의 `TrackLook` 규칙이 새 5트랙 테스트를 고르지 않음 — 승인 범위 밖이라 **남김**(아래).
+- **남은 것**: `select-tests.ps1` `TrackLook` 규칙에 `Race_EveryLobbyTrack_LightsTheRaceWithItsLooksOwnLight` 추가(Tier 1 ⑤, 메인 트리, 별도 합의). STADIUM 투광등 360° 대 한 방향 해(해 방향 스키마, 보류), FINGER 조명 차별화(유지), TestBench 앰비언트, 원 요청서 Phase 2·3. 튜토리얼(STADIUM 조명) 렌더는 값이 그대로라 보지 않았다.
+
 ## 2026-12-07 · `GL.QUADS` 즉시 모드는 쿼드 18개마다 draw 를 나눈다(실험 벤치) — 해상도 ABBA (`feature/perf-glquads-batch-probe`)
 
 - **결정 (사용자 2026-12-07 "진행하라" — 메인 실측 + Antigravity 조사 서브 병렬; Frame Debugger 를 사용자가 찾지 못해 "니가 해라" → "ㄱㄱ" 로 실험 벤치 추가)**: 2026-12-07 "미니맵 PALM 잔여 비용 원인 분리" 의 남은 것 "`batches` 분할 기준" 을 Frame Debugger 대신 실험 벤치로 잰다. `UnityEditorInternal.FrameDebuggerUtility` 는 `Unity_RunCommand` 에서 `CS0234`(접근 불가)였고 리플렉션도 막혀 스크립트로 읽을 수 없다.
