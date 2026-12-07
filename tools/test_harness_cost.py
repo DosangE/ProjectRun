@@ -434,6 +434,108 @@ class CloneRecordTests(unittest.TestCase):
             self.assertEqual(rows['orig']['subagent_input'], 30)
             self.assertEqual(rows['noid']['requests'], 1)
 
+    def test_mixed_request_id_and_unique_tool_result_not_excluded(self):
+        # Codex 지적 1 재현: 공유 assistant id + 고유 requestId(1,234 토큰) + 유일한 성공 RULES 읽기가 있는 기록은
+        # 복제로 제외하지 않고 둘 다 세며 경고한다.
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.join(td, 'proj')
+            shared_call = _assistant('m0', 1000, [_shell_use('t1', 'cat docs/RULES/WORKTREE.md')])
+            req_only = _assistant(None, 1234)
+            req_only['requestId'] = 'req-unique-1'
+            _write_jsonl(os.path.join(root, 'keeper.jsonl'), [shared_call, _assistant('m1', 2000)])
+            _write_jsonl(os.path.join(root, 'cand.jsonl'), [shared_call, _tool_result('t1'), req_only])
+            code, out, err = _run_cli(['--root', root])
+            self.assertEqual(code, 0, err)
+            self.assertIn('세션 2개 (요청 있는 것 2, 건너뜀 0)', out)
+            self.assertIn('복제 기록 제외 0개 (message.id 부분집합, 넘겨받은 서브에이전트 기록 0개)', out)
+            self.assertIn('경고: 애매한 복제 후보로 보고 둘 다 셈 — proj/cand ↔ proj/keeper', out)
+            # keeper(m0 1000 + m1 2000) + cand(m0 1000 + req-unique-1 1234) = 4요청, 5,234 토큰
+            self.assertIn('메인 요청 4  입력 5,234', out)
+            self.assertRegex(out, r'docs/RULES/WORKTREE\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 1/2')
+
+    def test_unique_tool_result_keeps_both_and_more_complete_same_id_wins(self):
+        # 도구 결과만 다른 경우(후보에만 성공 tool_result) 제외하지 않고 경고하며,
+        # 같은 message.id 집합에서 한쪽이 이벤트를 모두 품으면 사전순과 무관하게 더 완전한 쪽이 남는다.
+        with tempfile.TemporaryDirectory() as td:
+            r1 = os.path.join(td, 'r1')
+            shared_call = _assistant('m0', 500, [_read_use('t1', '/repo/docs/RULES/VERIFICATION.md')])
+            _write_jsonl(os.path.join(r1, 'keeper.jsonl'), [shared_call, _tool_result('t1', 'err', is_error=True), _assistant('m1', 600)])
+            _write_jsonl(os.path.join(r1, 'cand.jsonl'), [shared_call, _tool_result('t1')])
+            code, out, err = _run_cli(['--root', r1])
+            self.assertEqual(code, 0, err)
+            self.assertIn('세션 2개 (요청 있는 것 2, 건너뜀 0)', out)
+            self.assertIn('복제 기록 제외 0개', out)
+            self.assertIn('경고: 애매한 복제 후보로 보고 둘 다 셈 — r1/cand ↔ r1/keeper', out)
+            self.assertRegex(out, r'docs/RULES/VERIFICATION\.md\s+1회 \(Read 1, 셸 0, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 1/2')
+
+            r2 = os.path.join(td, 'r2')
+            _write_jsonl(os.path.join(r2, 'a_short.jsonl'), [shared_call])
+            _write_jsonl(os.path.join(r2, 'b_full.jsonl'), [shared_call, _tool_result('t1')])
+            code, out, err = _run_cli(['--root', r2])
+            self.assertEqual(code, 0, err)
+            self.assertIn('세션 1개 (요청 있는 것 1, 건너뜀 0)', out)
+            self.assertIn('복제 기록 제외 1개 (message.id 부분집합, 넘겨받은 서브에이전트 기록 0개)\n  r2/a_short ⊆ r2/b_full\n', out)
+            self.assertRegex(out, r'docs/RULES/VERIFICATION\.md\s+1회 \(Read 1, 셸 0, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 1/1')
+
+    def test_truncated_keeper_subagent_replaced_by_complete_clone_subagent(self):
+        # Codex 지적 2 재현 (잘린 keeper 자식): 같은 파일명이어도 제외 부모 쪽 자식이 더 완전하면 그쪽을 남긴다.
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.join(td, 'proj')
+            _write_jsonl(os.path.join(root, 'keeper.jsonl'), [_assistant('m0', 1000), _assistant('m1', 2000)])
+            _write_jsonl(os.path.join(root, 'clone.jsonl'), [_assistant('m0', 1000)])
+            _write_jsonl(os.path.join(root, 'keeper', 'subagents', 'agent-a.jsonl'), [_assistant('sa1', 100)])
+            _write_jsonl(os.path.join(root, 'clone', 'subagents', 'agent-a.jsonl'), [_assistant('sa1', 100), _assistant('sa2', 400)])
+            out_json = os.path.join(td, 'out.json')
+            code, out, err = _run_cli(['--root', root, '--json', out_json])
+            self.assertEqual(code, 0, err)
+            self.assertIn('세션 1개 (요청 있는 것 1, 건너뜀 0), 서브에이전트 기록 1개', out)
+            self.assertIn('복제 기록 제외 1개 (message.id 부분집합, 넘겨받은 서브에이전트 기록 1개)\n  proj/clone ⊆ proj/keeper\n', out)
+            self.assertIn('서브 요청 2  입력 500', out)
+            with open(out_json, encoding='utf-8') as f:
+                rows = {r['session']: r for r in json.load(f)}
+            self.assertEqual(rows['keeper']['subagents'], 1)
+            self.assertEqual(rows['keeper']['subagent_input'], 500)
+
+    def test_same_subagent_from_multiple_excluded_parents_counted_once(self):
+        # Codex 지적 2 재현 (여러 제외 부모의 같은 자식): keeper 에 없는 자식이 둘 이상의 제외 부모에 있으면 한 번만 센다.
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.join(td, 'proj')
+            _write_jsonl(os.path.join(root, 'keeper.jsonl'), [_assistant('m0', 1000), _assistant('m1', 2000), _assistant('m2', 3000)])
+            _write_jsonl(os.path.join(root, 'clone1.jsonl'), [_assistant('m0', 1000)])
+            _write_jsonl(os.path.join(root, 'clone2.jsonl'), [_assistant('m0', 1000), _assistant('m1', 2000)])
+            _write_jsonl(os.path.join(root, 'clone1', 'subagents', 'agent-b.jsonl'), [_assistant('sb1', 50)])
+            _write_jsonl(os.path.join(root, 'clone2', 'subagents', 'agent-b.jsonl'), [_assistant('sb1', 50)])
+            out_json = os.path.join(td, 'out.json')
+            code, out, err = _run_cli(['--root', root, '--json', out_json])
+            self.assertEqual(code, 0, err)
+            self.assertIn('세션 1개 (요청 있는 것 1, 건너뜀 0), 서브에이전트 기록 1개', out)
+            self.assertIn('복제 기록 제외 2개 (message.id 부분집합, 넘겨받은 서브에이전트 기록 1개)', out)
+            self.assertIn('서브 요청 1  입력 50', out)
+            with open(out_json, encoding='utf-8') as f:
+                rows = {r['session']: r for r in json.load(f)}
+            self.assertEqual(rows['keeper']['subagents'], 1)
+            self.assertEqual(rows['keeper']['subagent_input'], 50)
+
+    def test_diverged_subagents_both_kept_with_warning(self):
+        # 같은 파일명의 자식이 서로 다른 고유 이벤트를 가지면 둘 다 보존하고 경고한다.
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.join(td, 'proj')
+            _write_jsonl(os.path.join(root, 'keeper.jsonl'), [_assistant('m0', 1000), _assistant('m1', 2000)])
+            _write_jsonl(os.path.join(root, 'clone.jsonl'), [_assistant('m0', 1000)])
+            _write_jsonl(os.path.join(root, 'keeper', 'subagents', 'agent-c.jsonl'), [_assistant('sc0', 100), _assistant('sc1', 200)])
+            _write_jsonl(os.path.join(root, 'clone', 'subagents', 'agent-c.jsonl'), [_assistant('sc0', 100), _assistant('sc2', 300)])
+            out_json = os.path.join(td, 'out.json')
+            code, out, err = _run_cli(['--root', root, '--json', out_json])
+            self.assertEqual(code, 0, err)
+            self.assertIn('세션 1개 (요청 있는 것 1, 건너뜀 0), 서브에이전트 기록 2개', out)
+            self.assertIn('복제 기록 제외 1개 (message.id 부분집합, 넘겨받은 서브에이전트 기록 1개)', out)
+            self.assertIn('경고: 서브에이전트 기록이 겹치지만 둘 다 셈 — proj/keeper: agent-c.jsonl ↔ agent-c.jsonl', out)
+            self.assertIn('서브 요청 4  입력 700', out)
+            with open(out_json, encoding='utf-8') as f:
+                rows = {r['session']: r for r in json.load(f)}
+            self.assertEqual(rows['keeper']['subagents'], 2)
+            self.assertEqual(rows['keeper']['subagent_input'], 700)
+
 
 class BreakdownTests(unittest.TestCase):
     def test_matches_request_ref_keep_prefix_and_repeated_and_lookalike_headings(self):
