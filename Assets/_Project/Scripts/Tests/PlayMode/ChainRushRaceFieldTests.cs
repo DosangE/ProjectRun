@@ -453,6 +453,12 @@ namespace ProtoHarness.Tests.PlayMode
         private GameObject benchStreets;
         private ChainRushHud benchMinimapHud;
         private FrameSampler benchSampler;
+        // Bench_GlQuads_BatchSplit's camera, drawer and material, owned here so TearDown removes them even after a timeout
+        // (a timed-out UnityTest is not disposed, so its finally does not run).
+        private GameObject benchProbeCamera;
+        private GameObject benchProbeDrawer;
+        private Material benchProbeMaterial;
+        private Texture2D benchProbeTexture;
         private UnityEngine.Events.UnityAction<Scene, LoadSceneMode> benchLoaded;
 
         // ① The runner held on the start line (coasting) after GO!. SKYWAY also times its ground streets on, off, off, on
@@ -599,14 +605,19 @@ namespace ProtoHarness.Tests.PlayMode
         public IEnumerator Bench_GlQuads_BatchSplit()
         {
 #if UNITY_EDITOR
-            int[] counts = { 0, 16, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 0 };
+            int[] counts = { 0, 1, 16, 17, 18, 19, 20, 35, 36, 37, 38, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 0 };
             const int Warmup = 10, Frames = 60;
             Shader shader = Shader.Find("Sprites/Default");
             Assert.That(shader, Is.Not.Null, "Sprites/Default shader not found.");
-            var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-            var cameraObject = new GameObject("GlQuadsProbeCamera");
-            var probeObject = new GameObject("GlQuadsProbe");
-            try
+            // Owned by the fixture as soon as made; BenchCleanUp (TearDown) destroys them on pass, failure or timeout.
+            // Same texture and quad size as the HUD's track dots (ChainRushHud dotMaterial: a 16 px disc, MinimapLook.TrackDot).
+            benchProbeTexture = MinimapLook.BuildDisc(16);
+            benchProbeMaterial = new Material(shader) { mainTexture = benchProbeTexture, hideFlags = HideFlags.HideAndDontSave };
+            Material material = benchProbeMaterial;
+            benchProbeCamera = new GameObject("GlQuadsProbeCamera");
+            GameObject cameraObject = benchProbeCamera;
+            benchProbeDrawer = new GameObject("GlQuadsProbe");
+            GameObject probeObject = benchProbeDrawer;
             {
                 Camera camera = cameraObject.AddComponent<Camera>();
                 camera.clearFlags = CameraClearFlags.SolidColor;
@@ -651,12 +662,6 @@ namespace ProtoHarness.Tests.PlayMode
                 foreach (string line in lines) TestContext.Out.WriteLine(line);
                 Assert.That(unfocused, Is.EqualTo(0), "The editor lost focus while sampling; numbers are not comparable.");
             }
-            finally
-            {
-                UnityEngine.Object.Destroy(probeObject);
-                UnityEngine.Object.Destroy(cameraObject);
-                UnityEngine.Object.Destroy(material);
-            }
 #else
             Assert.Fail("Race field tests require the Unity Editor.");
             yield break;
@@ -687,10 +692,10 @@ namespace ProtoHarness.Tests.PlayMode
         // Draws Quads small quads in one GL.QUADS batch per repaint, the way ChainRushHud.DrawTrackDotsGl does.
         private sealed class GlQuadsProbe : MonoBehaviour
         {
-            public Material Material;
-            public int Quads;
-            public int FramesDrawn;
-            public bool Failed;
+            public Material Material { get; set; }
+            public int Quads { get; set; }
+            public int FramesDrawn { get; set; }
+            public bool Failed { get; private set; }
 
             private void OnGUI()
             {
@@ -706,14 +711,16 @@ namespace ProtoHarness.Tests.PlayMode
                 }
                 GL.Begin(GL.QUADS);
                 GL.Color(Color.white);
-                int columns = Mathf.Max(1, Mathf.FloorToInt(width / 3f));
+                const float Size = MinimapLook.TrackDot, Step = MinimapLook.TrackDot + 1f, Half = Size * 0.5f;
+                int columns = Mathf.Max(1, Mathf.FloorToInt(width / Step));
+                int rows = Mathf.Max(1, Mathf.FloorToInt(height / Step));
                 for (int i = 0; i < Quads; i++)
                 {
-                    float x = 1.5f + (i % columns) * 3f, y = 1.5f + (i / columns % Mathf.Max(1, Mathf.FloorToInt(height / 3f))) * 3f;
-                    GL.TexCoord2(0f, 0f); GL.Vertex3(x - 1f, y - 1f, 0f);
-                    GL.TexCoord2(1f, 0f); GL.Vertex3(x + 1f, y - 1f, 0f);
-                    GL.TexCoord2(1f, 1f); GL.Vertex3(x + 1f, y + 1f, 0f);
-                    GL.TexCoord2(0f, 1f); GL.Vertex3(x - 1f, y + 1f, 0f);
+                    float x = Half + (i % columns) * Step, y = Half + (i / columns % rows) * Step;
+                    GL.TexCoord2(0f, 0f); GL.Vertex3(x - Half, y - Half, 0f);
+                    GL.TexCoord2(1f, 0f); GL.Vertex3(x + Half, y - Half, 0f);
+                    GL.TexCoord2(1f, 1f); GL.Vertex3(x + Half, y + Half, 0f);
+                    GL.TexCoord2(0f, 1f); GL.Vertex3(x - Half, y + Half, 0f);
                 }
                 GL.End();
                 GL.PopMatrix();
@@ -747,6 +754,14 @@ namespace ProtoHarness.Tests.PlayMode
             }
             finally
             {
+                if (benchProbeDrawer != null) UnityEngine.Object.Destroy(benchProbeDrawer);
+                benchProbeDrawer = null;
+                if (benchProbeCamera != null) UnityEngine.Object.Destroy(benchProbeCamera);
+                benchProbeCamera = null;
+                if (benchProbeMaterial != null) UnityEngine.Object.Destroy(benchProbeMaterial);
+                benchProbeMaterial = null;
+                if (benchProbeTexture != null) UnityEngine.Object.Destroy(benchProbeTexture);
+                benchProbeTexture = null;
                 if (benchSettings != null)
                 {
                     LobbyMenu.DefaultSettings = benchPriorSettings;
