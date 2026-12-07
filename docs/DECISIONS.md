@@ -10,6 +10,23 @@
 
 ---
 
+## 2026-12-07 · RULES 분할 2단계 — SUBAGENTS.md 2분할과 복제 기록 제외 (`docs/rules-split`)
+
+- **결정 (사용자 2026-12-07 "1~3 실행 허욧ㅇ" — 요청서 `docs/PROPOSAL_RULES_SPLIT.md` 권장값과 5절 합의 요청서)**: S1=(b) 2분할, S2=(a) `WORKTREE.md` 현행 유지, S3=(b) 엄격 부분집합 제외.
+  1. **S1=(b)**: `docs/RULES/SUBAGENTS.md` 의 §7-5 Codex·§7-6 Antigravity·교차 검토(`@fd35422` L97-L202, 106줄·17,073자)를 내용 그대로 새 파일 `docs/RULES/CROSS-REVIEW.md` 로 옮겼다. § 번호는 그대로이고 원래 자리에는 제목과 `→` 줄을 남겼다. `SUBAGENTS.md` 25,788자(202줄) → 9,271자(103줄), `CROSS-REVIEW.md` 17,851자(113줄, 머리말 포함). `CLAUDE.md` 맨 위 표는 `SUBAGENTS.md` 행을 파견·배정으로 줄이고 `CROSS-REVIEW.md` 행(Codex·Antigravity 호출·작업·교차 검토, 병합 전 리뷰 규모·독립 검토자)을 더했다(7,879 → 7,981자). §7 `→` 줄도 나눴다.
+     - 참조 경로 수정: `SUBAGENTS.md` 본문 13줄(§7-5·§7-6 참조에 `docs/RULES/CROSS-REVIEW.md` 표기, L30 "아래 §7-6" 포함), 옮긴 본문 8줄(§7-0·§7-3·§7-4 참조에 `docs/RULES/SUBAGENTS.md` 표기 — `@fd35422` L107·108·114·125·136·158·162·166), `CODEX-AGY.md` 4곳(요청서가 빠뜨린 `:25`·`:34` 포함), `WRAPPERS.md` 6줄(머리말 `:5`·`:6`, `:10`·`:24`·`:28`·`:42`), `BRANCHING.md:43`, `WORKTREE.md:57`·`:63`·`:68`, `.claude/agents/unity-architect.md:16`(→ `tools/sync-agents.ps1` 로 `.codex/agents/unity-architect.toml` 재생성), `HANDOFF.md`.
+     - 고치지 않은 것: 훅·래퍼 안내 문구(`tools/hooks/*.ps1`, `tools/sub-launch.ps1`, `tools/agy-run.ps1` 등 — `SUBAGENTS.md` 의 `→` 줄로 해석, 12-05 압축 선례), `WRAPPERS.md:3` 의 "2026-12-05 `SUBAGENTS.md` 에서 옮겼다"(그때의 사실), `docs/NEXT_REQUESTS.md:238`(허용 경로 밖 — `→` 줄로 해석), `README.md:117`(§7-1 역할·권한은 그대로 `SUBAGENTS.md`), `docs/archive/`·이 파일의 지난 항목.
+  2. **S3=(b)**: `tools/harness-cost.py` — 기간 조건을 통과한 메인 기록마다 (합성이 아닌) assistant `message.id` 집합을 만들고(`session_message_ids`), 비어 있지 않은 집합이 다른 기록 집합의 진부분집합이면 그 기록을 세션 집계에서 뺀다(`find_clone_records`). 같은 집합이면 (세션 ID, 루트 키) 순으로 가장 앞선 하나만 남기고, 상위 집합이 여럿이면 가장 큰 것을 남는 기록으로 삼는다. 뺀 기록의 서브에이전트 기록은 남는 기록에 붙여 센다(같은 파일 이름이 있으면 남는 쪽만) — 실측 쌍의 서브에이전트 기록 2개가 전신(`6c8fc3a4`) 폴더에만 있어 버리면 서브 집계가 빠지기 때문이다. `message.id` 가 없는 기록은 비교하지 않는다. 양쪽에 고유 id 가 있는 공유 쌍(진짜 분기)은 둘 다 세고 `경고:` 줄만 낸다. 뺀 건수·쌍은 요약 줄 `복제 기록 제외 N개` 에 나온다. 셸 읽기 해석 방식은 건드리지 않았다(2026-12-06 "셸 해석은 문자열 근사").
+- **이유**: 요청서 1~3절 — `SUBAGENTS.md` 는 12-05 이후 8/12세션에서 18회(통째 4회) 읽힌 가장 크고 잦은 RULES 문서이고, 파견·배정과 리뷰·교차 검토는 따로 읽히는 일이 많다. (b)는 §7-5 를 찢지 않는다. `WORKTREE.md` 는 빈도가 낮고 Orca 서브 운영 때 1·3·4·6 을 함께 읽어 나누면 왕복한다. 복제 기록은 `sessionId` 가 달라 (c)로 잡지 못한다.
+- **검토했으나 버린 대안**: S1=(a) 현행 유지, S1=(c) §7-5 "지키는 것"·MCP 를 `WRAPPERS.md` 로(판단·실행이 섞인 블록을 찢는다), S2=(b) `ORCA-SUB.md` 분리, S3=(a) 경고만, S3=(c) `sessionId` 묶기 — 요청서 3절. 뺀 기록의 서브에이전트 기록을 같이 버리기 — 실측에서 서브 기록 2개(요청 52개)가 통째로 사라져 버렸다.
+- **검증** (문서 검증 + 도구 실행, `Assets/`·`Packages/`·`ProjectSettings/` 무변경):
+  - 줄 대조(`%TEMP%\rules-split-check\compare.py`, `python -I -B`, `@fd35422` 기준): 옮긴 106줄 = `CROSS-REVIEW.md` 본문 106줄(같음 98, 참조만 수정 8, 그 밖 0), 남긴 96줄 = 새 `SUBAGENTS.md` 96줄(같음 81, 참조만 수정 13, 그 밖 2 — 제목 L1·읽는 시점 L4, 의도한 수정). 정규화 멀티셋 대조에서 누락·중복은 그 2줄뿐.
+  - `tools/sync-agents.ps1` exit 0 → `-Check` `동기화 상태: 일치` exit 0, `git diff -- .codex` 는 `unity-architect.toml` 의 그 한 줄뿐.
+  - `python -I -B tools/test_harness_cost.py` 27개 OK(기존 24 + 새 3: `find_clone_records` 부분집합·사슬·같은 집합·진짜 분기·빈 집합, `session_message_ids` 합성·id 없음·깨진 줄, CLI 제외·분기 경고·id 없는 기록·서브에이전트 이관). 기존 `test_duplicated_session_logs_count_once` 의 CLI 기대값은 이번 결정으로 바뀐 동작이라 고쳤다 — 같은 두 기록이 "읽은 세션 2/2"·"복제 기록 1" → "1/1"·`복제 기록 제외 1개`(scan 단위 단언은 그대로, 기록 사이 tool_use 중복 제거의 CLI 경로는 새 진짜 분기 테스트가 `복제 기록 1` 로 본다).
+  - 실제 실행 `python -I -B tools/harness-cost.py --all-worktrees --since 2026-12-05` exit 0: `복제 기록 제외 1개 (message.id 부분집합, 넘겨받은 서브에이전트 기록 2개)` / `main/6c8fc3a4 ⊆ main/19f9d513`, 진짜 분기 경고 0건. 같은 4개 루트를 `--root` 로 준 앞뒤 비교(`@fd35422` 판 vs 이 판, 이 세션 포함이라 실행마다 조금 자란다): 세션 14 → 13(요청 있는 것 13 → 12), 메인 요청 984 → 912, 메인 입력 190,984,671 → 177,140,750, 셸 `복제 기록` 5 → 0, `BRANCHING.md` 읽은 세션 9/13 → 8/12, `SUBAGENTS.md` 9/13 → 9/12, 서브 요청 52 그대로.
+- **남은 것**: 분할 뒤 `SUBAGENTS.md`·`CROSS-REVIEW.md` 읽기 재측정(며칠 쌓은 뒤 `--since 2026-12-08`), `WORKTREE.md` 는 Orca 서브 세션 읽기가 늘면 다시 본다, `harness-cost.py` 알려진 한계 ①②(백그라운드 `&`·하이픈 heredoc 표식)는 그대로. 병합 전 Codex 독립 검토(하네스 파일 — 구현하지 않은 모델 + 사용자 승인)는 메인이 한다.
+- **구현**: `구현: claude`(Orca 서브 세션, sparse 트리 `docs/rules-split`). `검토:` 는 병합 때 적는다.
+
 ## 2026-12-07 · `GL.QUADS` 즉시 모드는 쿼드 18개마다 draw 를 나눈다(실험 벤치) — 해상도 ABBA (`feature/perf-glquads-batch-probe`)
 
 - **결정 (사용자 2026-12-07 "진행하라" — 메인 실측 + Antigravity 조사 서브 병렬; Frame Debugger 를 사용자가 찾지 못해 "니가 해라" → "ㄱㄱ" 로 실험 벤치 추가)**: 2026-12-07 "미니맵 PALM 잔여 비용 원인 분리" 의 남은 것 "`batches` 분할 기준" 을 Frame Debugger 대신 실험 벤치로 잰다. `UnityEditorInternal.FrameDebuggerUtility` 는 `Unity_RunCommand` 에서 `CS0234`(접근 불가)였고 리플렉션도 막혀 스크립트로 읽을 수 없다.
