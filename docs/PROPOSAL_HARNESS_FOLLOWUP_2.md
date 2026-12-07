@@ -102,3 +102,69 @@ Phase 2~4 의 요청서는 앞 Phase 가 끝난 뒤 그때 코드로 다시 쓴�
   PowerShell 도구 끄기(74세션 사용), CLAUDE.md 추가 압축, Codex·agy 세션 쪽 설정, claude.ai 계정 동기화 해제,
   user 설정(~/.claude/settings.json) 변경, D6
 ```
+
+---
+
+## 4. Phase 2 합의 요청서 — ④ Codex 소진 때 agy 대체 검토
+
+> 2026-12-07 작성 (Claude 메인, 브랜치 `docs/harness-followup-2-phase2`, `dev` `058d8cf` 기준). 1-2 를 지금 코드로 다시 조사했다.
+
+### 4-1. 지금 상태 (조사 결과)
+
+- **판정하는 곳이 없다.** `tools/codex-unity.ps1:198-216` `Get-Verdict` 는 companion 종료 코드·turn status·빈 메시지만 보고 `code 13, kind 'error'` 로 묶는다. 소진인지 가르는 코드는 래퍼 4개(`codex-unity`·`codex-wait`·`agy-run`·`agent-relay`) 어디에도 없다(`quota|usage|limit|소진|exhaust` grep, `:24` 주석 "13 error or exhausted" 뿐).
+- **소진 문구는 바이너리에 있다** (설치본 `codex-cli 0.174.0`, `codex.exe` 문자열 — 실제 발생은 아직 못 봤다):
+  - `You've hit your usage limit.` 와 변형(`… Upgrade to Plus …`, `… Upgrade to Pro …`, `… Visit https://chatgpt.com/settings/usage to purchase more credits`, `… send a request to your admin`, `… for …`, `… or try again at …`)
+  - `Usage limit reached. You've reached your usage limit. Increase your limits to continue using codex.`
+  - `Your workspace is out of credits. Add credits to continue using Codex.`
+  - `Quota exceeded. Check your plan and billing details.`
+  - 오류 분류 이름: `usage_limit_exceeded`·`usageLimitExceeded`·`quota_exceeded`·`QuotaExceeded`.
+  - 소진이 **아닌** 비슷한 것: `rate_limit_exceeded`·`http_429`·`server_overloaded`·`context_window_exceeded`·`session_budget_exceeded`·spend limit 류(API 키·프로젝트·조직). 잠깐 기다리면 풀리거나 설정 문제라 대체 검토 대상이 아니다(`DECISIONS.md` 2026-12-06 "일반 오류·설정 오류" 와 같은 선).
+- **문구가 나오는 자리** (companion `1.0.6` 코드 읽기, 실행 확인 못 함): app-server 의 `error` 알림을 `lib/codex.mjs:537-539` 가 `Codex error: <message>` 진행 줄로 내보낸다 → companion stderr. `task` 의 JSON(`codex-companion.mjs:510-516`)에는 오류 문구가 없고, `adversarial-review` 의 JSON 은 `codex.stderr`(`:430-435`)에 담는다. 그러니 `codex-unity` 는 `.stderr.log`, companion 리뷰는 §7-5 "기다리기" 대로 받는 stderr 파일을 보면 된다.
+- **agy 대체 검토를 부르는 형태**는 정해져 있지 않다. 후보는 `tools/agy-run.ps1 -Role ask`(읽기 전용, 셸·MCP 닫힘, 실행 동안 모든 트리 정지)뿐이다 — Orca 서브 세션은 병렬로 일을 넘기는 용도라(`CROSS-REVIEW.md` §7-6 표) 리뷰 한 번에는 무겁다. `ask` 는 셸이 닫혀 `git diff` 를 못 돌리므로 **diff 를 지시서에 넣어야** 한다.
+
+### 4-2. 결정 질문
+
+| # | 질문 | 선택지 | 권고 |
+|---|---|---|---|
+| D7 | 소진 판정을 어디에 둘까 | (a) 새 스크립트 `tools/codex-exhausted.ps1 -Log <파일>` 하나 — `codex-unity.ps1` 이 13 일 때 부르고, companion 리뷰 stderr 에는 Claude 가 직접 부른다 (b) `codex-unity.ps1` 안에만 — 리뷰 stderr 는 사람이 읽고 판정 (c) 만들지 않음 — 규칙대로 원문을 읽고 판정 | **(a)** — 리뷰가 소진의 주 경로인데 (b) 는 그 경로를 못 덮는다. 문구 목록이 한 곳에 있어 Codex 업데이트 때 고칠 곳도 하나다 |
+| D8 | `codex-unity` 소진의 종료 코드 | (a) 13 그대로, `result.json` 에 `kind: 'exhausted'`·`exhaustedLine: <원문 줄>` 만 더한다 (b) 새 코드 14 | **(a)** — 기존 호출자·`WRAPPERS.md` 표의 13 처리(원문 보고)가 그대로 맞다. 소진이면 원문 줄이 이미 골라져 있을 뿐이다 |
+| D9 | agy 대체 검토 시범 | (a) 이 Phase 2 브랜치 자체(`구현: claude`)에 Codex 정식 리뷰와 **별도로** `agy-run -Role ask` 대체 검토를 한 번 돌려 형태를 실증한다 — 시범이라 `검토:` 로 세지 않는다 (b) 실제 소진 때까지 미룬다 | **(a)** — 소진은 언제 올지 몰라, 그때 처음 돌리면 형태 오류와 소진이 겹친다 |
+| D10 | 규칙 문서 반영 | (a) `docs/RULES/WRAPPERS.md` "codex-unity" 13 행에 `kind: exhausted` 한 줄, `docs/RULES/CROSS-REVIEW.md` §7-5 소진 항목에 "판정은 `tools/codex-exhausted.ps1`, agy 부르는 형태는 `WRAPPERS.md`" 한 줄, `WRAPPERS.md` §7-6 agy 에 대체 검토 지시서 형태(diff 동봉) (b) `DECISIONS.md` 에만 | **(a)** — 같은 규칙 한 곳 원칙: 실행 절차는 `WRAPPERS.md`, 언제 쓰나는 `CROSS-REVIEW.md` 가 원본이다. 하네스 파일이라 사용자 승인 필요 |
+
+### 4-3. 합의 요청서
+
+```
+목표:      Codex 소진을 원문 줄로 자동으로 골라내고, 소진 때 agy 대체 검토를 부르는 형태를 한 번 실증한다
+
+건드릴 것:
+  tools/codex-unity.ps1:198-216   Get-Verdict 13 경로에서 codex-exhausted.ps1 로 .stderr.log 를 보고,
+                                  맞으면 kind 'exhausted'·exhaustedLine 추가 (코드 13 유지, D8=(a))
+  tools/codex-unity.ps1:24        주석 "13 error or exhausted" 에 kind 설명
+  docs/RULES/WRAPPERS.md:24       13 행에 kind exhausted 한 줄 (D10, 하네스 파일)
+  docs/RULES/WRAPPERS.md §7-6 agy 대체 검토 지시서 형태 3~4줄 (D10)
+  docs/RULES/CROSS-REVIEW.md §7-5 "사용량·토큰 소진이면 대체 검토" 끝에 판정 도구 한 줄 (D10)
+  docs/DECISIONS.md               결정·실측 기록
+  docs/HANDOFF.md                 2절 7번 갱신
+
+새로 만들 것:
+  목적: Codex 출력 파일에서 사용량 소진 문구를 찾아 원문 줄을 돌려준다(판정 문구 목록의 단일 원본)
+  경로: tools/codex-exhausted.ps1
+  형태: PowerShell 5.1 스크립트, -Log <파일> [-Json]. 찾으면 그 줄을 출력하고 exit 0, 없으면 1, 파일 없음·읽기 실패 2.
+        문구는 4-1 의 소진 목록만(정규식 배열). rate limit·429·overloaded·context window·spend limit 은 넣지 않는다
+
+검증 방법:
+  ① codex-exhausted.ps1 를 %TEMP% 의 가짜 로그로 돌린다 — 4-1 소진 문구 각 1줄(→0, 줄 원문 일치),
+     rate limit·429·context window·spend limit 줄(→1), 빈 파일(→1), 없는 경로(→2)
+  ② codex-unity.ps1 Get-Verdict 13 경로: 가짜 companion 결과로 kind exhausted / error 가 갈리는지
+     (래퍼 전체 실행이 필요하면 2026-11-14 "Codex 샌드박스 계약" 의 가짜 재현 방식을 쓰고, 안 되면 "검증 안 됨" 으로 적는다)
+  ③ D9=(a): 이 브랜치 diff 를 넣은 지시서로 agy-run -Role ask 1회 — 종료 코드·result.json·지적 내용을 기록
+  ④ 병합 전 Codex 독립 검토(정식 검토) + 하네스 파일 사용자 승인
+
+안 하는 것:
+  실제 Codex 소진 재현(못 한다 — 첫 실제 발생 때 원문을 DECISIONS 에 덧붙인다), agent-relay·agy-run·codex-wait 판정 변경,
+  companion 플러그인 수정, 소진 시 자동 재시도·자동 전환(사람이 원문을 보고 고르는 것은 그대로), Phase 3·4
+
+배정:      전부 메인 직접 (Claude, 세션 설정). agy 는 ③ 시범 1회만
+```
+
+> **범위 축소 (2026-12-07, 사용자 "권고대로")**: Codex 1·2차 리뷰로 `codex-unity.ps1` 자동 판정(D8)은 뺐다 — `task --json` 출력에서 이 실행의 오류 줄을 특정할 수 없다. `codex-exhausted.ps1` 은 리뷰 stderr 의 **후보** 찾기 도구로만 남는다. 상세는 `docs/DECISIONS.md` 2026-12-07 "하네스 후속 2차 Phase 2".
