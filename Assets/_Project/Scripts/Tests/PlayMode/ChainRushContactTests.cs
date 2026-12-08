@@ -208,8 +208,11 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(bot.Player.IsSwinging, Is.True, "...and hooks the same pole, as a player's press on that tick does.");
         }
 
-        // A respawn ends the wait at once in the simulation (RunnerMotor.RespawnOnTrack), and the bot, reading that wait,
-        // presses on its next tick beside a pole (Phase C-2 B1: its own count used to keep it waiting through a respawn).
+        // A respawn ends the wait at once in the simulation (RunnerMotor.RespawnOnTrack). The bot keeps no wait of its own
+        // (Phase C-2 B1), so once the respawn hold is out it presses on its first controllable tick beside a pole and hooks.
+        // The hold (respawnHoldTime) outlasts the 25-tick wait in play, so this shows no gap the old count left on screen; it
+        // pins that nothing of the bot's own outlives the reset. The hold is stepped without reading the bot: a bot pressing
+        // during the hold (the motor drops it) is a pre-existing waste left to Phase C-3 (DECISIONS 2026-12-08).
         [UnityTest, Timeout(120000)]
         public IEnumerator Contact_BrokenBotSwing_RespawnEndsTheRehookWait()
         {
@@ -225,8 +228,50 @@ namespace ProtoHarness.Tests.PlayMode
             bot.Player.Step(default);
             Assert.That(bot.Player.IsRespawning, Is.True, "precondition: fell and came back.");
             Assert.That(bot.Game.Racer.HookCooldownTicks, Is.Zero, "precondition: the respawn reset the wait.");
+            int held = 0;
+            while (bot.Player.IsRespawning)
+            {
+                bot.Player.Step(default);
+                Assert.That(++held, Is.LessThan(500), "The respawn hold ends.");
+            }
             Place(bot, spot, Vector3.zero);
-            Assert.That(input.Consume().SwingPressed, Is.True, "The bot no longer waits once the respawn has reset the wait.");
+            TickInput first = input.Consume();
+            Assert.That(first.SwingPressed, Is.True, "The first controllable tick beside the pole presses.");
+            bot.Player.Step(first);
+            Assert.That(bot.Player.IsSwinging, Is.True, "...and hooks.");
+        }
+
+        // The TOW mark reads what the motor applied (RunnerMotor.AppliedCatchupShare, Phase C-2 B3, Codex 2026-12-08), not
+        // the standings' share: the share given with the throttle and while swinging even off it, none coasting off a
+        // swing and none during a respawn hold.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Catchup_AppliedShare_WithTheThrottleOrASwing_NoneCoastingOrHeldAfterARespawn()
+        {
+            yield return Load();
+            Begin();
+            ParkUnused();
+            RaceWorld runner = worlds[1];
+            const float Share = 0.1f;
+            var spot = new Vector3(3.854f, 1.05f, 140.09f);
+            Place(runner, spot, Vector3.zero);
+            runner.Player.Step(new TickInput(0f, false, false), false, Share);
+            Assert.That(runner.Player.AppliedCatchupShare, Is.EqualTo(Share), "Running with the throttle takes the share.");
+            Place(runner, spot, Vector3.zero);
+            runner.Player.Step(new TickInput(0f, false, false, coasting: true), false, Share);
+            Assert.That(runner.Player.AppliedCatchupShare, Is.Zero, "Coasting takes none.");
+
+            Place(runner, spot, Vector3.zero);
+            Assert.That(runner.Player.TryFindPole(out Vector3 pole), Is.True, "precondition: the corner pole is in reach.");
+            PoleSwing.Hook(runner.Game.Racer, runner.Player.transform.position, pole);
+            runner.Player.Step(new TickInput(0f, false, false, swingHeld: true, coasting: true), false, Share);
+            Assert.That(runner.Player.IsSwinging, Is.True, "precondition: still swinging.");
+            Assert.That(runner.Player.AppliedCatchupShare, Is.EqualTo(Share), "A swing takes the share whatever the throttle.");
+
+            Fall(runner, runner.Game.Track.Project(spot).S, Serialized(runner.Player, "respawnBackoff"));
+            runner.Player.Step(default, false, Share);
+            Assert.That(runner.Player.IsRespawning, Is.True, "precondition: fell and came back.");
+            runner.Player.Step(default, false, Share);
+            Assert.That(runner.Player.AppliedCatchupShare, Is.Zero, "A respawn hold takes none.");
         }
 
         // Hooks bot onto the STADIUM corner pole beside spot, breaks the swing with another runner, and puts the bot back
