@@ -9,6 +9,7 @@ using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Bots;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Motion;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using UnityEngine;
@@ -129,8 +130,14 @@ namespace ProtoHarness.Tests.PlayMode
                     var charged = new int[4];
                     Action<RaceCue> draftCue = value => { if (value == RaceCue.Draft) draftsStarted++; };
                     var worlds = new[] { player, field.Opponents[0], field.Opponents[1], field.Opponents[2] };
-                    int falls = 0;
-                    Action<RaceCue> cue = value => { if (value == RaceCue.Respawn) falls++; };
+                    int falls = 0, hooks = 0, boosts = 0;
+                    // Pole hooks and gauge boosts of all four (RaceCue.PoleHook, Boost): Easy uses them since Phase C-4.
+                    Action<RaceCue> cue = value =>
+                    {
+                        if (value == RaceCue.Respawn) falls++;
+                        else if (value == RaceCue.PoleHook) hooks++;
+                        else if (value == RaceCue.Boost) boosts++;
+                    };
                     for (int i = 0; i < 4; i++)
                     {
                         IInputSource source = RaceBotTests.InputFor(worlds[i], difficulty);
@@ -191,7 +198,7 @@ namespace ProtoHarness.Tests.PlayMode
                     times[seed - 1] = seconds;
                     allBreaks += breaks; allFalls += falls; allUnfinished += unfinished;
                     Append(label, track, difficulty, seed, seconds, breaks, falls, unfinished);
-                    Debug.Log($"BotBench Race {track} {difficulty} seed={seed}: ticks={player.Game.Tick}, seconds={Number(seconds)}, breaks={breaks}, falls={falls}, unfinished={unfinished}, wallMinutes={clock.Elapsed.TotalMinutes:F6}.");
+                    Debug.Log($"BotBench Race {track} {difficulty} seed={seed}: ticks={player.Game.Tick}, seconds={Number(seconds)}, breaks={breaks}, falls={falls}, unfinished={unfinished}, hooks={hooks}, boosts={boosts}, wallMinutes={clock.Elapsed.TotalMinutes:F6}.");
                 }
                 // A missing player finish makes the aggregate explicitly NA, rather than dropping the slow run.
                 bool complete = true;
@@ -491,6 +498,226 @@ namespace ProtoHarness.Tests.PlayMode
                 }
                 Assert.That(world.Game.HasFinished, Is.True, $"ShortcutBot did not finish {track}.");
                 Debug.Log($"BotDiag ShortcutBot {track}: finished={world.Game.HasFinished}, ticks={world.Game.Tick}, taken={sbot.Taken}, missed={sbot.Missed}.");
+            }
+        }
+
+        // Phase C-4 diagnosis: the same 16 races as Race_FourSeedsTwoTracks(Normal|Hard), each contact break sorted by how
+        // the broken swing began — the first hook after the same runner's previous break (a rebreak, with the gap from that
+        // break to the hook), the first hook after a respawn hold, or any other hook — to tell whether C-3's faster rehook
+        // is where its extra breaks come from (DECISIONS 2026-12-08 "Phase C-3", hypothesis).
+        [UnityTest, Explicit, Timeout(3600000)]
+        public IEnumerator Diagnose_RaceRebreaks()
+        {
+            const int Other = 0, Rebreak = 1, AfterRespawn = 2;
+            foreach (BotDifficulty difficulty in new[] { BotDifficulty.Normal, BotDifficulty.Hard })
+            {
+                foreach (string track in new[] { "SummitDrop", "Stadium" })
+                {
+                    var byOrigin = new int[3];
+                    // Rehooks after a break by the gap (25-40, 41-76, 77+ ticks), and how many of each were broken again.
+                    var rehooks = new int[3];
+                    var rebroken = new int[3];
+                    int otherPartner = 0, samePartner = 0;
+                    for (int seed = 1; seed <= 4; seed++)
+                    {
+                        RaceWorld player = null;
+                        RaceField field = null;
+                        yield return RaceBotTests.LoadRace(track, difficulty, true, seed, (w, f) => { player = w; field = f; });
+                        Assert.That(field.ContactEnabled, Is.True);
+                        field.DraftEnabled = true;
+                        field.CatchupEnabled = true;
+                        var worlds = new[] { player, field.Opponents[0], field.Opponents[1], field.Opponents[2] };
+                        for (int i = 0; i < 4; i++)
+                        {
+                            IInputSource source = RaceBotTests.InputFor(worlds[i], difficulty);
+                            worlds[i].Game.SetInputSource(source);
+                            if (source is RaceBot bot) bot.Observe(field, i);
+                        }
+                        player.Game.StartRun();
+                        var seenBreaks = new int[4];
+                        var preSwing = new int[4];
+                        var lastBreak = new[] { -1, -1, -1, -1 };
+                        var lastPartner = new[] { -1, -1, -1, -1 };
+                        var respawned = new bool[4];
+                        var origin = new int[4];
+                        var originGapBucket = new[] { -1, -1, -1, -1 };
+                        var originPartner = new[] { -1, -1, -1, -1 };
+                        for (int tick = 0; tick < TickLimit && player.Game.IsRunning; tick++)
+                        {
+                            for (int i = 0; i < 4; i++) preSwing[i] = worlds[i].Game.Racer.SwingTicks;
+                            RaceBotTests.StepField(field);
+                            Assert.That(player.Game.Tick, Is.EqualTo(tick + 1), "The field stopped before this diagnosis tick.");
+                            for (int i = 0; i < 4; i++)
+                            {
+                                RacerState r = worlds[i].Game.Racer;
+                                int now = field.ContactSwingBreaks(i);
+                                if (now > seenBreaks[i])
+                                {
+                                    int delta = now - seenBreaks[i];
+                                    seenBreaks[i] = now;
+                                    // Contact resolves after movement (RaceField.cs:218): the nearest racer after the tick is the partner.
+                                    int partner = -1;
+                                    float bestDist = float.MaxValue;
+                                    Vector3 pos = worlds[i].Player.transform.position;
+                                    for (int j = 0; j < 4; j++)
+                                    {
+                                        if (j == i) continue;
+                                        float dist = Vector3.Distance(pos, worlds[j].Player.transform.position);
+                                        if (dist < bestDist) { bestDist = dist; partner = j; }
+                                    }
+                                    byOrigin[origin[i]] += delta;
+                                    if (origin[i] == Rebreak)
+                                    {
+                                        rebroken[originGapBucket[i]] += delta;
+                                        if (partner == originPartner[i]) samePartner += delta; else otherPartner += delta;
+                                    }
+                                    string kind = origin[i] == Rebreak ? "rebreak" : origin[i] == AfterRespawn ? "afterRespawn" : "other";
+                                    Debug.Log($"BotDiag Rebreak {track} {difficulty} seed={seed} tick={tick + 1}: racer {i} broken ({kind}), partner {partner}.");
+                                    lastBreak[i] = tick + 1;
+                                    lastPartner[i] = partner;
+                                    respawned[i] = false;
+                                    origin[i] = Other;
+                                }
+                                if (r.RespawnHoldTicks > 0)
+                                {
+                                    // A fall after a break: the next hook is the respawn's, not the break's.
+                                    respawned[i] = true;
+                                    lastBreak[i] = -1;
+                                }
+                                if (r.SwingTicks > 0 && preSwing[i] == 0)
+                                {
+                                    origin[i] = Other;
+                                    if (respawned[i]) origin[i] = AfterRespawn;
+                                    else if (lastBreak[i] >= 0)
+                                    {
+                                        int gap = tick + 1 - lastBreak[i];
+                                        int bucket = gap <= 40 ? 0 : gap <= 76 ? 1 : 2;
+                                        rehooks[bucket]++;
+                                        origin[i] = Rebreak;
+                                        originGapBucket[i] = bucket;
+                                        originPartner[i] = lastPartner[i];
+                                    }
+                                    respawned[i] = false;
+                                    lastBreak[i] = -1;
+                                }
+                            }
+                            if (tick % 200 == 0) yield return null;
+                        }
+                        Assert.That(player.Game.HasFinished, Is.True, $"Diagnose_RaceRebreaks did not finish {track} {difficulty} seed={seed}.");
+                    }
+                    int total = byOrigin[Other] + byOrigin[Rebreak] + byOrigin[AfterRespawn];
+                    Debug.Log($"BotDiag RebreakSummary {track} {difficulty}: breaks={total}, rebreak={byOrigin[Rebreak]} (samePartner={samePartner}, otherPartner={otherPartner}), afterRespawn={byOrigin[AfterRespawn]}, other={byOrigin[Other]}; "
+                        + $"rehooks by gap 25-40/41-76/77+ = {rehooks[0]}/{rehooks[1]}/{rehooks[2]}, broken again {rebroken[0]}/{rebroken[1]}/{rebroken[2]}.");
+                }
+            }
+        }
+
+        // Draft pass diagnosis (user 2026-12-08, "계속 부딫히면서 추월이 안되는거같은데"): for each draft boost, the runner in
+        // line ahead as it starts, and over the boost and a second after it whether the boosted runner got ahead of it, how
+        // many contacts it began, how far it moved out beside it, and how often it came back into its line (out beyond
+        // Slipstream.HalfWidth, then within a metre while still behind) — the bot dropping its pass once out of line.
+        [UnityTest, Explicit, Timeout(3600000)]
+        public IEnumerator Diagnose_DraftPasses()
+        {
+            int window = Slipstream.BoostTicks + Ticks.FromSeconds(1f);
+            foreach (BotDifficulty difficulty in new[] { BotDifficulty.Easy, BotDifficulty.Normal, BotDifficulty.Hard })
+            {
+                foreach (string track in new[] { "SummitDrop", "Stadium" })
+                {
+                    int boosts = 0, withAhead = 0, passed = 0, contactEpisodes = 0, contacts = 0, wentWide = 0, cameBack = 0, passedAfterBack = 0;
+                    double sideSum = 0d;
+                    for (int seed = 1; seed <= 4; seed++)
+                    {
+                        RaceWorld player = null;
+                        RaceField field = null;
+                        yield return RaceBotTests.LoadRace(track, difficulty, true, seed, (w, f) => { player = w; field = f; });
+                        Assert.That(field.ContactEnabled, Is.True);
+                        field.DraftEnabled = true;
+                        field.CatchupEnabled = true;
+                        var worlds = new[] { player, field.Opponents[0], field.Opponents[1], field.Opponents[2] };
+                        for (int i = 0; i < 4; i++)
+                        {
+                            IInputSource source = RaceBotTests.InputFor(worlds[i], difficulty);
+                            worlds[i].Game.SetInputSource(source);
+                            if (source is RaceBot bot) bot.Observe(field, i);
+                        }
+                        player.Game.StartRun();
+                        var wasBoosting = new bool[4];
+                        var ahead = new[] { -1, -1, -1, -1 };
+                        var left = new int[4];
+                        var startContacts = new uint[4];
+                        var maxSide = new float[4];
+                        var wide = new bool[4];
+                        var back = new int[4];
+                        var done = new bool[4];
+                        for (int tick = 0; tick < TickLimit && player.Game.IsRunning; tick++)
+                        {
+                            RaceBotTests.StepField(field);
+                            Assert.That(player.Game.Tick, Is.EqualTo(tick + 1), "The field stopped before this diagnosis tick.");
+                            for (int i = 0; i < 4; i++)
+                            {
+                                Centerline line = worlds[i].Game.Track;
+                                line.Locate(worlds[i].Player.transform.position, out TrackCoord own, out int road);
+                                bool boosting = worlds[i].Game.Racer.DraftBoostTicks > 0;
+                                if (boosting && !wasBoosting[i])
+                                {
+                                    boosts++;
+                                    // The nearest runner ahead in line on the same road, as the draft judged it.
+                                    int best = -1;
+                                    double bestGap = double.MaxValue;
+                                    for (int j = 0; j < 4; j++)
+                                    {
+                                        if (j == i) continue;
+                                        line.Locate(worlds[j].Player.transform.position, out TrackCoord at, out int otherRoad);
+                                        if (otherRoad != road) continue;
+                                        double gap = field.Progress(j) - field.Progress(i);
+                                        if (gap < Slipstream.MinRoadGap || gap > Slipstream.Range * 2d) continue;
+                                        if (Mathf.Abs(at.D - own.D) >= Slipstream.HalfWidth) continue;
+                                        if (gap < bestGap) { bestGap = gap; best = j; }
+                                    }
+                                    if (best >= 0 && ahead[i] < 0)
+                                    {
+                                        withAhead++;
+                                        ahead[i] = best;
+                                        left[i] = window;
+                                        startContacts[i] = field.ContactSequence(i);
+                                        maxSide[i] = 0f;
+                                        wide[i] = false;
+                                        back[i] = 0;
+                                        done[i] = false;
+                                    }
+                                }
+                                wasBoosting[i] = boosting;
+                                if (ahead[i] < 0) continue;
+                                int k = ahead[i];
+                                line.Locate(worlds[k].Player.transform.position, out TrackCoord them, out int theirRoad);
+                                bool behind = field.Progress(i) < field.Progress(k);
+                                if (!behind && !done[i]) { done[i] = true; passed++; if (back[i] > 0) passedAfterBack++; }
+                                if (theirRoad == road && !done[i])
+                                {
+                                    float side = Mathf.Abs(them.D - own.D);
+                                    maxSide[i] = Mathf.Max(maxSide[i], side);
+                                    if (side >= Slipstream.HalfWidth) wide[i] = true;
+                                    else if (wide[i] && side < 1f) { back[i]++; wide[i] = false; }
+                                }
+                                if (--left[i] > 0) continue;
+                                uint began = field.ContactSequence(i) - startContacts[i];
+                                contacts += (int)began;
+                                if (began > 0) contactEpisodes++;
+                                if (maxSide[i] >= Slipstream.HalfWidth) wentWide++;
+                                if (back[i] > 0) cameBack++;
+                                sideSum += maxSide[i];
+                                Debug.Log($"BotDiag DraftPass {track} {difficulty} seed={seed} tick={tick + 1}: racer {i} behind {k}, passed={done[i]}, contacts={began}, maxSide={maxSide[i]:F2} m, cameBack={back[i]}.");
+                                ahead[i] = -1;
+                            }
+                            if (tick % 200 == 0) yield return null;
+                        }
+                        Assert.That(player.Game.HasFinished, Is.True, $"Diagnose_DraftPasses did not finish {track} {difficulty} seed={seed}.");
+                    }
+                    Debug.Log($"BotDiag DraftPassSummary {track} {difficulty}: boosts={boosts}, withRunnerAhead={withAhead}, passed={passed}, "
+                        + $"episodesWithContact={contactEpisodes}, contacts={contacts}, wentOutBeyond{Slipstream.HalfWidth:F1}m={wentWide}, cameBackIntoLine={cameBack}, "
+                        + $"passedAfterComingBack={passedAfterBack}, meanMaxSide={(withAhead > 0 ? sideSum / withAhead : 0d):F2} m.");
+                }
             }
         }
 

@@ -10,6 +10,75 @@
 
 ---
 
+## 2026-12-08 · 봇 드래프트 추월 개선 — 부스트·직선 전용 추월 래치와 전 난이도 드래프트 추월 (`feature/bot-followup-phase-c4`)
+
+- **결정 (사용자 2026-12-08 "봇 전체적으로 드래프트 사용하며 추월을 하는 것을 잘 쓰게", "뒷러너가 드래프트를 받으면 옆으로 비켜 추월하게" → 합의 요청서 "해봐" → 후속 조정·최종 수용 "권장대로")**:
+  - `Bots/RaceBot.cs` (`PassAhead`·`KeepPassing`): 드래프트 부스트 중 직선(`boosting && frame.Curvature == 0f`)에서 추월을 시작하면 대상 러너(`passTarget`)와 비킨 방향(`passSign`)을 래치해, 앞 러너를 `PassClearGap`(2 m) 앞설 때까지 유지한다(곡선 진입·부스트 종료·`Slipstream.MaxRoadGap` 이탈·다른 도로·리스폰 시 해제). 기존 코너 훅 보류(`!passing`)는 유지한다.
+  - `Bots/BotTuning.cs`: `Easy` 에 `draftPass: true, passLookAhead: 12f` 를 켜고, `Normal` 의 `passLookAhead` 를 `8 → 12f` 로 확장(`Hard` 는 `14f` 유지).
+  - 테스트·진단: `RaceBotTests.DraftPass_OutBesideTheRunnerItIsPassing_KeepsOutUntilAhead`(옆으로 비킨 뒤에도 앞지를 때까지 안쪽으로 복귀하지 않고, 3 m 앞서면 해제됨을 단언), `BotLapBenchTests.Diagnose_DraftPasses`(`Explicit`, 트랙·난이도별 추월 성공·접촉 부스트·라인 복귀 진단).
+- **이유**: 기존 `PassAhead` 는 매 틱 `Slipstream.HalfWidth` 안에 있는 앞 러너만 새로 골라, 옆으로 비켜난 직후 대상이 사라져 다시 안쪽(앞 러너 뒤)으로 복귀하는 문제가 있었다(`Diagnose_DraftPasses`: 옆으로 빠진 봇의 27~44%가 라인 복귀). 래치를 부스트·직선으로 한정하면 직선 추월을 끝까지 밀어주면서 곡선 코너 스윙을 방해하지 않는다.
+- **검토했으나 버린 대안** (`docs/BOT_TUNING_LOG.tsv` 회차 32 채택 전 5회 실측, 모두 `6000.3.25f1`·`tools/test-runs.ps1 -Record`):
+  - **1차(`06:04:16Z`, Claude)**: 부스트 종료 후 `PassHoldTicks`(1 s) 유지 + 곡선에서도 래치 유지 + `!passing` → Normal STADIUM `65.59 s`(+3.13 s), Normal SUMMIT seed 2 추락 1로 기준 미달.
+  - **2차(`06:20:09Z`)**: `PassHoldTicks` 제거 + 추월 중 곡선 코너 훅 허용(`!passing || frame.Curvature != 0f`) → Easy·Normal·Hard 모두 `InsideLine == true` 라 사실상 `!passing` 이 꺼져 곡선에서 같은 봉에 걸며 끊김 폭증(Normal `19→63`, Hard SUMMIT `76`), Hard SUMMIT `67.44 s`(+0.82 s)·Normal STADIUM `63.03 s`(+0.57 s) 미달.
+  - **3차(`06:30:38Z`)**: 부스트 중만 래치 + `!passing` 유지(곡선에서도 래치 유지) → Hard STADIUM `57.43 s`(−0.49 s)이나 Normal STADIUM `64.59 s`(+2.13 s)·Hard SUMMIT `67.45 s`(+0.83 s) 미달.
+  - **4차(`06:41:58Z`)**: 직선 전용 래치 + `Normal.passLookAhead: 8f` 원복 → Hard `65.49 / 58.01 s` 통과, 그러나 Normal SUMMIT `84.69 s`(+7.03 s, seed 2~4 지름길 누락) 미달.
+  - **5차(`06:51:21Z`)**: 직선 전용 래치 + 지름길 진입 15 m 앞 추월 보류(`ShortcutPassClearance`) + `Normal.passLookAhead: 12f` → 임시 진단(`Diagnose_NormalSummitShortcut`)으로 확인한 결과, 지름길 앞 추월 해제로 뒤따른 드래프트 부스트 봇(`R3`, `db=67`)이 선두(`R0`) 뒤를 받아 `S=1225.40` 지름길 스윙을 끊어 버림(`hc=25`) → `ShortcutPassClearance` 제거.
+- **최종 채택 결과** (`07:03:20Z`, `docs/BOT_TUNING_LOG.tsv` 회차 32):
+  - Hard SUMMIT `65.49 s`(회차 28 `66.62` 대비 **−1.13 s**, worst `66.96`)·STADIUM `58.01 s`(+0.09 s), Normal SUMMIT `77.97 s`(+0.31 s)·STADIUM `63.12 s`(+0.66 s, 기준 `+0.50 s` 대비 `+0.16 s` 초과 — 사용자 수용), Easy SUMMIT `91.18 s`·STADIUM `69.59 s`(−1.41 s).
+  - 추락 전 난이도 **0**, 끊김 Easy `90→33`(−63%)·Normal `36→33`·Hard `57→79`.
+  - `Diagnose_DraftPasses`(SUMMIT / STADIUM): 추월 성공 Easy `18/44% → 60.0/72.7%`, Normal `61.7/64.1%`, Hard `51.9/70.0%`; 접촉 부스트 Easy `73/77% → 40.0/33.8%`, Normal `51/45% → 41.5/44.9%`, Hard `58/53% → 50.6/33.9%`.
+- **검증** (에디터 `6000.3.25f1`, 모두 `tools/test-runs.ps1 -Record`):
+  - 고치기 전 실패(`2026-12-08T06:01:31Z`): `DraftPass_OutBesideTheRunnerItIsPassing_KeepsOutUntilAhead` 실패(`kept 0.4, fresh 0.4`) → 고친 뒤 통과.
+  - 컴파일 `AssetDatabase.Refresh()` 성공, Console `Error` 0.
+  - EditMode 전체(`07:09:27Z`, 리뷰 반영 후 `13:07:02Z`): `testcasecount=547 result=Passed passed=547 failed=0`.
+  - PlayMode 영향 범위(`select-tests.ps1` 목록, `!Device,!NetEndReplay,!^Lap$`): 리뷰 전 7클래스+`Replay_BotRace`+지문(`07:11:01Z`) `testcasecount=201 result=Passed passed=180 failed=0 skipped=21`, 리뷰 반영(`RaceField.cs` 포함) 후 17클래스+지문(`13:09:33Z`) `testcasecount=293 result=Passed passed=272 failed=0 skipped=21`(건너뜀 21건은 `[Explicit]` 벤치; 새 테스트 `DraftPass_TargetRespawnsWhilePassing_DropsLatchAndDoesNotReacquire` 통과). 서킷 지문 `0x1E5504DE6FBF58B6` 불변. Lap 제외 근거: 변경은 봇 추월(`RaceBot`·`BotTuning`)과 봇 관측 스냅샷(`RaceField.ObservedActive`)뿐이고 Lap 런은 `RaceMode.Single`.
+- **교차 검토 (`codex --sandbox read-only review --base dev`, 세션 `01a255bc-70a1-71d3-b923-2c86d9a0b63f`)**:
+  - 반영 2건(런타임): ① `[P2]` `RaceField.ObservedActive(int)`(`CanDraft` 스냅샷)를 추가해 `RaceBot.PassAhead`·`KeepPassing` 이 리스폰·결승 러너를 래치 유지·재획득하지 않게 수정 + `RaceBotTests.DraftPass_TargetRespawnsWhilePassing_DropsLatchAndDoesNotReacquire` 추가 ② `[P3]` `PassAhead` 에서 `!boosting && DraftChargeTicks == 0` 조기 반환과 래치 해제를 `track.Locate` 위로 이동.
+  - 보류 4건(`[Explicit]` 진단 전용 `BotLapBenchTests.cs`, 런타임·게이트 영향 없음): `Diagnose_DraftPasses` 부스트 시작 스냅샷 기준(`:665-676`)·미완료 창 분리(`:715-719`), `Diagnose_RaceRebreaks` 훅 틱 즉시 끊김 `PoleHook` 집계(`:587-595`)·최근접 러너 접촉 상대 표기(`:558-566`).
+- **검증 안 됨**: 사용자 실제 플레이(추월 장면·Easy 2인 붙음), 리뷰 반영 커밋 재리뷰(선택).
+- **남은 것**: `dev` 병합(사용자 지시 후), 사용자 플레이 확인, 위 `[Explicit]` 진단 4건 보강(다음 봇 진단 시).
+- **구현**: `구현: claude, antigravity` (초안·테스트·진단 Claude `1e42205`, 직선 전용 래치 수정·측정·Codex 리뷰 반영·검증 Antigravity).
+
+## 2026-12-08 · 봇전 Easy 를 `RaceBot` 프리셋으로 — 코너 스윙·부스터를 약하게 쓴다 (`feature/bot-followup-phase-c4`)
+
+- **결정 (사용자 2026-12-08 "easy 봇에대해 다들 너무 뭉쳐다니고 부스트와 스윙도 한번도 안쓰니까 쉬워도 너무 쉬운것같다" → 합의 요청서 E1=(a)·E2=(a)·E3=(b) "ㄱㄱ")**:
+  - 봇전 Easy 상대를 `CircuitBot` 대신 `RaceBot(BotTuning.Easy)` 로(`Flow/RaceAssembler.cs` 상대 입력). `CircuitBot` 은 테스트·서킷 지문의 고정 봇으로 그대로 둔다(2026-11-15 "MP2 ④" 의 "쉬움 = `CircuitBot` 그대로" 를 봇전에서만 바꿈).
+  - `BotTuning.Easy` = `cornerSwing`·`insideLine`(곡선에서만 스윙)·`swingCooldownTicks: 200`·`booster`·`boosterStraight: 140`. 지름길·드래프트 추월·`HoldThroughCorner` 는 끔. 목표는 혼자 런이 Normal 의 1.12~1.15배(E2).
+  - E3 뭉침 해소(자리별 성향 차이)는 이번에 하지 않음 — 기술이 켜져 흩어지는지 플레이로 다시 본다.
+- **튜닝** (`docs/BOT_TUNING_LOG.tsv` 회차 29~31, 모두 `BotLapBenchTests.Solo_FiveTracks(Easy)`·`Race_FourSeedsTwoTracks(Easy)`, 벤치 레이스 줄에 `hooks`·`boosts`(`RaceCue.PoleHook`·`Boost`) 수를 더했다):
+  - 회차 29 (E1, `insideLine` 끔·쿨타임 150): 폐기 — `RaceBot.cs:168` 이 `InsideLine` 없이는 직선 봉에도 걸어 SUMMIT 레이스마다 추락 4·끊김 127(STADIUM 79), Solo SUMMIT 추락 1(2026-11-15 회차 20 직선 스윙과 같은 증상).
+  - 회차 30 (E2, `insideLine` 켬): Solo 비율 1.054/1.075/1.242/1.088/1.168(STADIUM/SKYWAY/FINGER/PALM/SUMMIT, 평균 1.125), 끊김 83, 추락 0.
+  - **회차 31 (E3, 쿨타임 200) 채택**: Solo `73.14/147.06/142.28/160.40/95.86 s` = Normal 대비 `1.097/1.083/1.242/1.117/1.175`(평균 1.143). Race SUMMIT 중앙 `90.17`(최악 `91.26`)·STADIUM `71.00`(`71.86`), 끊김 `90`(SUMMIT 41·STADIUM 49), 추락 0, 레이스당 훅 39~62·부스트 11~17(전 Easy 는 둘 다 0, Solo `86.70/170.80/159.36/186.34/100.68`, Race SUMMIT `96.20`·STADIUM `82.71`). FINGER 가 1.24 로 가장 느린 것은 지름길을 쓰지 않아서(가설 — Normal·Hard 만 `ShortcutSwing`).
+- **테스트 기대 변경 (의도한 동작 변경)**: `RaceBotTests.Lobby_ChosenDifficulty_ReachesAllOpponentInputs` 와 `ChainRushBotRaceTests.Lobby_BotsThroughSharedPages_*` 가 Easy 상대를 `RaceBot`·`BotTuning.Easy` 로 단언. `RaceBotTests.InputFor(Easy)` 는 `RaceBot(BotTuning.Easy)`(새 `Preset` 헬퍼), `AllTechniquesOff_*` 는 `CircuitBot` 을 직접 만든다(비교 대상 불변). `BotTuningTests` 에 `Easy.Validate()`.
+- **검증** (에디터 `6000.3.25f1`, 모두 `tools/test-runs.ps1 -Record`):
+  - 고치기 전 실패(프리셋·테스트만, `RaceAssembler` 전, `2026-12-08T05:28:00Z`): `testcasecount=2 result=Failed(Child) passed=0 failed=2` — 둘 다 `Expected: <ProtoHarness.ChainRush.Bots.RaceBot> But was: <ProtoHarness.ChainRush.Bots.CircuitBot>`.
+  - 컴파일 `Tundra build success (2.33 seconds)`(RaceAssembler)·`(2.27 seconds)`(회차 31 값), Console `Error` 0.
+  - PlayMode (`select-tests.ps1` 목록 그대로: `ChainRushBotRaceTests`·`ChainRushContactTests`·`ChainRushDraftTests`·`ChainRushFlowTests`·`ChainRushProfileTests`·`ChainRushRaceFieldTests`·`RaceBotTests`·`Replay_BotRace`·서킷 지문, `!Device,!NetEndReplay,!^Lap$`, `05:39:27Z`): `testcasecount=200 result=Passed passed=179 failed=0 skipped=21`(건너뜀은 `[Explicit]` 벤치). 서킷 지문 `0x1E5504DE6FBF58B6` 불변. Lap 제외 근거: 바뀐 것은 봇전 상대 입력 선택뿐이고 Lap 런은 `RaceMode.Single`(`ChainRushFlowTests.cs:2888-2889`).
+  - EditMode 전체(`05:47:30Z`): `testcasecount=547 result=Passed passed=547 failed=0`.
+- **검증 안 됨**: 사용자 플레이(뭉침이 풀렸는지·체감 난이도·Easy 끊김 90 이 Normal 36 보다 많은 것이 거슬리는지), Easy 끊김이 많은 원인(같은 속도의 세 봇이 붙어 달림 — 가설).
+- **남은 것**: 플레이 확인 뒤 뭉침이 남으면 자리별 성향 차이(E3-a, Normal·Hard 포함 봇 성향 작업), FINGER Easy 1.24(지름길 미사용).
+- **구현**: `구현: claude`(메인 트리).
+
+## 2026-12-08 · 봇전 후속 Phase C-4 — C-3 끊김 증가 원인 분리(진단만): "빨리 다시 건 봇이 다시 끊김" 가설은 지지되지 않음 (`feature/bot-followup-phase-c4`)
+
+- **한 것 (사용자 2026-12-08 "ㄱㄱ" — 진단만, 튜닝 없음)**: `BotLapBenchTests.Diagnose_RaceRebreaks`(`[Explicit]`, 벤치 `Race_FourSeedsTwoTracks` 와 같은 16레이스·드래프트/견인 켬)를 더했다. 끊김마다 끊긴 스윙이 어떻게 시작됐는지로 나눈다 — **재끊김**(같은 러너의 직전 끊김 뒤 첫 훅, 끊김→훅 간격과 직전 상대를 함께 봄)·**리스폰 직후**(리스폰 대기 뒤 첫 훅)·**그 밖**. 같은 진단을 C-3 코드와 C-2 `RaceBot.cs`(`149317e`, 실행 동안만 작업 트리에서 바꿨다가 `git checkout HEAD -- <그 파일>` 로 되돌림)로 한 번씩 돌렸다. 런타임 코드 변경 없음.
+- **결과** (에디터 `6000.3.25f1`; 두 실행 모두 합계가 벤치 회차 27(C-2: 28·54)·28(C-3: 36·57)과 같다 — 같은 레이스를 쟀다):
+
+  | 난이도 | 판 | 끊김 | 재끊김 (같은 상대) | 리스폰 직후 | 그 밖 | 끊김 뒤 재훅 간격 25-40 / 41-76 / 77+ | 그중 다시 끊김 |
+  |---|---|---|---|---|---|---|---|
+  | Normal | C-2 | 28 | 3 (1) | 0 | 25 | 0 / 0 / 26 | 0 / 0 / 3 |
+  | Normal | C-3 | 36 | 6 (5) | 0 | 30 | 8 / 1 / 25 | 2 / 0 / 4 |
+  | Hard | C-2 | 54 | 14 (11) | 0 | 40 | 0 / 0 / 52 | 0 / 0 / 14 |
+  | Hard | C-3 | 57 | 6 (5) | 0 | 51 | 21 / 10 / 23 | 4 / 0 / 2 |
+
+  트랙별 원문(C-3 / C-2): SUMMIT Normal `20 = 재 5 + 그 밖 15` / `15 = 2 + 13`, STADIUM Normal `16 = 1 + 15` / `13 = 1 + 12`, SUMMIT Hard `42 = 1 + 41` / `41 = 13 + 28`, STADIUM Hard `15 = 5 + 10` / `13 = 1 + 12`.
+- **판정**: 가설("빨리 다시 건 봇이 다시 붙어 끊긴다")은 **지지되지 않는다**. ① 재끊김 합계는 C-2 `17` → C-3 `12` 로 오히려 줄었고, 늘어난 몫(+11)은 모두 **그 밖**(`65→81`, +16)에 있다. ② 빠른 재훅(25-40틱) 29번 중 다시 끊긴 것은 6번(21%)으로, C-2 의 77틱 이상 재훅 78번 중 17번(22%)과 비율이 같다 — 빨리 걸어서 더 잘 끊기지는 않는다. ③ 리스폰 직후 끊김은 두 판 모두 0이라 C-3 ②(리스폰 대기 중 누름 없음)는 끊김 수와 무관하다. 남는 설명(측정 안 함, 가설): 봇이 끊긴 뒤 75~100틱을 쉬지 않고 더 자주 스윙해 스윙 노출이 늘었거나, 봇 동작이 바뀌어 레이스 전개가 갈라진 우연 몫(시드 4개·트랙 2개라 ±수 건은 잡음 안에 있을 수 있다 — SUMMIT Hard 처럼 같은 합계 안에서 종류가 크게 바뀐 칸이 그 예).
+- **검증**: 컴파일 `Tundra build success (4.71 seconds)`(진단 추가)·`(2.22 seconds)`(C-2 판)·`(2.29 seconds)`(C-3 로 되돌림), Console `Error` 0. PlayMode `testNames=…BotLapBenchTests.Diagnose_RaceRebreaks`: C-3 `2026-12-08T05:02:03Z` `testcasecount=1 result=Passed passed=1 failed=0`(59.6 s), C-2 `05:04:38Z` 같은 값(67.5 s). 둘 다 `tools/test-runs.ps1 -Record` — C-2 기록의 기준 해시는 되돌린 뒤 찍혀 C-3 작업 트리를 가리킨다(실행 때 코드는 위 `149317e` 판).
+- **검증 안 됨**: 스윙 횟수당 끊김(노출 정규화), 시드를 늘린 잡음 폭 — 위 플레이 확인으로 열지 않기로 했다.
+- **사용자 플레이 확인 (2026-12-08, "모두 문제 없었다")**: C-2 B3·C-3 ③ 의 TOW 화면 — 체크리스트 T1~T8(뒤처지면 켜짐·더 뒤처지면 막대 증가·8 m 안에서 깜빡임 없이 꺼짐·가속 놓기/후진에 꺼짐·패드 위 꺼짐·그래플/스윙 중 켜짐·리스폰 대기 중 꺼짐·색 구분) 모두 문제 없음. 위치는 "우측 하단 속도 게이지 바 아래에 따로 보인다", 드래프트는 따로 칸 없이 바람 가르는 효과만 있어 섞이지 않는다. 끊김 체감 B1(끊김이 거슬리는가)·B2(0.5 s 뒤 재훅이 어색한가)도 "따로 문제없어 보였다" — C-3 끊김 증가는 플레이에서 문제되지 않는다.
+- **남은 것**: 끊김 증가는 원인이 재훅 속도가 아니고 플레이에서도 거슬리지 않아 "끊긴 뒤 짧은 쿨타임 튜닝"(C-3 대안 (c))과 스윙당 끊김 측정은 열지 않는다(다음 봇 튜닝에서 끊김 수를 기준으로 쓸 때 시드 잡음 폭부터 잰다). `SUMMIT Hard` `draftBoost` 끊김 완화·난이도 폭/봇 성향, 드래프트 수치·소리·시각 확인은 그대로.
+- **구현**: `구현: claude`(메인 트리).
+
 ## 2026-12-08 · UI·이펙트 Phase B(타이틀 오른쪽 러너 그림·색 전환) 요청서 작성 (`docs/proposal-title-runner`)
 
 - **결정**: `docs/PROPOSAL_UI_VISUAL_FIXES.md` Phase B(U4)에서 분리된 타이틀 오른쪽 러너 그림·색 전환 구현 요청서 초안 `docs/PROPOSAL_UI_TITLE_RUNNER.md` 를 `dev` `f4c466da4fa4828bf99efcb57d2ccec7bd9a4f0c` 코드 근거로 작성했다(구현 승인 아님).

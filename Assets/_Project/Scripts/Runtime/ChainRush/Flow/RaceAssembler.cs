@@ -308,11 +308,11 @@ namespace ProtoHarness.ChainRush.Flow
                     yield break;
                 }
                 worlds.Add(world);
-                if (setup.Difficulty == BotDifficulty.Easy)
-                    inputs.Add(new CircuitBot(world.Game, world.Player, world.Grapple, world.Circuit));
-                else
-                    inputs.Add(new RaceBot(world.Game, world.Player, world.Grapple, world.Circuit,
-                        setup.Difficulty == BotDifficulty.Normal ? BotTuning.Normal : BotTuning.Hard));
+                // Every difficulty is a RaceBot preset; Easy was CircuitBot (no technique at all) until Phase C-4 (user
+                // 2026-12-08). CircuitBot stays the fixed bot of the tests and the circuit fingerprint.
+                inputs.Add(new RaceBot(world.Game, world.Player, world.Grapple, world.Circuit,
+                    setup.Difficulty == BotDifficulty.Easy ? BotTuning.Easy
+                    : setup.Difficulty == BotDifficulty.Normal ? BotTuning.Normal : BotTuning.Hard));
             }
             if (setup.Mode == RaceMode.Bots)
             {

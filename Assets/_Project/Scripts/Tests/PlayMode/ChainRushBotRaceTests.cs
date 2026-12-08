@@ -167,7 +167,9 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(Field.RacerCount, Is.EqualTo(4));
             for (int i = 0; i < 3; i++)
             {
-                Assert.That(Field.OpponentInput(i), Is.TypeOf<CircuitBot>());
+                // The lobby's default difficulty, Easy, is a RaceBot preset since Phase C-4 (user 2026-12-08).
+                Assert.That(Field.OpponentInput(i), Is.TypeOf<RaceBot>());
+                Assert.That(((RaceBot)Field.OpponentInput(i)).Tuning, Is.EqualTo(BotTuning.Easy));
                 // The source the opponent's game really steps on, not only the one the field was handed (review 2026-11-13).
                 Assert.That(Field.Opponents[i].Game.InputSource, Is.SameAs(Field.OpponentInput(i)), $"opponent {i}");
                 Assert.That(Field.Opponents[i].Player.Profile, Is.SameAs(first.Opponent(i)));

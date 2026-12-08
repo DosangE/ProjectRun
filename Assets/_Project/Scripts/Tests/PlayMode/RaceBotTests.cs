@@ -65,7 +65,8 @@ namespace ProtoHarness.Tests.PlayMode
         {
             RaceWorld world = null;
             yield return LoadRace("Stadium", BotDifficulty.Easy, false, 1, (w, _) => world = w);
-            IInputSource easy = InputFor(world, BotDifficulty.Easy);
+            // CircuitBot itself, not InputFor(Easy): Easy is a RaceBot preset since Phase C-4.
+            IInputSource easy = new CircuitBot(world.Game, world.Player, world.Grapple, world.Circuit);
             var bot = new RaceBot(world.Game, world.Player, world.Grapple, world.Circuit, BotTuning.CircuitEquivalent);
             world.Game.SetInputSource(easy);
             world.Game.StartRun();
@@ -164,12 +165,9 @@ namespace ProtoHarness.Tests.PlayMode
             {
                 IInputSource source = field.OpponentInput(i);
                 Assert.That(field.Opponents[i].Game.InputSource, Is.SameAs(source));
-                if (difficulty == BotDifficulty.Easy) Assert.That(source, Is.TypeOf<CircuitBot>());
-                else
-                {
-                    Assert.That(source, Is.TypeOf<RaceBot>());
-                    Assert.That(((RaceBot)source).Tuning, Is.EqualTo(difficulty == BotDifficulty.Normal ? BotTuning.Normal : BotTuning.Hard));
-                }
+                // Easy too is a RaceBot since Phase C-4 (user 2026-12-08); CircuitBot stays the tests' fixed bot only.
+                Assert.That(source, Is.TypeOf<RaceBot>());
+                Assert.That(((RaceBot)source).Tuning, Is.EqualTo(Preset(difficulty)));
             }
 #else
             Assert.Fail("RaceBot tests require the Unity Editor.");
@@ -282,6 +280,54 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(pass - plain, Is.EqualTo(-Mathf.Sign(aheadSide)).Within(0.9f), "It steers away from the runner ahead.");
             worlds[1].Game.Racer.DraftBoostTicks = 0;
             Assert.That(PassSteer(worlds[1], field, out plain), Is.EqualTo(plain), "Without a draft it keeps its line.");
+        }
+
+        // Out beside the runner it is passing (user 2026-12-08, "뒷러너가 드래프트를 받으면 옆으로 비켜 추월하게"): 2 m to its left
+        // and 3 m behind it is no longer in line, and a bot choosing afresh would head back to the centreline into it; the
+        // bot that started the pass keeps out until it is ahead, then lets go.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator DraftPass_OutBesideTheRunnerItIsPassing_KeepsOutUntilAhead()
+        {
+            RaceWorld[] worlds = null;
+            RaceField field = null;
+            yield return LoadStraight((w, f) => { worlds = w; field = f; });
+            var passer = new RaceBot(worlds[1].Game, worlds[1].Player, worlds[1].Grapple, worlds[1].Circuit, new BotTuning(4.5d, draftPass: true));
+            passer.Observe(field, 1);
+            InLine(worlds, field, 0.5f, 5f, 1f);
+            worlds[1].Game.Racer.DraftBoostTicks = 10;
+            Assert.That(passer.Consume().Steer, Is.LessThan(-0.1f), "precondition: the pass starts, out to the left.");
+            InLine(worlds, field, 0.5f, 3f, 1f, ownSide: -2f);
+            worlds[1].Game.Racer.DraftBoostTicks = 10;
+            float fresh = PassSteer(worlds[1], field, out float plain);
+            Assert.That(fresh, Is.EqualTo(plain), "precondition: out of line, a bot choosing afresh sees no runner to pass.");
+            Assert.That(plain, Is.GreaterThan(0.1f), "precondition: it heads back right, to the centreline and the runner.");
+            float kept = passer.Consume().Steer;
+            Assert.That(kept, Is.LessThan(plain - 0.1f), $"The passing bot keeps out beside the runner: kept {kept}, fresh {plain}.");
+            InLine(worlds, field, 0.5f, -3f, 1f, ownSide: -2f);
+            worlds[1].Game.Racer.DraftBoostTicks = 10;
+            PassSteer(worlds[1], field, out plain);
+            Assert.That(passer.Consume().Steer, Is.EqualTo(plain), "3 m ahead of it, it lets go and keeps its own line.");
+        }
+
+        // Codex review P2 (2026-12-08): if the latched target begins respawning while the bot is still boosting on the
+        // same straight, the bot drops the latch and does not immediately reacquire the respawning runner.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator DraftPass_TargetRespawnsWhilePassing_DropsLatchAndDoesNotReacquire()
+        {
+            RaceWorld[] worlds = null;
+            RaceField field = null;
+            yield return LoadStraight((w, f) => { worlds = w; field = f; });
+            var passer = new RaceBot(worlds[1].Game, worlds[1].Player, worlds[1].Grapple, worlds[1].Circuit, new BotTuning(4.5d, draftPass: true));
+            passer.Observe(field, 1);
+            InLine(worlds, field, 0.5f, 5f, 1f);
+            worlds[1].Game.Racer.DraftBoostTicks = 10;
+            Assert.That(passer.Consume().Steer, Is.LessThan(-0.1f), "precondition: the pass starts, out to the left.");
+            worlds[0].Game.Racer.RespawnHoldTicks = 25;
+            InLine(worlds, field, 0.5f, 3f, 1f, ownSide: 0f);
+            Assert.That(field.ObservedActive(0), Is.False, "precondition: respawning runner is inactive in the snapshot.");
+            worlds[1].Game.Racer.DraftBoostTicks = 10;
+            PassSteer(worlds[1], field, out float plain);
+            Assert.That(passer.Consume().Steer, Is.EqualTo(plain), "Drops the latched pass and does not reacquire the respawning runner.");
         }
 
         [UnityTest, Timeout(120000)]
@@ -575,9 +621,12 @@ namespace ProtoHarness.Tests.PlayMode
 
         internal static void StepField(RaceField field) => FieldTick.Invoke(field, null);
 
-        internal static IInputSource InputFor(RaceWorld world, BotDifficulty difficulty) => difficulty == BotDifficulty.Easy
-            ? (IInputSource)new CircuitBot(world.Game, world.Player, world.Grapple, world.Circuit)
-            : new RaceBot(world.Game, world.Player, world.Grapple, world.Circuit, difficulty == BotDifficulty.Normal ? BotTuning.Normal : BotTuning.Hard);
+        // The input a bot race gives an opponent of this difficulty (RaceAssembler).
+        internal static IInputSource InputFor(RaceWorld world, BotDifficulty difficulty) =>
+            new RaceBot(world.Game, world.Player, world.Grapple, world.Circuit, Preset(difficulty));
+
+        internal static BotTuning Preset(BotDifficulty difficulty) =>
+            difficulty == BotDifficulty.Easy ? BotTuning.Easy : difficulty == BotDifficulty.Normal ? BotTuning.Normal : BotTuning.Hard;
 
         internal static IEnumerator LoadRace(string track, BotDifficulty difficulty, bool field, int seed, Action<RaceWorld, RaceField> done)
         {

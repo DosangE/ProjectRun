@@ -37,6 +37,7 @@ namespace ProtoHarness.ChainRush.Race
         private Vector3[] contactChanges;
         private Vector3[] contactWallNormals;
         private Vector3[] observedPositions, observedVelocities;
+        private bool[] observedActive;
         private int[] contactSwingBreaks;
         // Presentation only (RunnerAnimation's bump): never in RacerState, a snapshot or the contact solve.
         private int[] contactRacers;
@@ -65,6 +66,7 @@ namespace ProtoHarness.ChainRush.Race
         public int ObservedRacerCount => observationReady ? RacerCount : 0;
         public Vector3 ObservedPosition(int racer) => observedPositions[CheckedObservation(racer)];
         public Vector3 ObservedVelocity(int racer) => observedVelocities[CheckedObservation(racer)];
+        public bool ObservedActive(int racer) => observedActive[CheckedObservation(racer)];
         public int ContactSwingBreaks(int racer) => contactSwingBreaks[Checked(racer)];
         // Counts the contacts with other runners that began for this racer: one more on a tick on which the solve moved
         // it or changed its velocity after a tick on which it did not, so a shove counts once however long the runners
@@ -153,6 +155,7 @@ namespace ProtoHarness.ChainRush.Race
             contactWallNormals = new Vector3[RacerCount];
             observedPositions = new Vector3[RacerCount];
             observedVelocities = new Vector3[RacerCount];
+            observedActive = new bool[RacerCount];
             spots = new Slipstream.Spot[RacerCount];
             behind = new bool[RacerCount];
             catchups = new float[RacerCount];
@@ -212,6 +215,7 @@ namespace ProtoHarness.ChainRush.Race
                 {
                     observedPositions[i] = games[i].Player.transform.position;
                     observedVelocities[i] = games[i].Player.Velocity;
+                    observedActive[i] = CanDraft(i);
                 }
                 observationReady = true;
                 FindDrafts();
