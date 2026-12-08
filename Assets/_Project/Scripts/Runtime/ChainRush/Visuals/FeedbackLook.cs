@@ -165,6 +165,12 @@ namespace ProtoHarness.ChainRush.Visuals
         public const float DraftPulseLayerHeight = 28f / DraftPulseLayers;
         public static readonly Color DraftBlue = new Color(96f / 255f, 168f / 255f, 1f);
         public static readonly Color BoostZoneGreen = new Color(0.1f, 0.85f, 0.2f);
+        // A bot race's catch-up pull (Motion.Catchup, Phase C-2 B3): a small "TOW" mark under the speed marks with a bar as
+        // full as the pull is of Catchup.MaxShare. It fades in and out by CatchupFade a second, so a gap hovering at
+        // Catchup.NoneWithin does not blink it. Pink, apart from the speed's mint and the draft's blue.
+        public static readonly Color CatchupPink = new Color(1f, 0.55f, 0.78f);
+        public const float CatchupFade = 4f;
+        public const float CatchupBarWidth = 200f;
 
         // How open the parting air is at this charge (0 to 1) or under the boost, before it is smoothed: faint from the first
         // tick behind another, so the player knows at once.

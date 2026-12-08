@@ -35,7 +35,6 @@ namespace ProtoHarness.ChainRush.Bots
         public bool HoldThroughCorner { get; } // Keeps a corner swing past SwingHoldTicks while the corner lasts, boolean.
         public float CornerReleaseHeading { get; } // Largest heading error from the road that still keeps holding, degrees.
         public int CornerHoldLimitTicks { get; } // Longest corner swing when holding through, fixed ticks.
-        public int ContactRehookTicks { get; } // No new hook for this long after a contact breaks a swing, fixed ticks.
         public bool DraftPass { get; } // Steps out past the runner ahead while drafting instead of running into it, boolean.
         public float PassLookAhead { get; } // While a draft's boost runs, how far ahead a runner in line is passed, metres.
         public float PassOffset { get; } // Wanted distance to the side of the runner being passed, metres.
@@ -58,7 +57,7 @@ namespace ProtoHarness.ChainRush.Bots
             bool slingshot = false, double slingshotStraight = 50d, float slingshotMaxSpeedRatio = 0.8f,
             bool contactResponse = false, float contactDistance = 2f, float edgeMargin = 1f, float avoidOffset = 1f,
             int contactRetryTicks = 5, bool holdThroughCorner = false, float cornerReleaseHeading = 15f, int cornerHoldLimitTicks = 150,
-            int contactRehookTicks = 25, bool draftPass = false, float passLookAhead = 8f, float passOffset = 2.5f,
+            bool draftPass = false, float passLookAhead = 8f, float passOffset = 2.5f,
             float passCloseDistance = 3f)
         {
             GrappleGapJumpDistance = grappleGapJumpDistance;
@@ -91,7 +90,6 @@ namespace ProtoHarness.ChainRush.Bots
             HoldThroughCorner = holdThroughCorner;
             CornerReleaseHeading = cornerReleaseHeading;
             CornerHoldLimitTicks = cornerHoldLimitTicks;
-            ContactRehookTicks = contactRehookTicks;
             DraftPass = draftPass;
             PassLookAhead = passLookAhead;
             PassOffset = passOffset;
@@ -124,7 +122,6 @@ namespace ProtoHarness.ChainRush.Bots
             Range(ContactRetryTicks, 0d, 500d, nameof(ContactRetryTicks));
             Range(CornerReleaseHeading, 0d, 90d, nameof(CornerReleaseHeading));
             Range(CornerHoldLimitTicks, 1d, 1000d, nameof(CornerHoldLimitTicks));
-            Range(ContactRehookTicks, 0d, 500d, nameof(ContactRehookTicks));
             Range(PassLookAhead, 0.01d, 30d, nameof(PassLookAhead));
             Range(PassOffset, 0d, 10d, nameof(PassOffset));
             Range(PassCloseDistance, 0d, 10d, nameof(PassCloseDistance));

@@ -187,6 +187,11 @@ namespace ProtoHarness.ChainRush
         // How near a draft's charge is to its boost, 0 to 1 (Slipstream); 0 while the runner is not right behind another.
         public float DraftCharge => game.Racer.DraftChargeTicks / (float)Slipstream.ChargeTicks;
         public bool IsDrafting => game.Racer.DraftBoostTicks > 0;
+        // The share of its running speed the race's catch-up actually pulled this runner along by on its latest Step: the
+        // share given while swinging, or while running with the throttle; 0 coasting or backing up off a swing, during a
+        // respawn hold and when not running. Presentation only (the HUD's TOW mark, Phase C-2 B3): not simulation state,
+        // not in RacerState or a snapshot, recomputed by every Step.
+        public float AppliedCatchupShare { get; private set; }
         // How long a runner whose swing another runner's contact broke hooks no pole (user 2026-11-21, swing cooldown
         // S1-S3): the 25th tick after the contact hooks again, 0.5 s, the wait the bots kept on their own before
         // (BotTuning.ContactRehookTicks), now the simulation's for every runner.
@@ -299,6 +304,7 @@ namespace ProtoHarness.ChainRush
         {
             if (!(catchupShare >= 0f && catchupShare <= Catchup.MaxShare))
                 throw new System.ArgumentOutOfRangeException(nameof(catchupShare), catchupShare, $"RunnerMotor: a catch-up share is from 0 to {Catchup.MaxShare}.");
+            AppliedCatchupShare = 0f;
             if (!game.IsRunning) return;
             NormalizeController();
             RacerState racer = game.Racer;
@@ -338,6 +344,7 @@ namespace ProtoHarness.ChainRush
             if (coasting) Slingshot.Cut(racer);
             if (Slipstream.Advance(racer, behind, coasting)) game.PlayCue(RaceCue.Draft);
             bool swinging = racer.SwingTicks > 0;
+            AppliedCatchupShare = swinging || !coasting ? catchupShare : 0f; // As MoveAndCollide takes swingPull / catchup below.
             bool pulling = Slingshot.IsPulling(racer.SlingTicks, sling);
             bool carrying = racer.SlingTicks > 0 && !pulling;
             float turnLimit = RunDrive.Turn(racer, grounded, swinging, reversing, dt, drive);
@@ -719,6 +726,7 @@ namespace ProtoHarness.ChainRush
 
         public void ResetAtSpawn()
         {
+            AppliedCatchupShare = 0f; // A restart's countdown steps nothing: no pull is left over from the last run.
             grapple.Release(false);
             grapple.ClearMiss();
             controller.enabled = false;

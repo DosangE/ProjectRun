@@ -73,6 +73,8 @@ namespace ProtoHarness.ChainRush.Race
         // The share of its running speed this racer was pulled along by on the latest tick (Motion.Catchup): 0 for the
         // leader, within Catchup.NoneWithin of it, before the first tick and with CatchupEnabled off.
         public float CatchupShare(int racer) => catchups[Checked(racer)];
+        // A runner's input threw and the field stopped the race (Stop): nobody steps again. The HUD clears what it showed.
+        public bool IsStopped => stopped;
 
         private int CheckedObservation(int racer)
         {
