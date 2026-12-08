@@ -86,7 +86,7 @@
   - `TryGet(string track, SpeedClass speed, out Record record, int minTicks = 1)` 는 `Read` 를 호출하고 `Tampered` 면 `Debug.LogError($"BestRecords: {error}")` 를 1회 남긴 뒤 `false` 를 반환한다(S4, 키 자동 삭제 없음).
   - `Submit(string track, SpeedClass speed, int ticks, string runner, int minTicks = 1)` 는 내부에서 `TryGet(..., minTicks)` 를 부르므로, 변조된 기록(`ticks = 1` 등 — 심지어 키 추출 후 재서명된 1틱 기록까지!)이 `Tampered` → `false` 로 판정되어 **다음 정상 완주가 안전하게 덮어쓴다(S4 충족).** 또한 새 `ticks < minTicks` 자체도 `ArgumentOutOfRangeException` 으로 거부한다.
   - **`TrackPage.RefreshRecords()` (`R/Flow/Lobby/TrackPage.cs:80`)**: `Context.Tracks[i].Definition` 을 이미 갖고 있으므로 `BestRecords.MinPlausibleTicks(Context.Tracks[i].Definition)` 을 `TryGet` 에 넘겨 로비에서도 물리적 불가 기록을 `Tampered`("기록 없음" + `LogError`)로 격리한다. (참고: `git grep -n "\.TryGet(" Assets/_Project/Scripts/Runtime/` 결과 런타임 `BestRecords.TryGet` 호출자는 `TrackPage.cs:80` 과 `RaceAssembler.cs:522` 두 곳뿐이며 둘 다 `minTicks` 를 전달한다.)
-  - **로비 테스트 격리 seam (`R/Flow/LobbyMenu.cs:45,83-87,105,158-160`)**: `LobbyMenu.Awake()` 가 `new TrackPage(context)` → `TrackPage.cs:45` `RefreshRecords()` 를 호출하므로, 테스트가 씬 로드 뒤 `lobby.Records = TestRecords()` 를 대입하기 **전에** `BestRecords.Player.TryGet` 이 실행된다. 기존 `LobbyMenu.DefaultSettings` (`:83-87,105`) 와 동일한 패턴으로 `public static BestRecords DefaultRecords { get; set; }` 와 `[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]` 초기화(`ResetDefaultRecords`)를 추가하고 `Awake()` 에서 `DefaultRecords ?? BestRecords.Player` 를 사용하며, 로비 PlayMode 테스트 `SetUp`/`TearDown` (`T/ChainRushFlowTests.cs:55-85`) 에서 격리·복원한다.
+  - **로비 테스트 격리 seam (`R/Flow/LobbyMenu.cs:45,83-87,105,158-160`)**: `LobbyMenu.Awake()` 가 `new TrackPage(context)` → `TrackPage.cs:45` `RefreshRecords()` 를 호출하므로, 테스트가 씬 로드 뒤 `lobby.Records = TestRecords()` 를 대입하기 **전에** `BestRecords.Player.TryGet` 이 실행된다. 기존 `LobbyMenu.DefaultSettings` (`:83-87,105`) 와 동일한 패턴으로 `public static BestRecords DefaultRecords { get; set; }` 와 `[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]` 초기화(`ResetDefaultRecords`)를 추가하고 `Awake()` 에서 `DefaultRecords ?? BestRecords.Player` 를 사용한다. `LobbyMenu.DefaultSettings` 를 주입하는 모든 로비 로드 PlayMode 픽스처 6곳 — `T/ChainRushFlowTests.cs:60,82`, `T/ChainRushBotRaceTests.cs:45,74`, `T/ChainRushTutorialTests.cs:39,59`, `T/ChainRushRaceFieldTests.cs:807,810,839`(`benchPriorSettings` 패턴과 동일하게 이전 값 복원), `T/RaceBotTests.cs:36,58`, `T/ChainRushProbeTests.cs:49,85`(`[Explicit]`) — 에서 `LobbyMenu.DefaultRecords` 를 격리·복원한다.
 
 ### 2-3. 고스트 포맷 v2 · 컨텍스트 바인딩 · 파일 크기 가드 (`R/Flow/GhostTrace.cs`, `R/Flow/GhostFiles.cs`)
 
@@ -155,11 +155,22 @@
     — v2 포맷 계약에 맞춰 Encode_IsTwelveBytesThenSixteenPerTick(:54-58) 의 길이(12 → 44 + 16*n)와
       0틱 거부 단언 갱신 + v1 거부·서명 바이트 변조 거부·MaxTicks/MaxFileBytes 초과 거부·
       트랙/속도 파일 스왑 거부 테스트 추가
-  T/ChainRushFlowTests.cs:55-85,1025,1092,1168,2076-2080,2944-2954
-    — SetUp/TearDown(:55-85) 에 LobbyMenu.DefaultRecords 격리·복원 및 레이스 직접 로드 픽스처에
+  T/ChainRushFlowTests.cs:55-85(60,82),1025,1092,1168,2076-2080,2944-2954
+    — SetUp/TearDown(:60,82) 에 LobbyMenu.DefaultRecords 격리·복원 및 레이스 직접 로드 픽스처에
       RaceAssembler.DefaultRecords·DefaultGhosts 사전 주입 연결(조명 테스트 등 :2076-2080,2944-2954 포함),
       기존 고아 고스트 테스트 3건 유지(Q1-a) + 변조된 기록·기록/고스트 틱 수 불일치·최소 완주 틱 미달 시
       LogError 및 HasGhost == false 단언 테스트 추가
+  T/ChainRushBotRaceTests.cs:45,74
+    — SetUp/TearDown 에 LobbyMenu.DefaultRecords 격리·복원 추가 (DefaultSettings 패턴 동일)
+  T/ChainRushTutorialTests.cs:39,59
+    — SetUp/TearDown 에 LobbyMenu.DefaultRecords 격리·복원 추가 (DefaultSettings 패턴 동일)
+  T/ChainRushRaceFieldTests.cs:807,810,839
+    — BenchUseOwnSettings/BenchCleanUp 에 LobbyMenu.DefaultRecords 격리·복원 추가
+      (benchPriorSettings 패턴과 동일하게 이전 값 저장·복원)
+  T/RaceBotTests.cs:36,58
+    — SetUp/TearDown 에 LobbyMenu.DefaultRecords 격리·복원 추가 (DefaultSettings 패턴 동일)
+  T/ChainRushProbeTests.cs:49,85
+    — [Explicit] 픽스처 SetUp/TearDown 에 LobbyMenu.DefaultRecords 격리·복원 추가 (DefaultSettings 패턴 동일)
 
 새로 만들 것 (§1-1 세 줄, 첫 사례: HMAC-SHA256 무결성 유틸):
   1) 목적: 기록·고스트 및 향후 커스텀 트랙 저장물의 도메인 분리·길이 접두사 HMAC-SHA256 서명과 상수시간 검증을 제공하기 위해
@@ -175,8 +186,10 @@
   EditMode: RecordIntegrityTests + BestRecordsTests + GhostTraceTests 전체 통과
             (변조/구형 거부 테스트에서 LogAssert.Expect 로 예상 에러 로그 검증)
   PlayMode: tools/select-tests.ps1 -Range dev...HEAD 출력 기준 일반 선택 실행
-            — RaceAssembler.cs(:94) + TrackPage.cs(:95) + Flow/(:96):
-              ChainRushFlowTests·ChainRushProfileTests·ChainRushRaceFieldTests·ChainRushBotRaceTests
+            — RaceAssembler.cs(:94) + TrackPage.cs(:95) + Flow/(:96) + 수정된 로비 픽스처:
+              ChainRushFlowTests·ChainRushProfileTests·ChainRushRaceFieldTests·ChainRushBotRaceTests·
+              ChainRushTutorialTests·RaceBotTests
+              (ChainRushProbeTests 는 [Explicit] 픽스처이므로 필요 시 이름으로 별도 실행)
             — 서킷 지문(ChainRushReplayTests.Replay_CircuitBotRun_RepeatsEveryTickBitForBit)
               변경 없음 확인 (0x1E5504DE6FBF58B6)
             — Lap 카테고리 제외 근거(VERIFICATION.md §4-4): RaceAssembler.cs 는 기록·고스트 검증과
@@ -206,7 +219,7 @@
 - **바이너리 역공학 한계**: PC 단독 실행 앱이므로 키 추출 공격자는 막지 못한다(S1 "어렵게 만들기"). 단, 최소 완주 틱 하한(`MinPlausibleTicks`)은 `BestRecords.Read`/`Submit` 단계에서 적용되므로 키가 추출되더라도 물리적 불가능 기록(`ticks = 1` 등)은 로비·기록 갱신·기록과 짝지어진 고스트에서 차단된다. (예외: Q1-a 에 따라 기록이 아예 `Missing` 인 고아 고스트 단독 상태에서는 기존 고아 고스트 테스트 3건(40·40·10틱, `ChainRushFlowTests.cs:1025,1092,1168`) 호환을 위해 `MinPlausibleTicks` 를 강제하지 않는다.)
 - **기존 테스트의 `Submit` 틱 수 확인 완료**: `git grep -n "\.Submit(" Assets/_Project/Scripts/Tests/` 결과 PlayMode 테스트의 `Submit` 호출은 `ChainRushFlowTests.cs:896,912` 두 곳뿐이며 둘 다 `3970`틱(STADIUM 최소 하한 672틱 이상)이라 충돌이 없다.
 - **기존 로컬 기록 · 고스트 초기화 (S3)**: v2 도입 후 기존에 쌓아 둔 평문 기록·v1 고스트는 첫 조회 시 `LogError` 와 함께 "기록 없음 / 고스트 없음"으로 무시된다. 플레이 중 처음 한 번 Console 에 에러가 찍힐 수 있음을 사용자에게 미리 알린다.
-- **개발자 머신 잔재 기록과 PlayMode 테스트 (`2026-12-08 실증 확정`)**: `LobbyMenu.Awake()` (`LobbyMenu.cs:45,105,158-160`) → `new TrackPage(context)` → `TrackPage.cs:45` `RefreshRecords()` 가 테스트의 `lobby.Records = TestRecords()` 대입 **전에** `BestRecords.Player.TryGet` 을 호출한다. 레이스 씬(`RaceAssembler.Start()` `:220-233` → `ShowGhost()`, 예: `ChainRushFlowTests.cs:2076-2080,2944-2954`)도 마찬가지로 테스트가 `Records`/`Ghosts` 를 교체하기 전에 개발 PC 의 구형 평문 기록·v1 고스트를 읽어 `LogError` 로 `TestLogs.AssertNoUnexpected()` 를 실패시킬 수 있다. 2-2절·3절의 `LobbyMenu.DefaultRecords`(`DefaultSettings` `:83-87` 패턴 + `SubsystemRegistration` 초기화 + `ChainRushFlowTests.cs:55-85` `SetUp`/`TearDown` 격리)와 `RaceAssembler.DefaultRecords`·`DefaultGhosts` 사전 주입 seam 을 구현과 영향 픽스처에 반드시 포함한다.
+- **개발자 머신 잔재 기록과 PlayMode 테스트 (`2026-12-08 실증 확정`)**: `LobbyMenu.Awake()` (`LobbyMenu.cs:45,105,158-160`) → `new TrackPage(context)` → `TrackPage.cs:45` `RefreshRecords()` 가 테스트의 `lobby.Records = TestRecords()` 대입 **전에** `BestRecords.Player.TryGet` 을 호출한다. 레이스 씬(`RaceAssembler.Start()` `:220-233` → `ShowGhost()`, 예: `ChainRushFlowTests.cs:2076-2080,2944-2954`)도 마찬가지로 테스트가 `Records`/`Ghosts` 를 교체하기 전에 개발 PC 의 구형 평문 기록·v1 고스트를 읽어 `LogError` 로 `TestLogs.AssertNoUnexpected()` 를 실패시킬 수 있다. 2-2절·3절의 `LobbyMenu.DefaultRecords`(`DefaultSettings` `:83-87` 패턴 + `SubsystemRegistration` 초기화 + 로비 로드 픽스처 6곳 격리: `ChainRushFlowTests.cs:60,82`·`ChainRushBotRaceTests.cs:45,74`·`ChainRushTutorialTests.cs:39,59`·`ChainRushRaceFieldTests.cs:807,810,839`(`benchPriorSettings` 패턴 이전 값 복원)·`RaceBotTests.cs:36,58`·`ChainRushProbeTests.cs:49,85`(`[Explicit]`))와 `RaceAssembler.DefaultRecords`·`DefaultGhosts` 사전 주입 seam 을 구현과 영향 픽스처에 반드시 포함한다.
 - **`SpeedClass` enum · 트랙 에셋 이름 변경 영향**: `(int)speed` 와 `track` 이름(`TrackDefinition.name`)을 서명 페이로드에 포함하므로, 추후 `SpeedClass` enum 정수값을 재배치하거나 트랙 에셋 이름을 바꾸면 기존 서명 기록·고스트가 모두 무효화된다.
 - **`TestLogs.AssertNoUnexpected()` 와 변조 테스트**: `BestRecords.TryGet` 과 `RaceAssembler.ShowGhost` 가 변조 감지 시 `Debug.LogError` 를 남기므로, PlayMode 변조 테스트에서는 반드시 `LogAssert.Expect(LogType.Error, ...)` 로 예상 에러를 명시해야 TearDown 로그 검사를 통과한다.
 - **`KeepFinish` 의 `RecordTick` 틱 수 정확성 (`확인 못 함`)**: `RaceAssembler.cs:173-188,517-519` 에서 결승 틱의 `trace.Count` 가 항상 `circuit.Laps.TotalTicks` 와 정확히 같은지는 `Race_FinishFromTheLobby_KeepsTheBestAndItsGhost_AndRunAgainRacesIt` 실행으로 실증한다. 만약 1틱 차이가 발견되면 멈추고 보고한다(`CLAUDE.md` §3-3).
