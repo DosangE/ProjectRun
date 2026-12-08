@@ -129,8 +129,14 @@ namespace ProtoHarness.Tests.PlayMode
                     var charged = new int[4];
                     Action<RaceCue> draftCue = value => { if (value == RaceCue.Draft) draftsStarted++; };
                     var worlds = new[] { player, field.Opponents[0], field.Opponents[1], field.Opponents[2] };
-                    int falls = 0;
-                    Action<RaceCue> cue = value => { if (value == RaceCue.Respawn) falls++; };
+                    int falls = 0, hooks = 0, boosts = 0;
+                    // Pole hooks and gauge boosts of all four (RaceCue.PoleHook, Boost): Easy uses them since Phase C-4.
+                    Action<RaceCue> cue = value =>
+                    {
+                        if (value == RaceCue.Respawn) falls++;
+                        else if (value == RaceCue.PoleHook) hooks++;
+                        else if (value == RaceCue.Boost) boosts++;
+                    };
                     for (int i = 0; i < 4; i++)
                     {
                         IInputSource source = RaceBotTests.InputFor(worlds[i], difficulty);
@@ -191,7 +197,7 @@ namespace ProtoHarness.Tests.PlayMode
                     times[seed - 1] = seconds;
                     allBreaks += breaks; allFalls += falls; allUnfinished += unfinished;
                     Append(label, track, difficulty, seed, seconds, breaks, falls, unfinished);
-                    Debug.Log($"BotBench Race {track} {difficulty} seed={seed}: ticks={player.Game.Tick}, seconds={Number(seconds)}, breaks={breaks}, falls={falls}, unfinished={unfinished}, wallMinutes={clock.Elapsed.TotalMinutes:F6}.");
+                    Debug.Log($"BotBench Race {track} {difficulty} seed={seed}: ticks={player.Game.Tick}, seconds={Number(seconds)}, breaks={breaks}, falls={falls}, unfinished={unfinished}, hooks={hooks}, boosts={boosts}, wallMinutes={clock.Elapsed.TotalMinutes:F6}.");
                 }
                 // A missing player finish makes the aggregate explicitly NA, rather than dropping the slow run.
                 bool complete = true;

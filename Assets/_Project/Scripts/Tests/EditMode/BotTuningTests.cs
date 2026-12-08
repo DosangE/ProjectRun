@@ -33,6 +33,7 @@ namespace ProtoHarness.Tests.EditMode
                     arguments[i] = saved;
                 }
             }
+            Assert.DoesNotThrow(() => BotTuning.Easy.Validate());
             Assert.DoesNotThrow(() => BotTuning.Normal.Validate());
             Assert.DoesNotThrow(() => BotTuning.Hard.Validate());
             Assert.Throws<ArgumentException>(() => default(BotTuning).Validate());

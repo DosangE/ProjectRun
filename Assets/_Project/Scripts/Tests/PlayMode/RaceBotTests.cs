@@ -65,7 +65,8 @@ namespace ProtoHarness.Tests.PlayMode
         {
             RaceWorld world = null;
             yield return LoadRace("Stadium", BotDifficulty.Easy, false, 1, (w, _) => world = w);
-            IInputSource easy = InputFor(world, BotDifficulty.Easy);
+            // CircuitBot itself, not InputFor(Easy): Easy is a RaceBot preset since Phase C-4.
+            IInputSource easy = new CircuitBot(world.Game, world.Player, world.Grapple, world.Circuit);
             var bot = new RaceBot(world.Game, world.Player, world.Grapple, world.Circuit, BotTuning.CircuitEquivalent);
             world.Game.SetInputSource(easy);
             world.Game.StartRun();
@@ -164,12 +165,9 @@ namespace ProtoHarness.Tests.PlayMode
             {
                 IInputSource source = field.OpponentInput(i);
                 Assert.That(field.Opponents[i].Game.InputSource, Is.SameAs(source));
-                if (difficulty == BotDifficulty.Easy) Assert.That(source, Is.TypeOf<CircuitBot>());
-                else
-                {
-                    Assert.That(source, Is.TypeOf<RaceBot>());
-                    Assert.That(((RaceBot)source).Tuning, Is.EqualTo(difficulty == BotDifficulty.Normal ? BotTuning.Normal : BotTuning.Hard));
-                }
+                // Easy too is a RaceBot since Phase C-4 (user 2026-12-08); CircuitBot stays the tests' fixed bot only.
+                Assert.That(source, Is.TypeOf<RaceBot>());
+                Assert.That(((RaceBot)source).Tuning, Is.EqualTo(Preset(difficulty)));
             }
 #else
             Assert.Fail("RaceBot tests require the Unity Editor.");
@@ -575,9 +573,12 @@ namespace ProtoHarness.Tests.PlayMode
 
         internal static void StepField(RaceField field) => FieldTick.Invoke(field, null);
 
-        internal static IInputSource InputFor(RaceWorld world, BotDifficulty difficulty) => difficulty == BotDifficulty.Easy
-            ? (IInputSource)new CircuitBot(world.Game, world.Player, world.Grapple, world.Circuit)
-            : new RaceBot(world.Game, world.Player, world.Grapple, world.Circuit, difficulty == BotDifficulty.Normal ? BotTuning.Normal : BotTuning.Hard);
+        // The input a bot race gives an opponent of this difficulty (RaceAssembler).
+        internal static IInputSource InputFor(RaceWorld world, BotDifficulty difficulty) =>
+            new RaceBot(world.Game, world.Player, world.Grapple, world.Circuit, Preset(difficulty));
+
+        internal static BotTuning Preset(BotDifficulty difficulty) =>
+            difficulty == BotDifficulty.Easy ? BotTuning.Easy : difficulty == BotDifficulty.Normal ? BotTuning.Normal : BotTuning.Hard;
 
         internal static IEnumerator LoadRace(string track, BotDifficulty difficulty, bool field, int seed, Action<RaceWorld, RaceField> done)
         {

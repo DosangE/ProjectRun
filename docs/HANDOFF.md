@@ -12,7 +12,7 @@
 - **플레이 확인 대기** (`gameplay-designer` 가 이 절을 읽는다):
   - 2026-11-17 일괄 확인 뒤 미답: SUMMIT 지름길 표지판 화살표 방향 — 해당 작업 때 묻는다. (튜토리얼 그림 2건은 2026-12-02 U2a·U2b 로 답해 반영, `DECISIONS.md` 2026-12-02 "UI 시각 결함 1단계")
   - 2026-12-02 UI 1단계·2026-12-04 튜토리얼 표시 개선 미확인: PALM 드래프트 바람 선(흰색 줄이고 테두리), 레이스 HUD 작은 글씨 그림자, 튜토리얼 회전 그림·이동 단계 봉 표시/3D 준비 링 숨김·보라 목표 색·`GOAL` 표기·설명 그림 8종·3D 준비 링 크기/굵기, 로비 초상 MipMap.
-  - 최근 기능 미확인: 드래프트 추월 1차(`feature/bot-draft-pass`), 견인(부스터 없는 스윙·Easy 봇 따라붙기·같은 실력 추월), FINGER 1단계 주행 여부, PALM 트랙 조명 실제 레이스·마을 바닥 붉기.
+  - 최근 기능 미확인: 드래프트 추월 1차(`feature/bot-draft-pass`), 견인(부스터 없는 스윙·같은 실력 추월), **봇전 Easy 새 프리셋**(2026-12-08 — 뭉침이 풀렸는지·스윙/부스트가 보이는지·체감 난이도·끊김; 옛 Easy 는 사용자가 "너무 쉽다·뭉쳐 다닌다·부스트/스윙 안 씀"), FINGER 1단계 주행 여부, PALM 트랙 조명 실제 레이스·마을 바닥 붉기.
   - 2026-10 미답(조작 변경 뒤 재질문은 사용자 몫): SKYWAY 2랩·고가 슬라럼, 코너 중간 Shift·후진 중 봉 걸림, ↓ 후진·스윙 중 ↑, 그래플 구간(`GrappleController.minHangHeight` 1.05), 다른 러너 매우빠름·STADIUM 고스트.
 
 ## 2. 다음 작업 (각각 §3-2 요청서부터, 사용자가 고른다)
@@ -23,6 +23,7 @@
    - **Phase C-2 끝** (`feature/bot-followup-phase-c2`, `DECISIONS.md` 2026-12-08 "Phase C-2"): B1 봇 재훅 대기를 시뮬 `HookCooldownTicks` 로(25틱째·리스폰 리셋, `BotTuning.ContactRehookTicks` 제거), B2 유지, B3 견인 `TOW` 표시. 회차 27 Race 전 항목 회차 26 과 같음. B3 화면은 2026-12-08 사용자 플레이 확인 끝(C-4 항목).
    - **Phase C-3 끝** (`feature/bot-followup-phase-c3`, `DECISIONS.md` 2026-12-08 "Phase C-3"): 끊긴 봇 스윙이 코너 쿨타임을 걸지 않음(최단 재훅 77→25틱), 리스폰 대기 중 누름 없음, 패드가 견인을 덮으면 TOW 끔(`Push.Pulled`). 회차 28 끊김 Normal `28→36`·Hard `54→57`, 최악 STADIUM Normal `+0.58 s`·SUMMIT Hard `+0.82 s` — 사용자 수용. TOW 화면(패드 위 꺼짐 포함)은 2026-12-08 사용자 플레이 확인 끝(C-4 항목).
    - **Phase C-4 진단 끝** (`feature/bot-followup-phase-c4`, `DECISIONS.md` 2026-12-08 "Phase C-4"): `Diagnose_RaceRebreaks` 로 C-2·C-3 대조 — 재끊김은 `17→12` 로 줄고 증가분은 모두 "그 밖" 끊김(`65→81`), 빠른 재훅의 재끊김 비율 21%≈느린 재훅 22% → **"빨리 다시 건 봇이 다시 붙음" 가설 기각**. 남은 설명(스윙 노출 증가·전개 분기 잡음)은 미측정.
+   - **Easy 프리셋 끝** (`feature/bot-followup-phase-c4`, `DECISIONS.md` 2026-12-08 "봇전 Easy 를 `RaceBot` 프리셋으로"): Easy 상대 `CircuitBot` → `RaceBot(BotTuning.Easy)`(코너 스윙·안쪽 라인·쿨타임 200·부스터 직선 140), 회차 31 Solo Normal 대비 평균 1.143·추락 0·끊김 90. **미확인**: 플레이(1절), 뭉침이 남으면 자리별 성향 차이(Normal·Hard 포함), FINGER Easy 1.24(지름길 미사용).
    - **남은 것 — 다음 후보(별도 §3-2 합의)**: (끊김 증가는 2026-12-08 플레이에서 거슬리지 않아 쿨타임 튜닝·스윙당 끊김 측정은 열지 않음 — 다음 봇 튜닝 때 끊김 수를 기준으로 쓰면 시드 잡음 폭부터), `SUMMIT Hard` 잔여 `draftBoost` 끊김 34건 추가 완화·난이도 폭/봇 성향 디벨롭, 드래프트 수치(12 m·쿨타임 표시·이탈 0)·PALM 틈 점프/SKYWAY 겹침 실주행·밝은 트랙 바람 선 구분(화면 미확인)·agy 시각 검수·소리 청취·OnGUI 프레임, 스윙 쿨타임 전체 시도 재검토·사후 리뷰, 리뷰 두고 온 제안(`RaceBot.cs`·`RaceField` 구체 타입 캐스팅 보류·`GuardContact.TurnOut` 60 °/s 유지). 과거 리비전(`13134f6`·회차 22 이전 PALM) 대조는 미실행.
 2. **러너 캐릭터 Unity 반영 — 미확인·후속** — **요청서 작성·Codex 반박 반영** (`docs/PROPOSAL_RUNNER_FOLLOWUP.md`, 2026-12-01, N1~N4 확인 후 착수; `DECISIONS.md` 2026-11-16·17):
    - 미확인: URP 바이저 광택(`Complex Lit` 전환 필요), 키 보간 접지·발 미끄럼·OMEGA 어깨 관통(`Idle 0초` 포함), Animator→줄 갱신 순서, 왼쪽 봉 포즈·`PoleSwingEdge`, 열린 얼굴(`RaceAssembler.openFace`) 로비 UI. 중앙 프리뷰는 12-01 검수 양호, 하단 초상 계단은 2026-12-02 MipMap 으로 해소(UI 1단계). `feature/runner-unity-bump` 사후 리뷰(선택).

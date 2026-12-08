@@ -10,6 +10,26 @@
 
 ---
 
+## 2026-12-08 · 봇전 Easy 를 `RaceBot` 프리셋으로 — 코너 스윙·부스터를 약하게 쓴다 (`feature/bot-followup-phase-c4`)
+
+- **결정 (사용자 2026-12-08 "easy 봇에대해 다들 너무 뭉쳐다니고 부스트와 스윙도 한번도 안쓰니까 쉬워도 너무 쉬운것같다" → 합의 요청서 E1=(a)·E2=(a)·E3=(b) "ㄱㄱ")**:
+  - 봇전 Easy 상대를 `CircuitBot` 대신 `RaceBot(BotTuning.Easy)` 로(`Flow/RaceAssembler.cs` 상대 입력). `CircuitBot` 은 테스트·서킷 지문의 고정 봇으로 그대로 둔다(2026-11-15 "MP2 ④" 의 "쉬움 = `CircuitBot` 그대로" 를 봇전에서만 바꿈).
+  - `BotTuning.Easy` = `cornerSwing`·`insideLine`(곡선에서만 스윙)·`swingCooldownTicks: 200`·`booster`·`boosterStraight: 140`. 지름길·드래프트 추월·`HoldThroughCorner` 는 끔. 목표는 혼자 런이 Normal 의 1.12~1.15배(E2).
+  - E3 뭉침 해소(자리별 성향 차이)는 이번에 하지 않음 — 기술이 켜져 흩어지는지 플레이로 다시 본다.
+- **튜닝** (`docs/BOT_TUNING_LOG.tsv` 회차 29~31, 모두 `BotLapBenchTests.Solo_FiveTracks(Easy)`·`Race_FourSeedsTwoTracks(Easy)`, 벤치 레이스 줄에 `hooks`·`boosts`(`RaceCue.PoleHook`·`Boost`) 수를 더했다):
+  - 회차 29 (E1, `insideLine` 끔·쿨타임 150): 폐기 — `RaceBot.cs:168` 이 `InsideLine` 없이는 직선 봉에도 걸어 SUMMIT 레이스마다 추락 4·끊김 127(STADIUM 79), Solo SUMMIT 추락 1(2026-11-15 회차 20 직선 스윙과 같은 증상).
+  - 회차 30 (E2, `insideLine` 켬): Solo 비율 1.054/1.075/1.242/1.088/1.168(STADIUM/SKYWAY/FINGER/PALM/SUMMIT, 평균 1.125), 끊김 83, 추락 0.
+  - **회차 31 (E3, 쿨타임 200) 채택**: Solo `73.14/147.06/142.28/160.40/95.86 s` = Normal 대비 `1.097/1.083/1.242/1.117/1.175`(평균 1.143). Race SUMMIT 중앙 `90.17`(최악 `91.26`)·STADIUM `71.00`(`71.86`), 끊김 `90`(SUMMIT 41·STADIUM 49), 추락 0, 레이스당 훅 39~62·부스트 11~17(전 Easy 는 둘 다 0, Solo `86.70/170.80/159.36/186.34/100.68`, Race SUMMIT `96.20`·STADIUM `82.71`). FINGER 가 1.24 로 가장 느린 것은 지름길을 쓰지 않아서(가설 — Normal·Hard 만 `ShortcutSwing`).
+- **테스트 기대 변경 (의도한 동작 변경)**: `RaceBotTests.Lobby_ChosenDifficulty_ReachesAllOpponentInputs` 와 `ChainRushBotRaceTests.Lobby_BotsThroughSharedPages_*` 가 Easy 상대를 `RaceBot`·`BotTuning.Easy` 로 단언. `RaceBotTests.InputFor(Easy)` 는 `RaceBot(BotTuning.Easy)`(새 `Preset` 헬퍼), `AllTechniquesOff_*` 는 `CircuitBot` 을 직접 만든다(비교 대상 불변). `BotTuningTests` 에 `Easy.Validate()`.
+- **검증** (에디터 `6000.3.25f1`, 모두 `tools/test-runs.ps1 -Record`):
+  - 고치기 전 실패(프리셋·테스트만, `RaceAssembler` 전, `2026-12-08T05:28:00Z`): `testcasecount=2 result=Failed(Child) passed=0 failed=2` — 둘 다 `Expected: <ProtoHarness.ChainRush.Bots.RaceBot> But was: <ProtoHarness.ChainRush.Bots.CircuitBot>`.
+  - 컴파일 `Tundra build success (2.33 seconds)`(RaceAssembler)·`(2.27 seconds)`(회차 31 값), Console `Error` 0.
+  - PlayMode (`select-tests.ps1` 목록 그대로: `ChainRushBotRaceTests`·`ChainRushContactTests`·`ChainRushDraftTests`·`ChainRushFlowTests`·`ChainRushProfileTests`·`ChainRushRaceFieldTests`·`RaceBotTests`·`Replay_BotRace`·서킷 지문, `!Device,!NetEndReplay,!^Lap$`, `05:39:27Z`): `testcasecount=200 result=Passed passed=179 failed=0 skipped=21`(건너뜀은 `[Explicit]` 벤치). 서킷 지문 `0x1E5504DE6FBF58B6` 불변. Lap 제외 근거: 바뀐 것은 봇전 상대 입력 선택뿐이고 Lap 런은 `RaceMode.Single`(`ChainRushFlowTests.cs:2888-2889`).
+  - EditMode 전체(`05:47:30Z`): `testcasecount=547 result=Passed passed=547 failed=0`.
+- **검증 안 됨**: 사용자 플레이(뭉침이 풀렸는지·체감 난이도·Easy 끊김 90 이 Normal 36 보다 많은 것이 거슬리는지), Easy 끊김이 많은 원인(같은 속도의 세 봇이 붙어 달림 — 가설).
+- **남은 것**: 플레이 확인 뒤 뭉침이 남으면 자리별 성향 차이(E3-a, Normal·Hard 포함 봇 성향 작업), FINGER Easy 1.24(지름길 미사용).
+- **구현**: `구현: claude`(메인 트리).
+
 ## 2026-12-08 · 봇전 후속 Phase C-4 — C-3 끊김 증가 원인 분리(진단만): "빨리 다시 건 봇이 다시 끊김" 가설은 지지되지 않음 (`feature/bot-followup-phase-c4`)
 
 - **한 것 (사용자 2026-12-08 "ㄱㄱ" — 진단만, 튜닝 없음)**: `BotLapBenchTests.Diagnose_RaceRebreaks`(`[Explicit]`, 벤치 `Race_FourSeedsTwoTracks` 와 같은 16레이스·드래프트/견인 켬)를 더했다. 끊김마다 끊긴 스윙이 어떻게 시작됐는지로 나눈다 — **재끊김**(같은 러너의 직전 끊김 뒤 첫 훅, 끊김→훅 간격과 직전 상대를 함께 봄)·**리스폰 직후**(리스폰 대기 뒤 첫 훅)·**그 밖**. 같은 진단을 C-3 코드와 C-2 `RaceBot.cs`(`149317e`, 실행 동안만 작업 트리에서 바꿨다가 `git checkout HEAD -- <그 파일>` 로 되돌림)로 한 번씩 돌렸다. 런타임 코드 변경 없음.
