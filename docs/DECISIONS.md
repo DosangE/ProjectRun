@@ -10,6 +10,34 @@
 
 ---
 
+## 2026-12-08 · 봇전 후속 Phase C-3 — 끊긴 봇 스윙의 코너 쿨타임 제거(①), 리스폰 대기 중 누름 없음(②), 패드가 덮을 때 TOW 끔(③) (`feature/bot-followup-phase-c3`)
+
+- **결정 (사용자 2026-12-08 "권장대로 진행" — ①②③ 모두 (a); 벤치 뒤 "추천대로" — 끊김 증가 수용)**:
+  - **① 접촉으로 끊긴 스윙은 끝난 스윙이 아니다** (`Bots/RaceBot.cs` `Consume`): 끊김(`RaceField.ContactSwingBreaks` 증가)을 보면 `ContactResponse` 와 무관하게 `swingLeft`·코너 쿨타임 `cooldown` 을 0 으로. 지름길 재시도(`retryShortcut`·`retryLeft`)는 그대로 `ContactResponse` 일 때만. 원인: `Normal`·`Hard` 가 `ContactResponse` 꺼짐(`BotTuning.cs:58` 기본값)이라 끊김 처리 블록이 돌지 않았고, 남은 `swingLeft` 가 다음 틱 `SwingTicks == 0` 을 보고 정상 종료로 처리해 `SwingCooldownTicks`(Normal 100·Hard 75)를 걸었다 — C-2 Codex 리뷰 ① "실제 재훅 77틱째 이후" 의 원인.
+  - **② 리스폰 대기 중에는 누르지 않는다** (같은 곳): `runner.IsRespawning` 이면 `waitingRetry` 로 보고(코너·지름길 둘 다 누르지 않음) `swingLeft`·`cooldown` 도 0 — 모터는 대기 중 입력을 버리므로(`RunnerMotor.Step` 의 `RespawnHoldTicks` 분기) 누름이 시작하지 않은 스윙의 코너 쿨타임만 남겼다. 쿨타임을 지우는 것은 요청서의 "누르지 않는다" 보다 한 걸음 더 갔다 — 낙하로 끊긴 스윙도 대기 뒤 쿨타임을 남기지 않게(보고에 밝힘).
+  - **③ TOW 는 견인이 실제로 목표를 올렸을 때만** (`Motion/RunDrive.cs` `Push.Pulled`, `RunnerMotor.cs` `Step`): `Drive` 가 `Max(올린 목표, 패드 유지 속도)` 를 같은 연산·같은 순서로 하되 올린 목표를 변수로 나누고 `pull > 0 && raised > padCarried` 를 `Push.Pulled` 로 돌려준다(그래플 중은 늘 참 — 아래 리뷰 반영). 스윙 중이 아니고 `!Pulled` 면 `AppliedCatchupShare = 0`. 표시 전용 — 시뮬은 읽지 않는다(서킷 지문 통과). C-2 Codex 재검토 ② 를 닫는다.
+  - **테스트**: `ChainRushContactTests` 새 3건 — `Contact_BotsOwnCornerSwingBroken_HooksAgainOnThe25thTick_NotAfterTheCornerCooldown`(Hard 봇이 스스로 건 코너 스윙을 끊음; 기존 `Contact_BrokenBotSwing_*` 는 스윙을 직접 걸어 `swingLeft` 경로를 지나지 않았다), `Respawn_BotsCornerSwingCutByAFall_PressesNothingThroughTheHold_ThenHooksOnTheFirstTick`, `Catchup_AppliedShare_NoneWhileAPadsLargerCarryHoldsTheRun`. `CatchupTests.Drive_PulledAlong_SaysWhetherThePullRaisedTheTarget` 5경우. 기존 리스폰 테스트 주석의 "C-3 로 넘김" 문구만 고침(단언 불변).
+- **이유**: C-2 리뷰가 넘긴 봇 동작 2건과 TOW 오표시 1건(`DECISIONS.md` 2026-12-08 "Phase C-2" 남은 것). ① 은 플레이어가 받는 규칙(25틱째 재훅)과 봇을 맞춘다.
+- **검토했으나 버린 대안**: ① (b) 그대로 두고 의도로 기록, 벤치 뒤 (c) 끊긴 뒤 별도 짧은 쿨타임 튜닝(별도 합의 필요 — 끊김이 더 문제가 되면 연다). ② (b) 그대로. ③ (b) TOW 를 "견인이 걸려 있음" 으로 정의하고 유지. agy 구현(사용자 "agy로 구현하라")은 시뮬·봇 코드라 `CROSS-REVIEW.md` §7-6 이 막아 물었고, 사용자가 "Claude가 전부" 를 골랐다.
+- **검증** (에디터 `6000.3.25f1`, 모든 실행 `tools/test-runs.ps1 -Record`):
+  - **고치기 전 실패** (`RaceBot.cs`·`RunnerMotor.cs` 만 stash, `RunDrive.cs`·테스트는 둠, `2026-12-08T04:26:02Z`): `testcasecount=3 result=Failed(Child) passed=0 failed=3` — TOW `Expected: 0 But was: 0.100000001f`, 재훅 `The 25th tick after the break presses… Expected: True But was: False`, 리스폰 `The first controllable tick beside the pole presses. Expected: True But was: False`.
+  - 컴파일: `Tundra build success (3.91 seconds), 11 items updated, 1618 evaluated`.
+  - **PlayMode** (`select-tests.ps1` 는 코어 시뮬이라 "전체" → 영향 평가: `RunDrive.Drive`(연산 불변) → `RunnerMotor.cs:366` → 서킷 지문; `AppliedCatchupShare` → HUD TOW → `ChainRushContactTests`; `RaceBot` → 도구 목록 `RaceBotTests`·`ChainRushBotRaceTests`·`ChainRushRaceFieldTests`·`ChainRushContactTests`·`ChainRushDraftTests`·`Replay_BotRace*`. Lap 은 주행 계산 불변이라 뺌, `!Device,!NetEndReplay,!^Lap$`, `2026-12-08T04:28:22Z`): `testcasecount=106 result=Passed passed=85 failed=0 skipped=21` — 건너뜀 21건은 `[Explicit]` 프레임 벤치. 서킷 지문·전부 끈 봇의 CircuitBot 비트 동등 통과.
+  - **EditMode** (메인 직접, `CatchupTests`·`SlipstreamTests`(`Drive` 호출처)·`BotTuningTests`, `2026-12-08T04:35:23Z`): `testcasecount=67 result=Passed passed=67 failed=0 skipped=0`.
+  - **봇 벤치** `Race_FourSeedsTwoTracks(Normal|Hard)` (`2026-12-08T04:36:03Z`, `docs/BOT_TUNING_LOG.tsv` 회차 28): `passed=2`. 회차 27 대비 Normal SUMMIT `78.57/78.86→77.66/78.84`·STADIUM `62.46/63.90→62.46/64.48`·끊김 `28→36`, Hard SUMMIT `66.77/66.96→66.62/67.78`·STADIUM `58.34/58.78→57.92/58.78`·끊김 `54→57`. 끊김 뒤 최단 재훅 `77틱 이상 → 25틱`. 합의 기준("끊김이 늘거나 최악이 나빠지면 병합하지 않고 보고")에 걸려 보고했고 사용자가 (a) 수용을 골랐다 — 끊김 증가는 빨리 다시 건 봇이 다시 붙어 끊기는 것으로 보이나 분리 측정은 안 했다(가설).
+  - **검증 안 됨**: TOW 화면(C-2 부터 미확인, 패드 위 꺼짐 포함), 끊김 증가 원인 분리, Solo 벤치(접촉 경로 없음이라 미실행).
+- **리뷰 (Tier 1)** (`450c911`):
+  - **`unity-reviewer`**: 치명·중대·보통 없음, 제안 3 — ① 그래플 중 TOW 가 꺼질 수 있음 → 반영 ② 보류된 지름길 재시도가 리스폰 대기를 넘김 → 반영 ③ Lap 제외 근거에 RaceBot 쪽(Lap 은 `CircuitBot` 으로 돈다, `ChainRushFlowTests.cs:1485`)을 더하라 → 아래 재검증 줄에 반영. 첫 파견은 diff 파일·name-status·작업 트리 상태가 없어 되물었다(파견문 누락, 붙여 다시 보냄).
+  - **Codex `adversarial-review --base dev`** (`needs-attention`, 보통 2 — CircuitEquivalent 비트 동등·리플레이 결정성·`RunDrive` 연산 순서는 깨는 경로 없음 확인): 위 ①② 와 같은 두 건. 둘 다 이번 변경이 만든 결함이라 C-3 안에서 고쳤다.
+    - `RunDrive.cs`: `pulled = pull > 0 && (now.GrappleAttached || raised > padCarried)` — 그래플 목표(`goal`)는 패드와 상관없이 `pull` 을 더한다.
+    - `RaceBot.cs`: 리스폰 대기 중 `retryShortcut` 이 있으면 그 재시도·단계를 버린다(`retryShortcut=false`·`retryLeft=0`·`stage=OnLoop`·`active=-1`, 봉이 없을 때 재시도를 버리는 `ShortcutInput` 과 같은 처리). `ContactResponse` 를 켠 봇에만 생기는 경로라 Normal·Hard·벤치는 지나지 않는다.
+    - 테스트: 새 `ContactResponse_ShortcutSwingBrokenThenAFall_DropsTheRetryAfterTheRespawn`(SUMMIT 첫 지름길), `Drive_PulledAlong_SaysWhetherThePullRaisedTheTarget` 에 그래플 2경우.
+- **리뷰 반영 재검증**:
+  - 고치기 전(`450c911` 런타임, 두 파일 stash): PlayMode `2026-12-08T04:46:57Z` `testcasecount=1 result=Failed(Child) failed=1` — `The broken shortcut's retry did not outlive the respawn. Expected: False But was: True`. EditMode `04:47:18Z` `testcasecount=7 passed=6 failed=1` — `(55.0f,3.0f,False,True,True)` `Expected: True But was: False`.
+  - 고친 뒤 컴파일 `Tundra build success (2.25 seconds)`. PlayMode 같은 선택(`04:48:59Z`): `testcasecount=107 result=Passed passed=86 failed=0 skipped=21`. EditMode 같은 선택(`04:53:37Z`): `testcasecount=69 result=Passed passed=69 failed=0`. Lap 제외 근거: 주행 계산 불변(서킷 지문) + Lap 은 `RaceBot` 이 아닌 `CircuitBot` 으로 돈다(`ChainRushFlowTests.cs:1485`). 봇 벤치는 다시 재지 않았다 — 반영 두 건은 `ContactResponse` 봇과 그래플 중 표시값에만 닿아 Normal·Hard 벤치 입력 경로를 바꾸지 않는다.
+- **남은 것**: TOW 화면 확인, 끊김 증가가 플레이에서 거슬리면 끊긴 뒤 짧은 쿨타임 튜닝(c), `SUMMIT Hard` 잔여 `draftBoost` 끊김 완화·난이도 폭/봇 성향, 드래프트 수치·소리·시각 확인.
+- **구현**: `구현: claude`(메인 트리).
+
 ## 2026-12-08 · 봇전·드래프트·견인·조향 후속 Phase C-2 — 재훅 대기를 시뮬에서 읽음(B1), 부스터 끝 조향 유지(B2), 견인 표시(B3) (`feature/bot-followup-phase-c2`)
 
 - **결정 (사용자 2026-12-08 "권장대로" — B1=(a)·B2=(b)·B3=(a))**:
@@ -35,6 +63,8 @@
 - **구현**: `구현: claude`(메인 트리).
 
 ## 2026-12-08 · harness-cost 복제 의심 기록 경고 — S3 재합의, 자동 제외 없이 경고만 (`fix/harness-cost-clone-warning`)
+
+- **사후 정리 (사용자 2026-12-08 "컨텍스트 누적에 대해서 무시해도 된다")**: 이 항목의 세션 보고에서 HANDOFF 로 넘긴 "Orca 메인 세션 컨텍스트 누적" 은 추적하지 않는다 — Claude status line 의 % 가 전체 창이 아니라 자동 압축까지의 비율(`context_window.used_percentage`, v2.1.336 부터)이라 사용자가 누적으로 착각했다. 터미널 비교·D6 재검토 항목도 함께 지웠다(D6 자체는 후속 2차 Phase 1 의 보류로 남는다).
 
 - **결정 (사용자 2026-12-08 "권장대로" — S3'=(a))**: `tools/harness-cost.py` 는 기간 조건을 통과한 메인 세션 기록끼리 (합성 `<synthetic>` 이 아닌 assistant 줄의) `message.id` 를 공유하면 그 쌍을 `복제 의심 기록 N쌍` 아래에 `A ⊆ B`·`A = B`·`A ↔ B (분기)` 와 공유·고유 수로 출력한다. **집계(세션 수·토큰·요청·초반 읽기·읽은 세션)는 바꾸지 않는다.** 사람이 보고 보정한다.
   - 코드: `scan()` 이 집계와 같은 읽기에서 `message_ids` 를 모아 돌려주고(따로 다시 읽지 않는다), `find_shared_records`(id → 기록 역색인으로 공유 쌍만 비교)·`shared_record_line`(고유 수는 표시한 이름 순서 왼쪽/오른쪽), `main()` 이 요약의 세션 줄 바로 뒤에 출력. 머리 독스트링에 한 항목.

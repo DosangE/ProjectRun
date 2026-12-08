@@ -188,8 +188,8 @@ namespace ProtoHarness.ChainRush
         public float DraftCharge => game.Racer.DraftChargeTicks / (float)Slipstream.ChargeTicks;
         public bool IsDrafting => game.Racer.DraftBoostTicks > 0;
         // The share of its running speed the race's catch-up actually pulled this runner along by on its latest Step: the
-        // share given while swinging, or while running with the throttle; 0 coasting or backing up off a swing, during a
-        // respawn hold and when not running. Presentation only (the HUD's TOW mark, Phase C-2 B3): not simulation state,
+        // share given while swinging, or while running with the throttle; 0 coasting or backing up off a swing, while a
+        // pad's carry holds the run above the pulled target (Phase C-3), during a respawn hold and when not running. Presentation only (the HUD's TOW mark, Phase C-2 B3): not simulation state,
         // not in RacerState or a snapshot, recomputed by every Step.
         public float AppliedCatchupShare { get; private set; }
         // How long a runner whose swing another runner's contact broke hooks no pole (user 2026-11-21, swing cooldown
@@ -364,6 +364,9 @@ namespace ProtoHarness.ChainRush
             };
             Vector3 arrived = racer.Velocity;
             RunDrive.Push push = RunDrive.Drive(racer, frame.Grade, now, turnLimit, dt, drive, sling);
+            // Off a swing the pull only works through the run's target, which a pad's larger carry can hold above it: then
+            // nothing was pulled this tick and the TOW goes out (Phase C-3, Codex re-review ② of C-2).
+            if (!swinging && !push.Pulled) AppliedCatchupShare = 0f;
             // Only the run on the ground pushes along a guard; a swing, a grapple or a jump just loses the push into it.
             if (grounded && !swinging && !grapple.IsAttached && TryFindGuardAhead(push.Target, out Vector3 guard))
             {
