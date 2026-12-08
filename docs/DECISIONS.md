@@ -30,11 +30,14 @@
 - **검증** (에디터 `6000.3.25f1`, 모두 `tools/test-runs.ps1 -Record`):
   - 고치기 전 실패(`2026-12-08T06:01:31Z`): `DraftPass_OutBesideTheRunnerItIsPassing_KeepsOutUntilAhead` 실패(`kept 0.4, fresh 0.4`) → 고친 뒤 통과.
   - 컴파일 `AssetDatabase.Refresh()` 성공, Console `Error` 0.
-  - EditMode 전체(`07:09:27Z`): `testcasecount=547 result=Passed passed=547 failed=0`.
-  - PlayMode 영향 범위(`select-tests.ps1` 목록: `ChainRushBotRaceTests`·`ChainRushContactTests`·`ChainRushDraftTests`·`ChainRushFlowTests`·`ChainRushProfileTests`·`ChainRushRaceFieldTests`·`RaceBotTests`·`Replay_BotRace`·서킷 지문, `!Device,!NetEndReplay,!^Lap$`, `07:11:01Z`): `testcasecount=201 result=Passed passed=180 failed=0 skipped=21`(건너뜀 21건은 `[Explicit]` 벤치). 서킷 지문 `0x1E5504DE6FBF58B6` 불변. Lap 제외 근거: 변경은 봇 추월(`RaceBot`·`BotTuning`)뿐이고 Lap 런은 `RaceMode.Single`.
-- **검증 안 됨**: 사용자 실제 플레이(추월 장면·Easy 2인 붙음), 병합 전 독립 교차 검토(`codex`, `CROSS-REVIEW.md` §7-6 혼합 구현).
-- **남은 것**: `feature/bot-followup-phase-c4` 커밋·Codex 교차 검토·`dev` 병합(사용자 지시 후), 사용자 플레이 확인.
-- **구현**: `구현: claude, antigravity` (초안·테스트·진단 Claude `1e42205`, 직선 전용 래치 수정·측정·검증 Antigravity).
+  - EditMode 전체(`07:09:27Z`, 리뷰 반영 후 `13:07:02Z`): `testcasecount=547 result=Passed passed=547 failed=0`.
+  - PlayMode 영향 범위(`select-tests.ps1` 목록, `!Device,!NetEndReplay,!^Lap$`): 리뷰 전 7클래스+`Replay_BotRace`+지문(`07:11:01Z`) `testcasecount=201 result=Passed passed=180 failed=0 skipped=21`, 리뷰 반영(`RaceField.cs` 포함) 후 17클래스+지문(`13:09:33Z`) `testcasecount=293 result=Passed passed=272 failed=0 skipped=21`(건너뜀 21건은 `[Explicit]` 벤치; 새 테스트 `DraftPass_TargetRespawnsWhilePassing_DropsLatchAndDoesNotReacquire` 통과). 서킷 지문 `0x1E5504DE6FBF58B6` 불변. Lap 제외 근거: 변경은 봇 추월(`RaceBot`·`BotTuning`)과 봇 관측 스냅샷(`RaceField.ObservedActive`)뿐이고 Lap 런은 `RaceMode.Single`.
+- **교차 검토 (`codex --sandbox read-only review --base dev`, 세션 `01a255bc-70a1-71d3-b923-2c86d9a0b63f`)**:
+  - 반영 2건(런타임): ① `[P2]` `RaceField.ObservedActive(int)`(`CanDraft` 스냅샷)를 추가해 `RaceBot.PassAhead`·`KeepPassing` 이 리스폰·결승 러너를 래치 유지·재획득하지 않게 수정 + `RaceBotTests.DraftPass_TargetRespawnsWhilePassing_DropsLatchAndDoesNotReacquire` 추가 ② `[P3]` `PassAhead` 에서 `!boosting && DraftChargeTicks == 0` 조기 반환과 래치 해제를 `track.Locate` 위로 이동.
+  - 보류 4건(`[Explicit]` 진단 전용 `BotLapBenchTests.cs`, 런타임·게이트 영향 없음): `Diagnose_DraftPasses` 부스트 시작 스냅샷 기준(`:665-676`)·미완료 창 분리(`:715-719`), `Diagnose_RaceRebreaks` 훅 틱 즉시 끊김 `PoleHook` 집계(`:587-595`)·최근접 러너 접촉 상대 표기(`:558-566`).
+- **검증 안 됨**: 사용자 실제 플레이(추월 장면·Easy 2인 붙음), 리뷰 반영 커밋 재리뷰(선택).
+- **남은 것**: `dev` 병합(사용자 지시 후), 사용자 플레이 확인, 위 `[Explicit]` 진단 4건 보강(다음 봇 진단 시).
+- **구현**: `구현: claude, antigravity` (초안·테스트·진단 Claude `1e42205`, 직선 전용 래치 수정·측정·Codex 리뷰 반영·검증 Antigravity).
 
 ## 2026-12-08 · 봇전 Easy 를 `RaceBot` 프리셋으로 — 코너 스윙·부스터를 약하게 쓴다 (`feature/bot-followup-phase-c4`)
 

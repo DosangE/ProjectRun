@@ -309,6 +309,27 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(passer.Consume().Steer, Is.EqualTo(plain), "3 m ahead of it, it lets go and keeps its own line.");
         }
 
+        // Codex review P2 (2026-12-08): if the latched target begins respawning while the bot is still boosting on the
+        // same straight, the bot drops the latch and does not immediately reacquire the respawning runner.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator DraftPass_TargetRespawnsWhilePassing_DropsLatchAndDoesNotReacquire()
+        {
+            RaceWorld[] worlds = null;
+            RaceField field = null;
+            yield return LoadStraight((w, f) => { worlds = w; field = f; });
+            var passer = new RaceBot(worlds[1].Game, worlds[1].Player, worlds[1].Grapple, worlds[1].Circuit, new BotTuning(4.5d, draftPass: true));
+            passer.Observe(field, 1);
+            InLine(worlds, field, 0.5f, 5f, 1f);
+            worlds[1].Game.Racer.DraftBoostTicks = 10;
+            Assert.That(passer.Consume().Steer, Is.LessThan(-0.1f), "precondition: the pass starts, out to the left.");
+            worlds[0].Game.Racer.RespawnHoldTicks = 25;
+            InLine(worlds, field, 0.5f, 3f, 1f, ownSide: 0f);
+            Assert.That(field.ObservedActive(0), Is.False, "precondition: respawning runner is inactive in the snapshot.");
+            worlds[1].Game.Racer.DraftBoostTicks = 10;
+            PassSteer(worlds[1], field, out float plain);
+            Assert.That(passer.Consume().Steer, Is.EqualTo(plain), "Drops the latched pass and does not reacquire the respawning runner.");
+        }
+
         [UnityTest, Timeout(120000)]
         public IEnumerator DraftPass_ChargingBehindARunner_StaysInLineUnlessClosingOnItRightInFront()
         {

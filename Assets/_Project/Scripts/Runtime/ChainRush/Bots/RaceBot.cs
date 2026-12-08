@@ -237,25 +237,26 @@ namespace ProtoHarness.ChainRush.Bots
             passing = false;
             RacerState racer = game.Racer;
             bool boosting = racer.DraftBoostTicks > 0;
+            if (!boosting) passTarget = -1;
+            if (!boosting && racer.DraftChargeTicks == 0) return target;
             Centerline track = game.Track;
             track.Locate(position, out TrackCoord own, out int road);
             double lap = track.IsLoop ? circuit.Definition.LapLength : 0d;
             if (passTarget >= 0)
             {
-                if (boosting && frame.Curvature == 0f && KeepPassing(track, own, road, lap, out float passedD))
+                if (frame.Curvature == 0f && KeepPassing(track, own, road, lap, out float passedD))
                 {
                     passing = true;
                     return PassLine(road, own.S, passedD, passSign);
                 }
                 passTarget = -1;
             }
-            if (!boosting && racer.DraftChargeTicks == 0) return target;
             float reach = boosting ? Tuning.PassLookAhead : Tuning.PassCloseDistance;
             int nearest = -1;
             float nearestDistance = float.MaxValue, nearestD = 0f;
             for (int i = 0; i < field.ObservedRacerCount; i++)
             {
-                if (i == racerIndex) continue;
+                if (i == racerIndex || !field.ObservedActive(i)) continue;
                 Vector3 other = field.ObservedPosition(i);
                 float x = other.x - position.x, z = other.z - position.z;
                 float distance = Mathf.Sqrt(x * x + z * z);
@@ -292,7 +293,7 @@ namespace ProtoHarness.ChainRush.Bots
         private bool KeepPassing(Centerline track, TrackCoord own, int road, double lap, out float passedD)
         {
             passedD = 0f;
-            if (runner.IsRespawning || passTarget >= field.ObservedRacerCount) return false;
+            if (runner.IsRespawning || passTarget >= field.ObservedRacerCount || !field.ObservedActive(passTarget)) return false;
             track.Locate(field.ObservedPosition(passTarget), out TrackCoord at, out int otherRoad);
             if (otherRoad != road) return false;
             double gap = at.S - own.S;
