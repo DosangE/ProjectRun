@@ -1,6 +1,7 @@
 # 러너 캐릭터 Unity 반영 후속 구현 요청서 (§3-2)
 
 > 2026-12-01 작성 (Antigravity, 브랜치 `docs/handoff-proposals`, `dev` `e74b327` 기준).
+> **2026-12-08 사전 기술 조사 보강 (Antigravity, `docs/proposals-sync-dec08`)**: N1 Unity 6 실행 순서·`Runner.controller` 0.08 s 블렌드 기준, N2 `ForwardPlus`/SRP Batcher/`ShaderScriptableStripper` 미스트리핑·환경 반사 조건, OMEGA `Idle 0초` 우선 확인, `CROSS-REVIEW.md` 규칙 경로를 반영했다.
 > **Codex 반박 검토 반영 (2026-12-01, 1·2차)**: 1차 5건 + 2차 4건(State 8 재현 방법·왼쪽 봉 클립 런타임 분기 연결 및 `RunnerVisualBuilder.Build` 프리팹 6개+두 씬+조건부 FBX 재임포트 범위 명시, 플레이어 빌드 Complex Lit 검증 후속 완료 조건 명시, Tier 2(`Visuals/**` > 100줄)·Tier 3(새 파일/공개 시그니처 포함) 보완, `ChainRushProfileTests.Profiles_TheFiveRunners_EachHaveALookThatFitsTheRunnerModel` 추가 및 일시정지 인용 `ChainRushPresentationTests.cs:68` 정정)을 모두 반영했다.
 > **이 문서는 구현 승인이 아니다** — 0절 결정 질문에 답하고 4절 합의 요청서에 명시적 승인("ㄱㄱ" 등)을 받은 뒤 메인 작업 트리에서 구현을 시작한다.
 > 근거 원본: `docs/HANDOFF.md:24-25,47`, `docs/DECISIONS.md:1015-1051`, `docs/PROPOSAL_RUNNER_UNITY.md:1-120`, `docs/ART_REQUEST_RUNNER.md:190-228`.
@@ -23,11 +24,12 @@
 ## 1. 지금 코드와 미확인 항목 (근거)
 
 1. **Animator → 줄(`ChainOrigin`) 갱신 순서 (`R/Visuals/RunnerTilt.cs:9,58`, `R/Visuals/RunnerAnimation.cs:12,115,163-171`, `R/GrappleController.cs:8,75,88-90`)**
-   - 실행 순서: `RunnerTilt.LateUpdate` (100) → `RunnerAnimation.LateUpdate` (120, `SetInteger`/`SetFloat`) → `GrappleController.LateUpdate` (150, `ropeOrigin.position` → `SetPosition(0, ...)`·`MetalChain.Present`).
-   - `LateUpdate` 에서 바꾼 Animator 파라미터가 같은 프레임 `ChainOrigin` 본에 반영되는지는 런타임 `Animator.updateMode` 와 본 로컬 좌표 계측으로 확인해야 한다(`docs/DECISIONS.md:1050` 미확인).
+   - 실행 순서: `ChainRushGame.FixedUpdate` → `ChainRushGame.Update` (order 0) → **Unity `Internal animation update`** (`RunnerVisualBuilder.cs:73-80` 기본 `Normal` 모드) → `RunnerTilt.LateUpdate` (100) → `RunnerAnimation.LateUpdate` (120, `SetInteger`/`SetFloat`) → `GrappleController.LateUpdate` (150, `ropeOrigin.position` → `SetPosition(0, ...)`·`MetalChain.Present`).
+   - `LateUpdate` 는 `Internal animation update` 뒤에 돌므로 파라미터 변경이 다음 프레임으로 밀린다. `RunnerAnimation` 은 `RunnerTilt` 를 읽지 않으므로 지연 실증 시 `[DefaultExecutionOrder(120)]` 을 유지한 채 `Update()` 로 옮기면 `ChainRushGame.Update`(0) 뒤·`Internal animation update` 앞에 실행된다. 전이 `m_TransitionDuration: 0.08` (`Runner.controller:46`) 때문에 진단 시 `IsInTransition(0)`/`GetNextAnimatorStateInfo(0)` 와 본 로컬 좌표를 함께 기록한다.
 
 2. **URP 바이저 광택 — `Lit.shader` Coat 미지원 (`M_RunnerVisor.mat:11`, `M_RunnerVisor_Omega.mat:24`, `Lit.shader:43`, `ComplexLit.shader:131`)**
-   - 두 바이저 머티리얼은 현재 URP `Lit` (`Lit.shader.meta:2`)을 쓰며, `Lit.shader:43` 은 `_ClearCoatMask`/`_ClearCoatSmoothness` 가 배칭 호환용일 뿐 렌더에 쓰이지 않는다. 실제 Clear Coat 은 `ComplexLit.shader:131` 이 지원한다.
+   - 두 바이저 머티리얼은 현재 URP `Lit` (`Lit.shader.meta:2`)을 쓰며, `Lit.shader:43` 은 `_ClearCoatMask`/`_ClearCoatSmoothness` 가 배칭 호환용일 뿐 렌더에 쓰이지 않는다. 실제 Clear Coat 은 `ComplexLit.shader:131` (`#pragma shader_feature_local_fragment _ _CLEARCOAT _CLEARCOATMAP`, ForwardLit `#pragma target 2.0` `:111`)이 지원한다.
+   - 프로젝트 렌더러는 PC `ForwardPlus`(`PC_Renderer.asset:56`), Mobile `Forward`(`Mobile_Renderer.asset:48`)이며 `m_UseSRPBatcher: 1` 이다. `ShaderScriptableStripper.cs` 에 `CLEARCOAT`/`ComplexLit` 강제 스트리핑은 없으므로 에디터에서 `.mat` 의 `m_ValidKeywords` 에 `_CLEARCOAT` 를 직렬화해 저장하면 빌드에 유지된다. `Lighting.hlsl:62-76`·`BRDF.hlsl:171-174` 상 직접광+환경 반사(`EnvironmentBRDFClearCoat`)에 의존하므로 레이스·로비 양쪽 비교 캡처가 필수다.
 
 3. **키 보간 접지 · 발 미끄럼 · OMEGA 우측 어깨 관통 (`Ed/RunnerVisualBuilder.cs:25,71`, `R/Visuals/RunnerAnimation.cs:19-20,25,159-160`, `R/Flow/RunnerPreview.cs:182`, `docs/HANDOFF.md:25,47`)**
    - 보간 프레임 접지 및 `RadiansPerMetre = 1.65f` (보폭 ~3.81 m) 대비 실제 발 미끄럼은 미측정(확인 못 함).
@@ -50,7 +52,7 @@
 1. **실측 진단 4건 (Unity PlayMode / 에디터)**:
    - ① **Animator → 줄 순서 (N1)**: 런타임 `Animator.updateMode` 확인 + 전이 프레임에서 파라미터 변경·실제 Animator 상태/블렌드 진행·`ChainOrigin` 본 로컬 좌표·줄 원점을 함께 기록(기존 코드에서 실패하는 지연 검증 확보).
    - ② **보간 접지 · 발 미끄럼**: 0.25/0.5/0.75 보간 프레임 발바닥 최저 Y 및 발 이동량 vs 주행 거리 측정.
-   - ③ **OMEGA 우측 어깨 관통**: 로비 고정 `Idle 0초` (`RunnerPreview.cs:182`) 및 Run/PoleSwing 보간 프레임 캡처로 정확한 클립·프레임 특정.
+   - ③ **OMEGA 우측 어깨 관통**: `RunnerPreview.Stand` (`RunnerPreview.cs:172-186`)가 `clip.SampleAnimation(..., 0f)` 직후 `animator.enabled = false` 로 고정하므로 로비 고정 **`Idle 0초` 키프레임 자체**를 최우선 확인하고, 이어서 Run/PoleSwing 보간 프레임 캡처로 정확한 클립·프레임을 특정한다.
    - ④ **`PoleSwing` vs `PoleSwingEdge` (State 8) 비교 (N4)**: 현재 런타임은 `RunnerAnimation.cs:151` 에서 항상 `Pose.PoleSwing` 만 선택하므로, 진단 시 에디터/테스트에서 Animator `State = 8` 을 직접 지정(또는 임시 비교 스위치)해 좌우 봉·줄 부착·발 접지를 비교 캡처한다.
 2. **Animator → 줄 순서 수정 (N1, 지연 실증 시)**: `R/Visuals/RunnerAnimation.cs` 수정 + `T/ChainRushPresentationTests.cs` 에 전이 프레임 본/상태 동기화 테스트 추가 + 발소리·착지음·Bump·일시정지(`T/ChainRushPresentationTests.cs:68`) 회귀 확인.
 3. **URP 바이저 `Complex Lit` 전환 (N2=(a))**: Unity 에디터에서 `M_RunnerVisor.mat`, `M_RunnerVisor_Omega.mat` 셰이더를 `Complex Lit` 으로 전환하고 Clear Coat(`0.8` / `0.88`) 활성화 + 기존 색·슬롯 및 레이스·로비 렌더 대조. **플레이어 빌드 Complex Lit 렌더 확인**은 다음 플레이어 빌드 측정(`docs/PROPOSAL_PERF_PROFILE.md` Phase B 또는 마일스톤 빌드)의 완료 조건에 포함해 셰이더 배리언트 스트리핑 유무를 확인한다.
@@ -65,11 +67,11 @@
 
 ## 3. 위험 및 검증 기준
 
-- **Tier 판정 (`docs/RULES/SUBAGENTS.md` §7-5)**: 최종 `dev...HEAD` diff 에 위에서부터 적용한다.
-  - Phase A: `Visuals/**` 합계 **> 100줄** 이면 **Tier 2** (`SUBAGENTS.md:72`); 100줄 이하라도 타 계열 구현에서 새 파일·공개 시그니처 변경 또는 합 > 30줄이면 **Tier 3** (`SUBAGENTS.md:73`); 그 외 Claude 구현은 **Tier 4** 체크리스트 대조. **Antigravity 에는 머티리얼(`.mat`) 에셋 구현 미배정**(`SUBAGENTS.md:123` → Claude 메인 트리 구현, Codex 독립 검토).
+- **Tier 판정 (`docs/RULES/CROSS-REVIEW.md` §7-5)**: 최종 `dev...HEAD` diff 에 위에서부터 적용한다.
+  - Phase A: `Visuals/**` 합계 **> 100줄** 이면 **Tier 2** (`CROSS-REVIEW.md` §7-5); 100줄 이하라도 타 계열 구현에서 새 파일·공개 시그니처 변경 또는 합 > 30줄이면 **Tier 3**; 그 외 Claude 구현은 **Tier 4** 체크리스트 대조. **Antigravity 서브 세션에는 머티리얼(`.mat`) 에셋 구현 미배정**(`CROSS-REVIEW.md` §7-6 → 메인 트리 직렬 구현, 교차 검토).
   - Phase B (`Flow/**`·`Visuals/**`): 100줄 초과 시 **Tier 2**, 100줄 이하라도 타 계열 구현에서 새 파일·공개 시그니처 변경 또는 합 > 30줄이면 **Tier 3**; 씬/프리팹 저장 포함 시 별도 주의.
 - **금지선 (§0)**: `.mat`·`.prefab`·`.controller`·`.unity` YAML 텍스트 직접 수정 금지, Blender 와 Unity 직렬 작업(`CLAUDE.md` §7).
-- **작업 공간**: Unity 에디터·PlayMode 테스트 필요 → 메인 작업 트리 직렬 진행(`docs/RULES/BRANCHING.md` §9-4).
+- **작업 공간**: Unity 에디터·PlayMode 테스트 필요 → 메인 작업 트리 직렬 진행(`docs/RULES/WORKTREE.md` §9-4).
 
 ---
 

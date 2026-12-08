@@ -1,6 +1,7 @@
 # 아트 · 트랙 조명 · 소품/저장 후속 구현 요청서 (§3-2)
 
 > 2026-12-01 작성 (Antigravity, 브랜치 `docs/handoff-proposals`, `dev` `e74b327` 기준).
+> **2026-12-08 코드 대조·현황 반영 (Antigravity, `docs/proposals-sync-dec08`)**: Phase 1 트랙 조명 1차 완료(`feature/track-lighting-followup`, 2026-12-07) 표기, Phase 2(`CornerBoards` `LandAt` 부재·`Islets` `ShoreBand`·`Fork` `-Z`/`+X` 대조)·Phase 3(`MeshSave`/`SaveBuiltMeshes` `private` 접근자 대응) 확인 결과 및 `CROSS-REVIEW.md`/`WORKTREE.md` 경로를 반영했다.
 > **Codex 반박 검토 반영 (2026-12-01, 1·2차)**: 1차 5건 + 2차 4건(A1(b) `TrackLook_*.asset` 조명 필드만 저장하는 에디터 경로 지정 또는 `BuildLook()` 실제 저장 대상 전체 명시, A1(a) 소규모 Claude 변경의 Tier 4 가능성 및 기존 단언 수정 시 Tier 1 조건 명시, `ChainRushFlowTests` 를 조명 관련 이름으로 좁히고 `!^Lap$` 명시, 머티리얼 3개 근거 `docs/DECISIONS.md:1623` 정정)을 모두 반영했다.
 > **이 문서는 구현 승인이 아니다** — 0절 결정 질문에 답하고 4절 합의 요청서에 명시적 승인("ㄱㄱ" 등)을 받은 뒤 메인 작업 트리에서 구현을 시작한다.
 > 근거 원본: `docs/HANDOFF.md:26-28,34,43-45`, `docs/DECISIONS.md:57,60,83,92-93,98,177-195,623-625,688-692,721-723,789,799-801,849-864,896,1617-1632`.
@@ -46,31 +47,30 @@
 
 ## 2. 단계별 실행 계획 (독립 브랜치 분리)
 
-### Phase 1. 트랙 조명 · `UseLight` 단언 · 상대 월드 `Light` (최우선)
-1. `R/Flow/RaceAssembler.cs:112-117`: 상대 월드 `Awake()` 에서 `Light` 도 비활성화하고, 봇전 상대 씬의 **초기(`Awake` 직후) `Light` 상태**를 검증한다.
-2. `Ed/StadiumEnvironmentBuilder.cs:68-69` (A1=(b)) 및 `Ed/FingerLanesEnvironmentBuilder.cs:72-73` (A2=(a)) 조명값 조정 후 `TrackLook_Stadium.asset`·`TrackLook_FingerLanes.asset` 재빌드.
-3. `T/ChainRushFlowTests.cs`: STADIUM·SUMMIT 실에셋 `TrackLook_*.asset` 의 `UseLight` 조명값 단언 테스트 추가.
-4. 레이스 시점(STADIUM·FINGER vs PALM 동일 조건) + **튜토리얼(목표·봉 가독성)** 렌더 확인.
+### Phase 1. 트랙 조명 · `UseLight` 단언 · 상대 월드 `Light` — **1차 완료 (2026-12-07 `feature/track-lighting-followup`, `DECISIONS.md` 2026-12-07)**
+- 완료: 상대 월드 `Light` `Awake` 비활성화, 5트랙 실에셋 `UseLight` 조명값 단언, STADIUM 그늘 비교 렌더 뒤 유지, FINGER 차별화 유지, `select-tests.ps1` `TrackLook` 규칙 반영(`fix/select-tests-tracklook-light`).
+- 남은 것: 해 방향 스키마(보류), `ChainRushSceneBuilder.cs:185` TestBench 앰비언트(보류).
 
 ### Phase 2. `PALM` 소규모 수정 + `ShortcutSign.fbx` 배치 + FBX 파이프라인 도구 (별도 브랜치)
-1. `Ed/PalmCoastEnvironmentBuilder.cs:1343-1372`: `CornerBoards` 에 `LandAt` 검사 추가(다리 2 바다 위 화살표판 제거), `Islets` (`:1328`) 여유 조정.
-2. 사용자 화살표 방향 확인 후 `Ed/SummitDropEnvironmentBuilder.cs:886-905` 에 `ShortcutSign.fbx` 배치(A3=(a), `k=1.6` 시인성·도로 여유·오른쪽 화살표 확인) + K11·K10 잔여 정리.
+1. `Ed/PalmCoastEnvironmentBuilder.cs:1343-1372`: `CornerBoards` 는 현재 `corridor.Clear(position, 1.6f)` (`:1357`)만 보고 `LandAt`/`SceneryAt` 검사가 없다 → 검사 추가로 다리 2 바다 위 화살표판 제거. `Islets` (`:1328`)는 `scale 5..12` 반경에 `ShoreBand` 까지 더해 후보가 탈락하므로 여유 조정.
+2. 사용자 화살표 방향 확인 후 `Ed/SummitDropEnvironmentBuilder.cs:882-905` 에 `ShortcutSign.fbx` 배치(A3=(a)). 현행 `Fork()` 는 `Flat(f.Forward)` (`:891`) 기준 앞면 `-Z`·화살표 끝 `+X`(러너 오른쪽, `:899-905`)이므로 앞면 `+Z` 인 `ShortcutSign.fbx` 를 180° 회전할 때 화살표 방향이 뒤집히지 않는지 실렌더로 확인 + K11·K10 잔여 정리.
 3. 신규 에디터 도구 `.cs` (FBX 복사·임포트 검증·미리보기 렌더): **단일 슬롯 킷 조각**과 **다중 머티리얼 독립 모델**(`ShortcutSign.fbx` 등)의 검증 계약을 분리 지원.
 
 ### Phase 3. `ExteriorAssets.SavePrefab` 테스트 · 정리 (별도 브랜치)
 1. A5=(a) 전용 Editor 테스트 어셈블리 생성(**Tier 1 ①**).
-2. 격리된 테스트 에셋(생성·정리 범위를 합의에 포함, `CLAUDE.md:33`)에서 ① 원래 예외 전파, ② 새 고아 메시 경로 로그(`:623-626`), ③ 한 메시 복원 실패 뒤 나머지 메시 복원(`:637-645`)을 각각 검증. 0-재질 고아 병합 메시 경고 로그 추가(자동 삭제 금지, §0).
+   - **코드 대조 메모**: `ExteriorAssets.cs:608` (`private sealed class MeshSave`)과 `:659` (`private static void SaveBuiltMeshes`)가 모두 `private` 이므로, Phase 3 합의 범위에 `InternalsVisibleTo` + `internal` 접근자(또는 테스트 주입 훅)를 함께 넣어야 ②·③ 분기를 직접 테스트할 수 있다.
+2. 격리된 테스트 에셋(생성·정리 범위를 합의에 포함, `CLAUDE.md:33`)에서 ① 원래 예외 전파, ② 새 고아 메시 경로 로그(`:625-626`), ③ 한 메시 복원 실패 뒤 나머지 메시 복원(`:637-645`)을 각각 검증. 0-재질 고아 병합 메시 경고 로그 추가(자동 삭제 금지, §0).
 
 ---
 
 ## 3. 위험 및 검증 기준
 
-- **Tier 판정 (`docs/RULES/SUBAGENTS.md` §7-5)**: 최종 `dev...HEAD` diff 에 **Tier 1 부터 위에서 아래로** 적용한다.
-  - Phase 1: A1(b)·A1(a) 모두 코드 합계 규모와 구현 계열에 따라 판정한다(소규모 Claude 변경 + 신규 테스트 추가만이면 **Tier 4** 체크리스트 대조; `ChainRushRaceFieldTests` 의 초기 `Light` 계측이 **기존 테스트 단언을 수정**하면 **Tier 1 ⑤**, 타 계열 > 30줄이면 **Tier 3**, `Flow/**`+`TrackLook.cs` > 100줄이면 **Tier 2**). **Antigravity 에는 에셋(`TrackLook_*.asset`) 구현 미배정**(`SUBAGENTS.md:123` → Claude 메인 트리 구현, Codex 독립 검토).
+- **Tier 판정 (`docs/RULES/CROSS-REVIEW.md` §7-5)**: 최종 `dev...HEAD` diff 에 **Tier 1 부터 위에서 아래로** 적용한다.
+  - Phase 1: 완료(`feature/track-lighting-followup`).
   - Phase 2: 신규 에디터 `.cs` (줄 수 무관) → **Tier 1 ④** (`unity-reviewer` 1회 + 독립 검토).
   - Phase 3: `.asmdef` 신규/수정 → **Tier 1 ①** (`unity-reviewer` 1회 + 독립 검토).
-- **금지선 (§0)**: `.unity`/`.asset` YAML 텍스트 직접 수정 금지, 고아 메시 자동 삭제 금지, `TrackLook` 빈 줄 diff 커밋 금지(`docs/HANDOFF.md:64`).
-- **작업 공간**: Unity 에디터 재빌드·PlayMode 테스트 필요 → 메인 작업 트리 직렬 진행(`docs/RULES/BRANCHING.md` §9-4).
+- **금지선 (§0)**: `.unity`/`.asset` YAML 텍스트 직접 수정 금지, 고아 메시 자동 삭제 금지, `TrackLook` 빈 줄 diff 커밋 금지(`docs/HANDOFF.md:82`).
+- **작업 공간**: Unity 에디터 재빌드·PlayMode 테스트 필요 → 메인 작업 트리 직렬 진행(`docs/RULES/WORKTREE.md` §9-4).
 
 ---
 
