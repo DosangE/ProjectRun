@@ -45,14 +45,15 @@ namespace ProtoHarness.ChainRush.Bots
         public static BotTuning CircuitEquivalent => new BotTuning(4.5d);
         // The tuning loop's current values (docs/BOT_TUNING_LOG.tsv: Normal round 18, Hard round 26). Both started at round zero
         // equal to CircuitEquivalent. Both pass while drafting (DECISIONS 2026-11-26 "봇 드래프트 추월").
-        public static BotTuning Normal => new BotTuning(4.5d, shortcutSwing: true, cornerSwing: true, swingHoldTicks: 38, insideLine: true, booster: true, draftPass: true);
+        public static BotTuning Normal => new BotTuning(4.5d, shortcutSwing: true, cornerSwing: true, swingHoldTicks: 38, insideLine: true, booster: true, draftPass: true, passLookAhead: 12f);
         // Easy was CircuitBot itself until Phase C-4 (user 2026-12-08: "다들 너무 뭉쳐다니고 부스트와 스윙도 한번도 안쓰니까
         // 쉬워도 너무 쉬운것같다"): it swings at corners and boosts on long straights, both less often than Normal, and takes
-        // no shortcut or draft pass. Its inside line is what keeps its swings to curves (RaceBot: without it a bot hooks
+        // no shortcut. Its inside line is what keeps its swings to curves (RaceBot: without it a bot hooks
         // straight poles too, round E1: 16 falls and 127 breaks on SummitDrop). Aimed at about 1.12-1.15x Normal's solo
-        // times (docs/BOT_TUNING_LOG.tsv Easy).
-        public static BotTuning Easy => new BotTuning(4.5d, cornerSwing: true, swingCooldownTicks: 200, insideLine: true, booster: true, boosterStraight: 140d);
-        public static BotTuning Hard =>new BotTuning(4.5d, shortcutSwing: true, cornerSwing: true, swingHoldTicks: 45, swingCooldownTicks: 75, insideLine: true, booster: true, boosterStraight: 55d, holdThroughCorner: true, draftPass: true, passLookAhead: 14f, passOffset: 3f);
+        // times (docs/BOT_TUNING_LOG.tsv Easy). Every difficulty passes while drafting, starting from the draft's whole
+        // range ahead, Slipstream.Range (user 2026-12-08, "봇 전체적으로 드래프트 사용하며 추월을 하는 것을 잘 쓰게").
+        public static BotTuning Easy => new BotTuning(4.5d, cornerSwing: true, swingCooldownTicks: 200, insideLine: true, booster: true, boosterStraight: 140d, draftPass: true, passLookAhead: 12f);
+        public static BotTuning Hard => new BotTuning(4.5d, shortcutSwing: true, cornerSwing: true, swingHoldTicks: 45, swingCooldownTicks: 75, insideLine: true, booster: true, boosterStraight: 55d, holdThroughCorner: true, draftPass: true, passLookAhead: 14f, passOffset: 3f);
 
         public BotTuning(double grappleGapJumpDistance, double jumpGapJumpDistance = 0.8d, float grappleHeight = 2.6f,
             float offsetGain = 4f, float headingClamp = 20f, float headingDivisor = 20f,

@@ -9,6 +9,7 @@ using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Bots;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Motion;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using UnityEngine;
@@ -607,6 +608,115 @@ namespace ProtoHarness.Tests.PlayMode
                     int total = byOrigin[Other] + byOrigin[Rebreak] + byOrigin[AfterRespawn];
                     Debug.Log($"BotDiag RebreakSummary {track} {difficulty}: breaks={total}, rebreak={byOrigin[Rebreak]} (samePartner={samePartner}, otherPartner={otherPartner}), afterRespawn={byOrigin[AfterRespawn]}, other={byOrigin[Other]}; "
                         + $"rehooks by gap 25-40/41-76/77+ = {rehooks[0]}/{rehooks[1]}/{rehooks[2]}, broken again {rebroken[0]}/{rebroken[1]}/{rebroken[2]}.");
+                }
+            }
+        }
+
+        // Draft pass diagnosis (user 2026-12-08, "계속 부딫히면서 추월이 안되는거같은데"): for each draft boost, the runner in
+        // line ahead as it starts, and over the boost and a second after it whether the boosted runner got ahead of it, how
+        // many contacts it began, how far it moved out beside it, and how often it came back into its line (out beyond
+        // Slipstream.HalfWidth, then within a metre while still behind) — the bot dropping its pass once out of line.
+        [UnityTest, Explicit, Timeout(3600000)]
+        public IEnumerator Diagnose_DraftPasses()
+        {
+            int window = Slipstream.BoostTicks + Ticks.FromSeconds(1f);
+            foreach (BotDifficulty difficulty in new[] { BotDifficulty.Easy, BotDifficulty.Normal, BotDifficulty.Hard })
+            {
+                foreach (string track in new[] { "SummitDrop", "Stadium" })
+                {
+                    int boosts = 0, withAhead = 0, passed = 0, contactEpisodes = 0, contacts = 0, wentWide = 0, cameBack = 0, passedAfterBack = 0;
+                    double sideSum = 0d;
+                    for (int seed = 1; seed <= 4; seed++)
+                    {
+                        RaceWorld player = null;
+                        RaceField field = null;
+                        yield return RaceBotTests.LoadRace(track, difficulty, true, seed, (w, f) => { player = w; field = f; });
+                        Assert.That(field.ContactEnabled, Is.True);
+                        field.DraftEnabled = true;
+                        field.CatchupEnabled = true;
+                        var worlds = new[] { player, field.Opponents[0], field.Opponents[1], field.Opponents[2] };
+                        for (int i = 0; i < 4; i++)
+                        {
+                            IInputSource source = RaceBotTests.InputFor(worlds[i], difficulty);
+                            worlds[i].Game.SetInputSource(source);
+                            if (source is RaceBot bot) bot.Observe(field, i);
+                        }
+                        player.Game.StartRun();
+                        var wasBoosting = new bool[4];
+                        var ahead = new[] { -1, -1, -1, -1 };
+                        var left = new int[4];
+                        var startContacts = new uint[4];
+                        var maxSide = new float[4];
+                        var wide = new bool[4];
+                        var back = new int[4];
+                        var done = new bool[4];
+                        for (int tick = 0; tick < TickLimit && player.Game.IsRunning; tick++)
+                        {
+                            RaceBotTests.StepField(field);
+                            Assert.That(player.Game.Tick, Is.EqualTo(tick + 1), "The field stopped before this diagnosis tick.");
+                            for (int i = 0; i < 4; i++)
+                            {
+                                Centerline line = worlds[i].Game.Track;
+                                line.Locate(worlds[i].Player.transform.position, out TrackCoord own, out int road);
+                                bool boosting = worlds[i].Game.Racer.DraftBoostTicks > 0;
+                                if (boosting && !wasBoosting[i])
+                                {
+                                    boosts++;
+                                    // The nearest runner ahead in line on the same road, as the draft judged it.
+                                    int best = -1;
+                                    double bestGap = double.MaxValue;
+                                    for (int j = 0; j < 4; j++)
+                                    {
+                                        if (j == i) continue;
+                                        line.Locate(worlds[j].Player.transform.position, out TrackCoord at, out int otherRoad);
+                                        if (otherRoad != road) continue;
+                                        double gap = field.Progress(j) - field.Progress(i);
+                                        if (gap < Slipstream.MinRoadGap || gap > Slipstream.Range * 2d) continue;
+                                        if (Mathf.Abs(at.D - own.D) >= Slipstream.HalfWidth) continue;
+                                        if (gap < bestGap) { bestGap = gap; best = j; }
+                                    }
+                                    if (best >= 0 && ahead[i] < 0)
+                                    {
+                                        withAhead++;
+                                        ahead[i] = best;
+                                        left[i] = window;
+                                        startContacts[i] = field.ContactSequence(i);
+                                        maxSide[i] = 0f;
+                                        wide[i] = false;
+                                        back[i] = 0;
+                                        done[i] = false;
+                                    }
+                                }
+                                wasBoosting[i] = boosting;
+                                if (ahead[i] < 0) continue;
+                                int k = ahead[i];
+                                line.Locate(worlds[k].Player.transform.position, out TrackCoord them, out int theirRoad);
+                                bool behind = field.Progress(i) < field.Progress(k);
+                                if (!behind && !done[i]) { done[i] = true; passed++; if (back[i] > 0) passedAfterBack++; }
+                                if (theirRoad == road && !done[i])
+                                {
+                                    float side = Mathf.Abs(them.D - own.D);
+                                    maxSide[i] = Mathf.Max(maxSide[i], side);
+                                    if (side >= Slipstream.HalfWidth) wide[i] = true;
+                                    else if (wide[i] && side < 1f) { back[i]++; wide[i] = false; }
+                                }
+                                if (--left[i] > 0) continue;
+                                uint began = field.ContactSequence(i) - startContacts[i];
+                                contacts += (int)began;
+                                if (began > 0) contactEpisodes++;
+                                if (maxSide[i] >= Slipstream.HalfWidth) wentWide++;
+                                if (back[i] > 0) cameBack++;
+                                sideSum += maxSide[i];
+                                Debug.Log($"BotDiag DraftPass {track} {difficulty} seed={seed} tick={tick + 1}: racer {i} behind {k}, passed={done[i]}, contacts={began}, maxSide={maxSide[i]:F2} m, cameBack={back[i]}.");
+                                ahead[i] = -1;
+                            }
+                            if (tick % 200 == 0) yield return null;
+                        }
+                        Assert.That(player.Game.HasFinished, Is.True, $"Diagnose_DraftPasses did not finish {track} {difficulty} seed={seed}.");
+                    }
+                    Debug.Log($"BotDiag DraftPassSummary {track} {difficulty}: boosts={boosts}, withRunnerAhead={withAhead}, passed={passed}, "
+                        + $"episodesWithContact={contactEpisodes}, contacts={contacts}, wentOutBeyond{Slipstream.HalfWidth:F1}m={wentWide}, cameBackIntoLine={cameBack}, "
+                        + $"passedAfterComingBack={passedAfterBack}, meanMaxSide={(withAhead > 0 ? sideSum / withAhead : 0d):F2} m.");
                 }
             }
         }
