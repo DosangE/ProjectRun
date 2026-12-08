@@ -34,6 +34,10 @@
     같은 tool_use 기록의 재등장은 한 번만 센다. (Read 도구의 `읽기 분류`·세션 초반 읽기는 예전처럼 실패한 호출도 센다.)
   · --breakdown: 최신 대화형 세션 첫 요청의 구성(system·도구 스키마·CLAUDE.md·MEMORY.md·Environment·MCP 지침·Skill 목록 등)을
     기록의 api-request-shape / api-request-blob 에서 글자 수로 나누고, 실측 토큰을 글자 비율로 나눠 붙인다(항목별 토큰은 근사).
+  · 복제 의심 기록 경고 (2026-12-08, docs/DECISIONS.md "harness-cost 복제 의심 기록 경고"): 기간 조건을 통과한 메인 세션 기록끼리
+    (합성 `<synthetic>` 이 아닌 assistant 줄의) message.id 를 공유하면 그 쌍을 출력한다 — 한쪽이 다른 쪽에 다 들어 있으면 `⊆`,
+    같으면 `=`, 양쪽에 고유 id 가 있으면 분기. 고유 수는 표시한 이름 순서(왼쪽/오른쪽)다. id 는 집계와 같은 읽기(scan)에서 모은다.
+    **집계는 바꾸지 않는다**(자동 제외는 2026-12-07 경계 사례로 되돌렸다). 사람이 보고 보정한다.
 안 나오는 것: 달러 비용(토큰 종류별 단가를 반영하지 않는다), Codex 사용량(리뷰는 사용량을 남기지 않는다).
 """
 import argparse, collections, glob, hashlib, json, os, re, statistics, subprocess, sys
@@ -552,10 +556,50 @@ def _has_user_text(content):
     return False
 
 
+def find_shared_records(records):
+    """records: [(키, message.id 집합)]. message.id 를 공유하는 기록 쌍을 키 순으로 돌려준다. 집계는 바꾸지 않는다(경고용).
+
+    반환 [(키 a, 키 b, 공유 수, a 에만 있는 수, b 에만 있는 수)] — a 가 b 보다 키가 앞선다.
+    """
+    by_id = collections.defaultdict(list)
+    sets = {}
+    for key, ids in records:
+        sets[key] = ids
+        for mid in ids:
+            by_id[mid].append(key)
+    pairs = set()
+    for keys in by_id.values():
+        if len(keys) > 1:
+            ordered = sorted(set(keys))
+            for i, ka in enumerate(ordered):
+                for kb in ordered[i + 1:]:
+                    pairs.add((ka, kb))
+    out = []
+    for ka, kb in sorted(pairs):
+        a, b = sets[ka], sets[kb]
+        out.append((ka, kb, len(a & b), len(a - b), len(b - a)))
+    return out
+
+
+def shared_record_line(label_a, label_b, shared, only_a, only_b):
+    """find_shared_records 한 쌍의 경고 줄."""
+    if only_a == 0 and only_b == 0:
+        rel = f'{label_a} = {label_b}'
+    elif only_a == 0:
+        rel = f'{label_a} ⊆ {label_b}'
+    elif only_b == 0:
+        rel = f'{label_b} ⊆ {label_a}'
+        only_a, only_b = only_b, only_a  # 고유 수도 표시한 이름 순서(왼쪽/오른쪽)를 따른다
+    else:
+        rel = f'{label_a} ↔ {label_b} (분기)'
+    return f'  {rel}  공유 message.id {shared}, 고유 {only_a}/{only_b}'
+
+
 def scan(path, st, seen, track_session=False, counted=None):
     """한 jsonl 을 읽어 st 에 더한다. track_session=True 이면 메인 세션별 브랜치·세션 경계 정보도 모은다."""
     id2tool = {}
     mid_to_idx = {}
+    message_ids = set()   # 복제 의심 경고용: 합성이 아닌 assistant 줄의 message.id (집계와 같은 읽기에서 모은다)
     notice_mids = set()
     notice_indices = []
     branch_counts = collections.Counter()
@@ -596,6 +640,8 @@ def scan(path, st, seen, track_session=False, counted=None):
             if not isinstance(m, dict):
                 m = {}
             if t == 'assistant':
+                if track_session and m.get('model') != '<synthetic>' and isinstance(m.get('id'), str) and m.get('id'):
+                    message_ids.add(m['id'])
                 mid = m.get('id') or d.get('requestId')
                 if mid and mid not in seen and m.get('model') != '<synthetic>':
                     seen.add(mid)
@@ -767,7 +813,7 @@ def scan(path, st, seen, track_session=False, counted=None):
                     early_reads=[key for _, key, _, gate in early_reads
                                  if gate is None or (succeeded(gate[0]) and gate[1])],
                     read_deltas=read_deltas,
-                    rules_docs=sorted(rules_docs))
+                    rules_docs=sorted(rules_docs), message_ids=message_ids)
     return None
 
 
@@ -981,6 +1027,8 @@ def main():
     first_ctx, sub_first_ctx, per_session = [], [], []
     sub_kind = collections.Counter()
     skipped = 0
+    record_ids = []  # [((세션 ID, 루트 키), message.id 집합)] — 복제 의심 경고용, 집계에는 쓰지 않는다
+    record_label = {}
     for rt, f in session_entries:
         rdir = rt['path']
         sid = os.path.basename(f)[:-6]
@@ -990,6 +1038,9 @@ def main():
             continue
         n0 = len(main_st.ctx)
         sinfo = scan(f, main_st, set(), track_session=True, counted=read_counted)
+        rkey = (sid, rt['key'])
+        record_ids.append((rkey, sinfo['message_ids']))
+        record_label[rkey] = f"{rt['label']}/{sid[:8]}"
         sess_ctx = main_st.ctx[n0:]
         if sinfo['first_ctx']:
             first_ctx.append(sinfo['first_ctx'])
@@ -1068,6 +1119,9 @@ def main():
         detail = ', '.join(f"{rt['label']}={by_root[rt['label']]}" for rt in roots)
         print(f'집계 루트 {len(roots)}개 (세션 있는 루트 {with_sessions}개, 미생성/건너뜀 {missing_roots}개): {detail}')
     print(f'세션 {len(per_session)}개 (요청 있는 것 {len(active)}, 건너뜀 {skipped}), 서브에이전트 기록 {sum(sub_kind.values())}개, 기간 시작 {since_str}')
+    shared = find_shared_records(record_ids)
+    print(f'복제 의심 기록 {len(shared)}쌍 (message.id 공유 — 집계에는 그대로 셈, 사람이 확인)'
+          + ''.join('\n' + shared_record_line(record_label[ka], record_label[kb], n, oa, ob) for ka, kb, n, oa, ob in shared))
     print(f'읽지 못한 줄: 메인 {main_st.bad_lines}, 서브 {sub_st.bad_lines}')
     print('\n[토큰]')
     print(f'  메인 요청 {main_st.requests}  입력 {tin(main_st):,} (캐시 읽기 {main_st.tok["cache_read_input_tokens"] * 100 / max(tin(main_st), 1):.1f}%)  출력 {main_st.tok["output_tokens"]:,}')
