@@ -111,17 +111,32 @@ namespace ProtoHarness.ChainRush.Bots
             if (field != null)
             {
                 int breaks = field.ContactSwingBreaks(racerIndex);
-                if (breaks > observedBreaks && Tuning.ContactResponse)
+                if (breaks > observedBreaks)
                 {
-                    retryShortcut = stage == Stage.FirstSwing || stage == Stage.SecondSwing;
-                    retryLeft = Tuning.ContactRetryTicks;
+                    // A broken swing is not a finished one: it starts no corner cooldown, whatever the tuning, so the next
+                    // hook waits only for the simulation's rehook wait below (Phase C-3, Codex review ① of C-2: Normal and
+                    // Hard run without ContactResponse and waited the whole SwingCooldownTicks, 77 ticks at the least).
                     swingLeft = 0;
                     cooldown = 0;
+                    if (Tuning.ContactResponse)
+                    {
+                        retryShortcut = stage == Stage.FirstSwing || stage == Stage.SecondSwing;
+                        retryLeft = Tuning.ContactRetryTicks;
+                    }
                 }
                 observedBreaks = breaks;
             }
+            // A runner put back on the track ignores its controls until the hold runs out (RunnerMotor.Step), so a press now
+            // would only start a swing that never comes and its corner cooldown after it: press nothing, and drop a swing
+            // the respawn cut short, so the first hook after the hold is not held back (Phase C-3, Codex review ② of C-2).
             bool waitingRetry = retryLeft > 0;
             if (waitingRetry) retryLeft--;
+            if (runner.IsRespawning)
+            {
+                swingLeft = 0;
+                cooldown = 0;
+                waitingRetry = true;
+            }
             // A contact-broken swing's wait is the simulation's (RunnerMotor.ContactRehookTicks, user 2026-11-16 0.5 s): no new
             // hook while it runs. Input is read before the step counts the wait down, so a press now hooks once the step
             // takes it to zero: more than one tick left still waits, as a player pressing every tick does (25th tick, not

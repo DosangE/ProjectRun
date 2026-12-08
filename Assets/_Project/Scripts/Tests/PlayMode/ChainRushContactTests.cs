@@ -211,8 +211,8 @@ namespace ProtoHarness.Tests.PlayMode
         // A respawn ends the wait at once in the simulation (RunnerMotor.RespawnOnTrack). The bot keeps no wait of its own
         // (Phase C-2 B1), so once the respawn hold is out it presses on its first controllable tick beside a pole and hooks.
         // The hold (respawnHoldTime) outlasts the 25-tick wait in play, so this shows no gap the old count left on screen; it
-        // pins that nothing of the bot's own outlives the reset. The hold is stepped without reading the bot: a bot pressing
-        // during the hold (the motor drops it) is a pre-existing waste left to Phase C-3 (DECISIONS 2026-12-08).
+        // pins that nothing of the bot's own outlives the reset. The hold is stepped without reading the bot; what the bot
+        // does through a hold is the respawn test below (Phase C-3).
         [UnityTest, Timeout(120000)]
         public IEnumerator Contact_BrokenBotSwing_RespawnEndsTheRehookWait()
         {
@@ -232,6 +232,80 @@ namespace ProtoHarness.Tests.PlayMode
             while (bot.Player.IsRespawning)
             {
                 bot.Player.Step(default);
+                Assert.That(++held, Is.LessThan(500), "The respawn hold ends.");
+            }
+            Place(bot, spot, Vector3.zero);
+            TickInput first = input.Consume();
+            Assert.That(first.SwingPressed, Is.True, "The first controllable tick beside the pole presses.");
+            bot.Player.Step(first);
+            Assert.That(bot.Player.IsSwinging, Is.True, "...and hooks.");
+        }
+
+        // A corner swing the bot hooked itself and a contact broke is not a finished swing: it starts no corner cooldown
+        // (BotTuning.SwingCooldownTicks, Hard 75), so the bot hooks again on the 25th tick, when the simulation's wait lets
+        // it. Hard runs without ContactResponse, and before Phase C-3 it went by the cooldown (77 ticks at the least, Codex
+        // review ① of C-2). Same STADIUM corner spot as above.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Contact_BotsOwnCornerSwingBroken_HooksAgainOnThe25thTick_NotAfterTheCornerCooldown()
+        {
+            yield return Load();
+            Begin();
+            ParkUnused();
+            RaceWorld bot = worlds[1], other = worlds[2];
+            var spot = new Vector3(3.854f, 1.05f, 140.09f);
+            var input = new RaceBot(bot.Game, bot.Player, bot.Grapple, bot.Circuit, BotTuning.Hard);
+            input.Observe(Field, 1);
+            Assert.That(input.Tuning.ContactResponse, Is.False, "precondition: Hard runs without ContactResponse.");
+            Place(bot, spot, Vector3.zero);
+            TickInput hook = input.Consume();
+            Assert.That(hook.SwingPressed, Is.True, "precondition: the bot hooks the corner pole itself.");
+            bot.Player.Step(hook);
+            Assert.That(bot.Player.IsSwinging, Is.True, "precondition: swinging.");
+            Place(other, bot.Player.transform.position + Vector3.right * 0.3f, Vector3.zero);
+            ContactPass.Invoke(Field, null);
+            Assert.That(Field.ContactSwingBreaks(1), Is.EqualTo(1), "precondition: the contact broke the bot's swing.");
+            ParkUnused();
+            for (int tick = 1; tick < RunnerMotor.ContactRehookTicks; tick++)
+            {
+                Place(bot, spot, Vector3.zero);
+                TickInput read = input.Consume();
+                Assert.That(read.SwingPressed, Is.False, $"No new hook {tick} ticks after the break.");
+                bot.Player.Step(read);
+            }
+            Place(bot, spot, Vector3.zero);
+            TickInput again = input.Consume();
+            Assert.That(again.SwingPressed, Is.True, "The 25th tick after the break presses, no corner cooldown in the way.");
+            bot.Player.Step(again);
+            Assert.That(bot.Player.IsSwinging, Is.True, "...and hooks.");
+        }
+
+        // A runner in a respawn hold ignores its controls (RunnerMotor.Step), so the bot presses nothing through it, and a
+        // corner swing a fall cut short leaves no corner cooldown behind: the first controllable tick beside a pole hooks
+        // (Phase C-3, Codex review ② of C-2 — the bot used to press through the hold and then wait out SwingCooldownTicks).
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Respawn_BotsCornerSwingCutByAFall_PressesNothingThroughTheHold_ThenHooksOnTheFirstTick()
+        {
+            yield return Load();
+            Begin();
+            ParkUnused();
+            RaceWorld bot = worlds[1];
+            var spot = new Vector3(3.854f, 1.05f, 140.09f);
+            var input = new RaceBot(bot.Game, bot.Player, bot.Grapple, bot.Circuit, BotTuning.Hard);
+            input.Observe(Field, 1);
+            Place(bot, spot, Vector3.zero);
+            TickInput hook = input.Consume();
+            Assert.That(hook.SwingPressed, Is.True, "precondition: the bot hooks the corner pole itself.");
+            bot.Player.Step(hook);
+            Assert.That(bot.Player.IsSwinging, Is.True, "precondition: swinging.");
+            Fall(bot, bot.Game.Track.Project(spot).S, Serialized(bot.Player, "respawnBackoff"));
+            bot.Player.Step(default);
+            Assert.That(bot.Player.IsRespawning, Is.True, "precondition: fell and came back.");
+            int held = 0;
+            while (bot.Player.IsRespawning)
+            {
+                TickInput read = input.Consume();
+                Assert.That(read.SwingPressed || read.SwingHeld, Is.False, $"Nothing pressed or held {held} ticks into the hold.");
+                bot.Player.Step(read);
                 Assert.That(++held, Is.LessThan(500), "The respawn hold ends.");
             }
             Place(bot, spot, Vector3.zero);
@@ -279,6 +353,29 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(runner.Player.IsRespawning, Is.True, "precondition: fell and came back.");
             runner.Player.Step(default, false, Share);
             Assert.That(runner.Player.AppliedCatchupShare, Is.Zero, "A respawn hold takes none.");
+        }
+
+        // A pad's carry above the pulled run holds the target on its own (RunDrive.Drive's Max), so the pull raises nothing
+        // and the TOW stays out; once the carry has worn below the pulled run the pull shows again (Phase C-3, Codex
+        // re-review ② of C-2).
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Catchup_AppliedShare_NoneWhileAPadsLargerCarryHoldsTheRun()
+        {
+            yield return Load();
+            Begin();
+            ParkUnused();
+            RaceWorld runner = worlds[1];
+            const float Share = 0.1f;
+            var spot = new Vector3(3.854f, 1.05f, 140.09f);
+            Place(runner, spot, Vector3.zero);
+            runner.Game.Racer.BoostZoneCarrySpeed = 55f;
+            runner.Player.Step(new TickInput(0f, false, false), false, Share);
+            Assert.That(runner.Player.IsSwinging, Is.False, "precondition: running, not swinging.");
+            Assert.That(runner.Player.AppliedCatchupShare, Is.Zero, "A pad's larger carry: the pull raises nothing.");
+            runner.Game.Racer.BoostZoneCarrySpeed = 0f;
+            Place(runner, spot, Vector3.zero);
+            runner.Player.Step(new TickInput(0f, false, false), false, Share);
+            Assert.That(runner.Player.AppliedCatchupShare, Is.EqualTo(Share), "No carry left: the pull shows again.");
         }
 
         // Hooks bot onto the STADIUM corner pole beside spot, breaks the swing with another runner, and puts the bot back

@@ -143,6 +143,22 @@ namespace ProtoHarness.Tests.EditMode
             Assert.That(racer.Velocity.z, Is.EqualTo(expected).Within(0.05f));
         }
 
+        // The push says whether the pull raised its target (the HUD's TOW reads it, Phase C-3): not while a pad's larger carry
+        // holds the target above the pulled run, yes once the pull wins, and never without a pull or the throttle.
+        [TestCase(55f, 3f, false, false)]
+        [TestCase(22f, 3f, false, true)]
+        [TestCase(0f, 3f, false, true)]
+        [TestCase(0f, 0f, false, false)]
+        [TestCase(0f, 3f, true, false)]
+        public void Drive_PulledAlong_SaysWhetherThePullRaisedTheTarget(float carry, float catchup, bool coasting, bool pulled)
+        {
+            racer.BoostZoneCarrySpeed = carry;
+            racer.Velocity = Vector3.forward * Mathf.Max(carry, 20f);
+            var now = new RunDrive.Conditions { Grounded = true, Coasting = coasting, Catchup = catchup };
+            RunDrive.Push push = RunDrive.Drive(racer, 0f, now, 60f, Dt, Drive(), Sling());
+            Assert.That(push.Pulled, Is.EqualTo(pulled));
+        }
+
         // "기존 스윙의 속도 증가분에서 견인만큼의 속도만 증가하게 (비율X +되는 정도만)" (user 2026-11-27): the swing keeps its own
         // speed by its own rules and goes the pull faster.
         [TestCase(24f, 0f, 24f)]

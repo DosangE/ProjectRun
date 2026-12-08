@@ -10,6 +10,25 @@
 
 ---
 
+## 2026-12-08 · 봇전 후속 Phase C-3 — 끊긴 봇 스윙의 코너 쿨타임 제거(①), 리스폰 대기 중 누름 없음(②), 패드가 덮을 때 TOW 끔(③) (`feature/bot-followup-phase-c3`)
+
+- **결정 (사용자 2026-12-08 "권장대로 진행" — ①②③ 모두 (a); 벤치 뒤 "추천대로" — 끊김 증가 수용)**:
+  - **① 접촉으로 끊긴 스윙은 끝난 스윙이 아니다** (`Bots/RaceBot.cs` `Consume`): 끊김(`RaceField.ContactSwingBreaks` 증가)을 보면 `ContactResponse` 와 무관하게 `swingLeft`·코너 쿨타임 `cooldown` 을 0 으로. 지름길 재시도(`retryShortcut`·`retryLeft`)는 그대로 `ContactResponse` 일 때만. 원인: `Normal`·`Hard` 가 `ContactResponse` 꺼짐(`BotTuning.cs:58` 기본값)이라 끊김 처리 블록이 돌지 않았고, 남은 `swingLeft` 가 다음 틱 `SwingTicks == 0` 을 보고 정상 종료로 처리해 `SwingCooldownTicks`(Normal 100·Hard 75)를 걸었다 — C-2 Codex 리뷰 ① "실제 재훅 77틱째 이후" 의 원인.
+  - **② 리스폰 대기 중에는 누르지 않는다** (같은 곳): `runner.IsRespawning` 이면 `waitingRetry` 로 보고(코너·지름길 둘 다 누르지 않음) `swingLeft`·`cooldown` 도 0 — 모터는 대기 중 입력을 버리므로(`RunnerMotor.Step` 의 `RespawnHoldTicks` 분기) 누름이 시작하지 않은 스윙의 코너 쿨타임만 남겼다. 쿨타임을 지우는 것은 요청서의 "누르지 않는다" 보다 한 걸음 더 갔다 — 낙하로 끊긴 스윙도 대기 뒤 쿨타임을 남기지 않게(보고에 밝힘).
+  - **③ TOW 는 견인이 실제로 목표를 올렸을 때만** (`Motion/RunDrive.cs` `Push.Pulled`, `RunnerMotor.cs` `Step`): `Drive` 가 `Max(올린 목표, 패드 유지 속도)` 를 같은 연산·같은 순서로 하되 올린 목표를 변수로 나누고 `pull > 0 && raised > padCarried` 를 `Push.Pulled` 로 돌려준다. 스윙 중이 아니고 `!Pulled` 면 `AppliedCatchupShare = 0`. 표시 전용 — 시뮬은 읽지 않는다(서킷 지문 통과). C-2 Codex 재검토 ② 를 닫는다.
+  - **테스트**: `ChainRushContactTests` 새 3건 — `Contact_BotsOwnCornerSwingBroken_HooksAgainOnThe25thTick_NotAfterTheCornerCooldown`(Hard 봇이 스스로 건 코너 스윙을 끊음; 기존 `Contact_BrokenBotSwing_*` 는 스윙을 직접 걸어 `swingLeft` 경로를 지나지 않았다), `Respawn_BotsCornerSwingCutByAFall_PressesNothingThroughTheHold_ThenHooksOnTheFirstTick`, `Catchup_AppliedShare_NoneWhileAPadsLargerCarryHoldsTheRun`. `CatchupTests.Drive_PulledAlong_SaysWhetherThePullRaisedTheTarget` 5경우. 기존 리스폰 테스트 주석의 "C-3 로 넘김" 문구만 고침(단언 불변).
+- **이유**: C-2 리뷰가 넘긴 봇 동작 2건과 TOW 오표시 1건(`DECISIONS.md` 2026-12-08 "Phase C-2" 남은 것). ① 은 플레이어가 받는 규칙(25틱째 재훅)과 봇을 맞춘다.
+- **검토했으나 버린 대안**: ① (b) 그대로 두고 의도로 기록, 벤치 뒤 (c) 끊긴 뒤 별도 짧은 쿨타임 튜닝(별도 합의 필요 — 끊김이 더 문제가 되면 연다). ② (b) 그대로. ③ (b) TOW 를 "견인이 걸려 있음" 으로 정의하고 유지. agy 구현(사용자 "agy로 구현하라")은 시뮬·봇 코드라 `CROSS-REVIEW.md` §7-6 이 막아 물었고, 사용자가 "Claude가 전부" 를 골랐다.
+- **검증** (에디터 `6000.3.25f1`, 모든 실행 `tools/test-runs.ps1 -Record`):
+  - **고치기 전 실패** (`RaceBot.cs`·`RunnerMotor.cs` 만 stash, `RunDrive.cs`·테스트는 둠, `2026-12-08T04:26:02Z`): `testcasecount=3 result=Failed(Child) passed=0 failed=3` — TOW `Expected: 0 But was: 0.100000001f`, 재훅 `The 25th tick after the break presses… Expected: True But was: False`, 리스폰 `The first controllable tick beside the pole presses. Expected: True But was: False`.
+  - 컴파일: `Tundra build success (3.91 seconds), 11 items updated, 1618 evaluated`.
+  - **PlayMode** (`select-tests.ps1` 는 코어 시뮬이라 "전체" → 영향 평가: `RunDrive.Drive`(연산 불변) → `RunnerMotor.cs:366` → 서킷 지문; `AppliedCatchupShare` → HUD TOW → `ChainRushContactTests`; `RaceBot` → 도구 목록 `RaceBotTests`·`ChainRushBotRaceTests`·`ChainRushRaceFieldTests`·`ChainRushContactTests`·`ChainRushDraftTests`·`Replay_BotRace*`. Lap 은 주행 계산 불변이라 뺌, `!Device,!NetEndReplay,!^Lap$`, `2026-12-08T04:28:22Z`): `testcasecount=106 result=Passed passed=85 failed=0 skipped=21` — 건너뜀 21건은 `[Explicit]` 프레임 벤치. 서킷 지문·전부 끈 봇의 CircuitBot 비트 동등 통과.
+  - **EditMode** (메인 직접, `CatchupTests`·`SlipstreamTests`(`Drive` 호출처)·`BotTuningTests`, `2026-12-08T04:35:23Z`): `testcasecount=67 result=Passed passed=67 failed=0 skipped=0`.
+  - **봇 벤치** `Race_FourSeedsTwoTracks(Normal|Hard)` (`2026-12-08T04:36:03Z`, `docs/BOT_TUNING_LOG.tsv` 회차 28): `passed=2`. 회차 27 대비 Normal SUMMIT `78.57/78.86→77.66/78.84`·STADIUM `62.46/63.90→62.46/64.48`·끊김 `28→36`, Hard SUMMIT `66.77/66.96→66.62/67.78`·STADIUM `58.34/58.78→57.92/58.78`·끊김 `54→57`. 끊김 뒤 최단 재훅 `77틱 이상 → 25틱`. 합의 기준("끊김이 늘거나 최악이 나빠지면 병합하지 않고 보고")에 걸려 보고했고 사용자가 (a) 수용을 골랐다 — 끊김 증가는 빨리 다시 건 봇이 다시 붙어 끊기는 것으로 보이나 분리 측정은 안 했다(가설).
+  - **검증 안 됨**: TOW 화면(C-2 부터 미확인, 패드 위 꺼짐 포함), 끊김 증가 원인 분리, Solo 벤치(접촉 경로 없음이라 미실행).
+- **남은 것**: TOW 화면 확인, 끊김 증가가 플레이에서 거슬리면 끊긴 뒤 짧은 쿨타임 튜닝(c), `SUMMIT Hard` 잔여 `draftBoost` 끊김 완화·난이도 폭/봇 성향, 드래프트 수치·소리·시각 확인.
+- **구현**: `구현: claude`(메인 트리).
+
 ## 2026-12-08 · 봇전·드래프트·견인·조향 후속 Phase C-2 — 재훅 대기를 시뮬에서 읽음(B1), 부스터 끝 조향 유지(B2), 견인 표시(B3) (`feature/bot-followup-phase-c2`)
 
 - **결정 (사용자 2026-12-08 "권장대로" — B1=(a)·B2=(b)·B3=(a))**:
