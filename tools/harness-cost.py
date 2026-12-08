@@ -54,7 +54,7 @@ INDEX_SHELL = re.compile(r'(grep|rg|select-string|head|tail|cat|sed|awk|get-cont
 # 셸 파일 읽기: 조각 머리의 명령 (앞의 `$x = `·`(`·`&` 는 건너뛴다).
 SHELL_READ_HEAD = re.compile(r'^\s*(?:\$[\w:]+\s*=\s*)?[(&]?\s*(cat|head|tail|sed|get-content|gc)(?=\s|$)(.*)$', re.I | re.S)
 SHELL_TOKEN = re.compile(r'"([^"]*)"|\'([^\']*)\'|(\S+)')
-REDIRECT = re.compile(r'^\d*(?:>>?|<<?-?|<<<|>&\d*)')
+REDIRECT = re.compile(r'^(?:&>>?|\d*(?:>>?|<<?-?|<<<|>&\d*))')
 # 다음 토큰을 값으로 받는 옵션. Get-Content 는 아래 GC_FLAGS 밖의 옵션이 모두 값을 받는다.
 VALUE_OPTS = {'head': {'-n', '-c', '--lines', '--bytes'}, 'tail': {'-n', '-c', '--lines', '--bytes'},
               'sed': {'-e', '-f', '--expression', '--file', '-l'}, 'cat': set()}
@@ -188,12 +188,12 @@ def _unquote(s):
     return s
 
 
-HEREDOC_AT = re.compile(r'<<-?[ \t]*([\'"]?)([A-Za-z_]\w*)\1')
+HEREDOC_AT = re.compile(r'<<-?[ \t]*([\'"]?)([A-Za-z_][\w-]*)\1')
 HERESTRING_AT = re.compile(r'@([\'"])[ \t]*\r?\n')
 
 
 def _split_commands(cmd, mode='auto'):
-    """셸 명령을 따옴표·주석·heredoc·here-string 을 지키며 [(조각, 뒤 구분자)] 로 나눈다. 구분자는 && || ; | 줄바꿈, 마지막은 None.
+    """셸 명령을 따옴표·주석·heredoc·here-string 을 지키며 [(조각, 뒤 구분자)] 로 나눈다. 구분자는 && || ; | & 줄바꿈, 마지막은 None(후행 & 는 유지).
 
     mode: 'bash'(역슬래시 이스케이프·heredoc), 'ps'(백틱 이스케이프·here-string, 역슬래시는 글자), 'auto'(둘 다 인식, 역슬래시는 글자).
     따옴표 상태는 줄을 넘어 이어진다. 구분자·# 주석·heredoc/here-string 시작은 따옴표 밖에서만 본다. 본문과 주석은 버린다.
@@ -266,6 +266,17 @@ def _split_commands(cmd, mode='auto'):
             flush(two)
             i += 2
             continue
+        if bash_like and two == '|&':
+            flush('|')
+            i += 2
+            continue
+        if bash_like and ch == '&':
+            prev_ch = cmd[i - 1] if i > 0 else ''
+            next_ch = cmd[i + 1] if i + 1 < n else ''
+            if prev_ch not in ('>', '<') and next_ch != '>' and ''.join(cur).strip():
+                flush('&')
+                i += 1
+                continue
         if ch in (';', '|'):
             flush(ch)
             i += 1
@@ -273,9 +284,9 @@ def _split_commands(cmd, mode='auto'):
         cur.append(ch)
         i += 1
     flush(None)
-    # 빈 조각을 빼고, 뒤에 명령이 없는 구분자는 None 으로 본다.
+    # 빈 조각을 빼고, 뒤에 명령이 없는 구분자는 None 으로 본다 (단 후행 백그라운드 & 는 유지).
     real = [(t, s) for t, s in segs if t.strip()]
-    if real:
+    if real and real[-1][1] != '&':
         real[-1] = (real[-1][0], None)
     return real
 
@@ -284,8 +295,8 @@ def shell_read_calls(cmd, mode='auto'):
     """셸 명령에서 파일 읽기를 뽑는다: [(분류용 경로, 통째로 읽었나, 결과 확인 가능)]. 문자열 근사다.
 
     파이프 뒤 조각(앞 명령 출력 거르기)은 읽기로 보지 않는다. 결과 확인 가능 = 그 읽기가 실패하면 호출 전체가 0 이 아닌 코드로
-    끝나는 자리: 명령에 || 가 없고, 읽기 뒤 구분자가 모두 && (그 뒤 파이프 단계 포함)이며 읽기 바로 뒤가 파이프가 아니다.
-    그 밖(`a; cat f; b`, `cat f | head`, `x || cat f`)은 호출이 성공해도 그 읽기가 실행·성공했는지 모른다.
+    끝나는 자리: 명령에 || 가 없고, 읽기 뒤 구분자가 모두 && (그 뒤 파이프 단계 포함)이며 읽기 바로 뒤가 파이프·백그라운드(&)가 아니다.
+    그 밖(`a; cat f; b`, `cat f | head`, `x || cat f`, `cat f &`, `cat f && sleep 1 &`)은 호출이 성공해도 그 읽기가 실행·성공했는지 모른다.
     """
     segs = _split_commands(cmd or '', mode)
     has_or = any(s == '||' for _, s in segs)
