@@ -64,6 +64,8 @@
 
 ## 2026-12-08 · harness-cost 복제 의심 기록 경고 — S3 재합의, 자동 제외 없이 경고만 (`fix/harness-cost-clone-warning`)
 
+- **사후 정리 (사용자 2026-12-08 "컨텍스트 누적에 대해서 무시해도 된다")**: 이 항목의 세션 보고에서 HANDOFF 로 넘긴 "Orca 메인 세션 컨텍스트 누적" 은 추적하지 않는다 — Claude status line 의 % 가 전체 창이 아니라 자동 압축까지의 비율(`context_window.used_percentage`, v2.1.336 부터)이라 사용자가 누적으로 착각했다. 터미널 비교·D6 재검토 항목도 함께 지웠다(D6 자체는 후속 2차 Phase 1 의 보류로 남는다).
+
 - **결정 (사용자 2026-12-08 "권장대로" — S3'=(a))**: `tools/harness-cost.py` 는 기간 조건을 통과한 메인 세션 기록끼리 (합성 `<synthetic>` 이 아닌 assistant 줄의) `message.id` 를 공유하면 그 쌍을 `복제 의심 기록 N쌍` 아래에 `A ⊆ B`·`A = B`·`A ↔ B (분기)` 와 공유·고유 수로 출력한다. **집계(세션 수·토큰·요청·초반 읽기·읽은 세션)는 바꾸지 않는다.** 사람이 보고 보정한다.
   - 코드: `scan()` 이 집계와 같은 읽기에서 `message_ids` 를 모아 돌려주고(따로 다시 읽지 않는다), `find_shared_records`(id → 기록 역색인으로 공유 쌍만 비교)·`shared_record_line`(고유 수는 표시한 이름 순서 왼쪽/오른쪽), `main()` 이 요약의 세션 줄 바로 뒤에 출력. 머리 독스트링에 한 항목.
   - 테스트 `tools/test_harness_cost.py`: `SharedRecordTests` 4개(부분집합·같음·분기·공유 없음·id 없음·합성 줄·깨진 줄, CLI 가 경고를 내면서 세 기록을 모두 세는지, 집계 직전에 기록이 늘어도 경고와 요청 수가 같은 읽기를 보는지, 공유 없을 때 `0쌍`) + 기존 `test_duplicated_session_logs_count_once` 에 `1쌍` 단언 추가(기존 단언 변경 없음).
