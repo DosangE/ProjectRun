@@ -10,6 +10,17 @@
 
 ---
 
+## 2026-12-08 · UI·이펙트 Phase B(타이틀 오른쪽 러너 그림·색 전환) 요청서 작성 (`docs/proposal-title-runner`)
+
+- **결정**: `docs/PROPOSAL_UI_VISUAL_FIXES.md` Phase B(U4)에서 분리된 타이틀 오른쪽 러너 그림·색 전환 구현 요청서 초안 `docs/PROPOSAL_UI_TITLE_RUNNER.md` 를 `dev` `f4c466da4fa4828bf99efcb57d2ccec7bd9a4f0c` 코드 근거로 작성했다(구현 승인 아님).
+  - 착수 전 결정 3건(T1~T3)과 권고 기본값을 정리했다: **T1=(a)** 3D 실시간 `RunnerPreview`(`RenderTexture` 2배·투명 배경 — `ChainRushTitle.unity:151-156` 에 5인 `runners` 와 각 `look` 이 이미 배선돼 씬 수정 0건, `OnDestroy` 에서 `Release()`), **T2=(b)** 진입 시 `LastRunnerIndex` 고정 시작 → 5초 자동 순환 + `←`/`→`·버튼 수동 전환(`0.35 s` 3색 보간·띠 바운스, `LastRunner` 비오염, 기존 `ChainRushFlowTests.Title_*` 2건 계약 유지), **T3=(a)** 우측 대각선 띠 중심(`x = width - 610`, `520×520`, `y >= 120` 세로 중앙) + 하단 이름 배지·좌우 전환 버튼.
+  - `docs/HANDOFF.md` 2절 8번 Phase B 줄에 요청서 작성 완료·T1~T3 결정 대기 상태를 반영했다.
+- **이유**: Phase A 완료 후 남은 Phase B(U4)는 그림 소스·전환 규칙·레이아웃을 먼저 합의해야 메인 트리 구현으로 들어갈 수 있다.
+- **검토했으나 버린 대안**: T1 (b) 2D `T_RunnerNightAtlas`(셀 `320×400` 확대 열화 + `ChainRushTitle.unity` 직렬화 필드 배선 필요) · (c) 타이틀 전용 2D 에셋 제작(에셋 관리·씬 수정 비용), T2 (a) 마지막 러너 고정(색 전환 연출 부재) · (c) 수동 전용, T3 (b) 이름표·버튼 생략 — 모두 0절 선택지로 남겨 사용자 결정을 기다린다.
+- **검증**: 문서 전용(`Assets/`·`Packages/`·`ProjectSettings/` 무변경). `git show`/`git grep` 으로 `f4c466da4fa4828bf99efcb57d2ccec7bd9a4f0c` 기준 코드·`ChainRushTitle.unity`·테스트·`tools/select-tests.ps1` 근거 확인, `git status --porcelain=v1 -uall` 허용 3파일 외 변경 없음, 문서 내 모든 `§` 참조가 `CLAUDE.md`·`docs/RULES/` 에 존재함 확인. 실제 Unity 화면 대비·프레임 비용은 비-Unity sparse 트리라 확인 못 함(메인 트리 구현 단계에서 실측).
+- **남은 것**: 사용자 T1~T3 답변 및 4절 §3-2 합의 요청서 승인 후 메인 작업 트리에서 구현·PlayMode 테스트·전후 시각 검수 진행.
+- **구현**: `구현: antigravity` (비-Unity sparse worktree 서브 세션).
+
 ## 2026-12-08 · 봇전 후속 Phase C-3 — 끊긴 봇 스윙의 코너 쿨타임 제거(①), 리스폰 대기 중 누름 없음(②), 패드가 덮을 때 TOW 끔(③) (`feature/bot-followup-phase-c3`)
 
 - **결정 (사용자 2026-12-08 "권장대로 진행" — ①②③ 모두 (a); 벤치 뒤 "추천대로" — 끊김 증가 수용)**:
