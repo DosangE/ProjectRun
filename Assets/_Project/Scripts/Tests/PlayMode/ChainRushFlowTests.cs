@@ -169,6 +169,81 @@ namespace ProtoHarness.Tests.PlayMode
 #endif
         }
 
+        // The title shows its runners one after another (user 2026-12-08, T2=(b)): a step changes the shown runner at
+        // once and eases the three colors to the new runner's in the lobby's 0.35 s, ending exactly on them.
+        [UnityTest]
+        public IEnumerator Title_StepRunner_ShowsTheNextRunnerAndEndsOnItsThreeLobbyColors()
+        {
+#if UNITY_EDITOR
+            TitleScreen title = null;
+            yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
+            Assert.That(title.enabled, Is.True, "The title woke with its runners.");
+            RunnerProfile[] runners = SerializedRunners(title);
+            Assert.That(title.Runner, Is.SameAs(runners[0]));
+            title.StepRunner(1);
+            RunnerProfile next = runners[1];
+            Assert.That(title.Runner, Is.SameAs(next), "The step shows the next runner at once.");
+            yield return new WaitForSecondsRealtime(0.5f);
+            Assert.That(title.BackdropStripe, Is.EqualTo(next.LobbyColor));
+            Assert.That(title.BackdropInnerStripe, Is.EqualTo(next.LobbyStripeColor));
+            Assert.That(title.Accent, Is.EqualTo(next.LobbyAccentColor));
+#else
+            Assert.Fail("Flow tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        // Stepping wraps both ways, and looking through runners on the title never changes the runner the lobby opens on.
+        [UnityTest]
+        public IEnumerator Title_StepRunnerPastEitherEnd_WrapsAndLeavesTheStoredRunnerAlone()
+        {
+#if UNITY_EDITOR
+            lobbySettings.SetLastRunner("OMEGA");
+            TitleScreen title = null;
+            yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
+            Assert.That(title.enabled, Is.True, "The title woke with its runners.");
+            RunnerProfile[] runners = SerializedRunners(title);
+            int start = Array.IndexOf(runners, title.Runner);
+            Assert.That(title.Runner.DisplayName, Is.EqualTo("OMEGA"));
+            for (int i = 1; i <= runners.Length; i++)
+            {
+                title.StepRunner(1);
+                Assert.That(title.Runner, Is.SameAs(runners[(start + i) % runners.Length]), $"Step {i} forward from {start}.");
+            }
+            for (int i = 0; i < start; i++) title.StepRunner(-1);
+            Assert.That(title.Runner, Is.SameAs(runners[0]));
+            title.StepRunner(-1);
+            Assert.That(title.Runner, Is.SameAs(runners[runners.Length - 1]), "Stepping back past the first runner wraps to the last.");
+            yield return null;
+            Assert.That(lobbySettings.LastRunner, Is.EqualTo("OMEGA"), "The title does not store the runner it shows.");
+#else
+            Assert.Fail("Flow tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        // The title's preview stage is its own and goes with it: after the lobby opens only the lobby's stage is left.
+        [UnityTest]
+        public IEnumerator Title_ThenLobby_LeavesOnlyTheLobbysPreviewStage()
+        {
+            TitleScreen title = null;
+            yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
+            Assert.That(title.enabled, Is.True, "The title woke with its runners.");
+            Assert.That(PreviewStages(), Is.EqualTo(1), "The title builds one preview stage.");
+            LobbyMenu menu = null;
+            yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+            yield return null;
+            Assert.That(PreviewStages(), Is.EqualTo(1), "The title's stage went with the title; only the lobby's is left.");
+        }
+
+        private static int PreviewStages()
+        {
+            int count = 0;
+            foreach (Transform t in UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if (t.parent == null && t.name == "Runner preview") count++;
+            return count;
+        }
+
 #if UNITY_EDITOR
         // A component's serialized "runners" list (TitleScreen and LobbyMenu both keep one).
         private static RunnerProfile[] SerializedRunners(Component owner)
