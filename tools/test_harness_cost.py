@@ -368,7 +368,8 @@ class SharedRecordTests(unittest.TestCase):
                 {'type': 'assistant', 'message': {'id': 'syn', 'model': '<synthetic>'}},
                 'not json',
             ])
-            self.assertEqual(hc.session_message_ids(pa), {'m1', 'm2'})
+            info = hc.scan(pa, hc.Stats(), set(), track_session=True)
+            self.assertEqual(info['message_ids'], {'m1', 'm2'})
         recs = [
             ('a', {'m1', 'm2'}),
             ('b', {'m1', 'm2', 'm3'}),       # a ⊆ b
@@ -385,7 +386,7 @@ class SharedRecordTests(unittest.TestCase):
             ('b', 'd', 1, 2, 1),
         ])
         self.assertEqual(hc.shared_record_line('A', 'B', 2, 0, 1), '  A ⊆ B  공유 message.id 2, 고유 0/1')
-        self.assertEqual(hc.shared_record_line('B', 'C', 2, 1, 0), '  C ⊆ B  공유 message.id 2, 고유 1/0')
+        self.assertEqual(hc.shared_record_line('B', 'C', 2, 1, 0), '  C ⊆ B  공유 message.id 2, 고유 0/1')
         self.assertEqual(hc.shared_record_line('A', 'C', 2, 0, 0), '  A = C  공유 message.id 2, 고유 0/0')
         self.assertIn('(분기)', hc.shared_record_line('B', 'D', 1, 2, 1))
 
@@ -401,6 +402,26 @@ class SharedRecordTests(unittest.TestCase):
             self.assertIn('복제 의심 기록 1쌍', out)
             self.assertRegex(out, r'/aaaaaaaa ⊆ \S+/bbbbbbbb  공유 message\.id 2, 고유 0/1')
             self.assertRegex(out, r'메인 요청 6 ')
+
+    def test_warning_and_counts_read_the_log_once_even_if_it_grows(self):
+        # 집계 도중 기록이 늘어도 경고와 요청 수가 같은 줄을 본다(Codex 2026-12-08 지적 1).
+        with tempfile.TemporaryDirectory() as td:
+            pa = os.path.join(td, 'aaaaaaaa-a.jsonl')
+            pb = os.path.join(td, 'bbbbbbbb-b.jsonl')
+            _write_jsonl(pa, [_assistant('m0', 1000), _assistant('m1', 2000)])
+            _write_jsonl(pb, [_assistant('m0', 1000), _assistant('m1', 2000)])
+            real_scan = hc.scan
+
+            def growing_scan(path, *args, **kwargs):
+                if path == pa:  # 집계가 a 를 읽기 직전에 a 에 요청 하나가 붙는다(예전 구현은 이 앞에서 id 를 따로 읽었다)
+                    with open(pa, 'a', encoding='utf-8') as f:
+                        f.write(json.dumps(_assistant('m2', 3000)) + '\n')
+                return real_scan(path, *args, **kwargs)
+            with mock.patch.object(hc, 'scan', side_effect=growing_scan):
+                code, out, err = _run_cli(['--root', td])
+            self.assertEqual(code, 0, err)
+            self.assertRegex(out, r'메인 요청 5 ')
+            self.assertRegex(out, r'/bbbbbbbb ⊆ \S+/aaaaaaaa  공유 message\.id 2, 고유 0/1')
 
     def test_cli_no_shared_records(self):
         with tempfile.TemporaryDirectory() as td:
