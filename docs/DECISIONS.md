@@ -18,6 +18,7 @@
 - **이유**: Phase A 완료 후 남은 Phase B(U4)는 그림 소스·전환 규칙·레이아웃을 먼저 합의해야 메인 트리 구현으로 들어갈 수 있다.
 - **검토했으나 버린 대안**: T1 (b) 2D `T_RunnerNightAtlas`(셀 `320×400` 확대 열화 + `ChainRushTitle.unity` 직렬화 필드 배선 필요) · (c) 타이틀 전용 2D 에셋 제작(에셋 관리·씬 수정 비용), T2 (a) 마지막 러너 고정(색 전환 연출 부재) · (c) 수동 전용, T3 (b) 이름표·버튼 생략 — 모두 0절 선택지로 남겨 사용자 결정을 기다린다.
 - **검증**: 문서 전용(`Assets/`·`Packages/`·`ProjectSettings/` 무변경). `git show`/`git grep` 으로 `f4c466da4fa4828bf99efcb57d2ccec7bd9a4f0c` 기준 코드·`ChainRushTitle.unity`·테스트·`tools/select-tests.ps1` 근거 확인, `git status --porcelain=v1 -uall` 허용 3파일 외 변경 없음, 문서 내 모든 `§` 참조가 `CLAUDE.md`·`docs/RULES/` 에 존재함 확인. 실제 Unity 화면 대비·프레임 비용은 비-Unity sparse 트리라 확인 못 함(메인 트리 구현 단계에서 실측).
+- **리뷰**: Codex 리뷰(`codex --sandbox read-only review --base dev`, `gpt-6.2-sol`, 노력 `medium`) 지적 2건(P2 Tier 4 소규모 경로, P3 T1=(b) 4:5 종횡비 `416×520`)을 `docs/PROPOSAL_UI_TITLE_RUNNER.md` 에 반영.
 - **남은 것**: 사용자 T1~T3 답변 및 4절 §3-2 합의 요청서 승인 후 메인 작업 트리에서 구현·PlayMode 테스트·전후 시각 검수 진행.
 - **구현**: `구현: antigravity` (비-Unity sparse worktree 서브 세션).
 

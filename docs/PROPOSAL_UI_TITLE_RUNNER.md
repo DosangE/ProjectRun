@@ -83,7 +83,7 @@
 
 | 변경 파일 | T1=(a) `RunnerPreview` | T1=(b) `T_RunnerNightAtlas` | 비고 |
 |---|---|---|---|
-| `R/Flow/TitleScreen.cs` | `RunnerPreview` 생성·표시·`OnDestroy` 해제, T2 전환 상태·보간, T3 우측 레이아웃·버튼 | `Texture2D runnerArtwork` 필드 추가 + `NightUi.Portrait` 호출, T2·T3 동일 | 핵심 변경 |
+| `R/Flow/TitleScreen.cs` | `RunnerPreview` 생성·표시·`OnDestroy` 해제, T2 전환 상태·보간, T3 우측 레이아웃·버튼 | `Texture2D runnerArtwork` 필드 추가 + `520×520` 정사각 슬롯은 유지하되 `320×400`(4:5) 셀이 가로로 늘어나지 않도록 슬롯 중앙의 `416×520` 사각형에 `NightUi.Portrait` 호출, T2·T3 동일 | 핵심 변경 |
 | `R/Flow/Lobby/LobbyView.cs` | `RunnerColors` 보간 로직을 `TitleScreen` 과 공유할 `internal` 정적/헬퍼로 추출(선택, 중복 방지) | 동일 | `DrawBackdrop`·`EvaluateStripeScale` 이미 `internal`/`public` |
 | `Assets/_Project/Scenes/ChainRushTitle.unity` | **무변경** | 에디터에서 `runnerArtwork = T_RunnerNightAtlas` 배선·저장 (§0·§3-1) | T1=(a) 의 핵심 이점 |
 | `T/ChainRushFlowTests.cs` | 기존 `Title_*` 2건 유지 + 전환/래핑/보간/저장 비오염 검증 테스트 추가 | 동일 | 기존 단언 무변경 |
@@ -130,7 +130,7 @@
 - **Tier 판정 (`docs/RULES/CROSS-REVIEW.md` §7-5)**:
   - 최종 `dev...HEAD` diff 의 `CODE` 합계로 판정한다.
   - `R/Flow/TitleScreen.cs`·`R/Flow/Lobby/LobbyView.cs` 합산 **> 100줄** 이면 **Tier 2** (Claude 구현 시 `unity-reviewer` 1회 + Codex 독립 검토; `구현: antigravity` 면 체크리스트 초점 포함 Codex 리뷰 1회).
-  - 합산 **≤ 100줄** 이면: `구현: claude` 는 **Tier 4**(메인 체크리스트 대조 + Codex 독립 검토), `구현: antigravity`·`codex` 로 공개 메서드(`StepRunner`) 추가 또는 > 30줄이면 **Tier 3**(체크리스트 리뷰 1회).
+  - 합산 **≤ 100줄** 이면(`docs/RULES/CROSS-REVIEW.md:38-39`): `구현: claude` 는 **Tier 4**(메인 체크리스트 대조 + Codex 독립 검토), `구현: antigravity`·`codex` 로 공개 메서드(`StepRunner`) 추가 또는 > 30줄이면 **Tier 3**(체크리스트 리뷰 1회), `구현: antigravity`·`codex` 의 소규모 변경(`M` 뿐, 공개 시그니처 불변, 합 ≤ 30줄)은 **Tier 4**(`antigravity` 단독이면 체크리스트 초점을 넣은 Codex 리뷰, `codex` 는 Claude 체크리스트 대조 필요).
   - `RunnerProfile.cs`·코어 시뮬·기존 테스트 단언을 바꾸지 않으므로 **Tier 1 에 해당하지 않는다** (단 T1=(b)/(c) 로 에셋/씬을 건드리더라도 씬 YAML 텍스트 직접 수정은 금지, §0).
 - **시뮬 무변경**: `tools/select-tests.ps1:95` 기준 `TitleScreen.cs`·`LobbyView.cs` 는 `Fingerprint = $false` (시뮬이 읽지 않는다). 서킷 지문(`0x1E5504DE6FBF58B6`) 영향 없음.
 - **영향 기반 테스트 (`tools/select-tests.ps1:95`, `VERIFICATION.md` §4-4)**:
