@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Motion;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using ProtoHarness.ChainRush.Tutorial;
@@ -67,6 +68,7 @@ namespace ProtoHarness.ChainRush
         private int[] botRowOrder;
         private string[] botNames;
         private int cachedPlace = -1;
+        private float catchupShare, catchupShown; // The player's catch-up pull on the latest tick, and how much of its mark shows.
         private int cachedSpeed = -1;
         private int cachedTenths = -1;
         private int cachedLap = -1;
@@ -134,6 +136,8 @@ namespace ProtoHarness.ChainRush
             RaceField field = assembler.Field;
             if (field != null && field != botField) BindBotField(field);
             CacheBotClock();
+            catchupShare = botField != null ? botField.CatchupShare(0) : 0f;
+            catchupShown = Mathf.MoveTowards(catchupShown, catchupShare > 0f ? 1f : 0f, FeedbackLook.CatchupFade * Time.unscaledDeltaTime);
         }
 
         private void BindBotField(RaceField field)
@@ -153,6 +157,7 @@ namespace ProtoHarness.ChainRush
                 botPlaces[i] = botTicks[i] = botMetres[i] = -1;
             }
             cachedPlace = -1;
+            catchupShare = catchupShown = 0f;
             field.StandingsChanged += CacheBotStandings;
             CacheBotStandings();
         }
@@ -820,6 +825,7 @@ namespace ProtoHarness.ChainRush
             NightUi.ShadowLabel(new Rect(width - 150, height - 169, 90, 26), "KM / H", small, SmallShadow);
             int speedMarks = Mathf.CeilToInt(20 * Mathf.Clamp01(player.HorizontalSpeed / Mathf.Max(player.RunSpeed, player.SlingTopSpeed)));
             for (int i = 0; i < 20; i++) NightUi.Block(new Rect(width - 332 + i * 13, height - 125, 9, 5), i < speedMarks ? Mint : Row);
+            if (IsBotRace) DrawCatchup(width, height);
             DrawBoost(width, height);
             // M6: under every mark on the world (anchor brackets, the pole's target) and the booster's edges.
             if (ShowsMinimap) DrawMinimap(width, height);
@@ -1159,6 +1165,25 @@ namespace ProtoHarness.ChainRush
                 NightUi.Block(new Rect(x, y - 1.5f, length, 3f), color);
                 NightUi.Block(new Rect(width - x - length, y - 1.5f, length, 3f), color);
             }
+        }
+
+        // While the field pulls the player along to catch up (Motion.Catchup, Phase C-2 B3), a "TOW" mark under the speed
+        // marks with a bar as full as the pull is of its most. Fades in and out (FeedbackLook.CatchupFade).
+        private void DrawCatchup(float width, float height)
+        {
+            if (catchupShown <= 0f) return;
+            float left = width - 332f, top = height - 112f;
+            // NightUi.Block sets GUI.color itself, so the fade goes into each block's colour; the label takes it from GUI.color.
+            Color previous = GUI.color;
+            GUI.color = new Color(previous.r, previous.g, previous.b, previous.a * catchupShown);
+            NightUi.ShadowLabel(new Rect(left, top - 9f, 60f, 24f), "TOW", small, SmallShadow);
+            GUI.color = previous;
+            Color track = Row, fill = FeedbackLook.CatchupPink;
+            track.a *= catchupShown;
+            fill.a *= catchupShown;
+            float barLeft = left + 56f;
+            NightUi.Block(new Rect(barLeft, top, FeedbackLook.CatchupBarWidth, 5f), track);
+            NightUi.Block(new Rect(barLeft, top, FeedbackLook.CatchupBarWidth * Mathf.Clamp01(catchupShare / Catchup.MaxShare), 5f), fill);
         }
 
         // Booster gauge at the bottom middle (KartRider style): the bar fills toward the next booster

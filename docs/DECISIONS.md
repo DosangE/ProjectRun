@@ -10,6 +10,24 @@
 
 ---
 
+## 2026-12-08 · 봇전·드래프트·견인·조향 후속 Phase C-2 — 재훅 대기를 시뮬에서 읽음(B1), 부스터 끝 조향 유지(B2), 견인 표시(B3) (`feature/bot-followup-phase-c2`)
+
+- **결정 (사용자 2026-12-08 "권장대로" — B1=(a)·B2=(b)·B3=(a))**:
+  - **B1 — 봇의 접촉 뒤 재훅 대기를 시뮬 값으로** (`Assets/_Project/Scripts/Runtime/ChainRush/Bots/RaceBot.cs`): 봇 자체 카운터 `rehookLeft` 를 없애고 입력을 정할 때 `game.Racer.HookCooldownTicks > 1` 이면 기다린다. 입력(`RaceField.cs:217` `InputTick`)이 스텝(`RunnerMotor.cs:306` 감소 → `:328` `TryHookPole`)보다 먼저라 남은 값 1 에서 누르면 그 스텝이 0 으로 내려 훅이 된다 — 매 틱 누르는 플레이어처럼 **25틱째**에 다시 건다(예전 봇은 26틱째). 리스폰이 대기를 0 으로 되돌리면(`RunnerMotor.cs:577`) 봇도 바로 풀린다(예전 카운터는 리스폰을 몰랐다). 접촉 뒤 지름길 재시도(`ContactResponse`)는 그대로. `BotTuning.ContactRehookTicks`·생성자 인자 `contactRehookTicks` 제거(공개 시그니처 변경 — 호출처는 프리셋 3개와 테스트, `RunnerMotor.ContactRehookTicks` 가 유일한 값).
+  - **B2 — 바꾸지 않음**: 부스터 끝 틱의 `TurnLimit` 점프(+23~29 °/s)는 `TurnAcceleration` 덕에 실제 회전이 +3~4 °/s 에 그친다(2026-12-07 Phase B 진단 3). 시뮬·지문을 건드릴 이유가 없다.
+  - **B3 — 견인 표시** (`ChainRushHud.cs` `DrawCatchup`, `Visuals/FeedbackLook.cs` `CatchupPink`·`CatchupFade`·`CatchupBarWidth`): 봇전에서 플레이어(레이서 0)가 견인을 받으면(`RaceField.CatchupShare(0) > 0`) 속도 칸 아래(`width-332, height-112`)에 `TOW` 글자와 200 px 막대(견인 몫 ÷ `Catchup.MaxShare`)를 그린다. `LateUpdate` 에서 값을 읽고 초당 4 로 나타나고 사라져(`MoveTowards`) `Catchup.NoneWithin`(8 m) 근처에서 깜빡이지 않는다. 분홍은 속도 민트·드래프트 파랑과 구분. 시뮬 무변경(표시만).
+  - **테스트**: `ChainRushContactTests.Contact_BrokenBotSwing_WaitsTheRehookTicksWithAPoleInReach_ThenHooks` 를 실제 순서(매 틱 `Consume` 뒤 `Step`)로 다시 쓰고 **기대값 26틱째 → 25틱째**(의도한 동작 변경, 예전 테스트는 스텝 없이 `Consume` 만 26번 불렀다). 새 `Contact_BrokenBotSwing_RespawnEndsTheRehookWait`(리스폰 직후 바로 누름). `BotLapBenchTests` 의 이른 재훅 판정을 `gap <= 25` → `gap < RunnerMotor.ContactRehookTicks`(25틱째는 시뮬이 허용하는 첫 틱 — 그대로 두면 B1 뒤 정상 재훅을 이르다고 센다). 공용 준비는 `BreakBotSwing` 헬퍼.
+- **이유**: Phase B·C-1 이 남긴 B1~B3 (`docs/PROPOSAL_BOT_BALANCE_FOLLOWUP.md` 0절). B1 은 같은 규칙을 두 곳에 두어 1틱·리스폰이 어긋나던 것을 시뮬 한 곳으로 모은다.
+- **검토했으나 버린 대안**: B1 (b) 봇 카운터를 24 로 당기고 리스폰 리셋 추가(규칙 두 벌 유지), (c) 1틱 차이를 의도로 기록. B2 (a) 반경 보간. B3 (b) 드래프트 바람 선 색으로 표현(드래프트와 섞임), (c) 표시 없음.
+- **검증** (에디터 `6000.3.25f1`, 모든 실행 `tools/test-runs.ps1 -Record`, 기준 `51e39cb` + 커밋하지 않은 `Assets/` 13개):
+  - 컴파일: `AssetDatabase.Refresh()` 뒤 `Editor.log` `*** Tundra build success (35.90 seconds), 29 items updated, 1618 evaluated`, Console `Error` 0.
+  - **EditMode** (`unity-verifier` 파견 — 하네스 후속 2차 Phase 4 의 첫 실제 작업 시범, `BotTuningTests`·`FeedbackLookTests`, `2026-12-08T03:24:27Z`): `testcasecount=11 result=Passed passed=11 failed=0 skipped=0`. 메인이 파견 전·기록 전 `git status`·`hash-object` 일치, 사본 `test-case` 11건 Filter 일치 확인 뒤 `-Record`. 서브 토큰 37,796·도구 5회·약 55초.
+  - **PlayMode** (메인, `select-tests.ps1` 목록 그대로: `ChainRushBotRaceTests`·`ChainRushContactTests`·`ChainRushDraftTests`·`ChainRushInputSourceTests`·`ChainRushPresentationTests`·`ChainRushRaceFieldTests`·`RaceBotTests` + `ChainRushFlowTests` 로비/레이스 6접두사 + `Replay_BotRace` + 서킷 지문, `!Device,!NetEndReplay,!^Lap$`, `2026-12-08T03:26:20Z`): `testcasecount=136 result=Passed passed=115 failed=0 skipped=21` — 건너뜀 21건은 모두 `ChainRushRaceFieldTests` 의 `[Explicit]` 프레임 벤치(`Bench_Frame_*`·`Bench_GlQuads_BatchSplit`·`Measure_DrawBatches_*`). 새·바꾼 접촉 테스트 3건과 `Replay_CircuitBotRun_RepeatsEveryTickBitForBit` 통과.
+  - **봇 벤치** `Race_FourSeedsTwoTracks(Normal|Hard)` (`2026-12-08T03:36:07Z`, `docs/BOT_TUNING_LOG.tsv` 회차 27): `testcasecount=2 result=Passed passed=2`. **전 항목 회차 26 최종과 같다** — Normal SUMMIT `78.57/78.86`·STADIUM `62.46/63.90`·끊김 `28`, Hard SUMMIT `66.77/66.96`·STADIUM `58.34/58.78`·끊김 `54`. 16레이스의 끊김 뒤 최단 재훅 간격이 77틱 이상이라 25/26틱 경계에 걸린 경우가 없었다. Solo 는 돌리지 않았다(1인 주행은 접촉이 없어 바뀐 경로를 지나지 않는다).
+  - **검증 안 됨**: B3 견인 표시의 실제 화면(봇전에서 뒤처졌을 때 `TOW` 위치·색·깜빡임, 해상도별 겹침). 에디터 포커스 없이는 플레이 프레임이 진행되지 않아(메모 2026-12-02) 캡처하지 않았다 — 사용자 플레이 확인으로 넘긴다.
+- **남은 것**: 병합 전 리뷰(Tier 1 — 봇 공개 시그니처 변경·기존 테스트 기대값 수정: `unity-reviewer` + Codex `adversarial-review`), B3 화면 확인, Phase C-3 후보(`SUMMIT Hard` `draftBoost` 끊김 34건 추가 완화, 난이도 폭·봇 성향, 드래프트 수치·소리·시각 확인).
+- **구현**: `구현: claude`(메인 트리).
+
 ## 2026-12-07 · 봇전·드래프트·견인·조향 후속 Phase C-1 — 지름길 `Stage.Straight` 복구 가드와 Hard 드래프트 추월 튜닝 (`feature/bot-followup-phase-c1`)
 
 - **결정 (사용자 2026-12-07 "ㄱㄱ" — Phase B 진단 기반 봇 AI 개선, 시뮬 물리·서킷 지문 `0x1E5504DE6FBF58B6`·`AllTechniquesOff` 불변)**:

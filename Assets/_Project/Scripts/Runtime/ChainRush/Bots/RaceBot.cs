@@ -23,7 +23,7 @@ namespace ProtoHarness.ChainRush.Bots
         private int active = -1;
         private float turnFrom;
         private bool pressed;
-        private int swingLeft, cooldown, retryLeft, rehookLeft, observedBreaks;
+        private int swingLeft, cooldown, retryLeft, observedBreaks;
         private bool retryShortcut;
 
         public BotTuning Tuning { get; }
@@ -67,7 +67,7 @@ namespace ProtoHarness.ChainRush.Bots
             active = -1;
             turnFrom = 0f;
             pressed = false;
-            swingLeft = cooldown = retryLeft = rehookLeft = 0;
+            swingLeft = cooldown = retryLeft = 0;
             retryShortcut = false;
             observedBreaks = 0;
         }
@@ -111,24 +111,22 @@ namespace ProtoHarness.ChainRush.Bots
             if (field != null)
             {
                 int breaks = field.ContactSwingBreaks(racerIndex);
-                if (breaks > observedBreaks)
+                if (breaks > observedBreaks && Tuning.ContactResponse)
                 {
-                    // A contact-broken bot hooks nothing new for a human's reaction time (user 2026-11-16, 0.5 s): a broken
-                    // shortcut swing used to fall back to the corner rule and hook again on the next tick.
-                    rehookLeft = Tuning.ContactRehookTicks;
-                    if (Tuning.ContactResponse)
-                    {
-                        retryShortcut = stage == Stage.FirstSwing || stage == Stage.SecondSwing;
-                        retryLeft = Tuning.ContactRetryTicks;
-                        swingLeft = 0;
-                        cooldown = 0;
-                    }
+                    retryShortcut = stage == Stage.FirstSwing || stage == Stage.SecondSwing;
+                    retryLeft = Tuning.ContactRetryTicks;
+                    swingLeft = 0;
+                    cooldown = 0;
                 }
                 observedBreaks = breaks;
             }
             bool waitingRetry = retryLeft > 0;
             if (waitingRetry) retryLeft--;
-            if (rehookLeft > 0) { rehookLeft--; waitingRetry = true; }
+            // A contact-broken swing's wait is the simulation's (RunnerMotor.ContactRehookTicks, user 2026-11-16 0.5 s): no new
+            // hook while it runs. Input is read before the step counts the wait down, so a press now hooks once the step
+            // takes it to zero: more than one tick left still waits, as a player pressing every tick does (25th tick, not
+            // 26th), and a respawn's reset ends the wait at once (Phase C-2 B1, DECISIONS 2026-12-08).
+            if (game.Racer.HookCooldownTicks > 1) waitingRetry = true;
             if (Tuning.ShortcutSwing)
                 ShortcutInput(position, coord.S, crowded || primary || waitingRetry, ref steer, out held, out press);
             if (Tuning.CornerSwing && stage == Stage.OnLoop && !held)

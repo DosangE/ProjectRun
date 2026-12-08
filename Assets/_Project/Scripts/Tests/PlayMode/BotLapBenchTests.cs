@@ -22,8 +22,8 @@ namespace ProtoHarness.Tests.PlayMode
     public sealed class BotLapBenchTests
     {
         private const int TickLimit = 60000;
-        // 0.5 s (user 2026-11-16); BotTuning.ContactRehookTicks in both presets.
-        private const int RehookTicks = 25;
+        // 0.5 s (user 2026-11-16): the simulation's wait, whose 25th tick may hook again (Phase C-2 B1 — bots read it now).
+        private static readonly int RehookTicks = RunnerMotor.ContactRehookTicks;
         private static readonly string[] Tracks = { "Stadium", "Skyway", "FingerLanes", "PalmCoast", "SummitDrop" };
         private float scale, volume;
         private string commit;
@@ -165,7 +165,7 @@ namespace ProtoHarness.Tests.PlayMode
                             {
                                 int gap = tick + 1 - lastBreak[i];
                                 minGap = Math.Min(minGap, gap);
-                                if (gap <= RehookTicks) earlyRehooks++;
+                                if (gap < RehookTicks) earlyRehooks++;
                                 Debug.Log($"BotBench Race {track} {difficulty} seed={seed}: racer {i} hooked {gap} ticks after a contact break.");
                                 lastBreak[i] = -1;
                             }
@@ -202,7 +202,7 @@ namespace ProtoHarness.Tests.PlayMode
                 Debug.Log($"BotBench Race summary {track} {difficulty}: median={Number(median)}, worst={Number(worst)}, breaks={allBreaks}, falls={allFalls}, unfinished={allUnfinished}.");
             }
             Debug.Log($"BotBench Race suite {difficulty}: 8 races, wallMinutes={suiteClock.Elapsed.TotalMinutes:F6}.");
-            Assert.That(earlyRehooks, Is.EqualTo(0), $"A bot hooked again within {RehookTicks} ticks of a contact break.");
+            Assert.That(earlyRehooks, Is.EqualTo(0), $"A bot hooked again sooner than the {RehookTicks}th tick after a contact break.");
         }
 
         // Diagnosis, not a gate (user 2026-11-27: "달릴때 속도는 견인에따라 잘 되는데 스윙속도에대해서 추가가 잘 안되었다"): in
