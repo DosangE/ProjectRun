@@ -136,6 +136,9 @@ namespace ProtoHarness.ChainRush.Bots
                 swingLeft = 0;
                 cooldown = 0;
                 waitingRetry = true;
+                // A shortcut retry a contact left is for the spot the runner fell from: dropped, as a retry with no pole
+                // in reach is (ShortcutInput), so it never hooks from wherever the respawn puts it (Codex review of C-3).
+                if (retryShortcut) { retryShortcut = false; retryLeft = 0; stage = Stage.OnLoop; active = -1; }
             }
             // A contact-broken swing's wait is the simulation's (RunnerMotor.ContactRehookTicks, user 2026-11-16 0.5 s): no new
             // hook while it runs. Input is read before the step counts the wait down, so a press now hooks once the step

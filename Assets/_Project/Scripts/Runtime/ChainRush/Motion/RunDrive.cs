@@ -73,8 +73,8 @@ namespace ProtoHarness.ChainRush.Motion
         {
             public readonly float Target;
             public readonly float Acceleration;
-            // Whether a race's catch-up raised Target this tick: false with no catch-up, coasting, or while a pad's carry
-            // holds a larger target (Drive's Max). Display only (the HUD's TOW, Phase C-3); nothing in the simulation reads it.
+            // Whether a race's catch-up raised the speed this tick heads for: false with no catch-up, coasting, or while a
+            // pad's carry holds a larger run target (Drive's Max); true on a grapple, whose reel goal always takes it. Display only (the HUD's TOW, Phase C-3); nothing in the simulation reads it.
             public readonly bool Pulled;
 
             public Push(float target, float acceleration, bool pulled)
@@ -158,7 +158,8 @@ namespace ProtoHarness.ChainRush.Motion
             float pull = now.Coasting ? 0f : now.Catchup;
             float raised = Slingshot.RaiseTarget(swingCarried, now.Pulling, now.Carrying, turnCost, sling) + pull * turnCost;
             float runTarget = Mathf.Max(raised, padCarried);
-            bool pulled = pull > 0f && raised > padCarried;
+            // A grapple heads for its reel speed with the pull on top (goal below) whatever a pad's carry, so it is pulled.
+            bool pulled = pull > 0f && (now.GrappleAttached || raised > padCarried);
             // A draft's boost goes on top of whatever the runner heads for (user 2026-11-26 "속도 상한에 안걸리도록"), less what
             // turning costs. The carried speeds above still wear off toward the undrafted target, so it does not cut them short.
             float draft = now.Drafting ? Slipstream.SpeedBonus(racer, settings.RunSpeed) : 0f;

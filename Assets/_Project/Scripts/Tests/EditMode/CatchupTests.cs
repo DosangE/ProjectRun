@@ -144,17 +144,20 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         // The push says whether the pull raised its target (the HUD's TOW reads it, Phase C-3): not while a pad's larger carry
-        // holds the target above the pulled run, yes once the pull wins, and never without a pull or the throttle.
-        [TestCase(55f, 3f, false, false)]
-        [TestCase(22f, 3f, false, true)]
-        [TestCase(0f, 3f, false, true)]
-        [TestCase(0f, 0f, false, false)]
-        [TestCase(0f, 3f, true, false)]
-        public void Drive_PulledAlong_SaysWhetherThePullRaisedTheTarget(float carry, float catchup, bool coasting, bool pulled)
+        // holds the target above the pulled run, yes once the pull wins, and never without a pull or the throttle. A grapple
+        // reels toward its own goal with the pull on top whatever a pad's carry, so it is pulled with the throttle.
+        [TestCase(55f, 3f, false, false, false)]
+        [TestCase(22f, 3f, false, false, true)]
+        [TestCase(0f, 3f, false, false, true)]
+        [TestCase(0f, 0f, false, false, false)]
+        [TestCase(0f, 3f, true, false, false)]
+        [TestCase(55f, 3f, false, true, true)]
+        [TestCase(55f, 3f, true, true, false)]
+        public void Drive_PulledAlong_SaysWhetherThePullRaisedTheTarget(float carry, float catchup, bool coasting, bool grapple, bool pulled)
         {
             racer.BoostZoneCarrySpeed = carry;
             racer.Velocity = Vector3.forward * Mathf.Max(carry, 20f);
-            var now = new RunDrive.Conditions { Grounded = true, Coasting = coasting, Catchup = catchup };
+            var now = new RunDrive.Conditions { Grounded = !grapple, GrappleAttached = grapple, Coasting = coasting, Catchup = catchup };
             RunDrive.Push push = RunDrive.Drive(racer, 0f, now, 60f, Dt, Drive(), Sling());
             Assert.That(push.Pulled, Is.EqualTo(pulled));
         }
