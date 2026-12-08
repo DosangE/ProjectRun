@@ -494,6 +494,117 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
+        // Phase C-4 diagnosis: the same 16 races as Race_FourSeedsTwoTracks(Normal|Hard), each contact break sorted by how
+        // the broken swing began — the first hook after the same runner's previous break (a rebreak, with the gap from that
+        // break to the hook), the first hook after a respawn hold, or any other hook — to tell whether C-3's faster rehook
+        // is where its extra breaks come from (DECISIONS 2026-12-08 "Phase C-3", hypothesis).
+        [UnityTest, Explicit, Timeout(3600000)]
+        public IEnumerator Diagnose_RaceRebreaks()
+        {
+            const int Other = 0, Rebreak = 1, AfterRespawn = 2;
+            foreach (BotDifficulty difficulty in new[] { BotDifficulty.Normal, BotDifficulty.Hard })
+            {
+                foreach (string track in new[] { "SummitDrop", "Stadium" })
+                {
+                    var byOrigin = new int[3];
+                    // Rehooks after a break by the gap (25-40, 41-76, 77+ ticks), and how many of each were broken again.
+                    var rehooks = new int[3];
+                    var rebroken = new int[3];
+                    int otherPartner = 0, samePartner = 0;
+                    for (int seed = 1; seed <= 4; seed++)
+                    {
+                        RaceWorld player = null;
+                        RaceField field = null;
+                        yield return RaceBotTests.LoadRace(track, difficulty, true, seed, (w, f) => { player = w; field = f; });
+                        Assert.That(field.ContactEnabled, Is.True);
+                        field.DraftEnabled = true;
+                        field.CatchupEnabled = true;
+                        var worlds = new[] { player, field.Opponents[0], field.Opponents[1], field.Opponents[2] };
+                        for (int i = 0; i < 4; i++)
+                        {
+                            IInputSource source = RaceBotTests.InputFor(worlds[i], difficulty);
+                            worlds[i].Game.SetInputSource(source);
+                            if (source is RaceBot bot) bot.Observe(field, i);
+                        }
+                        player.Game.StartRun();
+                        var seenBreaks = new int[4];
+                        var preSwing = new int[4];
+                        var lastBreak = new[] { -1, -1, -1, -1 };
+                        var lastPartner = new[] { -1, -1, -1, -1 };
+                        var respawned = new bool[4];
+                        var origin = new int[4];
+                        var originGapBucket = new[] { -1, -1, -1, -1 };
+                        var originPartner = new[] { -1, -1, -1, -1 };
+                        for (int tick = 0; tick < TickLimit && player.Game.IsRunning; tick++)
+                        {
+                            for (int i = 0; i < 4; i++) preSwing[i] = worlds[i].Game.Racer.SwingTicks;
+                            RaceBotTests.StepField(field);
+                            Assert.That(player.Game.Tick, Is.EqualTo(tick + 1), "The field stopped before this diagnosis tick.");
+                            for (int i = 0; i < 4; i++)
+                            {
+                                RacerState r = worlds[i].Game.Racer;
+                                int now = field.ContactSwingBreaks(i);
+                                if (now > seenBreaks[i])
+                                {
+                                    int delta = now - seenBreaks[i];
+                                    seenBreaks[i] = now;
+                                    // Contact resolves after movement (RaceField.cs:218): the nearest racer after the tick is the partner.
+                                    int partner = -1;
+                                    float bestDist = float.MaxValue;
+                                    Vector3 pos = worlds[i].Player.transform.position;
+                                    for (int j = 0; j < 4; j++)
+                                    {
+                                        if (j == i) continue;
+                                        float dist = Vector3.Distance(pos, worlds[j].Player.transform.position);
+                                        if (dist < bestDist) { bestDist = dist; partner = j; }
+                                    }
+                                    byOrigin[origin[i]] += delta;
+                                    if (origin[i] == Rebreak)
+                                    {
+                                        rebroken[originGapBucket[i]] += delta;
+                                        if (partner == originPartner[i]) samePartner += delta; else otherPartner += delta;
+                                    }
+                                    string kind = origin[i] == Rebreak ? "rebreak" : origin[i] == AfterRespawn ? "afterRespawn" : "other";
+                                    Debug.Log($"BotDiag Rebreak {track} {difficulty} seed={seed} tick={tick + 1}: racer {i} broken ({kind}), partner {partner}.");
+                                    lastBreak[i] = tick + 1;
+                                    lastPartner[i] = partner;
+                                    respawned[i] = false;
+                                    origin[i] = Other;
+                                }
+                                if (r.RespawnHoldTicks > 0)
+                                {
+                                    // A fall after a break: the next hook is the respawn's, not the break's.
+                                    respawned[i] = true;
+                                    lastBreak[i] = -1;
+                                }
+                                if (r.SwingTicks > 0 && preSwing[i] == 0)
+                                {
+                                    origin[i] = Other;
+                                    if (respawned[i]) origin[i] = AfterRespawn;
+                                    else if (lastBreak[i] >= 0)
+                                    {
+                                        int gap = tick + 1 - lastBreak[i];
+                                        int bucket = gap <= 40 ? 0 : gap <= 76 ? 1 : 2;
+                                        rehooks[bucket]++;
+                                        origin[i] = Rebreak;
+                                        originGapBucket[i] = bucket;
+                                        originPartner[i] = lastPartner[i];
+                                    }
+                                    respawned[i] = false;
+                                    lastBreak[i] = -1;
+                                }
+                            }
+                            if (tick % 200 == 0) yield return null;
+                        }
+                        Assert.That(player.Game.HasFinished, Is.True, $"Diagnose_RaceRebreaks did not finish {track} {difficulty} seed={seed}.");
+                    }
+                    int total = byOrigin[Other] + byOrigin[Rebreak] + byOrigin[AfterRespawn];
+                    Debug.Log($"BotDiag RebreakSummary {track} {difficulty}: breaks={total}, rebreak={byOrigin[Rebreak]} (samePartner={samePartner}, otherPartner={otherPartner}), afterRespawn={byOrigin[AfterRespawn]}, other={byOrigin[Other]}; "
+                        + $"rehooks by gap 25-40/41-76/77+ = {rehooks[0]}/{rehooks[1]}/{rehooks[2]}, broken again {rebroken[0]}/{rebroken[1]}/{rebroken[2]}.");
+                }
+            }
+        }
+
         // Phase B diagnosis: trace SummitDrop Hard 4-bot spread on high-spread seeds (seed 2 and seed 4).
         [UnityTest, Explicit, Timeout(1800000)]
         public IEnumerator Diagnose_SummitHardSpread([Values(2, 4)] int seed)
