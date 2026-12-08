@@ -305,6 +305,7 @@ class ShellReadTests(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertRegex(out, r'docs/RULES/BRANCHING\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 2/2')
             self.assertIn('복제 기록 1', out)
+            self.assertIn('복제 의심 기록 1쌍', out)
 
     def test_compound_reads_are_not_counted(self):
         with tempfile.TemporaryDirectory() as td:
@@ -356,6 +357,58 @@ class ShellReadTests(unittest.TestCase):
             self.assertIn('[docs/RULES 문서별 읽기', out)
             self.assertRegex(out, r'docs/RULES/WRAPPERS\.md\s+1회 \(Read 0, 셸 1, 통째 1\)  복합 명령 판별 불가 0  읽은 세션 1/1  크기 [\d,]+자')
             self.assertIn('읽기 분류 (Read + 셸 읽기 1)', out)
+
+
+class SharedRecordTests(unittest.TestCase):
+    def test_pairs_subset_equal_fork_and_synthetic_ignored(self):
+        with tempfile.TemporaryDirectory() as td:
+            pa = os.path.join(td, 'a.jsonl')
+            _write_jsonl(pa, [
+                _assistant('m1', 100), _assistant('m1', 100), _assistant('m2', 100),
+                {'type': 'assistant', 'message': {'id': 'syn', 'model': '<synthetic>'}},
+                'not json',
+            ])
+            self.assertEqual(hc.session_message_ids(pa), {'m1', 'm2'})
+        recs = [
+            ('a', {'m1', 'm2'}),
+            ('b', {'m1', 'm2', 'm3'}),       # a ⊆ b
+            ('c', {'m1', 'm2'}),             # a = c, c ⊆ b
+            ('d', {'m3', 'm9'}),             # b ↔ d 분기
+            ('e', {'x'}),                    # 공유 없음
+            ('f', set()),                    # id 없음
+        ]
+        got = hc.find_shared_records(recs)
+        self.assertEqual(got, [
+            ('a', 'b', 2, 0, 1),
+            ('a', 'c', 2, 0, 0),
+            ('b', 'c', 2, 1, 0),
+            ('b', 'd', 1, 2, 1),
+        ])
+        self.assertEqual(hc.shared_record_line('A', 'B', 2, 0, 1), '  A ⊆ B  공유 message.id 2, 고유 0/1')
+        self.assertEqual(hc.shared_record_line('B', 'C', 2, 1, 0), '  C ⊆ B  공유 message.id 2, 고유 1/0')
+        self.assertEqual(hc.shared_record_line('A', 'C', 2, 0, 0), '  A = C  공유 message.id 2, 고유 0/0')
+        self.assertIn('(분기)', hc.shared_record_line('B', 'D', 1, 2, 1))
+
+    def test_cli_warns_but_keeps_counting_both_records(self):
+        with tempfile.TemporaryDirectory() as td:
+            full = [_assistant('m0', 1000), _assistant('m1', 2000), _assistant('m2', 3000)]
+            _write_jsonl(os.path.join(td, 'aaaaaaaa-clone.jsonl'), full[:2])
+            _write_jsonl(os.path.join(td, 'bbbbbbbb-orig.jsonl'), full)
+            _write_jsonl(os.path.join(td, 'cccccccc-solo.jsonl'), [_assistant('z0', 500)])
+            code, out, err = _run_cli(['--root', td])
+            self.assertEqual(code, 0, err)
+            self.assertRegex(out, r'세션 3개 \(요청 있는 것 3,')
+            self.assertIn('복제 의심 기록 1쌍', out)
+            self.assertRegex(out, r'/aaaaaaaa ⊆ \S+/bbbbbbbb  공유 message\.id 2, 고유 0/1')
+            self.assertRegex(out, r'메인 요청 6 ')
+
+    def test_cli_no_shared_records(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_jsonl(os.path.join(td, 'a.jsonl'), [_assistant('m0', 1000)])
+            _write_jsonl(os.path.join(td, 'b.jsonl'), [_assistant('n0', 1000)])
+            code, out, err = _run_cli(['--root', td])
+            self.assertEqual(code, 0, err)
+            self.assertIn('복제 의심 기록 0쌍', out)
 
 
 class BreakdownTests(unittest.TestCase):
