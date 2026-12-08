@@ -180,8 +180,10 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(title.enabled, Is.True, "The title woke with its runners.");
             RunnerProfile[] runners = SerializedRunners(title);
             Assert.That(title.Runner, Is.SameAs(runners[0]));
-            title.StepRunner(1);
             RunnerProfile next = runners[1];
+            Assert.That(next.LobbyColor, Is.Not.EqualTo(runners[0].LobbyColor), "The two runners' wide stripes differ, so a change shows.");
+            Assert.That(next.LobbyAccentColor, Is.Not.EqualTo(runners[0].LobbyAccentColor), "Their accents differ too.");
+            title.StepRunner(1);
             Assert.That(title.Runner, Is.SameAs(next), "The step shows the next runner at once.");
             yield return new WaitForSecondsRealtime(0.5f);
             Assert.That(title.BackdropStripe, Is.EqualTo(next.LobbyColor));
@@ -222,19 +224,52 @@ namespace ProtoHarness.Tests.PlayMode
 #endif
         }
 
-        // The title's preview stage is its own and goes with it: after the lobby opens only the lobby's stage is left.
+        // The title's preview stage and its texture go with it (Codex review 2026-12-08): entering the lobby the player's
+        // way leaves only the lobby's stage and no title texture, and coming back to the title makes one again. It checks
+        // what is left, not who freed it: with TitleScreen.OnDestroy's Release taken out it still passed (2026-12-08).
         [UnityTest]
-        public IEnumerator Title_ThenLobby_LeavesOnlyTheLobbysPreviewStage()
+        public IEnumerator Title_EnterThenBack_ReleasesTheTitlesPreviewTexture()
         {
             TitleScreen title = null;
             yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
             Assert.That(title.enabled, Is.True, "The title woke with its runners.");
             Assert.That(PreviewStages(), Is.EqualTo(1), "The title builds one preview stage.");
+            Assert.That(PreviewTextures(TitlePreviewTextureSize), Is.EqualTo(1), "The title's preview draws into one texture.");
+            title.Enter();
             LobbyMenu menu = null;
-            yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+            for (int i = 0; i < 300 && menu == null; i++)
+            {
+                yield return null;
+                menu = UnityEngine.Object.FindFirstObjectByType<LobbyMenu>();
+            }
+            Assert.That(menu, Is.Not.Null, "Enter opened the lobby.");
             yield return null;
-            Assert.That(PreviewStages(), Is.EqualTo(1), "The title's stage went with the title; only the lobby's is left.");
+            Assert.That(PreviewStages(), Is.EqualTo(1), "Only the lobby's stage is left.");
+            Assert.That(PreviewTextures(TitlePreviewTextureSize), Is.EqualTo(0), "The title released its preview texture.");
+            yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
+            yield return null;
+            Assert.That(PreviewStages(), Is.EqualTo(1), "Back on the title: the title's stage alone.");
+            Assert.That(PreviewTextures(TitlePreviewTextureSize), Is.EqualTo(1), "Back on the title: one title texture.");
         }
+
+        // A title that stops drawing stops its preview camera too (Codex review 2026-12-08), and starts it again with it.
+        [UnityTest]
+        public IEnumerator Title_Disabled_StopsThePreviewCamera()
+        {
+            TitleScreen title = null;
+            yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
+            Assert.That(title.enabled, Is.True, "The title woke with its runners.");
+            Camera camera = PreviewCamera();
+            Assert.That(camera.enabled, Is.True, "The preview draws while the title does.");
+            title.enabled = false;
+            Assert.That(camera.enabled, Is.False, "A disabled title leaves no preview camera drawing.");
+            title.enabled = true;
+            Assert.That(camera.enabled, Is.True, "Enabled again, the preview draws again.");
+            yield return null;
+        }
+
+        // The title's preview texture is 520 x 520 title units at twice the resolution; the lobby's is 480 at twice.
+        private const int TitlePreviewTextureSize = 1040;
 
         private static int PreviewStages()
         {
@@ -242,6 +277,27 @@ namespace ProtoHarness.Tests.PlayMode
             foreach (Transform t in UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 if (t.parent == null && t.name == "Runner preview") count++;
             return count;
+        }
+
+        private static int PreviewTextures(int size)
+        {
+            int count = 0;
+            foreach (RenderTexture texture in Resources.FindObjectsOfTypeAll<RenderTexture>())
+                if (texture != null && texture.name == "Runner preview" && texture.width == size) count++;
+            return count;
+        }
+
+        private static Camera PreviewCamera()
+        {
+            Camera found = null;
+            foreach (Camera camera in UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                if (camera.name != "Preview camera") continue;
+                Assert.That(found, Is.Null, "One preview camera.");
+                found = camera;
+            }
+            Assert.That(found, Is.Not.Null, "The title made its preview camera.");
+            return found;
         }
 
 #if UNITY_EDITOR

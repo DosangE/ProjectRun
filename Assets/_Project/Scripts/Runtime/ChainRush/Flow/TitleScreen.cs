@@ -20,7 +20,7 @@ namespace ProtoHarness.ChainRush.Flow
         // Not the Player Settings bundle version (ProjectSettings is off limits, CLAUDE.md §0); raised by hand to match
         // the milestone tag (user 2026-10-29).
         public const string Version = "0.7.1";
-        // The lobby's runners, in the lobby's order: the title draws in the last launched one's lobby colors.
+        // The lobby's runners, in the lobby's order: the title opens on the last launched one and shows them in turn.
         [SerializeField] private RunnerProfile[] runners;
         private static readonly Color LogoShadow = new Color(LobbyView.Ink.r, LobbyView.Ink.g, LobbyView.Ink.b, .18f);
         private static readonly Color CheckerDark = new Color(LobbyView.Ink.r, LobbyView.Ink.g, LobbyView.Ink.b, .85f);
@@ -48,6 +48,11 @@ namespace ProtoHarness.ChainRush.Flow
         private Font displayFont;
         private GUIStyle runnerName;
         private GUIStyle arrow;
+        // Per runner its name, and the two arrows, made once: OnGUI's string overloads would make a string per call.
+        private GUIContent[] runnerNames;
+        private readonly GUIContent previousArrow = new GUIContent("◀");
+        private readonly GUIContent nextArrow = new GUIContent("▶");
+        private readonly GUIContent noDesign = new GUIContent("디자인 없음");
         private bool leaving;
         private int runnerIndex;
         private RunnerProfile runner;
@@ -60,7 +65,7 @@ namespace ProtoHarness.ChainRush.Flow
         // "TEST BUILD" in the editor and development builds, "RELEASE" in a release build.
         public static string BuildName => Debug.isDebugBuild ? "TEST BUILD" : "RELEASE";
 
-        // The runner shown, whose lobby colors the title draws in or eases to (null if the title failed to wake).
+        // The runner shown, whose lobby colors the title draws in or eases to (null if a runner was missing or invalid).
         public RunnerProfile Runner => runner;
         // The colors drawn: the backdrop's wide stripe (the runner's LobbyColor), its inner stripe (LobbyStripeColor) and
         // the accent of the logo's RUSH, the version tag, the speed stripes and the card (LobbyAccentColor). Between
@@ -100,7 +105,12 @@ namespace ProtoHarness.ChainRush.Flow
             colors.Advance(runnerIndex, runner, Time.unscaledTime);
             palette = LobbyView.CreateBrightPalette(colors.Accent);
             var looks = new GameObject[runners.Length];
-            for (int i = 0; i < runners.Length; i++) looks[i] = runners[i].Look;
+            runnerNames = new GUIContent[runners.Length];
+            for (int i = 0; i < runners.Length; i++)
+            {
+                looks[i] = runners[i].Look;
+                runnerNames[i] = new GUIContent(runners[i].DisplayName);
+            }
             int textureSize = (int)PreviewSize * PreviewTextureScale;
             try
             {
@@ -116,6 +126,11 @@ namespace ProtoHarness.ChainRush.Flow
             preview.Show(runnerIndex);
             nextCycle = Time.unscaledTime + AutoCycleSeconds;
         }
+
+        // The preview's camera draws only while the title does: a title switched off (or stopped by a font it could
+        // not make) leaves no camera rendering into a texture nobody shows.
+        private void OnEnable() => preview?.Show(runnerIndex);
+        private void OnDisable() => preview?.Hide();
 
         private void Update()
         {
@@ -136,10 +151,11 @@ namespace ProtoHarness.ChainRush.Flow
         }
 
         // Shows the runner delta places on (wrapping), with the move sound, and restarts the wait for the next automatic
-        // change. Does not store the runner: the lobby still opens on the last launched one.
+        // change. Does not store the runner: the lobby still opens on the last launched one. Ignored once leaving.
         public void StepRunner(int delta)
         {
             if (preview == null) throw new InvalidOperationException("TitleScreen: the title did not wake with its runners.");
+            if (leaving) return;
             UiSound.Play(UiSound.Cue.Move);
             Show(runnerIndex + delta, Time.unscaledTime);
         }
@@ -267,19 +283,24 @@ namespace ProtoHarness.ChainRush.Flow
                 if (Event.current.type == EventType.Repaint)
                     GUI.DrawTexture(rect, preview.Texture, ScaleMode.StretchToFill, true);
             }
-            else GUI.Label(new Rect(rect.x, rect.center.y - 15, rect.width, 30), "디자인 없음", small);
+            else GUI.Label(new Rect(rect.x, rect.center.y - 15, rect.width, 30), noDesign, small);
 
             var badge = new Rect(rect.center.x - NameBadgeWidth * 0.5f, rect.yMax + NameBadgeGap, NameBadgeWidth, NameBadgeHeight);
             NightUi.Card(badge, palette: palette);
             NightUi.Block(new Rect(badge.x, badge.yMax - 4, badge.width, 4), colors.Accent);
-            GUI.Label(new Rect(badge.x + ArrowWidth, badge.y, badge.width - 2 * ArrowWidth, badge.height), runner.DisplayName, runnerName);
+            GUI.Label(new Rect(badge.x + ArrowWidth, badge.y, badge.width - 2 * ArrowWidth, badge.height), runnerNames[runnerIndex], runnerName);
             int step = 0;
-            if (NightUi.CardButton(new Rect(badge.x + 6, badge.y + 6, ArrowWidth - 12, badge.height - 12), "◀", arrow, palette: palette))
-                step = -1;
-            if (NightUi.CardButton(new Rect(badge.xMax - ArrowWidth + 6, badge.y + 6, ArrowWidth - 12, badge.height - 12), "▶", arrow,
-                    palette: palette))
-                step = 1;
+            if (ArrowButton(new Rect(badge.x + 6, badge.y + 6, ArrowWidth - 12, badge.height - 12), previousArrow)) step = -1;
+            if (ArrowButton(new Rect(badge.xMax - ArrowWidth + 6, badge.y + 6, ArrowWidth - 12, badge.height - 12), nextArrow)) step = 1;
             return step;
+        }
+
+        // NightUi.CardButton with a made GUIContent in place of its string.
+        private bool ArrowButton(Rect rect, GUIContent content)
+        {
+            Rect face = NightUi.PressableCard(rect, NightUi.CardLook.Plain, out bool clicked, palette);
+            GUI.Label(face, content, arrow);
+            return clicked;
         }
 
         private void OnDestroy()
