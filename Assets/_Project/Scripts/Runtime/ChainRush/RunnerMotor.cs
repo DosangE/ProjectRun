@@ -726,6 +726,7 @@ namespace ProtoHarness.ChainRush
 
         public void ResetAtSpawn()
         {
+            AppliedCatchupShare = 0f; // A restart's countdown steps nothing: no pull is left over from the last run.
             grapple.Release(false);
             grapple.ClearMiss();
             controller.enabled = false;

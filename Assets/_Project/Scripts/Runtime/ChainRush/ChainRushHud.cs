@@ -136,8 +136,9 @@ namespace ProtoHarness.ChainRush
             RaceField field = assembler.Field;
             if (field != null && field != botField) BindBotField(field);
             CacheBotClock();
-            // What the motor actually applied, not the standings' share: none coasting, backing up or held after a respawn.
-            catchupShare = player.AppliedCatchupShare;
+            // What the motor actually applied, not the standings' share: none coasting, backing up or held after a respawn,
+            // none once a restart resets the runner (RunnerMotor.ResetAtSpawn) and none on a field that stopped the race.
+            catchupShare = botField != null && !botField.IsStopped ? player.AppliedCatchupShare : 0f;
             catchupShown = Mathf.MoveTowards(catchupShown, catchupShare > 0f ? 1f : 0f, FeedbackLook.CatchupFade * Time.unscaledDeltaTime);
         }
 

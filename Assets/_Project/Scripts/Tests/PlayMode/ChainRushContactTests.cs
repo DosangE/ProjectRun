@@ -260,6 +260,13 @@ namespace ProtoHarness.Tests.PlayMode
             runner.Player.Step(new TickInput(0f, false, false, coasting: true), false, Share);
             Assert.That(runner.Player.AppliedCatchupShare, Is.Zero, "Coasting takes none.");
 
+            // A restart resets the runner before a countdown that steps nothing: no pull is left from the last run.
+            Place(runner, spot, Vector3.zero);
+            runner.Player.Step(new TickInput(0f, false, false), false, Share);
+            Assert.That(runner.Player.AppliedCatchupShare, Is.EqualTo(Share), "precondition: pulled.");
+            runner.Player.ResetAtSpawn();
+            Assert.That(runner.Player.AppliedCatchupShare, Is.Zero, "A reset at the spawn clears the pull.");
+
             Place(runner, spot, Vector3.zero);
             Assert.That(runner.Player.TryFindPole(out Vector3 pole), Is.True, "precondition: the corner pole is in reach.");
             PoleSwing.Hook(runner.Game.Racer, runner.Player.transform.position, pole);
@@ -670,7 +677,9 @@ namespace ProtoHarness.Tests.PlayMode
             worlds[2].Game.SetInputSource(new RefusedInput());
             LogAssert.Expect(LogType.Exception, new Regex("The input source refuses this tick"));
             LogAssert.Expect(LogType.Error, new Regex("^RaceField: .*the race stops"));
+            Assert.That(Field.IsStopped, Is.False, "precondition: the field runs.");
             Step();
+            Assert.That(Field.IsStopped, Is.True, "The field says it stopped (the HUD clears its TOW mark).");
             var ticks = new int[worlds.Length];
             for (int i = 0; i < worlds.Length; i++) ticks[i] = worlds[i].Game.Tick;
             worlds[2].Game.SetInputSource(Idle());
