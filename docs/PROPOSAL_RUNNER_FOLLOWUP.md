@@ -29,7 +29,7 @@
 
 2. **URP 바이저 광택 — `Lit.shader` Coat 미지원 (`M_RunnerVisor.mat:11`, `M_RunnerVisor_Omega.mat:24`, `Lit.shader:43`, `ComplexLit.shader:131`)**
    - 두 바이저 머티리얼은 현재 URP `Lit` (`Lit.shader.meta:2`)을 쓰며, `Lit.shader:43` 은 `_ClearCoatMask`/`_ClearCoatSmoothness` 가 배칭 호환용일 뿐 렌더에 쓰이지 않는다. 실제 Clear Coat 은 `ComplexLit.shader:131` (`#pragma shader_feature_local_fragment _ _CLEARCOAT _CLEARCOATMAP`, ForwardLit `#pragma target 2.0` `:111`)이 지원한다.
-   - 프로젝트 렌더러는 PC `ForwardPlus`(`PC_Renderer.asset:56`), Mobile `Forward`(`Mobile_Renderer.asset:48`)이며 `m_UseSRPBatcher: 1` 이다. `ShaderScriptableStripper.cs` 에 `CLEARCOAT`/`ComplexLit` 강제 스트리핑은 없으므로 에디터에서 `.mat` 의 `m_ValidKeywords` 에 `_CLEARCOAT` 를 직렬화해 저장하면 빌드에 유지된다. `Lighting.hlsl:62-76`·`BRDF.hlsl:171-174` 상 직접광+환경 반사(`EnvironmentBRDFClearCoat`)에 의존하므로 레이스·로비 양쪽 비교 캡처가 필수다.
+   - 프로젝트 렌더러는 PC `ForwardPlus`(`PC_Renderer.asset:56`), Mobile `Forward`(`Mobile_Renderer.asset:48`)이며 `m_UseSRPBatcher: 1` 이다. `ShaderScriptableStripper.cs` 에 `CLEARCOAT`/`ComplexLit` 전용 제거 규칙은 없으므로 에디터에서 `.mat` 의 `m_ValidKeywords` 에 `_CLEARCOAT` 를 직렬화해 저장하는 것이 배리언트 유지의 예상 경로이나, `shader_feature` 특성상 실제 플레이어 빌드 유지 여부는 **미확인**이며 Phase A 에 명시한 플레이어 빌드 검증으로 최종 확인한다. `Lighting.hlsl:62-76`·`BRDF.hlsl:171-174` 상 직접광+환경 반사(`EnvironmentBRDFClearCoat`)에 의존하므로 레이스·로비 양쪽 비교 캡처가 필수다.
 
 3. **키 보간 접지 · 발 미끄럼 · OMEGA 우측 어깨 관통 (`Ed/RunnerVisualBuilder.cs:25,71`, `R/Visuals/RunnerAnimation.cs:19-20,25,159-160`, `R/Flow/RunnerPreview.cs:182`, `docs/HANDOFF.md:25,47`)**
    - 보간 프레임 접지 및 `RadiansPerMetre = 1.65f` (보폭 ~3.81 m) 대비 실제 발 미끄럼은 미측정(확인 못 함).

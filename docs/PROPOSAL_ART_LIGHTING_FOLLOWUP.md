@@ -47,9 +47,9 @@
 
 ## 2. 단계별 실행 계획 (독립 브랜치 분리)
 
-### Phase 1. 트랙 조명 · `UseLight` 단언 · 상대 월드 `Light` — **1차 완료 (2026-12-07 `feature/track-lighting-followup`, `DECISIONS.md` 2026-12-07)**
-- 완료: 상대 월드 `Light` `Awake` 비활성화, 5트랙 실에셋 `UseLight` 조명값 단언, STADIUM 그늘 비교 렌더 뒤 유지, FINGER 차별화 유지, `select-tests.ps1` `TrackLook` 규칙 반영(`fix/select-tests-tracklook-light`).
-- 남은 것: 해 방향 스키마(보류), `ChainRushSceneBuilder.cs:185` TestBench 앰비언트(보류).
+### Phase 1. 트랙 조명 · `UseLight` 단언 · 상대 월드 `Light` — **1차 완료 (2026-12-07 `feature/track-lighting-followup`, `DECISIONS.md:279-285`)**
+- 완료: 상대 월드 `Light` `Awake` 비활성화, 5트랙 실에셋 `UseLight` 조명값 단언, STADIUM 그늘 비교 렌더 뒤 유지, FINGER 는 PALM 과 동일 조명값 유지(튜토리얼 렌더 생략), `select-tests.ps1` `TrackLook` 규칙 반영(`fix/select-tests-tracklook-light`).
+- 남은 것: 해 방향 스키마(보류), `ChainRushSceneBuilder.cs:185` TestBench 앰비언트(보류). *(아래 4절의 옛 Phase 1 합의 요청서는 과거 기록이며 재사용하지 않는다.)*
 
 ### Phase 2. `PALM` 소규모 수정 + `ShortcutSign.fbx` 배치 + FBX 파이프라인 도구 (별도 브랜치)
 1. `Ed/PalmCoastEnvironmentBuilder.cs:1343-1372`: `CornerBoards` 는 현재 `corridor.Clear(position, 1.6f)` (`:1357`)만 보고 `LandAt`/`SceneryAt` 검사가 없다 → 검사 추가로 다리 2 바다 위 화살표판 제거. `Islets` (`:1328`)는 `scale 5..12` 반경에 `ShoreBand` 까지 더해 후보가 탈락하므로 여유 조정.
@@ -58,7 +58,7 @@
 
 ### Phase 3. `ExteriorAssets.SavePrefab` 테스트 · 정리 (별도 브랜치)
 1. A5=(a) 전용 Editor 테스트 어셈블리 생성(**Tier 1 ①**).
-   - **코드 대조 메모**: `ExteriorAssets.cs:608` (`private sealed class MeshSave`)과 `:659` (`private static void SaveBuiltMeshes`)가 모두 `private` 이므로, Phase 3 합의 범위에 `InternalsVisibleTo` + `internal` 접근자(또는 테스트 주입 훅)를 함께 넣어야 ②·③ 분기를 직접 테스트할 수 있다.
+   - **코드 대조 메모**: `ExteriorAssets.cs:608` (`private sealed class MeshSave`)과 `:659` (`private static void SaveBuiltMeshes`)가 `private` 이고 `MeshSave.Restore()` (`:628-645`)가 `EditorUtility.CopySerialized` 를 직접 부른다. 가시성 변경(`InternalsVisibleTo` + `internal`)만으로는 정상 에셋에서 "첫 메시 복원 실패 후 나머지 복원" 분기(③)를 재현할 수 없으므로, Phase 3 합의 범위에 **단일 복원 실패를 결정적으로 주입하는 테스트 seam**(예: `internal` 복원 대리자)을 반드시 포함한다.
 2. 격리된 테스트 에셋(생성·정리 범위를 합의에 포함, `CLAUDE.md:33`)에서 ① 원래 예외 전파, ② 새 고아 메시 경로 로그(`:625-626`), ③ 한 메시 복원 실패 뒤 나머지 메시 복원(`:637-645`)을 각각 검증. 0-재질 고아 병합 메시 경고 로그 추가(자동 삭제 금지, §0).
 
 ---
@@ -74,7 +74,9 @@
 
 ---
 
-## 4. Phase 1 합의 요청서 (§3-2)
+## 4. (과거 기록 — 1차 완료로 대체됨) Phase 1 합의 요청서 (§3-2)
+
+> **주의**: 2026-12-07 `feature/track-lighting-followup` (`DECISIONS.md:279-285`)으로 1차 반영이 끝났으며 STADIUM 그늘·FINGER 조명값은 유지됐다. 이 절은 과거 기록 보관용이며 재승인 근거로 쓰지 않는다. Phase 2·3 착수 시 새 §3-2 합의 요청서를 작성한다.
 
 ```text
 목표:        트랙 조명 후속(STADIUM 그늘 완화·FINGER 조명 PALM 과 차별화·상대 월드 Light Awake 비활성화)을
