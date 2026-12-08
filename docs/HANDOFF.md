@@ -59,7 +59,7 @@
      - 장식 저장 묶음(`ExteriorAssets.SavePrefab`, 전 트랙 공용) 남은 것: 새 메시 고아 경로·메시 하나만 복원 실패 경로 미실증, 자동 테스트 없음(EditMode asmdef 가 Editor 어셈블리를 참조하지 않아 첫 사례), 재질이 0개가 되면 병합 메시가 참조 없이 남음(이전부터).
      - **STADIUM 장식 보충·경량화 완료** (`feature/stadium-decor`, `DECISIONS.md` 2026-12-03 "STADIUM 장식 보충·경량화 및 Blender `StadiumKit`"): Phase A(렌더러 `1,051→237`, `08 Upper bowl` `690,220→202,692`) + Phase B(K1 코너 화살표·코너 외곽·직선 안쪽·갭 진입·인필드 `StadiumKit` 4종) 완료. 미확인: 리뷰 수정 커밋(`2d7971c`) 재리뷰(선택), 게임 실행 화면 실시간 `drawCalls`/`verts`, 에디터 6000.3.25f1 확인.
    - **UI·이펙트 후속** (`docs/PROPOSAL_UI_VISUAL_FIXES.md`): **Phase A 끝**(`feature/ui-visual-fixes`, `DECISIONS.md` 2026-12-02 "UI 시각 결함 1단계" — 화면 밖 봉 화살표 잘림·바람 선·작은 글씨·튜토리얼 회전 그림/봉 표시·초상 MipMap). 남은 것:
-     - Phase B: 타이틀 오른쪽 러너 그림·색 전환(전환 시점·그림 소스 합의부터, U4).
+     - Phase B: 타이틀 오른쪽 러너 그림·색 전환 — 요청서 초안 작성 완료(`docs/PROPOSAL_UI_TITLE_RUNNER.md`, 2026-12-08, `dev` `f4c466d` 기준, U4 분리; T1 그림 소스·T2 전환 규칙·T3 레이아웃 결정 대기).
      - **3D 봉 준비 링 가림 수정 · 튜토리얼 표시 개선 완료** (`feature/tutorial-visuals`, `DECISIONS.md` 2026-12-04 — T1(a)·T2(a)·T3(c)·T4(a) + Codex P2 쿨타임 가드 반영, 전후 렌더·IMGUI 비교 캡처 확인). 미확인: 실제 플레이 화면 대비·`Goal` 그림 빛기둥과 `GOAL` 글자 겹침/가장자리 `GOAL` 클리핑(P3, 선택)·에디터 6000.3.25f1 확인.
      - OnGUI 문자열 `GUI.Label` 할당(`ShadowLabel` 은 두 번 부름)·HUD `GUIContent` 캐시(Codex 2026-12-02, 엔진 소스라 확인 못 함), `DrawDraftWind` 블록 182→364 의 프레임 영향 — 4번 프레임 측정과 함께.
      - 플레이어 빌드·프레임·몸 발광(선택). OMEGA 어깨 관통은 2번 러너 요청서.

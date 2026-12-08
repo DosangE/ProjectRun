@@ -1,11 +1,12 @@
 # 서킷 제작기 구현 요청서 (§3-2) — 1단계 공용 포맷 · 자동 닫힘 · 에디터 시각 도구
 
 > 2026-11-30 작성 (Antigravity, 비-Unity sparse worktree `docs/circuit-maker-proposal`).
+> **2026-12-08 코드 대조·드리프트 반영 (Antigravity, `dev` `77a3e57`, `docs/proposals-sync`)**: `ChainRushCircuit.unity` 앵커 풀 크기(`4`개) 실증 확정, 서킷 지문(`0x1E5504DE6FBF58B6`), `Centerline.cs` (`HeightOn`)·`RaceAssembler.cs`·`ChainRushHud.cs` (`StartCountdown`)·`tools/select-tests.ps1` 줄 번호, `docs/RULES/CROSS-REVIEW.md` 경로를 반영했다.
 > **확정 (2026-11-30)**: D1~D6 "전부 추천", Q1~Q3 "ㅇㅇ 추천대로"(모두 **(a)**). **이 문서 병합만으로는 코드 구현 승인이 아니다** — 1단계 코드 구현 착수 시 3절 합의 요청서에 대한 명시적 구현 승인("ㄱㄱ" 등)을 받는다.
 > 사전 조사 원본: `docs/HANDOFF.md:115-116` (`circuit-maker-ask1`, 2026-11-30).
 > 참고한 기존 요청서 형식: `docs/PROPOSAL_MP2_REMAINING.md` (`CLAUDE.md` §2).
 > 기존 자산 검색 근거 (§2): 메인 트리(`6e57767`)에서 `git grep -l "EditorWindow\|CustomEditor\|TrackCodec\|TrackClosureSolver\|TrackHash" 6e57767 -- Assets/_Project/Scripts/` 를 실행해 **0건**임을 확인했다(첫 사례). 기존 직렬화 코덱은 이진 포맷 3종(`R/Control/TickInputCodec.cs`, `R/Control/InputLogFile.cs`, `Assets/_Project/Scripts/Runtime/Net/SimSnapshotCodec.cs`)뿐이며 JSON 텍스트 코덱은 첫 사례다. 런타임 `Track/` 네임스페이스는 `TrackDefinition.cs:5`·`Centerline.cs:5`·`SeedHash.cs:1` 의 `ProtoHarness.ChainRush.Track` 을 대조했다.
-> 접두사: `R/` = `Assets/_Project/Scripts/Runtime/ChainRush/`, `Ed/` = `Assets/_Project/Scripts/Editor/ChainRush/`, `E/` = `Assets/_Project/Scripts/Tests/EditMode/`, `T/` = `Assets/_Project/Scripts/Tests/PlayMode/`. 줄 번호는 `dev` `6e57767` 기준이다.
+> 접두사: `R/` = `Assets/_Project/Scripts/Runtime/ChainRush/`, `Ed/` = `Assets/_Project/Scripts/Editor/ChainRush/`, `E/` = `Assets/_Project/Scripts/Tests/EditMode/`, `T/` = `Assets/_Project/Scripts/Tests/PlayMode/`. 줄 번호는 `dev` `77a3e57` 기준이다.
 
 ---
 
@@ -46,24 +47,24 @@
 2. **중심선 닫힘과 종단 곡선** (`R/Track/Centerline.cs`)
    - `S` 와 조각 축·길이(`piece.Length`)는 **수평 투영 길이**이고, `y` 높이만 종단 곡선으로 적분된다(`:14,175,182`).
    - `TryClose` (`:208-245`): 수평 오차 ≤ 0.5 m, 높이 오차 ≤ 0.1 m, 방위 오차 ≤ 1°, 끝 경사 `|endGrade| <= 0.001`.
-   - 높이 적분(`HeightOn` `:634-640`): 각 조각의 높이 변화량은
+   - 높이 적분(`HeightOn` `:670-676`): 각 조각의 높이 변화량은
      $$\Delta y = g_{\text{start}} L + \frac{g_{\text{end}} - g_{\text{start}}}{2} L = \frac{g_{\text{start}} + g_{\text{end}}}{2} L$$
      이다.
 
 3. **해시 · 출발 격자 · 앵커 풀**
    - `R/Track/SeedHash.cs:13-22`: `SplitMix64(ulong)` 64비트 결정적 해시가 이미 `ProtoHarness.Runtime` 에 있다.
    - `R/Race/StartGrid.cs:15-50`: 4인 출발 격자는 `S ∈ [-12, 4]` 구간의 최소 반폭에서 `(width - 0.38 - 0.6) * 2 / 3 >= 1.2` (`width >= 2.78 m`) 를 요구한다. `TryValidate` 의 최소 반폭 `3.0 m` 를 통과하면 4인은 들어가지만, 8인 및 상수 변경 대비 제작기 검증에서도 `StartGrid.Slot(def, 4, 0)` 호출 가능 여부를 직접 확인한다.
-   - `R/Race/CircuitRace.cs:22,64,230-234`: 씬의 고정 `anchors` 풀보다 `definition.Anchors.Count` 가 크면 `LogError` 후 비활성화된다. `ChainRushCircuit.unity` 의 실제 풀 크기는 `.unity` 미독으로 **확인 못 함** — 구현 시 에디터에서 확인해 제작기 경고 상한으로 둔다.
+   - `R/Race/CircuitRace.cs:22,64,230-234`: 씬의 고정 `anchors` 풀보다 `definition.Anchors.Count` 가 크면 `LogError` 후 비활성화된다. `ChainRushCircuit.unity` 의 실제 풀 크기는 **`4`개**임을 YAML grep 으로 확인했다(`ChainRushCircuit.unity:1680-1684` `GrappleController`, `:1840-1844` `CircuitRace`) — 제작기 경고 상한을 `4` 로 둔다.
 
 4. **기록 · 고스트 키 계약 및 시주행 저장 차단** (`R/Flow/BestRecords.cs`, `R/Flow/GhostFiles.cs`, `R/Flow/RaceSetup.cs`, `R/Flow/RaceAssembler.cs`, `R/Flow/Lobby/TrackPage.cs`)
-   - 기록 키와 고스트 파일명 모두 `setup.Track.name` 을 쓴다(`RaceAssembler.cs:468,518`, `TrackPage.cs:80`, `BestRecords.cs:65-70`, `GhostFiles.cs:55-61`).
+   - 기록 키와 고스트 파일명 모두 `setup.Track.name` 을 쓴다(`RaceAssembler.cs:470,520`, `TrackPage.cs:80`, `BestRecords.cs:65-70`, `GhostFiles.cs:55-61`).
    - `GhostFiles.PathOf` (`:58`) 는 `Path.GetInvalidFileNameChars()` 가 들어 있으면 `ArgumentException` 을 던진다.
-   - 일반 `RaceLaunch.Request(new RaceSetup(...))` 경로는 `RaceMode.TimeAttack` 완주 시 무조건 `BestRecords.Player` 와 `GhostFiles.Player` (`persistentDataPath/Ghosts`) 에 저장한다(`RaceAssembler.cs:38-39,156,231,505,515-534`). 에디터 시주행이 이 경로를 그대로 타면 개발 PC 의 `PlayerPrefs` 와 `persistentDataPath/Ghosts` 에 임시 커스텀 기록·고스트가 계속 쌓이고 Q1(a) 경계와 충돌하므로, `RaceSetup` 에 `keepRecord = true` (기본값 `true`) 옵션을 두어 시주행 시 기록·고스트 로드와 저장을 끈다.
+   - 일반 `RaceLaunch.Request(new RaceSetup(...))` 경로는 `RaceMode.TimeAttack` 완주 시 무조건 `BestRecords.Player` 와 `GhostFiles.Player` (`persistentDataPath/Ghosts`) 에 저장한다(`RaceAssembler.cs:38-39,158,233,507,517-536`). 에디터 시주행이 이 경로를 그대로 타면 개발 PC 의 `PlayerPrefs` 와 `persistentDataPath/Ghosts` 에 임시 커스텀 기록·고스트가 계속 쌓이고 Q1(a) 경계와 충돌하므로, `RaceSetup` 에 `keepRecord = true` (기본값 `true`) 옵션을 두어 시주행 시 기록·고스트 로드와 저장을 끈다.
 
 5. **에디터 저장 헬퍼 · 네임스페이스 · 테스트 선택기**
    - `Ed/ChainRush/ChainRushCircuitSceneBuilder.cs:8`: 에디터 스크립트 네임스페이스는 `ProtoHarness.Editor.ChainRush` 다.
    - `Ed/ChainRush/ChainRushCircuitSceneBuilder.cs:208-314`: `SaveTrack` 이 임시 인스턴스 생성 → `TryValidate` → 기존 GUID 보존 덮어쓰기를 수행한다. 단 `:234` 에서 `anchors.arraySize = 0` 으로 고정해 그래플 앵커를 저장하지 못한다.
-   - `tools/select-tests.ps1:52,63-69,82-83`: `Editor/` 기본 규칙은 `All` (`:69`) 이고, `Track/` 는 `ChainRushCircuitTests`·`ChainRushFlowTests`·`Net` (`:82`) 및 일반 `Track/` (`:83`) 이다. 새 파일 규칙은 각각 `:69` 와 `:83` 보다 위에 배치해야 한다.
+   - `tools/select-tests.ps1:52,63-69,83-84`: `Editor/` 기본 규칙은 `All` (`:69`) 이고, `Track/` 는 `TrackDefinition.cs` (`:83`) 및 일반 `Track/` (`:84`, 2026-12-06 `LapCounter.cs` `:82` 추가로 +1 이동) 이다. 새 파일 규칙은 각각 `:69` 와 `:84` 보다 위에 배치해야 한다.
 
 ---
 
@@ -146,14 +147,14 @@
     — TrackDefinition.FromData(TrackData, string) 정적 팩토리 추가 (기존 Ring·OpenCourse 옆)
   R/Flow/RaceSetup.cs:12-104
     — KeepRecord 프로퍼티와 생성자 선택 인자 bool keepRecord = true 추가 (기존 호출자 100% 호환)
-  R/Flow/RaceAssembler.cs:156,231,505
+  R/Flow/RaceAssembler.cs:158,233,507
     — !setup.KeepRecord 일 때 RecordTick 등록·ShowGhost·KeepFinish 건너뛰기 (시주행 기록/고스트 비오염)
   Ed/ChainRush/ChainRushCircuitSceneBuilder.cs:208-314
     — SaveTrack 의 anchors.arraySize = 0 고정(:234)을 선택적 Anchor[] 저장으로 보완하고,
       에디터 도구에서도 호출할 수 있도록 internal static 헬퍼로 공용화 (기존 5트랙 메뉴 동작 불변)
-  tools/select-tests.ps1:63-69,82-83
+  tools/select-tests.ps1:63-69,83-84
     — :69(Editor/ 전체) 위에 CircuitMakerWindow·CircuitScenePreview 규칙 추가
-    — :83(Track/ 일반) 위에 TrackData·TrackCodec·TrackHash·TrackClosureSolver 규칙 추가
+    — :84(Track/ 일반) 위에 TrackData·TrackCodec·TrackHash·TrackClosureSolver 규칙 추가
       (지문 제외·경로 분할 시 VERIFICATION.md §4-4 대로 시뮬 미참조 grep 근거를 DECISIONS.md 에 기록)
 
 새로 만들 것 (§1-1 세 줄, 첫 사례: EditorWindow·SceneView Handles·JSON 트랙 코덱):
@@ -194,18 +195,18 @@
             — TrackDefinition·RaceSetup·RaceAssembler 수정 포함:
               ChainRushCircuitTests·ChainRushFlowTests·ChainRushProfileTests·
               ChainRushRaceFieldTests·ChainRushBotRaceTests·Net
-            — keepRecord: false 일 때 첫 완주 및 일시정지 Restart/"다시 달리기"(ChainRushHud.cs:296,1021
+            — keepRecord: false 일 때 첫 완주 및 일시정지 Restart/"다시 달리기"(ChainRushHud.cs:630,1389
               StartCountdown 재시작) 후 완주에서도 BestRecords·GhostFiles 무변경 단언 테스트 추가(ChainRushFlowTests)
             — 서킷 지문(ChainRushReplayTests.Replay_CircuitBotRun_RepeatsEveryTickBitForBit)
-              변경 없음 확인 (0xEF92FB76BFD1D767)
+              변경 없음 확인 (0x1E5504DE6FBF58B6)
             — Lap 카테고리 제외 근거(VERIFICATION.md §4-4): 기존 5트랙 Circuit_*.asset·주행 시뮬 규칙을
               바꾸지 않았고, TrackDefinition.FromData·RaceSetup.KeepRecord 추가 및 SaveTrack 공용화(기존 5트랙
               메뉴는 anchors 기본값 null → 기존 0개 동작과 동일)만 수행하므로 Lap 칸은 돌리지 않는다
   도구 검증: tools/select-tests.ps1 에 새 파일 경로 대입 확인
   실행 기록: 매 실행 tools/test-runs.ps1 -Record
-  리뷰: Tier 1 (SUBAGENTS.md §7-5: ③ Track/** 새 파일·공개 시그니처 추가, ④ Editor/ChainRush/** 새 .cs,
+  리뷰: Tier 1 (docs/RULES/CROSS-REVIEW.md §7-5: ③ Track/** 새 파일·공개 시그니처 추가, ④ Editor/ChainRush/** 새 .cs,
         ⑤ tools/select-tests.ps1 변경)
-        → 병합 전 unity-reviewer 1회 + 독립 검토 codex 1회 (SUBAGENTS.md §7-5, §7-6)
+        → 병합 전 unity-reviewer 1회 + 독립 검토 codex 1회 (docs/RULES/CROSS-REVIEW.md §7-5, §7-6)
   사용자 플레이 확인: 에디터 Circuit Maker 창으로 샘플 트랙 1개 조립 → 자동 닫힘 → 시주행 완주(기록/고스트 미생성 확인) → 저장 확인
 
 안 하는 것:
@@ -221,10 +222,10 @@
 ## 4. 예상 위험 · 확인 못 한 것 · 구현 주체
 
 - **`JsonUtility` float 왕복 정밀도 (확인 못 함)**: `JsonUtility.ToJson` 이 특정 float 을 텍스트로 내보냈다 읽을 때 말단 1 ULP 가 달라질 수 있다. EditMode 테스트(`TrackMakerTests`)에서 5트랙 전체와 경계 float 값 왕복의 비트 일치(`TrackHash`)를 먼저 실증하고, 어긋나면 멈추고 양자화/이진 표현 대안을 보고한다.
-- **`ChainRushCircuit.unity` 앵커 풀 크기 (확인 못 함)**: `.unity` YAML 을 읽지 않아 현재 씬의 `CircuitRace.AnchorPoolSize` 정확한 숫자를 확인하지 못했다. 구현 시작 시 에디터에서 1회 확인해 제작기의 앵커 수 상한 경고에 반영한다.
+- **`ChainRushCircuit.unity` 앵커 풀 크기 (`2026-12-08 실증 확정`)**: YAML grep 으로 `GrappleController` (`:1680-1684`)·`CircuitRace` (`:1840-1844`) 모두 **`4`개**임을 확인했다. 제작기 앵커 수 상한 경고에 `4` 를 반영한다.
 - **자동 닫힘 솔버의 한계**: Dubins(CSC+CCC)로 수평 연결은 항상 존재하지만, 끝점이 출발선에 너무 가까우면 최소 반지름 `20 m` 제약 때문에 큰 회전을 돌아 기존 도로와 같은 높이에서 겹칠 수 있고, 높이 차가 크거나 폭 차가 크면 경사(`MaxGrade 0.2`)·폭 변화(`MaxWidthChange 0.25/m`) 한도 초과로 실패할 수 있다. 솔버는 억지 보정 없이 실패 사유·교차 경고를 반환한다.
 - **JSON `authorVerified` 위조 한계 (2단계 주의)**: `authorVerified`·`verifiedHash` 는 시뮬 해시 밖 메타데이터라 JSON 을 손으로 고치면 위조할 수 있다. 1단계 에디터 제작 도구에서는 문제없으나, 2단계에서 외부 공유 트랙에 봇전 관문을 걸 때는 수신 측에서 로컬 1회 완주/봇 검증을 다시 돌리거나 보안 작업(`HANDOFF.md` 2절 8번 보안 후보)의 무결성 태그를 적용해야 한다.
-- **구현 주체 및 검토자 (`SUBAGENTS.md` §7-6)**: 1단계는 `Assets/` 런타임(`Track/`·`Flow/`) + 에디터 도구 + Unity MCP 검증을 포함하므로 **Claude Code 세션(메인 작업 트리)** 에서 구현한다. `구현: claude` 의 비시각 작업이므로 병합 전 독립 검토자(`검토:`)는 **`codex`** 이며(`SUBAGENTS.md:135,164`), Antigravity 는 필요 시 보조 검토로만 참여한다.
+- **구현 주체 및 검토자 (`docs/RULES/CROSS-REVIEW.md` §7-6)**: 1단계는 `Assets/` 런타임(`Track/`·`Flow/`) + 에디터 도구 + Unity MCP 검증을 포함하므로 **Claude Code 세션(메인 작업 트리)** 에서 구현한다. `구현: claude` 의 비시각 작업이므로 병합 전 독립 검토자(`검토:`)는 **`codex`** 이며(`docs/RULES/CROSS-REVIEW.md` §7-6), Antigravity 는 필요 시 보조 검토로만 참여한다.
 
 ---
 
