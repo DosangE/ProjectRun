@@ -211,10 +211,12 @@ class ShellReadTests(unittest.TestCase):
             ("sed -n 's/#x/y/p' docs/O.md", [('/docs/O.md', False)]),
             ('head -n 10 docs/RULES/WORKTREE.md; cat docs/RULES/WORKTREE.md',
              [('/docs/RULES/WORKTREE.md', False), ('/docs/RULES/WORKTREE.md', True)]),
-            # 하이픈 포함 heredoc 표식 (2026-12-08)
+            # 하이픈 포함 heredoc 표식 및 << 공백 엄격 매칭 (2026-12-08, Codex 리뷰 반영)
             ("cat > out.md <<'END-MARKER'\ncat docs/BODY.md\nEND-MARKER\ncat docs/AFTER.md",
              [('/docs/AFTER.md', True)]),
             ("cat <<-EOF-1\ncat docs/BODY2.md\n\tEOF-1", []),
+            ("cat <<END-MARKER\n END-MARKER\ncat docs/RULES/BRANCHING.md &&\nEND-MARKER", []),
+            ("cat <<-EOF-1\n EOF-1\ncat docs/RULES/BRANCHING.md\n\tEOF-1", []),
         ]
         for cmd, exp in cases:
             self.assertEqual(hc.shell_reads(cmd), exp, cmd)
@@ -292,6 +294,8 @@ class ShellReadTests(unittest.TestCase):
             ('cat docs/RULES/BRANCHING.md &>/dev/null', 'bash', [('/docs/RULES/BRANCHING.md', True, True)]),
             ('cat docs/RULES/BRANCHING.md |& head -n 5', 'bash', [('/docs/RULES/BRANCHING.md', True, False)]),
             ("& 'tools/run.ps1'; Get-Content docs/RULES/BRANCHING.md", 'auto', [('/docs/RULES/BRANCHING.md', True, True)]),
+            # 중첩 $(...) 안의 & 는 최상위 구분자가 아니다 (Codex 리뷰 2026-12-08)
+            ('echo $(true & cat docs/RULES/BRANCHING.md < /no-such-input)', 'bash', []),
         ]
         for cmd, mode, exp in cases:
             self.assertEqual(hc.shell_read_calls(cmd, mode), exp, cmd)

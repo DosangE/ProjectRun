@@ -188,7 +188,7 @@ def _unquote(s):
     return s
 
 
-HEREDOC_AT = re.compile(r'<<-?[ \t]*([\'"]?)([A-Za-z_][\w-]*)\1')
+HEREDOC_AT = re.compile(r'<<(-?)[ \t]*([\'"]?)([A-Za-z_][\w-]*)\2')
 HERESTRING_AT = re.compile(r'@([\'"])[ \t]*\r?\n')
 
 
@@ -201,8 +201,9 @@ def _split_commands(cmd, mode='auto'):
     bash_like = mode in ('bash', 'auto')
     ps_like = mode in ('ps', 'auto')
     segs, cur = [], []
-    pending = []  # 다음 줄부터 건너뛸 heredoc 종료 표식
+    pending = []  # 다음 줄부터 건너뛸 (heredoc 종료 표식, 앞 탭 제거 여부)
     quote = None
+    depth = 0  # 따옴표 밖 () 중첩 깊이 (명령 치환·서브셸 안의 & 는 최상위 구분자가 아니다)
     i, n = 0, len(cmd)
 
     def flush(sep):
@@ -225,9 +226,10 @@ def _split_commands(cmd, mode='auto'):
             i += 1
             while pending and i < n:  # heredoc 본문 줄을 종료 표식까지 건너뛴다
                 j = cmd.find('\n', i)
-                line = cmd[i:j if j >= 0 else n]
+                line = cmd[i:j if j >= 0 else n].rstrip('\r')
                 i = n if j < 0 else j + 1
-                if line.strip() == pending[0]:
+                marker, strip_tabs = pending[0]
+                if (line.lstrip('\t') if strip_tabs else line) == marker:
                     pending.pop(0)
             continue
         if ps_like and ch == '@':
@@ -257,10 +259,14 @@ def _split_commands(cmd, mode='auto'):
         if bash_like and cmd.startswith('<<', i) and not cmd.startswith('<<<', i):
             hm = HEREDOC_AT.match(cmd, i)
             if hm:
-                pending.append(hm.group(2))
+                pending.append((hm.group(3), bool(hm.group(1))))
                 cur.append(hm.group(0))
                 i = hm.end()
                 continue
+        if ch == '(':
+            depth += 1
+        elif ch == ')' and depth > 0:
+            depth -= 1
         two = cmd[i:i + 2]
         if two in ('&&', '||'):
             flush(two)
@@ -270,7 +276,7 @@ def _split_commands(cmd, mode='auto'):
             flush('|')
             i += 2
             continue
-        if bash_like and ch == '&':
+        if bash_like and ch == '&' and depth == 0:
             prev_ch = cmd[i - 1] if i > 0 else ''
             next_ch = cmd[i + 1] if i + 1 < n else ''
             if prev_ch not in ('>', '<') and next_ch != '>' and ''.join(cur).strip():
