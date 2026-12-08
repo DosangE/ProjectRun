@@ -7,11 +7,12 @@
 ## 1. 지금 상태 (2026-12-01)
 
 - **마일스톤**: **v0.7 (M5)**·**v0.7.1**(`main` 태그 끝, `git log --merges -1 main`). **v1.0 = PC 싱글 + 봇전(M5 까지), 하네스 실험 공동 주목적** — UI 는 IMGUI 유지, `Runtime/Net/` 은 컴파일만, 멀티(M7)·모바일·아이템전은 v1.0 밖(`DECISIONS.md` 2026-11-12 "방향 재설정"). 다음 태그 **v0.8 = M7 멀티 재개**(열 때 v1.0 범위 재확인, `docs/DESIGN.md` §5-1).
-- **완료 상태 요약** (상세·수치·검증은 `DECISIONS.md` 와 `HANDOFF-2026-11-30.md`): 봇전(MP1~MP2·난이도 3단계·드래프트·추월 1차·견인·가속 조향 상한), 러너 캐릭터 1~4단계, 건물 킷 v2(K8~K11)·5트랙 자기 조명·장식 보충(SUMMIT·FINGER·SKYWAY·PALM 1~2단계), 로비 B 팔레트·후속 ①~⑤·타이틀 러너 색·부스터/봉 표시, 하네스(Codex 계약·agy 편입·`agent-relay`·sparse worktree·`unity-reviewer` 4단·`select-tests` 보강·보안/서킷 제작기 1단계 요청서).
+- **완료 상태 요약** (상세·수치·검증은 `DECISIONS.md` 와 `HANDOFF-2026-11-30.md`): 봇전(MP1~MP2·난이도 3단계·드래프트·추월 1차·견인·가속 조향 상한), 러너 캐릭터 1~4단계, 건물 킷 v2(K8~K11)·5트랙 자기 조명·장식 보충(SUMMIT·FINGER·SKYWAY·PALM 1~2단계), 로비 B 팔레트·후속 ①~⑤·타이틀 러너 색·타이틀 3D 러너 프리뷰/전환·부스터/봉 표시, 하네스(Codex 계약·agy 편입·`agent-relay`·sparse worktree·`unity-reviewer` 4단·`select-tests` 보강·보안/서킷 제작기 1단계 요청서).
 - **보존 브랜치·스태시**: origin 현황은 `git fetch --prune` 뒤 git 으로 구한다(§9-2 ⓓ). 미병합 보존: origin `docs/mp2-contact-brief`, 로컬 `spike/mp1-isolated-worlds`(8인·프레임 재측정용). D:/PCUBE `stash@{0}` "MP2a 중복 구현"(불필요 시 삭제). 큰 작업 전 다른 PC 에 미푸시 작업이 있는지 사용자에게 묻는다.
 - **플레이 확인 대기** (`gameplay-designer` 가 이 절을 읽는다):
   - 2026-11-17 일괄 확인 뒤 미답: SUMMIT 지름길 표지판 화살표 방향 — 해당 작업 때 묻는다. (튜토리얼 그림 2건은 2026-12-02 U2a·U2b 로 답해 반영, `DECISIONS.md` 2026-12-02 "UI 시각 결함 1단계")
   - 2026-12-02 UI 1단계·2026-12-04 튜토리얼 표시 개선 미확인: PALM 드래프트 바람 선(흰색 줄이고 테두리), 레이스 HUD 작은 글씨 그림자, 튜토리얼 회전 그림·이동 단계 봉 표시/3D 준비 링 숨김·보라 목표 색·`GOAL` 표기·설명 그림 8종·3D 준비 링 크기/굵기, 로비 초상 MipMap.
+  - 2026-12-08 타이틀 3D 러너 프리뷰 미확인: 5초 자동 순환이 산만한지, `◀ 이름 ▶` 배지 크기·위치, 21:9·4:3 화면 겹침.
   - 최근 기능 미확인: 드래프트 추월 1차(`feature/bot-draft-pass`)·**드래프트 추월 개선**(2026-12-08 — 추월 장면·Easy 2인 붙음), 견인(부스터 없는 스윙·같은 실력 추월), **봇전 Easy 새 프리셋**(2026-12-08 — 뭉침이 풀렸는지·스윙/부스트가 보이는지·체감 난이도·끊김; 옛 Easy 는 사용자가 "너무 쉽다·뭉쳐 다닌다·부스트/스윙 안 씀"), FINGER 1단계 주행 여부, PALM 트랙 조명 실제 레이스·마을 바닥 붉기.
   - 2026-10 미답(조작 변경 뒤 재질문은 사용자 몫): SKYWAY 2랩·고가 슬라럼, 코너 중간 Shift·후진 중 봉 걸림, ↓ 후진·스윙 중 ↑, 그래플 구간(`GrappleController.minHangHeight` 1.05), 다른 러너 매우빠름·STADIUM 고스트.
 
@@ -59,7 +60,7 @@
      - 장식 저장 묶음(`ExteriorAssets.SavePrefab`, 전 트랙 공용) 남은 것: 새 메시 고아 경로·메시 하나만 복원 실패 경로 미실증, 자동 테스트 없음(EditMode asmdef 가 Editor 어셈블리를 참조하지 않아 첫 사례), 재질이 0개가 되면 병합 메시가 참조 없이 남음(이전부터).
      - **STADIUM 장식 보충·경량화 완료** (`feature/stadium-decor`, `DECISIONS.md` 2026-12-03 "STADIUM 장식 보충·경량화 및 Blender `StadiumKit`"): Phase A(렌더러 `1,051→237`, `08 Upper bowl` `690,220→202,692`) + Phase B(K1 코너 화살표·코너 외곽·직선 안쪽·갭 진입·인필드 `StadiumKit` 4종) 완료. 미확인: 리뷰 수정 커밋(`2d7971c`) 재리뷰(선택), 게임 실행 화면 실시간 `drawCalls`/`verts`, 에디터 6000.3.25f1 확인.
    - **UI·이펙트 후속** (`docs/PROPOSAL_UI_VISUAL_FIXES.md`): **Phase A 끝**(`feature/ui-visual-fixes`, `DECISIONS.md` 2026-12-02 "UI 시각 결함 1단계" — 화면 밖 봉 화살표 잘림·바람 선·작은 글씨·튜토리얼 회전 그림/봉 표시·초상 MipMap). 남은 것:
-     - Phase B: 타이틀 오른쪽 러너 그림·색 전환 — 요청서 초안 작성 완료(`docs/PROPOSAL_UI_TITLE_RUNNER.md`, 2026-12-08, `dev` `f4c466d` 기준, U4 분리; T1 그림 소스·T2 전환 규칙·T3 레이아웃 결정 대기).
+     - **Phase B 끝** (`feature/ui-title-runner`, `docs/PROPOSAL_UI_TITLE_RUNNER.md` T1=(a)·T2=(b)·T3=(a), `DECISIONS.md` 2026-12-08 "타이틀 오른쪽 3D 러너 프리뷰와 러너·색 전환"): 3D `RunnerPreview`·5초 자동 순환 + `←`/`→`·`◀`/`▶`·`LobbyView.ColorTransition` 공용화·`RunnerPreview.Hide` null 확인. 남은 것: 사용자 플레이 확인(1절), 보간 중간값·5초 타이머 리셋 테스트, `Release` 호출 자체를 가리는 테스트(지금 테스트는 남은 것만 본다), 21:9·4:3 화면, 플레이 모드 종료 뒤 `Deleting invalid font reference.` 경고 10건 원인.
      - **3D 봉 준비 링 가림 수정 · 튜토리얼 표시 개선 완료** (`feature/tutorial-visuals`, `DECISIONS.md` 2026-12-04 — T1(a)·T2(a)·T3(c)·T4(a) + Codex P2 쿨타임 가드 반영, 전후 렌더·IMGUI 비교 캡처 확인). 미확인: 실제 플레이 화면 대비·`Goal` 그림 빛기둥과 `GOAL` 글자 겹침/가장자리 `GOAL` 클리핑(P3, 선택)·에디터 6000.3.25f1 확인.
      - OnGUI 문자열 `GUI.Label` 할당(`ShadowLabel` 은 두 번 부름)·HUD `GUIContent` 캐시(Codex 2026-12-02, 엔진 소스라 확인 못 함), `DrawDraftWind` 블록 182→364 의 프레임 영향 — 4번 프레임 측정과 함께.
      - 플레이어 빌드·프레임·몸 발광(선택). OMEGA 어깨 관통은 2번 러너 요청서.

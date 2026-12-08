@@ -37,14 +37,62 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
                     Color.Lerp(from.Accent, to.Accent, t));
         }
 
-        private int shownRunner = -1;
-        private RunnerColors previousColors;
-        private RunnerColors targetColors;
-        private RunnerColors drawnColors;
-        private float transitionStart;
-        private bool transitioning;
-        private float stripeScale = 1f;
-        private float stripeBounceStart = 1f;
+        // Eases the backdrop's two stripes and the accent from one runner's lobby colors to another's in TransitionDuration,
+        // the stripes bouncing as they change. The lobby and the title both draw with one.
+        internal sealed class ColorTransition
+        {
+            private int shownRunner = -1;
+            private RunnerColors previousColors;
+            private RunnerColors targetColors;
+            private RunnerColors drawnColors;
+            private float transitionStart;
+            private bool transitioning;
+            private float stripeBounceStart = 1f;
+
+            public Color Stripe => drawnColors.Stripe;
+            public Color Inner => drawnColors.Inner;
+            public Color Accent => drawnColors.Accent;
+            public float StripeScale { get; private set; } = 1f;
+
+            // Moves the colors toward runner's at time now (unscaled seconds); the first runner is taken at once. Returns
+            // whether the colors changed.
+            public bool Advance(int runnerIndex, RunnerProfile runner, float now)
+            {
+                if (shownRunner != runnerIndex)
+                {
+                    targetColors = new RunnerColors(runner.LobbyColor, runner.LobbyStripeColor, runner.LobbyAccentColor);
+                    if (shownRunner < 0)
+                    {
+                        shownRunner = runnerIndex;
+                        drawnColors = targetColors;
+                        return true;
+                    }
+
+                    shownRunner = runnerIndex;
+                    previousColors = drawnColors;
+                    stripeBounceStart = StripeScale;
+                    transitionStart = now;
+                    transitioning = true;
+                }
+                if (!transitioning) return false;
+
+                float elapsed = now - transitionStart;
+                if (elapsed >= TransitionDuration)
+                {
+                    drawnColors = targetColors;
+                    StripeScale = 1f;
+                    stripeBounceStart = 1f;
+                    transitioning = false;
+                    return true;
+                }
+
+                drawnColors = RunnerColors.Lerp(previousColors, targetColors, elapsed / TransitionDuration);
+                StripeScale = EvaluateStripeScale(stripeBounceStart, elapsed);
+                return true;
+            }
+        }
+
+        private readonly ColorTransition runnerColors = new ColorTransition();
         private readonly GUIContent helpContent = new GUIContent();
         // Each locked label is formatted once per lobby.
         private readonly Dictionary<string, string> lockedLabels = new Dictionary<string, string>();
@@ -128,37 +176,8 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         internal void UpdateRunnerColors(int runnerIndex, RunnerProfile runner)
         {
             if (Event.current.type != EventType.Repaint) return;
-            float now = Time.unscaledTime;
-            if (shownRunner != runnerIndex)
-            {
-                targetColors = new RunnerColors(runner.LobbyColor, runner.LobbyStripeColor, runner.LobbyAccentColor);
-                if (shownRunner < 0)
-                {
-                    shownRunner = runnerIndex;
-                    ApplyColors(targetColors);
-                    return;
-                }
-
-                shownRunner = runnerIndex;
-                previousColors = drawnColors;
-                stripeBounceStart = stripeScale;
-                transitionStart = now;
-                transitioning = true;
-            }
-            if (!transitioning) return;
-
-            float elapsed = now - transitionStart;
-            if (elapsed >= TransitionDuration)
-            {
-                ApplyColors(targetColors);
-                stripeScale = 1f;
-                stripeBounceStart = 1f;
-                transitioning = false;
-                return;
-            }
-
-            ApplyColors(RunnerColors.Lerp(previousColors, targetColors, elapsed / TransitionDuration));
-            stripeScale = EvaluateStripeScale(stripeBounceStart, elapsed);
+            if (runnerColors.Advance(runnerIndex, runner, Time.unscaledTime))
+                Palette.SetAccent(runnerColors.Accent, Color.Lerp(Color.white, runnerColors.Accent, .16f));
         }
 
         public static float EvaluateStripeScale(float startScale, float elapsed)
@@ -171,12 +190,6 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
                 return Mathf.Lerp(startScale, BouncePeak, 1f - remaining * remaining);
             }
             return Mathf.SmoothStep(BouncePeak, 1f, (elapsed - BounceRise) / (TransitionDuration - BounceRise));
-        }
-
-        private void ApplyColors(RunnerColors colors)
-        {
-            drawnColors = colors;
-            Palette.SetAccent(colors.Accent, Color.Lerp(Color.white, colors.Accent, .16f));
         }
 
         internal static void DrawBackdrop(float width, float height, Color stripe, Color innerStripe, float stripeScale = 1f)
@@ -201,7 +214,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         public bool DrawFrame(LobbyPage page, float width, float height)
         {
             if (Event.current.type == EventType.Repaint)
-                DrawBackdrop(width, height, drawnColors.Stripe, drawnColors.Inner, stripeScale);
+                DrawBackdrop(width, height, runnerColors.Stripe, runnerColors.Inner, runnerColors.StripeScale);
             GUI.Label(new Rect(64, 34, 400, 54), "CHAIN RUSH", brand);
             GUI.Label(new Rect(64, 108, 900, 28), page.Breadcrumb, Small);
             GUI.Label(new Rect(61, 145, 1050, 68), page.Heading, pageHeading);

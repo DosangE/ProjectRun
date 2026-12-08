@@ -140,8 +140,12 @@ namespace ProtoHarness.ChainRush.Flow
             camera.enabled = true;
         }
 
-        // Stops drawing; the runner stays on the turntable for the next Show.
-        public void Hide() => camera.enabled = false;
+        // Stops drawing; the runner stays on the turntable for the next Show. Safe once the stage is gone with its scene
+        // (an owner's OnDisable can run after the unload destroyed the camera).
+        public void Hide()
+        {
+            if (camera != null) camera.enabled = false;
+        }
 
         // A horizontal drag of pixels (lobby units, 1600 wide): dragging right turns the runner's front to the right.
         public void Turn(float pixels)
