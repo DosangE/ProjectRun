@@ -25,13 +25,12 @@ namespace ProtoHarness.ChainRush.Bots
         private bool pressed;
         private int swingLeft, cooldown, retryLeft, observedBreaks;
         private bool retryShortcut;
-        // The runner a draft pass is under way past (field index, -1 for none), the side it goes by, and the ticks it keeps
-        // going once the boost is over (Phase C-4: dropping the pass as soon as it was out of line ran it back in).
-        private int passTarget = -1, passHold;
+        // The runner a draft pass is under way past (field index, -1 for none) and the side it goes by while the boost
+        // lasts (Phase C-4: dropping the pass as soon as it was out of line ran it back in).
+        private int passTarget = -1;
         private float passSign;
         // Once this far ahead of the runner passed along the road, the bot goes back to its own line.
         private const float PassClearGap = 2f;
-        private static readonly int PassHoldTicks = Ticks.FromSeconds(1f);
 
         public BotTuning Tuning { get; }
 
@@ -78,7 +77,6 @@ namespace ProtoHarness.ChainRush.Bots
             retryShortcut = false;
             observedBreaks = 0;
             passTarget = -1;
-            passHold = 0;
             passSign = 0f;
         }
 
@@ -229,11 +227,11 @@ namespace ProtoHarness.ChainRush.Bots
         // In line is judged as a draft is (Slipstream.IsBehind): on the same road, ahead by S, across and up by the road's D
         // and H, so it bends with a corner; the reach is the ground distance. The other runner's spot is projected on this
         // world's track, which only reads it.
-        // A pass once begun is kept past the runner until the bot is PassClearGap ahead of it, it is left a draft's road
-        // gap behind, it is respawning, or PassHoldTicks have gone by after the boost (user 2026-12-08, "뒷러너가 드래프트를
-        // 받으면 옆으로 비켜 추월하게"): out beside it the runner is no longer in line, and choosing afresh every tick ran the bot
-        // back into its line and its back (Diagnose_DraftPasses: 27-44 % of the bots that got out beyond HalfWidth came back
-        // in, and few of those then passed). The side stays the one chosen at the start.
+        // A pass once begun while boosting on a straight is kept past the runner until the bot is PassClearGap ahead of it,
+        // it is left a draft's road gap behind, it enters a curve, it is respawning, or the boost ends (user 2026-12-08,
+        // "뒷러너가 드래프트를 받으면 옆으로 비켜 추월하게"): out beside it the runner is no longer in line, and choosing afresh
+        // every tick ran the bot back into its line and its back (Diagnose_DraftPasses: 27-44 % of the bots that got out
+        // beyond HalfWidth came back in, and few of those then passed). The side stays the one chosen at the start.
         private float PassAhead(Vector3 position, TrackFrame frame, float target, out bool passing)
         {
             passing = false;
@@ -244,7 +242,7 @@ namespace ProtoHarness.ChainRush.Bots
             double lap = track.IsLoop ? circuit.Definition.LapLength : 0d;
             if (passTarget >= 0)
             {
-                if (KeepPassing(track, own, road, lap, boosting, out float passedD))
+                if (boosting && frame.Curvature == 0f && KeepPassing(track, own, road, lap, out float passedD))
                 {
                     passing = true;
                     return PassLine(road, own.S, passedD, passSign);
@@ -282,14 +280,16 @@ namespace ProtoHarness.ChainRush.Bots
             float toRight = limit - aheadD, toLeft = limit + aheadD;
             // A runner right on the centreline is passed by stable field order, never the input visitation order.
             float sign = toRight == toLeft ? (nearest < racerIndex ? 1f : -1f) : (toRight > toLeft ? 1f : -1f);
-            passTarget = nearest;
-            passSign = sign;
-            passHold = PassHoldTicks;
+            if (boosting && frame.Curvature == 0f)
+            {
+                passTarget = nearest;
+                passSign = sign;
+            }
             return PassLine(road, own.S, aheadD, sign);
         }
 
         // Whether the pass under way goes on this tick, and the passed runner's D if so.
-        private bool KeepPassing(Centerline track, TrackCoord own, int road, double lap, bool boosting, out float passedD)
+        private bool KeepPassing(Centerline track, TrackCoord own, int road, double lap, out float passedD)
         {
             passedD = 0f;
             if (runner.IsRespawning || passTarget >= field.ObservedRacerCount) return false;
@@ -298,8 +298,6 @@ namespace ProtoHarness.ChainRush.Bots
             double gap = at.S - own.S;
             if (lap > 0d) gap -= Math.Floor(gap / lap + 0.5d) * lap;
             if (gap < -PassClearGap || gap > Slipstream.MaxRoadGap) return false;
-            if (boosting) passHold = PassHoldTicks;
-            else if (--passHold <= 0) return false;
             passedD = at.D;
             return true;
         }

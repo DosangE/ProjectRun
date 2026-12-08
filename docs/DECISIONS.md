@@ -10,6 +10,32 @@
 
 ---
 
+## 2026-12-08 · 봇 드래프트 추월 개선 — 부스트·직선 전용 추월 래치와 전 난이도 드래프트 추월 (`feature/bot-followup-phase-c4`)
+
+- **결정 (사용자 2026-12-08 "봇 전체적으로 드래프트 사용하며 추월을 하는 것을 잘 쓰게", "뒷러너가 드래프트를 받으면 옆으로 비켜 추월하게" → 합의 요청서 "해봐" → 후속 조정·최종 수용 "권장대로")**:
+  - `Bots/RaceBot.cs` (`PassAhead`·`KeepPassing`): 드래프트 부스트 중 직선(`boosting && frame.Curvature == 0f`)에서 추월을 시작하면 대상 러너(`passTarget`)와 비킨 방향(`passSign`)을 래치해, 앞 러너를 `PassClearGap`(2 m) 앞설 때까지 유지한다(곡선 진입·부스트 종료·`Slipstream.MaxRoadGap` 이탈·다른 도로·리스폰 시 해제). 기존 코너 훅 보류(`!passing`)는 유지한다.
+  - `Bots/BotTuning.cs`: `Easy` 에 `draftPass: true, passLookAhead: 12f` 를 켜고, `Normal` 의 `passLookAhead` 를 `8 → 12f` 로 확장(`Hard` 는 `14f` 유지).
+  - 테스트·진단: `RaceBotTests.DraftPass_OutBesideTheRunnerItIsPassing_KeepsOutUntilAhead`(옆으로 비킨 뒤에도 앞지를 때까지 안쪽으로 복귀하지 않고, 3 m 앞서면 해제됨을 단언), `BotLapBenchTests.Diagnose_DraftPasses`(`Explicit`, 트랙·난이도별 추월 성공·접촉 부스트·라인 복귀 진단).
+- **이유**: 기존 `PassAhead` 는 매 틱 `Slipstream.HalfWidth` 안에 있는 앞 러너만 새로 골라, 옆으로 비켜난 직후 대상이 사라져 다시 안쪽(앞 러너 뒤)으로 복귀하는 문제가 있었다(`Diagnose_DraftPasses`: 옆으로 빠진 봇의 27~44%가 라인 복귀). 래치를 부스트·직선으로 한정하면 직선 추월을 끝까지 밀어주면서 곡선 코너 스윙을 방해하지 않는다.
+- **검토했으나 버린 대안** (`docs/BOT_TUNING_LOG.tsv` 회차 32 채택 전 5회 실측, 모두 `6000.3.25f1`·`tools/test-runs.ps1 -Record`):
+  - **1차(`06:04:16Z`, Claude)**: 부스트 종료 후 `PassHoldTicks`(1 s) 유지 + 곡선에서도 래치 유지 + `!passing` → Normal STADIUM `65.59 s`(+3.13 s), Normal SUMMIT seed 2 추락 1로 기준 미달.
+  - **2차(`06:20:09Z`)**: `PassHoldTicks` 제거 + 추월 중 곡선 코너 훅 허용(`!passing || frame.Curvature != 0f`) → Easy·Normal·Hard 모두 `InsideLine == true` 라 사실상 `!passing` 이 꺼져 곡선에서 같은 봉에 걸며 끊김 폭증(Normal `19→63`, Hard SUMMIT `76`), Hard SUMMIT `67.44 s`(+0.82 s)·Normal STADIUM `63.03 s`(+0.57 s) 미달.
+  - **3차(`06:30:38Z`)**: 부스트 중만 래치 + `!passing` 유지(곡선에서도 래치 유지) → Hard STADIUM `57.43 s`(−0.49 s)이나 Normal STADIUM `64.59 s`(+2.13 s)·Hard SUMMIT `67.45 s`(+0.83 s) 미달.
+  - **4차(`06:41:58Z`)**: 직선 전용 래치 + `Normal.passLookAhead: 8f` 원복 → Hard `65.49 / 58.01 s` 통과, 그러나 Normal SUMMIT `84.69 s`(+7.03 s, seed 2~4 지름길 누락) 미달.
+  - **5차(`06:51:21Z`)**: 직선 전용 래치 + 지름길 진입 15 m 앞 추월 보류(`ShortcutPassClearance`) + `Normal.passLookAhead: 12f` → 임시 진단(`Diagnose_NormalSummitShortcut`)으로 확인한 결과, 지름길 앞 추월 해제로 뒤따른 드래프트 부스트 봇(`R3`, `db=67`)이 선두(`R0`) 뒤를 받아 `S=1225.40` 지름길 스윙을 끊어 버림(`hc=25`) → `ShortcutPassClearance` 제거.
+- **최종 채택 결과** (`07:03:20Z`, `docs/BOT_TUNING_LOG.tsv` 회차 32):
+  - Hard SUMMIT `65.49 s`(회차 28 `66.62` 대비 **−1.13 s**, worst `66.96`)·STADIUM `58.01 s`(+0.09 s), Normal SUMMIT `77.97 s`(+0.31 s)·STADIUM `63.12 s`(+0.66 s, 기준 `+0.50 s` 대비 `+0.16 s` 초과 — 사용자 수용), Easy SUMMIT `91.18 s`·STADIUM `69.59 s`(−1.41 s).
+  - 추락 전 난이도 **0**, 끊김 Easy `90→33`(−63%)·Normal `36→33`·Hard `57→79`.
+  - `Diagnose_DraftPasses`(SUMMIT / STADIUM): 추월 성공 Easy `18/44% → 60.0/72.7%`, Normal `61.7/64.1%`, Hard `51.9/70.0%`; 접촉 부스트 Easy `73/77% → 40.0/33.8%`, Normal `51/45% → 41.5/44.9%`, Hard `58/53% → 50.6/33.9%`.
+- **검증** (에디터 `6000.3.25f1`, 모두 `tools/test-runs.ps1 -Record`):
+  - 고치기 전 실패(`2026-12-08T06:01:31Z`): `DraftPass_OutBesideTheRunnerItIsPassing_KeepsOutUntilAhead` 실패(`kept 0.4, fresh 0.4`) → 고친 뒤 통과.
+  - 컴파일 `AssetDatabase.Refresh()` 성공, Console `Error` 0.
+  - EditMode 전체(`07:09:27Z`): `testcasecount=547 result=Passed passed=547 failed=0`.
+  - PlayMode 영향 범위(`select-tests.ps1` 목록: `ChainRushBotRaceTests`·`ChainRushContactTests`·`ChainRushDraftTests`·`ChainRushFlowTests`·`ChainRushProfileTests`·`ChainRushRaceFieldTests`·`RaceBotTests`·`Replay_BotRace`·서킷 지문, `!Device,!NetEndReplay,!^Lap$`, `07:11:01Z`): `testcasecount=201 result=Passed passed=180 failed=0 skipped=21`(건너뜀 21건은 `[Explicit]` 벤치). 서킷 지문 `0x1E5504DE6FBF58B6` 불변. Lap 제외 근거: 변경은 봇 추월(`RaceBot`·`BotTuning`)뿐이고 Lap 런은 `RaceMode.Single`.
+- **검증 안 됨**: 사용자 실제 플레이(추월 장면·Easy 2인 붙음), 병합 전 독립 교차 검토(`codex`, `CROSS-REVIEW.md` §7-6 혼합 구현).
+- **남은 것**: `feature/bot-followup-phase-c4` 커밋·Codex 교차 검토·`dev` 병합(사용자 지시 후), 사용자 플레이 확인.
+- **구현**: `구현: claude, antigravity` (초안·테스트·진단 Claude `1e42205`, 직선 전용 래치 수정·측정·검증 Antigravity).
+
 ## 2026-12-08 · 봇전 Easy 를 `RaceBot` 프리셋으로 — 코너 스윙·부스터를 약하게 쓴다 (`feature/bot-followup-phase-c4`)
 
 - **결정 (사용자 2026-12-08 "easy 봇에대해 다들 너무 뭉쳐다니고 부스트와 스윙도 한번도 안쓰니까 쉬워도 너무 쉬운것같다" → 합의 요청서 E1=(a)·E2=(a)·E3=(b) "ㄱㄱ")**:
