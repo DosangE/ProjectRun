@@ -10,6 +10,23 @@
 
 ---
 
+## 2026-12-08 · 타이틀 오른쪽 3D 러너 프리뷰와 러너·색 전환 (`feature/ui-title-runner`)
+
+- **결정 (사용자 2026-12-08 T1="3D 실시간 렌더"·T2="자동 순환 + 수동"·T3="그림 + 이름 + ◀▶ 버튼" → §3-2 합의 요청서 "진행하라")**: `docs/PROPOSAL_UI_TITLE_RUNNER.md` 권고안 T1=(a)·T2=(b)·T3=(a) 그대로.
+  - `TitleScreen`: 로비와 같은 `RunnerPreview`(520×520 표시, 1040×1040·투명 RT)를 오른쪽 넓은 띠 위에 그린다. 진입은 `LastRunnerIndex` 러너·3색 그대로(기존 `Title_*` 2건 계약 불변), 5초(`unscaledTime`) 자동 순환, `←`/`→`·배지 `◀`/`▶` 수동 전환(이동음·타이머 리셋), `public StepRunner(int)`. 타이틀 전환은 `GameSettings.SetLastRunner` 를 부르지 않는다. `OnEnable`/`OnDisable` 로 프리뷰 카메라를 켜고 끄고 `OnDestroy` 에서 `Release`. 이름·화살표·"디자인 없음" 은 `GUIContent` 캐시.
+  - `LobbyView`: 색 보간·띠 바운스 상태를 같은 파일 안 `internal` 중첩 클래스 `ColorTransition` 으로 빼 로비·타이틀이 같이 쓴다(로비는 계속 `Repaint` 에서만 샘플, 타이틀은 `Update` 에서). 로비 동작 불변 — `unity-reviewer` 가 경우별(첫 러너·전환 시작·비전환·끝·중간)로 대조.
+  - `RunnerPreview.Hide`: `camera != null` 확인(사용자 2026-12-08 "RunnerPreview.Hide에 null 확인 추가 (권장)" — 계획 밖 4번째 파일). 씬 언로드가 프리뷰 카메라를 먼저 파괴한 뒤 `TitleScreen.OnDisable` 이 불려 `MissingReferenceException`(`RunnerPreview.cs:144` ← `TitleScreen.cs:133`)이 났다. `Release` 와 같은 방식.
+- **이유**: 씬 수정 0건으로 고해상도 러너를 보여 주고, 로비와 같은 색 전환 코드를 한 곳에 둔다. 비활성 타이틀의 카메라가 아무도 안 보는 텍스처에 계속 그리지 않게 한다(Codex 지적).
+- **검토했으나 버린 대안**: 보간 코드를 `TitleScreen` 에 복사(0.35 s·바운스 값이 두 곳으로 갈라짐), 카메라 정지를 폰트 실패 분기에서만(타이틀을 끄는 일반 경우를 못 덮음 — 사용자가 Hide null 확인을 택함).
+- **검증**:
+  - 컴파일 `Tundra build success`, Console `Error` 0(플레이 모드 종료 뒤 `Deleting invalid font reference.` 경고 10건 — 원인·이전부터인지 확인 못 함).
+  - 고치기 전 실패: 빈 `StepRunner` 에서 새 테스트 3건 실패(`13:48:43Z` `testcasecount=3 passed=1 failed=2` → 통과한 래핑 테스트를 스텝마다 단언하게 고쳐 `13:52:14Z` `Step 1 forward from 4.` 로 실패). 리뷰 반영 테스트: `OnDisable` 을 비운 변형에서 `Title_Disabled_StopsThePreviewCamera` 실패(`14:15:35Z` "A disabled title leaves no preview camera drawing."). **`Title_EnterThenBack_ReleasesTheTitlesPreviewTexture` 는 `OnDestroy` 의 `Release` 를 뺀 변형에서도 통과** — 남은 것이 없음만 보고 누가 해제했는지는 가리지 못한다(테스트 주석에 적음. Single 씬 로드가 참조 없는 RT 를 정리하는 것으로 보이나 확인 못 함). 이 테스트가 위 `MissingReferenceException` 을 잡았다(`14:19:45Z` `testcasecount=52 result=Failed(Child) passed=51 failed=1`, 기록함).
+  - 최종 코드: PlayMode 영향 범위(`select-tests.ps1:95` 목록 `ChainRushBotRaceTests`·`ChainRushFlowTests.Title_*`·`Lobby_*`·`Race_FromTheLobby_RacesTheChosenDefinitionAndCountsIn`, `!Device !NetEndReplay !^Lap$`) `2026-12-08T14:29:30Z` `testcasecount=52 result=Passed passed=52 failed=0 skipped=0`, EditMode 전체 `14:31:17Z` `testcasecount=547 result=Passed passed=547 failed=0`. 둘 다 `tools/test-runs.ps1 -Record`. 시뮬 무변경(지문 대상 아님).
+  - 화면: 1123×632 Game 뷰 플레이 모드 캡처로 THETA·ALPHA 전환 — 3색 띠·`RUSH` 악센트·버전 카드 색 일치, 로고·버전 카드·시작 버튼과 안 겹침.
+- **리뷰**: `unity-reviewer` PASS(치명·중대·보통 0, 제안 5 — 주석 2곳·폰트 실패 시 카메라·`leaving` 중 `StepRunner`·약한 단언 2건 반영). Codex `adversarial-review --base dev` needs-attention medium 3건(비활성 시 카메라 렌더 계속·OnGUI 문자열 오버로드 할당·RT 해제 테스트) 반영 — 문자열 오버로드 할당 주장은 UnityCsReference 링크만 받았고 엔진 소스는 확인 못 함(캐시로 회피). 반영 커밋은 다시 리뷰하지 않음.
+- **남은 것**: 사용자 플레이 확인(5초 자동 순환이 산만한지·◀▶ 크기/위치·21:9/4:3 화면), 보간 중간값·5초 타이머 리셋 테스트(Codex 다음 단계 제안, 프레임 속도에 기대 흔들릴 수 있어 보류), `Release` 호출 자체를 가리는 테스트, 기존 OnGUI 문자열 라벨(시작 버튼 등)의 `GUIContent` 캐시는 손대지 않음(4번 프레임 측정 항목).
+- **구현**: `구현: claude`, `검토: codex`.
+
 ## 2026-12-08 · 봇 드래프트 추월 개선 — 부스트·직선 전용 추월 래치와 전 난이도 드래프트 추월 (`feature/bot-followup-phase-c4`)
 
 - **결정 (사용자 2026-12-08 "봇 전체적으로 드래프트 사용하며 추월을 하는 것을 잘 쓰게", "뒷러너가 드래프트를 받으면 옆으로 비켜 추월하게" → 합의 요청서 "해봐" → 후속 조정·최종 수용 "권장대로")**:
