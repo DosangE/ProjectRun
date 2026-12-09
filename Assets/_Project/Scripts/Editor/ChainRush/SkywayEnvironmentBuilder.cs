@@ -24,7 +24,7 @@ namespace ProtoHarness.Editor.ChainRush
         private const string DefinitionPath = "Assets/_Project/Data/Circuit_Skyway.asset";
         private const float Ground = -1.3f;
 
-        [MenuItem("ProtoHarness/Chain Rush/Create Skyway Exterior")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/스카이웨이 장식 생성 (Create Skyway Exterior)")]
         public static void CreateExterior()
         {
             ExteriorAssets.RequireIdle();
@@ -38,7 +38,7 @@ namespace ProtoHarness.Editor.ChainRush
 
         // Lays the exterior out again on the current Circuit_Skyway (its layout and road width changed, DECISIONS 2026-10-22)
         // and writes it over the existing prefab, so its GUID and the decoration scene's instance stay.
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Skyway Exterior")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/스카이웨이 장식 재생성 (Rebuild Skyway Exterior)")]
         public static void RebuildExterior()
         {
             ExteriorAssets.RequireIdle();
@@ -57,7 +57,7 @@ namespace ProtoHarness.Editor.ChainRush
         // highway's double yellow middle line on the 30 m viaduct only (its half width 15; the 12 m roads have three
         // lanes round the middle). A hazier day over the city, the outer blocks fading into it.
         // The look and its sky only, the decoration left as it is (user 2026-11-02, the track skies).
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Skyway Look")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/스카이웨이 룩 재생성 (Rebuild Skyway Look)")]
         public static void BuildLook()
             => ExteriorAssets.BuildLook(LookPath,
                 ExteriorAssets.Surface("Skyway", "Road", new Color(0.26f, 0.27f, 0.29f), ExteriorAssets.Grain.Asphalt, 4f, 0.12f),
@@ -74,7 +74,7 @@ namespace ProtoHarness.Editor.ChainRush
         private static Material Require(string name) => ExteriorAssets.Require<Material>(ExteriorAssets.MaterialFolder + name);
 
         // Use after the user has saved/registered the scene. This edits only the selected lobby entry and never saves it.
-        [MenuItem("ProtoHarness/Chain Rush/Connect Saved Skyway Exterior To Lobby")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/저장된 스카이웨이 장식을 로비에 연결 (Connect Saved Skyway Exterior To Lobby)")]
         public static void ConnectLobby()
         {
             if (EditorApplication.isPlaying) throw new InvalidOperationException("Exit Play mode before connecting the lobby.");

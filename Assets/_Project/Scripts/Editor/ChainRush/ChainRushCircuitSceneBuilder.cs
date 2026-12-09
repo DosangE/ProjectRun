@@ -141,7 +141,7 @@ namespace ProtoHarness.Editor.ChainRush
         // straight (280 m) between two wide corners, the exit descent (12 -> 9 m), the omega curl, the top edge with its
         // kink, the steep descent (9 -> 0 m) and the U-turn to the line. No gaps, no anchors, two laps.
         // An existing asset is written over in place, so its GUID (the lobby's reference) stays.
-        [MenuItem("ProtoHarness/Chain Rush/Create Skyway Track")]
+        [MenuItem("ProtoHarness/Chain Rush/트랙 생성/스카이웨이 트랙 생성 (Create Skyway Track)")]
         public static void CreateSkywayTrack()
         {
             TrackDefinition.Segment[] segments = SkywaySegments();
@@ -159,7 +159,7 @@ namespace ProtoHarness.Editor.ChainRush
         // an S bend west (2026-10-28), the top-left corner to the line. The road is 1.2 times the usual width; both bumps are kickers that throw a runner
         // by its speed. No gaps, two laps.
         // The nail shortcuts of the two long fingers cut across to the next row; their stretches hold no checkpoint.
-        [MenuItem("ProtoHarness/Chain Rush/Create Finger Lanes Track")]
+        [MenuItem("ProtoHarness/Chain Rush/트랙 생성/핑거 레인 트랙 생성 (Create Finger Lanes Track)")]
         public static void CreateFingerLanesTrack()
         {
             TrackDefinition.Segment[] segments = FingerLanesSegments();
@@ -178,13 +178,13 @@ namespace ProtoHarness.Editor.ChainRush
 
         // Four road pads, the jump over the sea (a kicker and a gap), two counterclockwise laps. SaveTrack prints every
         // pad's S after validation.
-        [MenuItem("ProtoHarness/Chain Rush/Create Palm Coast Track")]
+        [MenuItem("ProtoHarness/Chain Rush/트랙 생성/팜 코스트 트랙 생성 (Create Palm Coast Track)")]
         public static void CreatePalmCoastTrack()
         {
             SaveTrack(PalmCoastPath, "PALM COAST", PalmCoastSegments(), Array.Empty<TrackDefinition.Pole>(), PalmCheckpoints, 2, PalmRoadHalfWidth);
         }
 
-        [MenuItem("ProtoHarness/Chain Rush/Create Summit Drop Track")]
+        [MenuItem("ProtoHarness/Chain Rush/트랙 생성/서밋 드롭 트랙 생성 (Create Summit Drop Track)")]
         public static void CreateSummitDropTrack()
         {
             TrackDefinition.Segment[] segments = SummitDropSegments();

@@ -15,7 +15,7 @@ namespace ProtoHarness.Editor.ChainRush
         private enum Theme { Stadium, Skyway, FingerLanes, PalmCoast }
         private enum Voice { Bass, Brass, Drive, Pluck, Keys, Pad, Kick, Snare, Hat, Tom, Shaker }
 
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Track Sounds")]
+        [MenuItem("ProtoHarness/Chain Rush/러너 · 사운드/트랙 사운드 재생성 (Rebuild Track Sounds)")]
         public static void Rebuild()
         {
             ExteriorAssets.RequireIdle();

@@ -19,7 +19,7 @@ namespace ProtoHarness.Editor.ChainRush
         public const string ScenePath = "Assets/_Project/Scenes/ChainRushTrackSummitDrop.unity";
         public const string LookPath = "Assets/_Project/Data/TrackLook_SummitDrop.asset";
 
-        [MenuItem("ProtoHarness/Chain Rush/Create Summit Drop Exterior")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/서밋 드롭 장식 생성 (Create Summit Drop Exterior)")]
         public static void CreateExterior()
         {
             RequireIdle();
@@ -31,7 +31,7 @@ namespace ProtoHarness.Editor.ChainRush
             Debug.Log($"Summit Drop exterior created. Decoration scene is UNSAVED: save as {ScenePath}; use {LookPath} for SUMMIT DROP.", instance);
         }
 
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Summit Drop Exterior")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/서밋 드롭 장식 재생성 (Rebuild Summit Drop Exterior)")]
         public static void RebuildExterior()
         {
             if (!File.Exists(PrefabPath)) throw new InvalidOperationException("Build Summit Drop assets first.");
@@ -54,7 +54,7 @@ namespace ProtoHarness.Editor.ChainRush
             ExteriorAssets.RequireIdle();
         }
 
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Summit Drop Look")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/서밋 드롭 룩 재생성 (Rebuild Summit Drop Look)")]
         public static void BuildLook()
         {
             RequireIdle();
