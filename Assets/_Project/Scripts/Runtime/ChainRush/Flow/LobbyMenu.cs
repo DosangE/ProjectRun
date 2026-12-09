@@ -271,14 +271,40 @@ namespace ProtoHarness.ChainRush.Flow
         }
 
         // The race the current choices make (track, speed class and runner as last confirmed).
-        public RaceSetup BuildSetup()
+        public RaceSetup BuildSetup() =>
+            Compose(tracks[context.Track], SpeedPage.ClassAt(context.Speed), runners[context.Runner], context.Mode,
+                context.Difficulty, context.Seed, true);
+
+        // The editor's Quick Start: races this lobby's own entry for the track and runner (its title, environment scene
+        // and look) without going through the pages, and leaves the lobby's choices and saved runner as they were.
+        // Only a track and a runner this lobby lists can race; anything else is refused, not raced as something else.
+        public void LaunchDirect(TrackDefinition track, SpeedClass speed, RunnerProfile runner, RaceMode mode,
+            BotDifficulty difficulty, int seed, bool keepRecord)
         {
-            TrackChoice track = tracks[context.Track];
-            var setup = new RaceSetup(track.Definition, track.Title, track.EnvironmentScene, context.Mode,
-                SpeedPage.ClassAt(context.Speed), runners[context.Runner], track.Look,
-                seed: context.Mode == RaceMode.Bots ? context.Seed : 0,
-                difficulty: context.Mode == RaceMode.Bots ? context.Difficulty : BotDifficulty.Easy);
-            if (context.Mode != RaceMode.Bots) return setup;
+            if (context == null || !enabled) throw new InvalidOperationException("LobbyMenu: the lobby did not wake; see the error above.");
+            if (leaving) throw new InvalidOperationException("LobbyMenu: the lobby is already leaving.");
+            if (track == null) throw new ArgumentNullException(nameof(track));
+            if (runner == null) throw new ArgumentNullException(nameof(runner));
+            // Multi is locked (M7) and the tutorial has its own setup (BuildTutorialSetup).
+            if (mode != RaceMode.Single && mode != RaceMode.Bots) throw new ArgumentException($"Only a single or bot race can be launched directly, not {mode}.", nameof(mode));
+            int trackIndex = -1;
+            for (int i = 0; i < tracks.Length; i++)
+                if (tracks[i].Definition == track) { trackIndex = i; break; }
+            if (trackIndex < 0) throw new ArgumentException($"The lobby does not list the track '{track.name}'.", nameof(track));
+            if (Array.IndexOf(runners, runner) < 0) throw new ArgumentException($"The lobby does not list the runner '{runner.name}'.", nameof(runner));
+            RaceLaunch.Request(Compose(tracks[trackIndex], speed, runner, mode, difficulty, seed, keepRecord));
+            leaving = true;
+            SceneManager.LoadScene(RaceLaunch.RaceScene);
+        }
+
+        // The race these choices make; a bot race gets its lineup from the seed (BotLineup).
+        private RaceSetup Compose(in TrackChoice track, SpeedClass speed, RunnerProfile runner, RaceMode mode,
+            BotDifficulty difficulty, int seed, bool keepRecord)
+        {
+            bool bots = mode == RaceMode.Bots;
+            var setup = new RaceSetup(track.Definition, track.Title, track.EnvironmentScene, mode, speed, runner, track.Look,
+                seed: bots ? seed : 0, difficulty: bots ? difficulty : BotDifficulty.Easy, keepRecord: keepRecord);
+            if (!bots) return setup;
             RunnerProfile[] opponents = BotLineup.Pick(runners, setup.Runner, setup.Seed);
             Debug.Log($"ChainRush bot lineup: seed {setup.Seed}", this);
             return setup.WithOpponents(opponents);

@@ -522,6 +522,13 @@ namespace ProtoHarness.ChainRush.Flow
             bool hadBest = records.TryGet(track, setup.Speed, out BestRecords.Record before);
             LastFinish = new FinishComparison(ticks, hadBest ? before.Ticks : 0, hadBest ? before.Runner : "");
             HasLastFinish = true;
+            // A test drive (Quick Start) is compared with the records but kept nowhere.
+            if (!setup.KeepRecord)
+            {
+                LastFinishWasBest = false;
+                Debug.Log($"RaceAssembler: this race keeps no record (Quick Start); {ticks} ticks on {track} at {setup.Speed} were not saved.", this);
+                return;
+            }
             LastFinishWasBest = records.Submit(track, setup.Speed, ticks, setup.Runner.DisplayName);
             if (!LastFinishWasBest) return;
             if (traceBroken || trace.Count == 0)

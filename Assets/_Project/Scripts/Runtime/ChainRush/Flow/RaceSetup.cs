@@ -25,6 +25,9 @@ namespace ProtoHarness.ChainRush.Flow
         public TrackLook Look { get; }
         // Where a tutorial starts (a row of TutorialCourse.Stages); 0 for a race.
         public int FirstStage { get; }
+        // Whether a finish goes to the best records and ghosts (RaceAssembler). The lobby always keeps it; the editor's
+        // Quick Start keeps it only when asked, so a test drive does not replace the player's best (DECISIONS 2026-12-09).
+        public bool KeepRecord { get; }
         // The most runners that race alongside the player's: eight racers in all (DESIGN.md §6).
         public const int MaxOpponents = 7;
         // The runners racing alongside the player's, each in a world of its own (Race/RaceField); none for a race alone.
@@ -72,12 +75,13 @@ namespace ProtoHarness.ChainRush.Flow
             Runner = runner;
             Look = look;
             FirstStage = from.FirstStage;
+            KeepRecord = from.KeepRecord;
             this.opponents = opponents;
             IsOpponentWorld = opponentWorld;
         }
 
         public RaceSetup(TrackDefinition track, string title, string environmentScene, RaceMode mode, SpeedClass speed, RunnerProfile runner,
-            TrackLook look = null, int firstStage = 0, int seed = 0, BotDifficulty difficulty = BotDifficulty.Easy)
+            TrackLook look = null, int firstStage = 0, int seed = 0, BotDifficulty difficulty = BotDifficulty.Easy, bool keepRecord = true)
         {
             if (track == null) throw new ArgumentNullException(nameof(track));
             if (string.IsNullOrWhiteSpace(title)) throw new ArgumentException("A race needs the track's title for the HUD.", nameof(title));
@@ -98,6 +102,7 @@ namespace ProtoHarness.ChainRush.Flow
             Runner = runner;
             Look = look;
             FirstStage = firstStage;
+            KeepRecord = keepRecord;
             opponents = null;
             IsOpponentWorld = false;
         }

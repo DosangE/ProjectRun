@@ -66,6 +66,7 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Race/CircuitScenery\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushRoadTests'); CheckPaint = $true; Why = '도로 깔기·가드 틈과 차선 칠을 diff로 구분' }
     @{ Pattern = '^(Packages|ProjectSettings)/';                    All = $true;  Why = '패키지·프로젝트 설정' }
     @{ Pattern = '^Assets/_Project/(Data|Scenes)/';                 All = $true;  Why = 'SO 값·씬은 시뮬에 들어간다' }
+    @{ Pattern = '^' + $scripts + 'Editor/ChainRush/QuickLaunchWindow\.cs$'; Classes = @(); Fingerprint = $false; Why = 'Quick Start 에디터 창 (LobbyMenu.LaunchDirect 만 부른다, 시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/TrackTourWindow\.cs$'; Classes = @(); Fingerprint = $false; Why = '읽기 전용 트랙 장식 둘러보기 에디터 창 (시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/';                        All = $true;  Why = '씬 빌더·테스트 메뉴' }
     @{ Pattern = '\.asmdef$';                                       All = $true;  Why = '어셈블리 정의' }
