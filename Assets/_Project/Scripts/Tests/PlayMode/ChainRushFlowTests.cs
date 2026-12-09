@@ -169,72 +169,21 @@ namespace ProtoHarness.Tests.PlayMode
 #endif
         }
 
-        // The title shows its runners one after another (user 2026-12-08, T2=(b)): a step changes the shown runner at
-        // once and eases the three colors to the new runner's in the lobby's 0.35 s, ending exactly on them.
+        // The title shows no runner (user 2026-12-09): it builds no preview stage, so no camera draws a runner nobody sees.
+        // Enter the player's way then opens the lobby on the runner whose colors the title drew, with the lobby's one
+        // preview stage (Codex review 2026-12-09: no other test enters the lobby from the title).
         [UnityTest]
-        public IEnumerator Title_StepRunner_ShowsTheNextRunnerAndEndsOnItsThreeLobbyColors()
-        {
-#if UNITY_EDITOR
-            TitleScreen title = null;
-            yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
-            Assert.That(title.enabled, Is.True, "The title woke with its runners.");
-            RunnerProfile[] runners = SerializedRunners(title);
-            Assert.That(title.Runner, Is.SameAs(runners[0]));
-            RunnerProfile next = runners[1];
-            Assert.That(next.LobbyColor, Is.Not.EqualTo(runners[0].LobbyColor), "The two runners' wide stripes differ, so a change shows.");
-            Assert.That(next.LobbyAccentColor, Is.Not.EqualTo(runners[0].LobbyAccentColor), "Their accents differ too.");
-            title.StepRunner(1);
-            Assert.That(title.Runner, Is.SameAs(next), "The step shows the next runner at once.");
-            yield return new WaitForSecondsRealtime(0.5f);
-            Assert.That(title.BackdropStripe, Is.EqualTo(next.LobbyColor));
-            Assert.That(title.BackdropInnerStripe, Is.EqualTo(next.LobbyStripeColor));
-            Assert.That(title.Accent, Is.EqualTo(next.LobbyAccentColor));
-#else
-            Assert.Fail("Flow tests require the Unity Editor.");
-            yield break;
-#endif
-        }
-
-        // Stepping wraps both ways, and looking through runners on the title never changes the runner the lobby opens on.
-        [UnityTest]
-        public IEnumerator Title_StepRunnerPastEitherEnd_WrapsAndLeavesTheStoredRunnerAlone()
+        public IEnumerator Title_EnterWithoutAPreview_OpensTheLobbyOnTheTitlesRunner()
         {
 #if UNITY_EDITOR
             lobbySettings.SetLastRunner("OMEGA");
             TitleScreen title = null;
             yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
             Assert.That(title.enabled, Is.True, "The title woke with its runners.");
-            RunnerProfile[] runners = SerializedRunners(title);
-            int start = Array.IndexOf(runners, title.Runner);
-            Assert.That(title.Runner.DisplayName, Is.EqualTo("OMEGA"));
-            for (int i = 1; i <= runners.Length; i++)
-            {
-                title.StepRunner(1);
-                Assert.That(title.Runner, Is.SameAs(runners[(start + i) % runners.Length]), $"Step {i} forward from {start}.");
-            }
-            for (int i = 0; i < start; i++) title.StepRunner(-1);
-            Assert.That(title.Runner, Is.SameAs(runners[0]));
-            title.StepRunner(-1);
-            Assert.That(title.Runner, Is.SameAs(runners[runners.Length - 1]), "Stepping back past the first runner wraps to the last.");
             yield return null;
-            Assert.That(lobbySettings.LastRunner, Is.EqualTo("OMEGA"), "The title does not store the runner it shows.");
-#else
-            Assert.Fail("Flow tests require the Unity Editor.");
-            yield break;
-#endif
-        }
-
-        // The title's preview stage and its texture go with it (Codex review 2026-12-08): entering the lobby the player's
-        // way leaves only the lobby's stage and no title texture, and coming back to the title makes one again. It checks
-        // what is left, not who freed it: with TitleScreen.OnDestroy's Release taken out it still passed (2026-12-08).
-        [UnityTest]
-        public IEnumerator Title_EnterThenBack_ReleasesTheTitlesPreviewTexture()
-        {
-            TitleScreen title = null;
-            yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
-            Assert.That(title.enabled, Is.True, "The title woke with its runners.");
-            Assert.That(PreviewStages(), Is.EqualTo(1), "The title builds one preview stage.");
-            Assert.That(PreviewTextures(TitlePreviewTextureSize), Is.EqualTo(1), "The title's preview draws into one texture.");
+            Assert.That(PreviewStages(), Is.EqualTo(0), "The title builds no runner preview stage.");
+            RunnerProfile shown = title.Runner;
+            Assert.That(shown.DisplayName, Is.EqualTo("OMEGA"));
             title.Enter();
             LobbyMenu menu = null;
             for (int i = 0; i < 300 && menu == null; i++)
@@ -244,32 +193,13 @@ namespace ProtoHarness.Tests.PlayMode
             }
             Assert.That(menu, Is.Not.Null, "Enter opened the lobby.");
             yield return null;
-            Assert.That(PreviewStages(), Is.EqualTo(1), "Only the lobby's stage is left.");
-            Assert.That(PreviewTextures(TitlePreviewTextureSize), Is.EqualTo(0), "The title released its preview texture.");
-            yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
-            yield return null;
-            Assert.That(PreviewStages(), Is.EqualTo(1), "Back on the title: the title's stage alone.");
-            Assert.That(PreviewTextures(TitlePreviewTextureSize), Is.EqualTo(1), "Back on the title: one title texture.");
+            Assert.That(SerializedRunners(menu)[menu.SetupRunner], Is.SameAs(shown), "The lobby opens on the title's runner.");
+            Assert.That(PreviewStages(), Is.EqualTo(1), "Only the lobby's preview stage.");
+#else
+            Assert.Fail("Flow tests require the Unity Editor.");
+            yield break;
+#endif
         }
-
-        // A title that stops drawing stops its preview camera too (Codex review 2026-12-08), and starts it again with it.
-        [UnityTest]
-        public IEnumerator Title_Disabled_StopsThePreviewCamera()
-        {
-            TitleScreen title = null;
-            yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
-            Assert.That(title.enabled, Is.True, "The title woke with its runners.");
-            Camera camera = PreviewCamera();
-            Assert.That(camera.enabled, Is.True, "The preview draws while the title does.");
-            title.enabled = false;
-            Assert.That(camera.enabled, Is.False, "A disabled title leaves no preview camera drawing.");
-            title.enabled = true;
-            Assert.That(camera.enabled, Is.True, "Enabled again, the preview draws again.");
-            yield return null;
-        }
-
-        // The title's preview texture is 520 x 520 title units at twice the resolution; the lobby's is 480 at twice.
-        private const int TitlePreviewTextureSize = 1040;
 
         private static int PreviewStages()
         {
@@ -277,27 +207,6 @@ namespace ProtoHarness.Tests.PlayMode
             foreach (Transform t in UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 if (t.parent == null && t.name == "Runner preview") count++;
             return count;
-        }
-
-        private static int PreviewTextures(int size)
-        {
-            int count = 0;
-            foreach (RenderTexture texture in Resources.FindObjectsOfTypeAll<RenderTexture>())
-                if (texture != null && texture.name == "Runner preview" && texture.width == size) count++;
-            return count;
-        }
-
-        private static Camera PreviewCamera()
-        {
-            Camera found = null;
-            foreach (Camera camera in UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-            {
-                if (camera.name != "Preview camera") continue;
-                Assert.That(found, Is.Null, "One preview camera.");
-                found = camera;
-            }
-            Assert.That(found, Is.Not.Null, "The title made its preview camera.");
-            return found;
         }
 
 #if UNITY_EDITOR
