@@ -38,7 +38,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         }
 
         // Eases the backdrop's two stripes and the accent from one runner's lobby colors to another's in TransitionDuration,
-        // the stripes bouncing as they change. The lobby and the title both draw with one.
+        // the stripes bouncing as they change. The lobby draws with one (the title keeps one runner's colors, 2026-12-09).
         internal sealed class ColorTransition
         {
             private int shownRunner = -1;

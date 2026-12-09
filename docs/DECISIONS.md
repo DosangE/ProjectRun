@@ -10,7 +10,27 @@
 
 ---
 
-## 2026-12-08 · 타이틀 오른쪽 3D 러너 프리뷰와 러너·색 전환 (`feature/ui-title-runner`)
+## 2026-12-09 · 타이틀 러너 프리뷰 제거 — 마지막 러너 색만 (`feature/ui-title-colors-only`)
+
+- **결정 (사용자 2026-12-09 "타이틀에 있어서는 현재 자동으로 러너가 바뀌는것, 내가 바꿀수있는것이 있는데 이것 다 날리고 마지막 선택한 러너 기준으로 화면색만 해주자" → 3D 러너도 "없앰" 선택 → §3-2 합의 "ㄱㄱ")**: 2026-12-08 "타이틀 오른쪽 3D 러너 프리뷰와 러너·색 전환" 을 되돌린다.
+  - `TitleScreen`: `RunnerPreview`·이름 배지·`◀`/`▶`·`←`/`→`·5초 자동 순환·`StepRunner`·`OnEnable`/`OnDisable` 을 지우고, `Awake` 에서 `LobbyMenu.LastRunnerIndex` 러너의 3색(`LobbyColor`·`LobbyStripeColor`·`LobbyAccentColor`)을 한 번 정한다. 오른쪽 가운데는 비고, 하단 안내는 "ENTER 시작". 결과는 12-08 이전(`1182a54^`) 코드와 주석 몇 줄만 다르다. 러너 null·색 검증은 그대로.
+  - 남긴 것: `LobbyView.ColorTransition`(로비가 쓴다, 주석만 "로비가 쓴다" 로 고침), `RunnerPreview.Hide` null 확인(로비 프리뷰에도 안전).
+  - 테스트: 없어진 기능의 `Title_StepRunner_ShowsTheNextRunnerAndEndsOnItsThreeLobbyColors`·`Title_StepRunnerPastEitherEnd_WrapsAndLeavesTheStoredRunnerAlone`·`Title_EnterThenBack_ReleasesTheTitlesPreviewTexture`·`Title_Disabled_StopsThePreviewCamera` 와 쓰는 곳이 없어진 헬퍼(`PreviewTextures`·`PreviewCamera`·`TitlePreviewTextureSize`) 삭제, `Title_Opens_BuildsNoRunnerPreview`(프리뷰 무대 0개) 추가. 색 계약 2건(`Title_AfterOmegaWasLaunched_…`·`Title_NothingStored_…`)은 그대로.
+- **같은 날 플레이 확인**: 봇전 Easy 새 프리셋·봇 드래프트 추월 개선(2026-12-08 두 항목) — 사용자 "안붙어다니고 추월도 잘하고 좋네".
+- **이유**: 사용자가 플레이해 보고 순환·전환을 원하지 않았다. 프리뷰가 없으면 타이틀이 카메라·RenderTexture 를 만들지 않는다.
+- **검토했으나 버린 대안**: 3D 러너만 고정으로 남기기, 러너+이름 배지 남기기(사용자가 "3D 러너도 없앰" 선택).
+- **검증**:
+  - 컴파일 `Tundra build success (4.83 seconds)`, Console `Error` 0건(에디터 6000.3.25f1).
+  - PlayMode 영향 범위(`select-tests.ps1` 출력 그대로 — `ChainRushBotRaceTests`·`ChainRushFlowTests` 클래스 전체, `!Device !NetEndReplay !^Lap$`; 테스트 파일에서 메서드를 지워 클래스 전체) `2026-12-09T04:33:01Z` `testcasecount=109 result=Passed passed=109 failed=0 skipped=0`, `tools/test-runs.ps1 -Record` 함. 새 테스트 `Title_Opens_BuildsNoRunnerPreview` 가 XML 에 있고 통과.
+  - EditMode 는 돌리지 않음: 도구는 "전체" 를 냈지만 EditMode 가 읽는 바뀐 코드는 `LobbyView.cs` 주석 한 줄뿐(`RunnerPreviewTests` 만 `LobbyView` 를 참조). 시뮬 무변경(지문 대상 아님).
+  - 새 테스트는 고치기 전 실패를 확인하지 않았다(기능 제거라 고칠 버그가 없다; 12-08 코드에서는 무대가 1개라 실패했을 것 — 실행은 안 함).
+  - 화면 캡처 안 함 — 사용자 플레이 확인 대기.
+- **남은 것**: 사용자 플레이 확인(오른쪽 가운데가 빈 화면), 플레이 모드 종료 뒤 `Deleting invalid font reference.` 경고 10건 원인(12-08 기록).
+- **구현**: `구현: claude`.
+
+## 2026-12-08 · ~~타이틀 오른쪽 3D 러너 프리뷰와 러너·색 전환~~ (`feature/ui-title-runner`)
+
+> **취소 (2026-12-09)**: 사용자가 플레이해 보고 프리뷰·자동 순환·수동 전환을 모두 뺐다 → 2026-12-09 "타이틀 러너 프리뷰 제거 — 마지막 러너 색만". `LobbyView.ColorTransition` 추출과 `RunnerPreview.Hide` null 확인은 로비가 쓰므로 남았다.
 
 - **결정 (사용자 2026-12-08 T1="3D 실시간 렌더"·T2="자동 순환 + 수동"·T3="그림 + 이름 + ◀▶ 버튼" → §3-2 합의 요청서 "진행하라")**: `docs/PROPOSAL_UI_TITLE_RUNNER.md` 권고안 T1=(a)·T2=(b)·T3=(a) 그대로.
   - `TitleScreen`: 로비와 같은 `RunnerPreview`(520×520 표시, 1040×1040·투명 RT)를 오른쪽 넓은 띠 위에 그린다. 진입은 `LastRunnerIndex` 러너·3색 그대로(기존 `Title_*` 2건 계약 불변), 5초(`unscaledTime`) 자동 순환, `←`/`→`·배지 `◀`/`▶` 수동 전환(이동음·타이머 리셋), `public StepRunner(int)`. 타이틀 전환은 `GameSettings.SetLastRunner` 를 부르지 않는다. `OnEnable`/`OnDisable` 로 프리뷰 카메라를 켜고 끄고 `OnDestroy` 에서 `Release`. 이름·화살표·"디자인 없음" 은 `GUIContent` 캐시.
