@@ -92,7 +92,10 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Tutorial(/|$)'; Classes = @('ChainRushTutorialTests'); Fingerprint = $false; Why = '튜토리얼 스테이지·진행 판정 (레이스 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/(GameSettings|ScreenOptions)\.cs$'; Classes = @('ChainRushPresentationTests'); Tests = @('ChainRushFlowTests.Lobby_'); Fingerprint = $false; Why = '설정 값 (로비 설정 페이지가 바꾸고 레이스에서는 ChainRushAudio·FollowCamera 가 읽는다. 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/(RaceAssembler|RaceSetup|SpeedScale)\.cs$'; Classes = @('ChainRushFlowTests', 'ChainRushProfileTests', 'ChainRushRaceFieldTests', 'ChainRushBotRaceTests'); LapTracks = @('*'); Why = '트랙 정의·속도·프로필을 러너에 전달, 상대 월드 조립 (표현만 바뀌면 영향 평가로 Lap 제외)' }
-    @{ Pattern = '^' + $runtime + 'Flow/(Lobby(/|$)|LobbyMenu\.cs$|RunnerPreview\.cs$|TitleScreen\.cs$)'; Classes = @('ChainRushBotRaceTests'); Tests = @('ChainRushFlowTests.Title_', 'ChainRushFlowTests.Lobby_', 'ChainRushFlowTests.Race_FromTheLobby_RacesTheChosenDefinitionAndCountsIn'); Fingerprint = $false; Why = '타이틀·로비 화면 (Title_*·Lobby_TrackChoices가 실제 메뉴와 저장 원본을 비교, 시뮬은 읽지 않는다)' }
+    # TitleScreen is read only by ChainRushFlowTests.Title_* (2026-12-09 grep). The lobby scene is opened by the Lobby_*
+    # tests of four classes; Title_* opens it with Enter (docs/DECISIONS.md 2026-12-09 "테스트 범위 다시 좁히기").
+    @{ Pattern = '^' + $runtime + 'Flow/TitleScreen\.cs$'; Tests = @('ChainRushFlowTests.Title_'); Fingerprint = $false; Why = '타이틀 화면 (TitleScreen 을 읽는 테스트는 Title_* 뿐, 시뮬은 읽지 않는다)' }
+    @{ Pattern = '^' + $runtime + 'Flow/(Lobby(/|$)|LobbyMenu\.cs$|RunnerPreview\.cs$)'; Tests = @('ChainRushFlowTests.Title_', 'ChainRushFlowTests.Lobby_', 'ChainRushFlowTests.Race_FromTheLobby_RacesTheChosenDefinitionAndCountsIn', 'ChainRushBotRaceTests.Lobby_', 'ChainRushTutorialTests.Lobby_', 'RaceBotTests.Lobby_'); Fingerprint = $false; Why = '로비 화면 (로비 씬을 여는 Lobby_*·Title_*, Lobby_TrackChoices가 실제 메뉴와 저장 원본을 비교, 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/';                          Classes = @('ChainRushFlowTests', 'ChainRushProfileTests'); Why = '타이틀·로비·레이스 조립 (DECISIONS 2026-10-19 "M2 씬 구성")' }
     @{ Pattern = '^' + $runtime + 'RunnerProfile\.cs$';             Classes = @('ChainRushProfileTests', 'ChainRushFlowTests', 'ChainRushReplayTests', 'ChainRushTutorialTests'); Tests = @('ChainRushCornerSwingTests.Swing_BoosterOnAShortenedRope_GoesAtTheHooksSpeed(\(|$)'); LapTracks = @('*'); Why = '러너 프로필 (DECISIONS 2026-10-19 "M2-b 러너 프로필", CreateInstance<RunnerProfile> 테스트 포함)' }
     @{ Pattern = '^' + $runtime + 'Control/(KeyboardMouseInputSource|InputLatch)\.cs$'; Classes = @('ChainRushInputSourceTests'); LapTracks = @('*'); Why = '장치 입력 경로'; Note = '②에서 Run Device Input Tests 도 1회 (§9-2)' }
@@ -162,6 +165,46 @@ function Test-OnlyPaintChange([string]$path) {
     return $hunks -gt 0
 }
 
+# A // line or a blank line inside a multi-line verbatim or raw string is part of a value, and a zero-context diff
+# cannot tell it from a comment (Codex review 2026-12-09). Files that have such strings get none of the shortcuts.
+function Test-HasMultiLineString([string[]]$lines) {
+    return @($lines | Where-Object { $_ -match '@"|"""' }).Count -gt 0
+}
+
+# A .cs change whose every added and removed line is blank or starts with // runs no test: the compile still checks
+# it (user 2026-12-09). Code with a trailing comment and /* */ blocks are not recognised and go through the table.
+function Test-CommentOnlyChange([string]$path) {
+    if ($path -notmatch '\.cs$') { return $false }
+    try {
+        if ($Range -ne '') {
+            if ($Range -notmatch '^([^\s]+?)(\.{2,3})([^\s]+)$') { return $false }
+            $left = $Matches[1]; $dots = $Matches[2]; $right = $Matches[3]
+            $base = if ($dots -eq '...') { @(Invoke-Git @('merge-base', $left, $right))[0] } else { $left }
+            $diffArgs = @('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', $base, $right, '--', $path)
+        } else {
+            $base = @(Invoke-Git @('merge-base', 'dev', 'HEAD'))[0]
+            $diffArgs = @('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', $base, '--', $path)
+        }
+        $diff = @(Invoke-GitLines $diffArgs)
+        if ($diff.Count -eq 0 -or $diff -match '^(new file mode|deleted file mode|Binary files)') { return $false }
+        $newLines = if ($Range -ne '') { @(Invoke-GitLines @('show', "$right`:$path")) }
+                    else { @(Get-Content -LiteralPath (Join-Path $root $path) -Encoding UTF8) }
+        if ((Test-HasMultiLineString $newLines) -or (Test-HasMultiLineString @(Invoke-GitLines @('show', "$base`:$path")))) { return $false }
+        $changedLines = 0
+        foreach ($line in $diff) {
+            if ($line -match '^(\+\+\+|---) ') { continue }
+            if ($line -notmatch '^[+-]') { continue }
+            $changedLines++
+            $text = $line.Substring(1).Trim()
+            if ($text -ne '' -and -not $text.StartsWith('//')) { return $false }
+        }
+        return $changedLines -gt 0
+    } catch {
+        Write-Warning "주석 변경 판정 실패: $path — $($_.Exception.Message) (표대로 고른다)"
+        return $false
+    }
+}
+
 # 프로젝트의 8칸 멤버 들여쓰기를 따른다. 해석 못 한 형태는 범위를 만들지 않는다.
 function Get-TestMethods([string[]]$lines) {
     for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -187,6 +230,33 @@ function Get-TestMethods([string[]]$lines) {
         [pscustomobject]@{ Name = $name; Start = $start + 1; End = $end + 1 }
         $i = $end
     }
+}
+
+# A pure deletion of whole class members (8-space members, braces balanced) changes nothing that still compiles:
+# whatever used them would no longer build (user 2026-12-09). Not recognised (Codex review 2026-12-09): anything
+# naming SetUp/TearDown in any spelling, constructors and finalizers (they run without being called), and a hunk right
+# under an attribute that stays (it would now sit on the next member).
+function Test-WholeMemberDeletion([string[]]$oldLines, [int]$from, [int]$to) {
+    for ($n = $from - 1; $n -ge 1; $n--) {
+        if ([string]::IsNullOrWhiteSpace($oldLines[$n - 1])) { continue }
+        if ($oldLines[$n - 1] -match '^\s*\[') { return $false }
+        break
+    }
+    $depth = 0; $firstCode = $null; $lastCode = $null
+    for ($n = $from; $n -le $to; $n++) {
+        $line = $oldLines[$n - 1]
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        if ($line -notmatch '^        ') { return $false }
+        if ($line -match 'SetUp|TearDown') { return $false }
+        if ($line -match '^        (?:(?:public|private|protected|internal|static|extern)\s+)*~?\w+\s*\(') { return $false }
+        if ($null -eq $firstCode -and $line -notmatch '^        //') { $firstCode = $line }
+        $lastCode = $line
+        $depth += ([regex]::Matches($line, '\{')).Count - ([regex]::Matches($line, '\}')).Count
+        if ($depth -lt 0) { return $false }
+    }
+    if ($null -eq $firstCode -or $depth -ne 0) { return $false }
+    if ($firstCode -notmatch '^        [\[\w]') { return $false }
+    return ($lastCode -match '^        \}\s*$' -or $lastCode -match '^        \S.*;\s*$')
 }
 
 function Get-OwnTestSelection([string]$path) {
@@ -229,25 +299,38 @@ function Get-OwnTestSelection([string]$path) {
         $methods = @(Get-TestMethods $lines)
         $oldMethods = @(Get-TestMethods $oldLines)
         if ($methods.Count -eq 0 -or $oldMethods.Count -eq 0) { return $fallback }
-        foreach ($oldMethod in $oldMethods) {
-            if ($methods.Name -notcontains $oldMethod.Name) {
-                $fallback.Why = '테스트 메서드 삭제·이름 변경으로 클래스 전체'
-                return $fallback
-            }
-        }
         $picked = New-Object System.Collections.Generic.List[string]
+        $removedCount = 0
+        $shortcuts = -not ((Test-HasMultiLineString $lines) -or (Test-HasMultiLineString $oldLines))
         foreach ($hunk in $hunks) {
             $first = [Math]::Max(1, $hunk.Start)
             $last = $first + [Math]::Max(1, $hunk.Count) - 1
             if ($last -gt $lines.Count) { return $fallback }
-            # 삭제 위치가 직전 테스트의 닫는 괄호에 걸려도, 보조 함수/필드 삭제를 놓치지 않는다.
-            for ($oldLine = $hunk.OldStart; $oldLine -lt $hunk.OldStart + $hunk.OldCount; $oldLine++) {
-                $oldInside = @($oldMethods | Where-Object { $oldLine -ge $_.Start -and $oldLine -le $_.End })
-                if ($oldInside.Count -ne 1) {
-                    $fallback.Why = "메서드 밖이 바뀌어 클래스 전체: $first (삭제 전 $oldLine)"
-                    return $fallback
-                }
+            # A test method that no longer exists has nothing left to run; the compile proves nothing still calls it
+            # (user 2026-12-09). Removed blank and // lines between members change nothing either.
+            $hunkOldEnd = $hunk.OldStart + $hunk.OldCount - 1
+            $removedCount += @($oldMethods | Where-Object {
+                $methods.Name -notcontains $_.Name -and $_.Start -ge $hunk.OldStart -and $_.Start -le $hunkOldEnd
+            }).Count
+            if ($shortcuts -and $hunk.Count -eq 0 -and (Test-WholeMemberDeletion $oldLines $hunk.OldStart $hunkOldEnd)) {
+                $removedCount++
+                continue
             }
+            # 삭제 위치가 직전 테스트의 닫는 괄호에 걸려도, 보조 함수/필드 삭제를 놓치지 않는다.
+            for ($oldLine = $hunk.OldStart; $oldLine -le $hunkOldEnd; $oldLine++) {
+                $oldInside = @($oldMethods | Where-Object { $oldLine -ge $_.Start -and $oldLine -le $_.End })
+                if ($oldInside.Count -eq 1) {
+                    # A method that is gone (deleted, or renamed: the new name is picked from the new lines) adds nothing.
+                    if ($methods.Name -contains $oldInside[0].Name) { $picked.Add($oldInside[0].Name) }
+                    continue
+                }
+                $oldText = $oldLines[$oldLine - 1].Trim()
+                if ($shortcuts -and ($oldText -eq '' -or $oldText.StartsWith('//'))) { continue }
+                $fallback.Why = "메서드 밖이 바뀌어 클래스 전체: $first (삭제 전 $oldLine)"
+                return $fallback
+            }
+            # A pure deletion has no new lines; git points at the line before it, which is not part of the change.
+            if ($hunk.Count -eq 0) { continue }
             # 새 메서드 전체를 추가한 hunk 앞뒤의 빈 줄만 함께 인정한다(사용자 승인 2026-10-26).
             $added = @($methods | Where-Object {
                 $hunk.OldCount -eq 0 -and $_.Start -ge $first -and $_.End -le $last -and $oldMethods.Name -notcontains $_.Name
@@ -274,8 +357,12 @@ function Get-OwnTestSelection([string]$path) {
                 }
             }
         }
-        if ($picked.Count -eq 0) { return $fallback }
-        return @{ Tests = @($picked | Sort-Object -Unique); Why = '테스트 메서드만 바뀜' }
+        if ($picked.Count -eq 0) {
+            if ($removedCount -gt 0) { return @{ Tests = @(); None = $true; Why = '테스트 메서드를 지우기만 함 (남은 테스트 없음, 컴파일로 확인)' } }
+            return $fallback
+        }
+        $why = if ($removedCount -gt 0) { "테스트 메서드만 바뀜 (지운 멤버 $removedCount 개는 고를 것 없음)" } else { '테스트 메서드만 바뀜' }
+        return @{ Tests = @($picked | Sort-Object -Unique); Why = $why }
     } catch {
         Write-Warning "테스트 메서드 선택 실패: $path — $($_.Exception.Message) (클래스 전체로 실행)"
         return $fallback
@@ -323,6 +410,11 @@ foreach ($path in $changed) {
         Write-Output "  $path  →  없음 (Unity 가 읽지 않는다)"
         continue
     }
+    if ($path -eq $p -and (Test-CommentOnlyChange $path)) {
+        if ($p -like 'Assets/*') { $touchesAssets = $true }
+        Write-Output "  $path  →  PlayMode 없음, 지문 없음 (주석·빈 줄만 바뀜, 컴파일로 확인)"
+        continue
+    }
     $paintOnly = $rule.CheckPaint -and (Test-OnlyPaintChange $p)
     if ($p -like 'Assets/*') { $touchesAssets = $true }
     if ($p -like 'Assets/*' -and $p -notlike ($scripts + 'Tests/*') -and $p -notlike ($scripts + 'Runtime/Net/*') -and $rule.Fingerprint -ne $false -and -not $paintOnly) { $touchesNonTest = $true }
@@ -357,7 +449,7 @@ foreach ($path in $changed) {
                 if ($path -eq $p) {
                     $choice = Get-OwnTestSelection $path
                     $why = $choice.Why
-                    if ($choice.Tests.Count -gt 0) {
+                    if ($choice.Tests.Count -gt 0 -or $choice.None) {
                         $classes = @()
                         $tests = @($choice.Tests | ForEach-Object { "$own.$_(\(|$)" })
                     }
