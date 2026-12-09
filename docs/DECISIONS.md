@@ -10,6 +10,17 @@
 
 ---
 
+## 2026-12-09 · Quick Start — 로비 데이터로 바로 출격, 기록·고스트는 기본 저장 안 함 (`feature/editor-quick-launch`)
+
+- **결정 (사용자 2026-12-09 합의 요청에 "a a ㄱㄱ")**: 메뉴 `ProtoHarness/Chain Rush/Quick Start` 창 (처음 이름 "빠른 출격 (Quick Launch)" 은 사용자 2026-12-09 "명칭이 이상하다" 로 바꿈)(`Editor/ChainRush/QuickLaunchWindow.cs`)에서 트랙·러너·속도·모드(싱글/봇전)·봇 난이도·시드를 골라 타이틀·로비 페이지 없이 출격한다.
+  - Q2=(a) 목록 원본은 로비 하나: 창은 `Assets/_Project/Data` 의 `TrackDefinition`·`RunnerProfile` 에셋만 보여 주고, 출격하면 `EditorSceneManager.playModeStartScene` 을 로비 씬으로 잠깐 바꿔 Play → `EnteredPlayMode` 에서 원래 값으로 되돌린 뒤 로비 씬 루트의 `LobbyMenu.LaunchDirect` 를 부른다. 제목·장식 씬·Look 은 로비의 `tracks` 항목에서 온다. 로비에 없는 트랙·러너, 멀티·튜토리얼은 `ArgumentException`. 로비의 선택·저장된 마지막 러너는 바꾸지 않는다. 봇 상대 구성은 `BuildSetup` 과 같은 `Compose`(`BotLineup.Pick`).
+  - Q1=(a) `RaceSetup.KeepRecord`(기본 `true`, 로비는 늘 `true`)를 더했고, `false` 면 `RaceAssembler.KeepFinish` 가 결과 화면 비교(`LastFinish`)만 하고 최고 기록·고스트를 쓰지 않는다(`LastFinishWasBest=false`, `Debug.Log` 한 줄). 창의 "기록·고스트 저장" 은 기본 꺼짐, 봇전은 원래 기록하지 않아 비활성.
+- **이유**: 1절 플레이 확인 대기를 빨리 털고, 서킷 제작기 시주행 경로와 공용으로 쓴다. 트랙 표를 창에 두 번째로 적으면 로비가 바뀔 때 조용히 어긋난다. 테스트 주행이 실제 최고 기록·고스트를 덮어쓰지 않게 한다.
+- **검증** (에디터 6000.3.25f1): 컴파일 `Tundra build success`, Console 에러·경고 0. EditMode 전체 `560/560`(`06:38:41Z`). PlayMode 영향 범위(`select-tests.ps1` 출력: `ChainRushBotRaceTests`·`ChainRushFlowTests`·`ChainRushProfileTests`·`ChainRushRaceFieldTests`·`ChainRushTutorialTests.Lobby_`·`RaceBotTests.Lobby_`·지문) `155건(134 passed/21 skipped/0 failed)`(`06:39:25Z`, 306 s). 새 테스트 3건 통과: `Lobby_LaunchDirect_RacesTheLobbysEntryAndLeavesItsChoices`·`Lobby_LaunchDirect_WhatTheLobbyDoesNotList_IsRefusedAndLaunchesNothing`·`Race_FinishWithoutKeepRecord_IsComparedButKeepsNoBestOrGhost`. Lap 은 뺐다 — `KeepRecord` 는 완주 뒤 저장만 건너뛰어 주행에 들어가지 않는다(`RaceAssembler.cs` `KeepFinish`).
+- **버린 대안**: 창에 5트랙 표를 직접 적기(`TrackTourWindow` 방식) — 로비와 이중 관리. 기록을 늘 저장 — 테스트 주행이 최고 기록을 덮는다. `RuntimeInitializeOnLoadMethod(BeforeSceneLoad)` 로 Play 전에 요청 넣기 — 에디터 어셈블리에서의 동작을 확인하지 못했고, 레이스 씬을 시작 씬으로 하면 장식 씬·Look 을 로비 밖에서 다시 구해야 한다.
+- **남은 것**: 창 수동 확인(시작 → 레이스 진입, Play 종료 뒤 시작 씬 설정 복원, 도메인 리로드를 거친 `launchPending` 유지) — 아래 보고 시점 미확인.
+- **구현**: `구현: claude`.
+
 ## 2026-12-09 · 테스트 범위 2차 — 테스트 메서드 인식 보강만 (`fix/select-tests-helpers`)
 
 - **결정 (사용자 2026-12-09 "테스트 넓게 잡히는 것에 대해 보충" → Antigravity 판단 뒤 고친 합의 요청에 "ㅇㅋ 1만 해봐")**: `tools/select-tests.ps1` `Get-TestMethods` 가 ① 여러 줄 시그니처(매개변수가 12칸 줄로 이어지고 마지막 줄이 `)` 로 끝남, 첫 줄 안에 `[Values(…)]` 의 `)` 가 있어도 됨) ② `[TestCase]`·`[TestCaseSource]` ③ 특성과 시그니처 사이의 `//` 줄을 테스트 메서드로 읽는다. 매개변수 줄에 `{`·`}`·`;` 가 있거나, 8칸 줄이 나오거나, `)` 로 닫히지 않으면 전처럼 인식하지 않는다(→ 클래스 전체). 식 본문(`=>`) 테스트는 그대로 인식하지 않는다(`BotLapBenchTests` 3건뿐, 그 파일은 표에서 고르지 않음).
