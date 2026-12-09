@@ -110,6 +110,8 @@ namespace ProtoHarness.ChainRush
 
         // The title at the top left: the lobby's track name, or what the scene is when it was opened directly.
         public string Heading => FromLobby ? assembler.Setup.Title : game.IsCircuit ? "CIRCUIT" : "CHAIN RUSH";
+        // The result screen's line under FINISH. A new best says it was kept only when it was (Quick Start may keep none).
+        public string FinishLine => FinishMessage(game.HasFinished && FromLobby && assembler.HasLastFinish);
 
         // The caption under the title outside bot races and the tutorial: a circuit's single race, or the test bench's
         // straight course, which has no circuit (user 2026-12-02: it read like a track's name).
@@ -1334,6 +1336,12 @@ namespace ProtoHarness.ChainRush
             }
         }
 
+        private string FinishMessage(bool compared)
+        {
+            if (!compared || !assembler.LastFinish.IsNewBest) return "결승선 도착. 다음 기록에 도전하세요.";
+            return assembler.Setup.KeepRecord ? "새 기록! 고스트로 저장했습니다." : "새 기록! (Quick Start — 저장하지 않음)";
+        }
+
         private void DrawResult(float width, float height)
         {
             if (IsBotRace) { DrawBotResult(width, height); return; }
@@ -1345,8 +1353,7 @@ namespace ProtoHarness.ChainRush
             GUI.Label(new Rect(left, y + 128, width * .45f, 142), game.HasFinished ? "FINISH" : "LOST", accentWord);
             bool compared = game.HasFinished && FromLobby && assembler.HasLastFinish;
             if (game.HasFinished)
-                GUI.Label(new Rect(left + 4, y + 294, width * .40f, 80), compared && assembler.LastFinish.IsNewBest
-                    ? "새 기록! 고스트로 저장했습니다." : "결승선 도착. 다음 기록에 도전하세요.", small);
+                GUI.Label(new Rect(left + 4, y + 294, width * .40f, 80), FinishMessage(compared), small);
             NightUi.Surface(new Rect(x, y, panelWidth, 520));
             NightUi.Block(new Rect(x, y, panelWidth, 3), game.HasFailed ? Coral : Mint);
             GUI.Label(new Rect(x + 34, y + 30, panelWidth - 68, 30), "TOTAL TIME / RACE RESULT", small);

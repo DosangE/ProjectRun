@@ -109,6 +109,19 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(new RaceSetup(made, TestTitle, "", RaceMode.Single, SpeedClass.Fast, runner).Title, Is.EqualTo(TestTitle));
         }
 
+        // Keeping the record is the lobby's default; Quick Start turns it off, and a bot race's lineup and each opponent's
+        // world carry whichever was chosen.
+        [Test]
+        public void RaceSetup_KeepRecord_DefaultsOnAndCarriesThroughOpponents([Values(false, true)] bool keep)
+        {
+            made = ScriptableObject.CreateInstance<TrackDefinition>();
+            made.name = TestTrackAsset;
+            Assert.That(new RaceSetup(made, TestTitle, "", RaceMode.Single, SpeedClass.Fast, runner).KeepRecord, Is.True);
+            RaceSetup bots = new RaceSetup(made, TestTitle, "", RaceMode.Bots, SpeedClass.Fast, runner, keepRecord: keep).WithOpponents(runner, runner);
+            Assert.That(bots.KeepRecord, Is.EqualTo(keep));
+            Assert.That(bots.ForOpponent(1).KeepRecord, Is.EqualTo(keep));
+        }
+
         [Test]
         public void RaceLaunch_SecondRequestBeforeTaking_ThrowsAndTakingEmptiesIt()
         {
@@ -1050,9 +1063,9 @@ namespace ProtoHarness.Tests.PlayMode
         // ---- Quick Start (editor window, DECISIONS 2026-12-09 "Quick Start") ------------------------------
 
         // The window hands the lobby a track and a runner; the lobby races its own entry for them (title, environment
-        // scene, look) and leaves its choices and saved runner as they were.
+        // scene, look) and leaves its saved runner as it was.
         [UnityTest, Timeout(60000)]
-        public IEnumerator Lobby_LaunchDirect_RacesTheLobbysEntryAndLeavesItsChoices()
+        public IEnumerator Lobby_LaunchDirect_RacesTheLobbysEntryAndKeepsTheSavedRunner()
         {
             LobbyMenu menu = null;
             yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
@@ -1100,11 +1113,14 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(RaceLaunch.LobbyScene));
         }
 
-        // A test drive is compared with the best on the result screen but replaces neither the best nor its ghost.
+        // A test drive is compared with the best on the result screen but replaces neither the best nor its ghost, and the
+        // result screen does not claim it kept one. The kept best is far slower, so the drive would have replaced it.
         [UnityTest, Timeout(120000)]
         public IEnumerator Race_FinishWithoutKeepRecord_IsComparedButKeepsNoBestOrGhost()
         {
             var store = TestRecords();
+            const int slowBest = 1_000_000;
+            Assert.That(store.Submit(Stadium().name, SpeedClass.Fast, slowBest, "OLDBEST"), Is.True);
             RaceSetup lobby = default;
             yield return Load(LobbyPath, loaded => lobby = LobbyLapSetup(Find<LobbyMenu>(loaded), "STADIUM", SpeedClass.Fast, runner));
             var setup = new RaceSetup(lobby.Track, lobby.Title, lobby.EnvironmentScene, RaceMode.Single, SpeedClass.Fast, runner, lobby.Look,
@@ -1129,9 +1145,14 @@ namespace ProtoHarness.Tests.PlayMode
                 yield return null;
                 Assert.That(assembler.HasLastFinish, Is.True, "The result screen still compares the finish.");
                 Assert.That(assembler.LastFinish.Ticks, Is.EqualTo(circuit.Laps.TotalTicks));
-                Assert.That(assembler.LastFinishWasBest, Is.False);
-                Assert.That(store.TryGet(Stadium().name, SpeedClass.Fast, out _), Is.False, "No best was kept.");
+                Assert.That(assembler.LastFinish.BestBefore, Is.EqualTo(slowBest), "Compared with the kept best.");
+                Assert.That(assembler.LastFinish.IsNewBest, Is.True, "Faster than the kept best.");
+                Assert.That(assembler.LastFinishWasBest, Is.False, "Not kept, so not the best.");
+                Assert.That(store.TryGet(Stadium().name, SpeedClass.Fast, out BestRecords.Record kept), Is.True);
+                Assert.That(kept.Ticks, Is.EqualTo(slowBest), "The kept best is untouched.");
+                Assert.That(kept.Runner, Is.EqualTo("OLDBEST"));
                 Assert.That(ghosts.TryLoad(Stadium().name, SpeedClass.Fast, out _), Is.False, "No ghost was kept.");
+                Assert.That(Find<ChainRushHud>(scene).FinishLine, Is.EqualTo("새 기록! (Quick Start — 저장하지 않음)"));
                 yield return LeaveLapRace(assembler, setup.EnvironmentScene);
             }
             finally
