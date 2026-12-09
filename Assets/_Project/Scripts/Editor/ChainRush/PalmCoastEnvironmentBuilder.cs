@@ -29,7 +29,7 @@ namespace ProtoHarness.Editor.ChainRush
         // nothing floats over the lowest.
         private const float Footing = Ground - 0.3f;
 
-        [MenuItem("ProtoHarness/Chain Rush/Create Palm Coast Exterior")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/팜 코스트 장식 생성 (Create Palm Coast Exterior)")]
         public static void CreateExterior()
         {
             ExteriorAssets.RequireIdle();
@@ -41,7 +41,7 @@ namespace ProtoHarness.Editor.ChainRush
             Debug.Log($"Palm Coast exterior created. Save the decoration scene as {ScenePath}, register it in Build Profiles, and give the lobby's PALM COAST entry the scene name and {LookPath}.", instance);
         }
 
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Palm Coast Exterior")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/팜 코스트 장식 재생성 (Rebuild Palm Coast Exterior)")]
         public static void RebuildExterior()
         {
             ExteriorAssets.RequireIdle();
@@ -54,7 +54,7 @@ namespace ProtoHarness.Editor.ChainRush
         // lavender walls (its low walls by the sea and through the town), white lane markings (CircuitScenery.PaintMarkings):
         // a dashed middle line and a lane either side; yellow take-off boards at the sea jump.
         // The look and its sky only, the decoration left as it is (user 2026-11-02, the track skies).
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Palm Coast Look")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/팜 코스트 룩 재생성 (Rebuild Palm Coast Look)")]
         public static void BuildLook()
             => ExteriorAssets.BuildLook(LookPath,
                 ExteriorAssets.Surface("Palm", "Road", new Color(0.30f, 0.29f, 0.28f), ExteriorAssets.Grain.Asphalt, 4f, 0.12f),

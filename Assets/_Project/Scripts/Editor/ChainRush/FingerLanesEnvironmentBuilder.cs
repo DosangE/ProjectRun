@@ -23,7 +23,7 @@ namespace ProtoHarness.Editor.ChainRush
         private const string DefinitionPath = "Assets/_Project/Data/Circuit_FingerLanes.asset";
         private const float Ground = -1.3f;
 
-        [MenuItem("ProtoHarness/Chain Rush/Create Finger Lanes Exterior")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/핑거 레인 장식 생성 (Create Finger Lanes Exterior)")]
         public static void CreateExterior()
         {
             ExteriorAssets.RequireIdle();
@@ -35,7 +35,7 @@ namespace ProtoHarness.Editor.ChainRush
             Debug.Log($"Finger Lanes exterior created. Save the decoration scene as {ScenePath}, register it in Build Profiles, and give the lobby's FINGER LANES entry the scene name and {LookPath}.", instance);
         }
 
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Finger Lanes Exterior")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/핑거 레인 장식 재생성 (Rebuild Finger Lanes Exterior)")]
         public static void RebuildExterior()
         {
             ExteriorAssets.RequireIdle();
@@ -58,7 +58,7 @@ namespace ProtoHarness.Editor.ChainRush
         // yellow middle line with a dashed lane either side; the reference's clear day of cotton clouds, the far green
         // fading into a pale horizon.
         // The look and its sky only, the decoration left as it is (user 2026-11-02, the track skies).
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Finger Lanes Look")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/핑거 레인 룩 재생성 (Rebuild Finger Lanes Look)")]
         public static void BuildLook()
             => ExteriorAssets.BuildLook(LookPath,
                 ExteriorAssets.Surface("Finger", "Road", new Color(0.29f, 0.31f, 0.36f), ExteriorAssets.Grain.Asphalt, 4f, 0.12f),

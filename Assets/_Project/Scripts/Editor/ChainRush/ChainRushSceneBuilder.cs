@@ -28,7 +28,7 @@ namespace ProtoHarness.Editor.ChainRush
             TestRunnerApi.RegisterTestCallback(new TestCallbacks());
         }
 
-        [MenuItem("ProtoHarness/Chain Rush/Create Test Bench Scene %#g")]
+        [MenuItem("ProtoHarness/Chain Rush/씬 · 작업대/작업대 씬 생성 (Create Test Bench Scene) %#g")]
         public static void CreateTestBenchScene()
         {
             if (EditorApplication.isPlaying) throw new InvalidOperationException("Exit Play mode before creating the scene.");
@@ -178,7 +178,7 @@ namespace ProtoHarness.Editor.ChainRush
             Debug.Log("ChainRush: test bench scene saved. 1 platform, 1 anchor, no finish.");
         }
 
-        [MenuItem("ProtoHarness/Chain Rush/Open Test Bench Scene")]
+        [MenuItem("ProtoHarness/Chain Rush/씬 · 작업대/작업대 씬 열기 (Open Test Bench Scene)")]
         public static void OpenTestBenchScene()
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
@@ -190,7 +190,7 @@ namespace ProtoHarness.Editor.ChainRush
         // inactive root, GetComponentsInChildren still returns its children, so the endless scene's stored
         // prototype course gets guards too and keeps matching the prototype scene. Undo-able; the scene is
         // marked dirty and must be saved.
-        [MenuItem("ProtoHarness/Chain Rush/Add Deck Guards To Open Scene")]
+        [MenuItem("ProtoHarness/Chain Rush/씬 · 작업대/열린 씬에 데크 가드 추가 (Add Deck Guards To Open Scene)")]
         public static void AddDeckGuardsToOpenScene()
         {
             if (EditorApplication.isPlaying) throw new InvalidOperationException("Exit Play mode before editing the scene.");

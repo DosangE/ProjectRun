@@ -30,7 +30,7 @@ namespace ProtoHarness.Editor.ChainRush
         // grass and the water in the pits.
         private const float Ground = -0.15f;
 
-        [MenuItem("ProtoHarness/Chain Rush/Create Stadium Exterior")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/스타디움 장식 생성 (Create Stadium Exterior)")]
         public static void CreateExterior()
         {
             ExteriorAssets.RequireIdle();
@@ -40,7 +40,7 @@ namespace ProtoHarness.Editor.ChainRush
             Debug.Log($"Stadium exterior created. In {ScenePath} replace the old roots (Stadium Environment, Stadium Art Dressing, Stadium Sports Complex) with one {PrefabPath} at the origin and save it; give the lobby's STADIUM entry {LookPath}.", prefab);
         }
 
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Stadium Exterior")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/스타디움 장식 재생성 (Rebuild Stadium Exterior)")]
         public static void RebuildExterior()
         {
             ExteriorAssets.RequireIdle();
@@ -50,7 +50,7 @@ namespace ProtoHarness.Editor.ChainRush
         }
 
         // Decoration prefab and meshes only, leaving TrackLook_Stadium and sky/road materials untouched.
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Stadium Decoration")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/스타디움 장식 소품 재생성 (Rebuild Stadium Decoration)")]
         public static void RebuildDecoration()
         {
             ExteriorAssets.RequireIdle();
@@ -63,7 +63,7 @@ namespace ProtoHarness.Editor.ChainRush
         // sky stays the race scene's night (the title's "AFTER DARK"; user 2026-11-02, night for the stadium only) with
         // stars and a few dark clouds over a navy horizon, the fog a little further out than the scene's 45-210 m.
         // The look and its sky only, the decoration left as it is (user 2026-11-02, the track skies).
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Stadium Look")]
+        [MenuItem("ProtoHarness/Chain Rush/장식 · 룩/스타디움 룩 재생성 (Rebuild Stadium Look)")]
         public static void BuildLook()
             => ExteriorAssets.BuildLook(LookPath,
                 ExteriorAssets.Surface("Stadium", "Road", new Color(0.60f, 0.24f, 0.17f), ExteriorAssets.Grain.Rubber, 2f, 0.06f),

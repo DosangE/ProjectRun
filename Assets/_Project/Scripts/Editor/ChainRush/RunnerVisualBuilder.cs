@@ -30,7 +30,7 @@ namespace ProtoHarness.Editor.ChainRush
             "Assets/_Project/Scenes/ChainRushTestBench.unity",
         };
 
-        [MenuItem("ProtoHarness/Chain Rush/Build Runner Visuals")]
+        [MenuItem("ProtoHarness/Chain Rush/러너 · 사운드/러너 비주얼 생성 (Build Runner Visuals)")]
         public static void Build()
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Exit Play mode before building the runner visuals.");
@@ -155,7 +155,7 @@ namespace ProtoHarness.Editor.ChainRush
         // Draws each runner's look (the same prefabs, materials and shaders the race uses) in its Idle pose, a little from
         // the side, on a transparent background, into one row of five cells and saves it over T_RunnerNightAtlas.png (its
         // import settings stay). Run it again after a look changes.
-        [MenuItem("ProtoHarness/Chain Rush/Rebuild Runner Lobby Portraits")]
+        [MenuItem("ProtoHarness/Chain Rush/러너 · 사운드/러너 로비 초상 재생성 (Rebuild Runner Lobby Portraits)")]
         public static void RebuildLineup()
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Exit Play mode before rebuilding the runner portraits.");
