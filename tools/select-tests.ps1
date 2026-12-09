@@ -206,18 +206,32 @@ function Test-CommentOnlyChange([string]$path) {
 }
 
 # 프로젝트의 8칸 멤버 들여쓰기를 따른다. 해석 못 한 형태는 범위를 만들지 않는다.
+# Also read (user 2026-12-09, Antigravity review): [TestCase] attributes, // lines between the attributes and the
+# signature, and a signature whose parameters run on over 12-space lines up to the closing ")" (22b5395 missed a new
+# test that way and widened to the whole class).
 function Get-TestMethods([string[]]$lines) {
+    $head = '^        (?:public|private|protected|internal)\s+(?:(?:static|async|virtual|override|sealed|new)\s+)*[\w.<>,\[\]?]+\s+(\w+)\s*\('
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -notmatch '^        \[.+\]\s*$') { continue }
         $start = $i
         $isTest = $false
-        while ($i -lt $lines.Count -and $lines[$i] -match '^        \[.+\]\s*$') {
-            if ($lines[$i] -match '(?:\[|,\s*)(?:Test|UnityTest)\s*(?:\(|,|\])') { $isTest = $true }
+        while ($i -lt $lines.Count -and ($lines[$i] -match '^        \[.+\]\s*$' -or $lines[$i] -match '^        //')) {
+            if ($lines[$i] -match '^        \[' -and $lines[$i] -match '(?:\[|,\s*)(?:Test|UnityTest|TestCase|TestCaseSource)\s*(?:\(|,|\])') { $isTest = $true }
             $i++
         }
         if (-not $isTest -or $i -ge $lines.Count) { continue }
-        if ($lines[$i] -notmatch '^        (?:public|private|protected|internal)\s+(?:(?:static|async|virtual|override|sealed|new)\s+)*[\w.<>,\[\]?]+\s+(\w+)\s*\([^{};]*\)\s*$') { continue }
-        $name = $Matches[1]
+        if ($lines[$i] -match ($head + '[^{};]*\)\s*$')) {
+            $name = $Matches[1]
+        } elseif ($lines[$i] -match ($head + '[^{};]*$')) {
+            $name = $Matches[1]
+            # Parameter lines: deeper than 8 spaces, no braces or semicolons, the last one ending in ")".
+            $closed = $false
+            while ($i + 1 -lt $lines.Count -and $lines[$i + 1] -match '^            \S[^{};]*$') {
+                $i++
+                if ($lines[$i] -match '\)\s*$') { $closed = $true; break }
+            }
+            if (-not $closed) { continue }
+        } else { continue }
         if ($i + 1 -ge $lines.Count -or $lines[$i + 1] -notmatch '^        \{\s*$') { continue }
         $end = $i + 2
         while ($end -lt $lines.Count -and $lines[$end] -notmatch '^        \}\s*$') {
