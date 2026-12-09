@@ -29,7 +29,7 @@ namespace ProtoHarness.Editor.ChainRush
         {
             ExteriorAssets.RequireIdle();
             if (File.Exists(PrefabPath) || File.Exists(ScenePath))
-                throw new InvalidOperationException("Skyway exterior already exists; use Rebuild Skyway Exterior.");
+                throw new InvalidOperationException("Skyway exterior already exists; use ProtoHarness > Chain Rush > 장식 · 룩 > 스카이웨이 장식 재생성 (Rebuild Skyway Exterior).");
             BuildLook();
             BuildPrefab();
             GameObject instance = ExteriorAssets.OpenDecorationScene(PrefabPath, "ChainRushTrackSkyway");
@@ -42,7 +42,7 @@ namespace ProtoHarness.Editor.ChainRush
         public static void RebuildExterior()
         {
             ExteriorAssets.RequireIdle();
-            if (!File.Exists(PrefabPath)) throw new InvalidOperationException("There is no Skyway exterior to rebuild; use Create Skyway Exterior.");
+            if (!File.Exists(PrefabPath)) throw new InvalidOperationException("There is no Skyway exterior to rebuild; use ProtoHarness > Chain Rush > 장식 · 룩 > 스카이웨이 장식 생성 (Create Skyway Exterior).");
             BuildLook();
             BuildPrefab();
         }
