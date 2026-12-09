@@ -170,14 +170,35 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // The title shows no runner (user 2026-12-09): it builds no preview stage, so no camera draws a runner nobody sees.
+        // Enter the player's way then opens the lobby on the runner whose colors the title drew, with the lobby's one
+        // preview stage (Codex review 2026-12-09: no other test enters the lobby from the title).
         [UnityTest]
-        public IEnumerator Title_Opens_BuildsNoRunnerPreview()
+        public IEnumerator Title_EnterWithoutAPreview_OpensTheLobbyOnTheTitlesRunner()
         {
+#if UNITY_EDITOR
+            lobbySettings.SetLastRunner("OMEGA");
             TitleScreen title = null;
             yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
             Assert.That(title.enabled, Is.True, "The title woke with its runners.");
             yield return null;
             Assert.That(PreviewStages(), Is.EqualTo(0), "The title builds no runner preview stage.");
+            RunnerProfile shown = title.Runner;
+            Assert.That(shown.DisplayName, Is.EqualTo("OMEGA"));
+            title.Enter();
+            LobbyMenu menu = null;
+            for (int i = 0; i < 300 && menu == null; i++)
+            {
+                yield return null;
+                menu = UnityEngine.Object.FindFirstObjectByType<LobbyMenu>();
+            }
+            Assert.That(menu, Is.Not.Null, "Enter opened the lobby.");
+            yield return null;
+            Assert.That(SerializedRunners(menu)[menu.SetupRunner], Is.SameAs(shown), "The lobby opens on the title's runner.");
+            Assert.That(PreviewStages(), Is.EqualTo(1), "Only the lobby's preview stage.");
+#else
+            Assert.Fail("Flow tests require the Unity Editor.");
+            yield break;
+#endif
         }
 
         private static int PreviewStages()
