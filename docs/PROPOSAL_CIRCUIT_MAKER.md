@@ -2,6 +2,7 @@
 
 > 2026-11-30 작성 (Antigravity, 비-Unity sparse worktree `docs/circuit-maker-proposal`).
 > **2026-12-08 코드 대조·드리프트 반영 (Antigravity, `dev` `77a3e57`, `docs/proposals-sync`)**: `ChainRushCircuit.unity` 앵커 풀 크기(`4`개) 실증 확정, 서킷 지문(`0x1E5504DE6FBF58B6`), `Centerline.cs` (`HeightOn`)·`RaceAssembler.cs`·`ChainRushHud.cs` (`StartCountdown`)·`tools/select-tests.ps1` 줄 번호, `docs/RULES/CROSS-REVIEW.md` 경로를 반영했다.
+> **2026-12-09 갱신 (Claude, `dev` `9c8cb0f`, `docs/circuit-maker-ai-entry`)**: ① 드리프트 — `RaceSetup.KeepRecord` 와 `RaceAssembler` 저장 차단은 Quick Start(`feature/editor-quick-launch`)에서 이미 구현됐다(`R/Flow/RaceSetup.cs:30,84,105`, `R/Flow/RaceAssembler.cs:526`, 테스트 `T/ChainRushFlowTests.cs:115,1119`) → 3절 "건드릴 것" 에서 뺐다. `RaceMode.TimeAttack` 은 없다(`R/Flow/RaceMode.cs:4-7` 은 `Single`·`Multi`…) → `RaceMode.Single`. `tools/select-tests.ps1` 줄 번호 갱신. ② 사용자 요청 "AI 에게 맵을 만들게 할 때도 도움이 되게" → **2-4 절 "창 없이 부르는 입구"** 추가(사용자 2026-12-09 "네 추천대로"). ③ 새 결정 Q4·Q5(0-3 절).
 > **확정 (2026-11-30)**: D1~D6 "전부 추천", Q1~Q3 "ㅇㅇ 추천대로"(모두 **(a)**). **이 문서 병합만으로는 코드 구현 승인이 아니다** — 1단계 코드 구현 착수 시 3절 합의 요청서에 대한 명시적 구현 승인("ㄱㄱ" 등)을 받는다.
 > 사전 조사 원본: `docs/HANDOFF.md:115-116` (`circuit-maker-ask1`, 2026-11-30).
 > 참고한 기존 요청서 형식: `docs/PROPOSAL_MP2_REMAINING.md` (`CLAUDE.md` §2).
@@ -31,6 +32,13 @@
 | Q2 | 앞 조각 길이를 바꿀 때 뒤 `Anchor`·`Pole` 의 절대 `S` 처리는 | **(a)** `TrackDefinition` 의 절대 `S` 스키마는 그대로 두고, 에디터 도구에 **"앞 조각 길이 변경 시 뒤 요소 `S` 연동 이동"** 토글을 둔다 · **(b)** `TrackDefinition` 자체에 조각-상대 좌표(`segmentIndex + localS`)를 새로 도입한다 | **(a) 확정**. 기존 5트랙 에셋·`TryValidate`·서킷 지문에 손대지 않으면서 편집 불편만 없앤다 |
 | Q3 | 내장 5트랙 에셋을 에디터 창에서 열었을 때 저장 보호 | **(a)** `Circuit_(Stadium\|Skyway\|FingerLanes\|PalmCoast\|SummitDrop).asset` 은 내장 트랙 경고를 띄우고, 기본 저장을 **사본(새 에셋 / JSON) 저장**으로 둔다(덮어쓰기는 명시적 확인 시에만) · **(b)** 일반 에셋과 구분 없이 바로 덮어쓴다 | **(a) 확정**. 내장 5트랙을 덮어쓰면 장식 빌더의 하드코딩 `S` 와 서킷 지문 테스트가 깨진다 |
 
+### 0-3. 2026-12-09 추가 결정 (구현 승인 때 함께 답한다)
+
+| # | 질문 | 선택지 | 추천 |
+|---|---|---|---|
+| Q4 | 시주행이 Play 로 들어가는 길 | **(a)** Quick Start 의 "시작 씬을 로비로 바꿈 → `EnteredPlayMode` 에서 요청 → 되돌림" 부분(`Ed/ChainRush/QuickLaunchWindow.cs:160-260`)을 에디터 내부 정적 클래스로 빼서 두 창이 같이 쓴다(`QuickLaunchWindow.cs` 수정 포함) · **(b)** 제작기 창이 같은 방식을 따로 구현한다(중복, Quick Start 무수정) | **(a)** — 되돌림 경로는 리뷰 2회로 다듬은 코드라 두 벌이 갈라지면 한쪽만 고쳐진다 |
+| Q5 | 제작기·AI 가 쓰는 트랙 JSON 을 어디에 두나 | **(a)** `Assets/_Project/Data/CustomTracks/<id>.json` (리포에 커밋, Unity 가 `TextAsset` 으로 임포트하고 `.meta` 발급) · **(b)** 리포 밖·사용자 지정 경로만(커밋 안 함) | **(a)** — AI 가 쓴 트랙도 diff·리뷰·재현이 되고, 2-4 의 폴더 검증·봇 1랩 테스트가 고정 경로를 읽는다. 2단계 `persistentDataPath/Tracks/` 는 그대로 별도 |
+
 ---
 
 ## 1. 지금 코드가 하는 일 (근거)
@@ -59,7 +67,7 @@
 4. **기록 · 고스트 키 계약 및 시주행 저장 차단** (`R/Flow/BestRecords.cs`, `R/Flow/GhostFiles.cs`, `R/Flow/RaceSetup.cs`, `R/Flow/RaceAssembler.cs`, `R/Flow/Lobby/TrackPage.cs`)
    - 기록 키와 고스트 파일명 모두 `setup.Track.name` 을 쓴다(`RaceAssembler.cs:470,520`, `TrackPage.cs:80`, `BestRecords.cs:65-70`, `GhostFiles.cs:55-61`).
    - `GhostFiles.PathOf` (`:58`) 는 `Path.GetInvalidFileNameChars()` 가 들어 있으면 `ArgumentException` 을 던진다.
-   - 일반 `RaceLaunch.Request(new RaceSetup(...))` 경로는 `RaceMode.TimeAttack` 완주 시 무조건 `BestRecords.Player` 와 `GhostFiles.Player` (`persistentDataPath/Ghosts`) 에 저장한다(`RaceAssembler.cs:38-39,158,233,507,517-536`). 에디터 시주행이 이 경로를 그대로 타면 개발 PC 의 `PlayerPrefs` 와 `persistentDataPath/Ghosts` 에 임시 커스텀 기록·고스트가 계속 쌓이고 Q1(a) 경계와 충돌하므로, `RaceSetup` 에 `keepRecord = true` (기본값 `true`) 옵션을 두어 시주행 시 기록·고스트 로드와 저장을 끈다.
+   - 일반 `RaceLaunch.Request(new RaceSetup(...))` 경로는 `RaceMode.TimeAttack` 완주 시 무조건 `BestRecords.Player` 와 `GhostFiles.Player` (`persistentDataPath/Ghosts`) 에 저장한다(`RaceAssembler.cs:38-39,158,233,507,517-536`). 에디터 시주행이 이 경로를 그대로 타면 개발 PC 의 `PlayerPrefs` 와 `persistentDataPath/Ghosts` 에 임시 커스텀 기록·고스트가 계속 쌓이고 Q1(a) 경계와 충돌하므로, `RaceSetup` 에 `keepRecord = true` (기본값 `true`) 옵션을 두어 시주행 시 기록·고스트 로드와 저장을 끈다. **→ 2026-12-09: Quick Start 에서 구현 끝** (`RaceSetup.cs:30,84,105`, `RaceAssembler.cs:526`, 결과 화면 문구 `ChainRushHud.cs:1342` "Quick Start — 저장하지 않음" — 제작기 시주행용 문구 분기는 2-3 절). 위 줄 번호(`:38-39,158,233,507,517-536`)는 77a3e57 기준이다.
 
 5. **에디터 저장 헬퍼 · 네임스페이스 · 테스트 선택기**
    - `Ed/ChainRush/ChainRushCircuitSceneBuilder.cs:8`: 에디터 스크립트 네임스페이스는 `ProtoHarness.Editor.ChainRush` 다.
@@ -131,8 +139,27 @@
   - 표시 요소: 중심선, 도로 양쪽 경계선, 틈(빨강), 부스트존(초록), 킥커(주황), 코너 봉·추가 봉(노랑), 그래플 앵커(청록), 체크포인트, 닫힘 오차 벡터(흰 점선), 자동 닫힘 미리보기, 선택된 조각 하이라이트.
 - **시주행 & 완주 검증 (D4) — 기록·고스트 비오염**:
   - 편집 중 상태는 `SessionState` 문자열(JSON)에 저장하고 복원 시 `TrackCodec.ParseJson` 을 써 미완성 트랙도 도메인 리로드 뒤 손실 없이 복원한다.
-  - **타임어택 시주행**: `TryValidate` 통과 시 `RaceLaunch.Request(new RaceSetup(tempDef, title, "", RaceMode.TimeAttack, SpeedClass.Fast, defaultRunner, selectedLook, keepRecord: false))` 로 Play 진입한다(`keepRecord: false` 로 `PlayerPrefs`·`persistentDataPath/Ghosts` 접근 0). 작성자가 완주(`ChainRushGame.HasFinished`)하면 `authorVerified = true`, `verifiedHash = currentHash` 를 `SessionState` 에 기록하고 Play 종료 후 창이 복원한다.
+  - **타임어택 시주행**: `TryValidate` 통과 시 Q4 의 Play 진입 경로로 들어가 `EnteredPlayMode` 에서 `SessionState` JSON → `TrackCodec.FromJson` → `RaceLaunch.Request(new RaceSetup(tempDef, title, "", RaceMode.Single, SpeedClass.Fast, defaultRunner, selectedLook, keepRecord: false))` → 레이스 씬(`RaceLaunch.RaceScene`, `R/Flow/RaceLaunch.cs:14`) 로드(`keepRecord: false` 로 `PlayerPrefs`·`persistentDataPath/Ghosts` 접근 0 — 이미 구현). 결과 화면 문구 `ChainRushHud.cs:1342` 가 "Quick Start" 로 고정이라 "저장하지 않음" 만 남기도록 문구를 일반화한다(테스트 `ChainRushFlowTests.cs:1155` 기대값 함께 수정 — 동작 변경이 아니라 문구 변경임을 보고에 밝힌다). 작성자가 완주(`ChainRushGame.HasFinished`)하면 `authorVerified = true`, `verifiedHash = currentHash` 를 `SessionState` 에 기록하고 Play 종료 후 창이 복원한다.
   - **봇 1랩 검증(D4 보조)**: 에디터 PlayMode 시주행에서 `lapCount = 1` 임시 복사본(`keepRecord: false`)을 띄운 뒤, 씬 로드 직후 에디터 훅이 `ChainRushGame.SetInputSource(new CircuitBot(game, player, grapple, circuit))` (`R/ChainRushGame.cs:138`, `R/Bots/CircuitBot.cs:26` — 기존 `public` API 그대로 사용, 런타임 수정 0)을 연결해 1랩 완주 여부를 판정한다. 완주 시 `verifiedHash` 에는 `lapCount = 1` 복사본 해시가 아니라 **원본 `TrackData` 의 `TrackHash`** 를 기록한다. 트랙 시뮬 본문이 바뀌어 원본 `TrackHash` 가 달라지면 `authorVerified` 는 즉시 무효로 표시된다.
+
+### 2-4. 창 없이 부르는 입구 — AI 제작 반복용 (2026-12-09 추가)
+
+**왜**: AI 는 `EditorWindow` 버튼을 누를 수 없다. 검증·닫힘·봇 1랩이 창 안에만 있으면 AI 가 쓴 JSON 을 사람이 창에 넣고 눌러 줘야 한다. 아래 셋이 있으면 AI 가 "JSON 쓰기 → 검증 문장 읽기 → 고치기 → 봇 1랩 수치 읽기" 를 혼자 돈다. 창(2-3)은 이 입구 위의 얇은 겉면이 된다 — 창의 검증 패널·자동 닫힘도 같은 함수를 부른다.
+
+1. **`TrackReport` (`R/Track/TrackReport.cs`, static class, 순수 계산 — EditMode 로 시험)**
+   - `string Describe(string json)`: `ParseJson` → `FromData` 시도 → 한 덩어리 텍스트 보고. 줄마다 `키: 값` 고정 형식(AI·사람·테스트가 같이 읽는다):
+     `status: ok|draft|invalid` · `id` · `hash`(16 hex) · `lapLength`(m) · `closure`(수평·높이·방위 잔여 오차, `Centerline.TryClose` 기준) · `startGrid`(4인 들어감 여부) · `anchors`(개수 / 씬 풀 4) · `error`(`TryValidate`·`ParseJson` 오류 원문 그대로) · `warnings`(솔버 교차·출발 구간 경고, 가능하면 `S=` 좌표 포함).
+   - `string SuggestClosure(string json)`: `TrackClosureSolver.TrySolve` 결과를 **덧붙일 조각 JSON 배열 텍스트**로 돌려준다(실패면 사유 원문). 파일을 쓰지 않는다 — 적용은 호출자(AI·창)가 한다.
+   - 예외를 삼키지 않는다: 형식 오류는 `status: invalid` + 원문으로 보고하되, 이 함수 자체의 버그(널 등)는 그대로 던진다(§5).
+2. **`CircuitMakerBatch` (`Ed/ChainRush/CircuitMakerBatch.cs`, static class)**
+   - `string ValidateFolder()`: Q5 폴더(`Assets/_Project/Data/CustomTracks/*.json`)를 읽어 파일마다 `TrackReport.Describe` 를 붙인 보고를 돌려주고 Console 에도 한 번 찍는다. 메뉴 `ProtoHarness/Chain Rush/커스텀 트랙 폴더 검증 (Validate Custom Tracks)` (창 메뉴 `.../Circuit Maker` 와 같은 이름의 하위 메뉴를 만들지 않는다).
+   - **읽기 전용**이다(파일·에셋·씬 쓰기 0). 그래서 `Unity_RunCommand` 의 읽기/조회 용도(CLAUDE.md §0)로 AI 가 승인 없이 부를 수 있다. 단 새 JSON 을 Unity 가 보게 하는 `AssetDatabase.Refresh` 는 기존 절차대로다.
+3. **`CustomTrackLapTests` (`T/CustomTrackLapTests.cs`, PlayMode, `[Explicit]`)**
+   - Q5 폴더의 JSON 마다(`TestCaseSource`) `lapCount = 1` 복사본을 `keepRecord: false` 로 레이스 씬에 띄우고 `CircuitBot`(`R/Bots/CircuitBot.cs:26`)으로 1랩, `Time.timeScale = 6`. 판정·출력: 완주 여부(`HasFinished`), 추락(`HasFailed`), 랩 틱 — 혼자 주행이라 봇전의 접촉 끊김(`ContactSwingBreaks`, `BotLapBenchTests.cs:168`)은 해당 없다. 그 밖에 읽을 수 있는 값(리스폰 수 등)은 구현 때 확인해 더한다. 출력은 `TestContext.WriteLine` 에 `키: 값` 형식으로 남겨 결과 XML `output` 에서 읽는다.
+   - 레이스 띄우기는 `ChainRushFlowTests.cs:1119-1156` 의 `LoadLapRace`/`LeaveLapRace` 경로를 따른다. 그 헬퍼가 `ChainRushFlowTests` 안의 `private` 인지, 공용 테스트 보조로 옮겨야 하는지는 **확인 못 함** — 옮겨야 하면 구현 때 멈추고 범위를 보고한다.
+   - `[Explicit]` 라 게이트·병합 선택에 들어가지 않는다(`tools/select-tests.ps1:46` `explicitOnly` 에 추가). 이름으로만 돌린다.
+   - 이 테스트는 JSON 의 `authorVerified` 를 쓰지 않는다(테스트가 파일을 쓰지 않음). 확정 표시는 창(2-3)에서만.
+4. **AI 작업 흐름 (예시, 규칙 아님)**: AI 가 `Data/CustomTracks/<id>.json` 초안 작성 → `Refresh` → `CircuitMakerBatch.ValidateFolder()` 보고 읽기 → 필요하면 `SuggestClosure` 결과를 붙여 다시 쓰기 → `status: ok` 가 되면 `CustomTrackLapTests` 를 이름으로 실행 → 수치 보고 → 사람이 창에서 시주행·확정. 재미·난이도 판단은 여기서 하지 않는다(사용자 플레이·`gameplay-designer`).
 
 ---
 
@@ -145,16 +172,19 @@
 건드릴 것 (Q1·Q2·Q3 모두 (a) 확정 기준):
   R/Track/TrackDefinition.cs:293-326
     — TrackDefinition.FromData(TrackData, string) 정적 팩토리 추가 (기존 Ring·OpenCourse 옆)
-  R/Flow/RaceSetup.cs:12-104
-    — KeepRecord 프로퍼티와 생성자 선택 인자 bool keepRecord = true 추가 (기존 호출자 100% 호환)
-  R/Flow/RaceAssembler.cs:158,233,507
-    — !setup.KeepRecord 일 때 RecordTick 등록·ShowGhost·KeepFinish 건너뛰기 (시주행 기록/고스트 비오염)
+  (RaceSetup.KeepRecord·RaceAssembler 저장 차단은 Quick Start 에서 구현 끝 — 2026-12-09 갱신, 여기서 뺐다)
   Ed/ChainRush/ChainRushCircuitSceneBuilder.cs:208-314
     — SaveTrack 의 anchors.arraySize = 0 고정(:234)을 선택적 Anchor[] 저장으로 보완하고,
       에디터 도구에서도 호출할 수 있도록 internal static 헬퍼로 공용화 (기존 5트랙 메뉴 동작 불변)
-  tools/select-tests.ps1:63-69,83-84
-    — :69(Editor/ 전체) 위에 CircuitMakerWindow·CircuitScenePreview 규칙 추가
-    — :84(Track/ 일반) 위에 TrackData·TrackCodec·TrackHash·TrackClosureSolver 규칙 추가
+  Ed/ChainRush/QuickLaunchWindow.cs:160-260 (Q4-a 일 때)
+    — 시작 씬 바꿈·EnteredPlayMode 요청·되돌림을 새 공용 정적 클래스로 옮기고 창은 그것을 부른다 (동작 불변)
+  R/ChainRushHud.cs:1342 + T/ChainRushFlowTests.cs:1155
+    — "Quick Start — 저장하지 않음" 문구를 "저장하지 않음" 으로 일반화 (문구만, 기대값 함께 — 2-3)
+  tools/select-tests.ps1:46,68-71,85-87
+    — :46 explicitOnly 에 CustomTrackLapTests 추가
+    — :68(Data|Scenes 전체) 위에 Data/CustomTracks/*.json 규칙(Classes 없음·지문 제외, 내장 트랙 시뮬 미참조)
+    — :71(Editor/ 전체) 위에 CircuitMakerWindow·CircuitScenePreview·CircuitMakerBatch·(Q4-a)공용 진입 클래스 규칙
+    — :87(Track/ 일반) 위에 TrackData·TrackCodec·TrackHash·TrackClosureSolver·TrackReport 규칙
       (지문 제외·경로 분할 시 VERIFICATION.md §4-4 대로 시뮬 미참조 grep 근거를 DECISIONS.md 에 기록)
 
 새로 만들 것 (§1-1 세 줄, 첫 사례: EditorWindow·SceneView Handles·JSON 트랙 코덱):
@@ -182,26 +212,46 @@
      경로: Assets/_Project/Scripts/Editor/ChainRush/CircuitScenePreview.cs
      형태: static class (ProtoHarness.Editor.ChainRush)
 
-  7) 목적: TrackCodec 파싱/왕복·TrackHash 결정성·TrackClosureSolver 닫힘·TrackDefinition.FromData 를 검증하기 위해
+  7) 목적: TrackCodec 파싱/왕복·TrackHash 결정성·TrackClosureSolver 닫힘·TrackDefinition.FromData·TrackReport 형식을 검증하기 위해
      경로: Assets/_Project/Scripts/Tests/EditMode/TrackMakerTests.cs
      형태: 테스트 (EditMode)
+
+  8) 목적: JSON 한 덩어리를 받아 검증·닫힘 잔여·경고를 키:값 텍스트로, 자동 닫힘 제안을 조각 JSON 으로 돌려주기 위해 (2-4)
+     경로: Assets/_Project/Scripts/Runtime/ChainRush/Track/TrackReport.cs
+     형태: static class (ProtoHarness.ChainRush.Track)
+
+  9) 목적: 창 없이 커스텀 트랙 폴더 전체를 읽기 전용으로 검증하는 메뉴·정적 입구를 두기 위해 (2-4)
+     경로: Assets/_Project/Scripts/Editor/ChainRush/CircuitMakerBatch.cs
+     형태: static class (ProtoHarness.Editor.ChainRush)
+
+  10) 목적: 커스텀 트랙 JSON 마다 봇 1랩 완주·추락·랩 틱을 결과 XML 에 남기기 위해 (2-4)
+      경로: Assets/_Project/Scripts/Tests/PlayMode/CustomTrackLapTests.cs
+      형태: 테스트 (PlayMode, [Explicit])
+
+  11) 목적: 제작기·AI 가 쓴 트랙 JSON 을 리포에 두기 위해 (Q5-a) — 폴더와 샘플 트랙 JSON 1개(사용자 플레이 확인용)
+      경로: Assets/_Project/Data/CustomTracks/ (.meta 는 Unity 가 발급)
+      형태: 폴더 + TextAsset(.json)
+
+  12) (Q4-a 일 때) 목적: Quick Start 와 제작기 시주행이 같은 Play 진입·시작 씬 되돌림을 쓰기 위해
+      경로: Assets/_Project/Scripts/Editor/ChainRush/EditorRaceLaunch.cs
+      형태: static class (ProtoHarness.Editor.ChainRush)
 
 검증 방법 (§4-3, §4-4):
   컴파일: Unity MCP AssetDatabase.Refresh → Editor.log Tundra build success + Console Error 0 원문
   EditMode: TrackMakerTests + TrackDefinitionTests + CenterlineTests + StartGridTests 전체 통과
             (기존 5트랙 왕복 TrackHash 일치, 누락 필드 감시값 거부, 미완성 초안 ParseJson 허용 vs FromJson 거부,
             Dubins 수평/수직/폭 닫힘, CustomKey 16 hex 계약 검증 포함)
-  PlayMode: tools/select-tests.ps1 -Range dev...HEAD 출력 기준 일반 선택 실행
-            — TrackDefinition·RaceSetup·RaceAssembler 수정 포함:
-              ChainRushCircuitTests·ChainRushFlowTests·ChainRushProfileTests·
-              ChainRushRaceFieldTests·ChainRushBotRaceTests·Net
-            — keepRecord: false 일 때 첫 완주 및 일시정지 Restart/"다시 달리기"(ChainRushHud.cs:630,1389
-              StartCountdown 재시작) 후 완주에서도 BestRecords·GhostFiles 무변경 단언 테스트 추가(ChainRushFlowTests)
+  PlayMode: tools/select-tests.ps1 -Range dev...HEAD 출력 기준 일반 선택 실행 (영향 평가로 좁힌다)
+            — TrackDefinition(FromData 추가)·ChainRushHud 문구: ChainRushCircuitTests·ChainRushFlowTests·Net
             — 서킷 지문(ChainRushReplayTests.Replay_CircuitBotRun_RepeatsEveryTickBitForBit)
               변경 없음 확인 (0x1E5504DE6FBF58B6)
             — Lap 카테고리 제외 근거(VERIFICATION.md §4-4): 기존 5트랙 Circuit_*.asset·주행 시뮬 규칙을
-              바꾸지 않았고, TrackDefinition.FromData·RaceSetup.KeepRecord 추가 및 SaveTrack 공용화(기존 5트랙
+              바꾸지 않았고, TrackDefinition.FromData 추가 및 SaveTrack 공용화(기존 5트랙
               메뉴는 anchors 기본값 null → 기존 0개 동작과 동일)만 수행하므로 Lap 칸은 돌리지 않는다
+            — (Q4-a) Quick Start 공용화: ChainRushFlowTests 의 KeepRecord 2건 + 사용자 Quick Start 1회
+  창 없는 입구 (2-4): Unity_RunCommand 로 CircuitMakerBatch.ValidateFolder() 를 불러 샘플 JSON 보고 원문,
+            일부러 틀린 JSON 1개(틈 런웨이 부족)를 임시로 넣어 status: invalid + 오류 원문 확인 뒤 제거,
+            CustomTrackLapTests 를 이름으로 1회 실행해 샘플 트랙 봇 1랩 수치를 결과 XML output 에서 원문으로
   도구 검증: tools/select-tests.ps1 에 새 파일 경로 대입 확인
   실행 기록: 매 실행 tools/test-runs.ps1 -Record
   리뷰: Tier 1 (docs/RULES/CROSS-REVIEW.md §7-5: ③ Track/** 새 파일·공개 시그니처 추가, ④ Editor/ChainRush/** 새 .cs,
@@ -215,6 +265,13 @@
   - 장식 프리팹·Additive 장식 씬 생성, RoadCorridor 자동 소품 배치기 (D3)
   - 기존 5트랙 Circuit_*.asset·씬(.unity)·프리팹(.prefab)·ProjectSettings·Packages 변경
   - com.unity.splines 또는 외부 JSON 패키지 추가
+  - AI 가 트랙을 자동 생성하는 도구·프롬프트(입구만 만든다), 재미·난이도 자동 판정
+  - CustomTrackLapTests 가 JSON 을 고치거나 authorVerified 를 쓰는 것
+
+배정 (파견 없음): 메인 직접 / 세션 설정. 단계 순서 — ① 코어(2-1·2-2)+TrackReport+EditMode
+  ② Batch·CustomTracks 폴더·샘플 JSON·CustomTrackLapTests ③ 창·프리뷰·시주행(Q4) ④ 리뷰(unity-reviewer + codex)
+  단계마다 커밋하고, ① 에서 JsonUtility 왕복 비트 불일치가 나오면 멈추고 보고한다(4절).
+브랜치: feature/circuit-maker-phase1 (dev 에서)
 ```
 
 ---
@@ -225,6 +282,8 @@
 - **`ChainRushCircuit.unity` 앵커 풀 크기 (`2026-12-08 실증 확정`)**: YAML grep 으로 `GrappleController` (`:1680-1684`)·`CircuitRace` (`:1840-1844`) 모두 **`4`개**임을 확인했다. 제작기 앵커 수 상한 경고에 `4` 를 반영한다.
 - **자동 닫힘 솔버의 한계**: Dubins(CSC+CCC)로 수평 연결은 항상 존재하지만, 끝점이 출발선에 너무 가까우면 최소 반지름 `20 m` 제약 때문에 큰 회전을 돌아 기존 도로와 같은 높이에서 겹칠 수 있고, 높이 차가 크거나 폭 차가 크면 경사(`MaxGrade 0.2`)·폭 변화(`MaxWidthChange 0.25/m`) 한도 초과로 실패할 수 있다. 솔버는 억지 보정 없이 실패 사유·교차 경고를 반환한다.
 - **JSON `authorVerified` 위조 한계 (2단계 주의)**: `authorVerified`·`verifiedHash` 는 시뮬 해시 밖 메타데이터라 JSON 을 손으로 고치면 위조할 수 있다. 1단계 에디터 제작 도구에서는 문제없으나, 2단계에서 외부 공유 트랙에 봇전 관문을 걸 때는 수신 측에서 로컬 1회 완주/봇 검증을 다시 돌리거나 보안 작업(`HANDOFF.md` 2절 8번 보안 후보)의 무결성 태그를 적용해야 한다.
+- **`CircuitBot` 이 낯선 트랙을 도는지 (확인 못 함, 2026-12-09)**: 지금까지 `CircuitBot` 은 내장 5트랙·`Ring` 에서만 돌았다. 틈·앵커 배치가 다른 트랙에서 봇이 실패하면 "트랙이 못 달리는 곳" 인지 "봇의 한계" 인지 가려지지 않는다. 그래서 `CustomTrackLapTests` 실패는 **"검증 실패" 가 아니라 "봇 미완주" 로만** 보고하고, 확정(Verified)은 작성자 완주로도 열린다(D4 그대로).
+- **AI 가 쓴 JSON 의 범위 (2026-12-09)**: 1단계 입구는 D6 핵심 요소만 검증·편집한다. `shortcuts`·`bays`·`openEdges` 를 AI 가 채워도 `TryValidate` 는 보지만 창은 편집하지 못한다(읽기 전용 개수 표시).
 - **구현 주체 및 검토자 (`docs/RULES/CROSS-REVIEW.md` §7-6)**: 1단계는 `Assets/` 런타임(`Track/`·`Flow/`) + 에디터 도구 + Unity MCP 검증을 포함하므로 **Claude Code 세션(메인 작업 트리)** 에서 구현한다. `구현: claude` 의 비시각 작업이므로 병합 전 독립 검토자(`검토:`)는 **`codex`** 이며(`docs/RULES/CROSS-REVIEW.md` §7-6), Antigravity 는 필요 시 보조 검토로만 참여한다.
 
 ---
