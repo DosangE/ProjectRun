@@ -66,6 +66,7 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Race/CircuitScenery\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushRoadTests'); CheckPaint = $true; Why = '도로 깔기·가드 틈과 차선 칠을 diff로 구분' }
     @{ Pattern = '^(Packages|ProjectSettings)/';                    All = $true;  Why = '패키지·프로젝트 설정' }
     @{ Pattern = '^Assets/_Project/(Data|Scenes)/';                 All = $true;  Why = 'SO 값·씬은 시뮬에 들어간다' }
+    @{ Pattern = '^' + $scripts + 'Editor/ChainRush/TrackTourWindow\.cs$'; Classes = @(); Fingerprint = $false; Why = '읽기 전용 트랙 장식 둘러보기 에디터 창 (시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/';                        All = $true;  Why = '씬 빌더·테스트 메뉴' }
     @{ Pattern = '\.asmdef$';                                       All = $true;  Why = '어셈블리 정의' }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/(ShortcutBot|TestRoad|StateTrace|TestLogs)\.cs$'; All = $true; Why = '테스트 보조 파일' }
@@ -81,6 +82,7 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Track/(TrackFrame|TrackCoord)\.cs$'; All = $true; LapTracks = @('*'); Why = 'RunnerMotor·GrappleController 가 쓰는 트랙 좌표계' }
     @{ Pattern = '^' + $runtime + 'Track/LapCounter\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushFlowTests', 'ChainRushBotRaceTests') + $net; LapTracks = @('*'); Why = '서킷 랩 카운터 (RaceOrder·SimSnapshotCodec·ChainRushFlowTests·ChainRushBotRaceTests 가 쓴다)' }
     @{ Pattern = '^' + $runtime + 'Track/TrackDefinition\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushFlowTests') + $net; LapTracks = @('*'); Why = '서킷 정의 (RaceOrder·SimSnapshotCodec·ChainRushFlowTests 가 쓴다)' }
+    @{ Pattern = '^' + $runtime + 'Track/TrackTourMath\.cs$';        Classes = @(); Fingerprint = $false; Why = 'Track Tour 에디터 전용 순수 계산 (시뮬 참조 없음, EditMode 만)' }
     @{ Pattern = '^' + $runtime + 'Track/';                         Classes = $course + @('ChainRushPresentationTests', 'ChainRushReplayTests'); LapTracks = @('*'); Why = '노면·트랙 조각' }
     @{ Pattern = '^' + $runtime + 'Race/CircuitRace\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushWorldTests', 'ChainRushControllerCostTests', 'ChainRushReplayTests', 'ChainRushRollbackTests', 'ChainRushFlowTests') + $net; LapTracks = @('*'); Why = '서킷 구성·랩·앵커' }
     @{ Pattern = '^' + $runtime + 'Control/(IInputSource|TickInput)\.cs$'; All = $true; LapTracks = @('*'); Why = '시뮬이 소비하는 컨트롤러 입력' }
