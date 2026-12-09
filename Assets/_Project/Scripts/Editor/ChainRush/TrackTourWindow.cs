@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using ProtoHarness.ChainRush.Track;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -42,6 +43,7 @@ namespace ProtoHarness.Editor.ChainRush
         private const float PoleDrawHeight = 14f;
 
         private TrackDefinition definition;
+        private int definitionDirtyCount = -1;
         private Centerline centerline;
         private string validationError;
         private readonly List<Vector3> cachedPoles = new List<Vector3>(32);
@@ -77,6 +79,9 @@ namespace ProtoHarness.Editor.ChainRush
             SceneView.duringSceneGui += OnSceneGUI;
             EditorApplication.update += OnEditorUpdate;
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+            EditorSceneManager.sceneOpened += OnSceneOpened;
+            EditorSceneManager.activeSceneChangedInEditMode += OnActiveSceneChanged;
+            Undo.undoRedoPerformed += OnUndoRedo;
             Selection.selectionChanged += Repaint;
 
             if (definition == null) AutoSelectForActiveScene();
@@ -89,7 +94,47 @@ namespace ProtoHarness.Editor.ChainRush
             SceneView.duringSceneGui -= OnSceneGUI;
             EditorApplication.update -= OnEditorUpdate;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            EditorSceneManager.sceneOpened -= OnSceneOpened;
+            EditorSceneManager.activeSceneChangedInEditMode -= OnActiveSceneChanged;
+            Undo.undoRedoPerformed -= OnUndoRedo;
             Selection.selectionChanged -= Repaint;
+        }
+
+        private void OnFocus()
+        {
+            RefreshIfDefinitionChanged();
+        }
+
+        private void OnSceneOpened(Scene scene, OpenSceneMode mode)
+        {
+            StopTour();
+            if (TrySelectForScene(scene.name))
+                Repaint();
+        }
+
+        private void OnActiveSceneChanged(Scene previous, Scene current)
+        {
+            StopTour();
+            if (TrySelectForScene(current.name))
+                Repaint();
+        }
+
+        private void OnUndoRedo()
+        {
+            StopTour();
+            RebuildCache();
+            Repaint();
+        }
+
+        private void RefreshIfDefinitionChanged()
+        {
+            if (definition == null) return;
+            int dirty = EditorUtility.GetDirtyCount(definition);
+            if (dirty != definitionDirtyCount)
+            {
+                StopTour();
+                RebuildCache();
+            }
         }
 
         private void OnPlayModeStateChanged(PlayModeStateChange state)
@@ -100,26 +145,34 @@ namespace ProtoHarness.Editor.ChainRush
 
         private void AutoSelectForActiveScene()
         {
-            string activeScene = SceneManager.GetActiveScene().name;
-            for (int i = 0; i < BuiltInTracks.Length; i++)
-            {
-                if (string.Equals(activeScene, BuiltInTracks[i].SceneName, StringComparison.OrdinalIgnoreCase))
-                {
-                    SelectAssetAtPath(BuiltInTracks[i].AssetPath);
-                    return;
-                }
-            }
+            if (TrySelectForScene(SceneManager.GetActiveScene().name))
+                return;
 
             SelectAssetAtPath(BuiltInTracks[0].AssetPath);
         }
 
-        private void SelectAssetAtPath(string assetPath)
+        private bool TrySelectForScene(string sceneName)
+        {
+            for (int i = 0; i < BuiltInTracks.Length; i++)
+            {
+                if (string.Equals(sceneName, BuiltInTracks[i].SceneName, StringComparison.OrdinalIgnoreCase))
+                    return SelectAssetAtPath(BuiltInTracks[i].AssetPath);
+            }
+            return false;
+        }
+
+        private bool SelectAssetAtPath(string assetPath)
         {
             TrackDefinition loaded = AssetDatabase.LoadAssetAtPath<TrackDefinition>(assetPath);
-            if (loaded == null) return;
+            if (loaded == null)
+            {
+                Debug.LogError($"Track Tour: TrackDefinition 을 찾지 못함 — {assetPath}");
+                return false;
+            }
             definition = loaded;
             currentS = 0d;
             RebuildCache();
+            return true;
         }
 
         private void RebuildCache()
@@ -128,6 +181,7 @@ namespace ProtoHarness.Editor.ChainRush
             validationError = null;
             cachedPoles.Clear();
             cachedShortcuts.Clear();
+            definitionDirtyCount = definition != null ? EditorUtility.GetDirtyCount(definition) : -1;
 
             if (definition == null)
             {
@@ -155,10 +209,13 @@ namespace ProtoHarness.Editor.ChainRush
 
         private void OnGUI()
         {
+            RefreshIfDefinitionChanged();
+
             using (var scroll = new EditorGUILayout.ScrollViewScope(scrollPosition))
             {
                 scrollPosition = scroll.scrollPosition;
                 DrawTrackSelector();
+                DrawSceneMismatchWarning();
                 EditorGUILayout.Space(6f);
 
                 if (definition == null)
@@ -208,10 +265,28 @@ namespace ProtoHarness.Editor.ChainRush
                     if (GUILayout.Button(BuiltInTracks[i].Label))
                     {
                         StopTour();
-                        SelectAssetAtPath(BuiltInTracks[i].AssetPath);
-                        SnapCameraToCurrentS();
+                        if (SelectAssetAtPath(BuiltInTracks[i].AssetPath))
+                            SnapCameraToCurrentS();
                     }
                 }
+            }
+        }
+
+        private void DrawSceneMismatchWarning()
+        {
+            if (definition == null) return;
+            string activeScene = SceneManager.GetActiveScene().name;
+            string selectedPath = AssetDatabase.GetAssetPath(definition);
+            for (int i = 0; i < BuiltInTracks.Length; i++)
+            {
+                if (!string.Equals(activeScene, BuiltInTracks[i].SceneName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(selectedPath, BuiltInTracks[i].AssetPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    EditorGUILayout.HelpBox(
+                        $"현재 열린 씬({activeScene})과 선택한 트랙({definition.name})이 다릅니다. 좌표 복사가 다른 트랙 기준으로 계산됩니다.",
+                        MessageType.Warning);
+                }
+                return;
             }
         }
 
@@ -230,6 +305,7 @@ namespace ProtoHarness.Editor.ChainRush
                     (float)lap);
                 if (EditorGUI.EndChangeCheck())
                 {
+                    StopTour();
                     SetSAndSnap(sliderValue);
                 }
             }
@@ -372,21 +448,26 @@ namespace ProtoHarness.Editor.ChainRush
                 return;
             }
 
-            TrackCoord coord = centerline.Project(selected.transform.position);
+            centerline.Locate(selected.transform.position, out TrackCoord coord, out TrackFrame selFrame, out int branch);
             int selSeg = TrackTourMath.SegmentIndexAt(definition, coord.S);
             EditorGUILayout.LabelField($"선택 오브젝트: {selected.name}");
-            EditorGUILayout.SelectableLabel(TrackTourMath.FormatCoord(coord, selSeg), EditorStyles.textField, GUILayout.Height(18f));
+            EditorGUILayout.SelectableLabel(TrackTourMath.FormatCoord(coord, selSeg, branch), EditorStyles.textField, GUILayout.Height(18f));
 
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (GUILayout.Button(new GUIContent("좌표 복사 (S, D, H)", "장식 빌더 코드에 참고할 수 있는 (s, offset, height) 형식으로 복사")))
                 {
-                    EditorGUIUtility.systemCopyBuffer = TrackTourMath.FormatCopySnippet(coord);
+                    EditorGUIUtility.systemCopyBuffer = TrackTourMath.FormatCopySnippet(coord, branch);
                 }
-                if (GUILayout.Button(new GUIContent("선택 위치로 이동", "선택한 오브젝트의 S 위치로 투어 카메라 이동")))
+                if (GUILayout.Button(new GUIContent("선택 위치로 이동", "선택한 오브젝트 위치(지름길 포함)로 투어 카메라 이동")))
                 {
                     StopTour();
-                    SetSAndSnap(coord.S);
+                    currentS = TrackTourMath.WrapS(coord.S, definition.LapLength, !definition.IsOpenCourse);
+                    float selHalfWidth = branch >= 0 && branch < definition.Shortcuts.Count
+                        ? definition.Shortcuts[branch].HalfWidth
+                        : definition.HalfWidthAt(currentS);
+                    SnapCameraToFrame(selFrame, selHalfWidth);
+                    Repaint();
                 }
             }
         }
@@ -417,7 +498,8 @@ namespace ProtoHarness.Editor.ChainRush
         private void OnEditorUpdate()
         {
             if (!isTouring) return;
-            if (definition == null || centerline == null || EditorApplication.isPlayingOrWillChangePlaymode)
+            RefreshIfDefinitionChanged();
+            if (!isTouring || definition == null || centerline == null || !string.IsNullOrEmpty(validationError) || EditorApplication.isPlayingOrWillChangePlaymode)
             {
                 StopTour();
                 return;
@@ -445,19 +527,24 @@ namespace ProtoHarness.Editor.ChainRush
 
         private void SnapCameraToCurrentS()
         {
-            if (definition == null || centerline == null) return;
+            if (definition == null || centerline == null || !string.IsNullOrEmpty(validationError)) return;
+            SnapCameraToFrame(centerline.FrameAt(currentS), definition.HalfWidthAt(currentS));
+        }
+
+        private void SnapCameraToFrame(TrackFrame frame, float halfWidth)
+        {
             SceneView view = SceneView.lastActiveSceneView;
             if (view == null && SceneView.sceneViews.Count > 0)
                 view = SceneView.sceneViews[0] as SceneView;
             if (view == null) return;
 
-            float halfWidth = definition.HalfWidthAt(currentS);
-            TrackTourMath.CameraPose pose = TrackTourMath.CameraPoseAt(centerline, currentS, viewPreset, halfWidth);
+            TrackTourMath.CameraPose pose = TrackTourMath.CameraPoseFromFrame(frame, viewPreset, halfWidth);
 
             float fovDeg = view.camera != null ? view.camera.fieldOfView : 60f;
             float sinHalfFov = Mathf.Sin(fovDeg * 0.5f * Mathf.Deg2Rad);
             float size = Mathf.Max(1f, pose.Distance * sinHalfFov);
 
+            if (view.in2DMode) view.in2DMode = false;
             view.orthographic = false;
             view.pivot = pose.Pivot;
             view.rotation = pose.Rotation;
@@ -467,7 +554,8 @@ namespace ProtoHarness.Editor.ChainRush
 
         private void OnSceneGUI(SceneView sceneView)
         {
-            if (definition == null || centerline == null) return;
+            RefreshIfDefinitionChanged();
+            if (definition == null || centerline == null || !string.IsNullOrEmpty(validationError)) return;
 
             Event e = Event.current;
             if (isTouring && e != null && IsUserCameraInput(e))
@@ -631,13 +719,12 @@ namespace ProtoHarness.Editor.ChainRush
 
             EnsureLabelStyle();
             Vector3 pos = selected.transform.position;
-            TrackCoord coord = centerline.Project(pos);
-            TrackFrame frame = centerline.FrameAt(coord.S);
+            centerline.Locate(pos, out TrackCoord coord, out TrackFrame frame, out int branch);
             int segIndex = TrackTourMath.SegmentIndexAt(definition, coord.S);
 
             Handles.color = new Color(1f, 0.95f, 0.2f, 0.95f);
             Handles.DrawDottedLine(frame.Position, pos, 4f);
-            Handles.Label(pos + Vector3.up * 1.5f, TrackTourMath.FormatCoord(coord, segIndex), labelStyle);
+            Handles.Label(pos + Vector3.up * 1.5f, TrackTourMath.FormatCoord(coord, segIndex, branch), labelStyle);
         }
 
         private void EnsureLabelStyle()

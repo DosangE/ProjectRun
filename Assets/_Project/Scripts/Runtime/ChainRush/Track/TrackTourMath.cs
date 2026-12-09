@@ -69,10 +69,15 @@ namespace ProtoHarness.ChainRush.Track
             if (line == null) throw new ArgumentNullException(nameof(line));
             if (!double.IsFinite(s))
                 throw new ArgumentOutOfRangeException(nameof(s), s, "S must be finite.");
+
+            return CameraPoseFromFrame(line.FrameAt(s), preset, halfWidth);
+        }
+
+        public static CameraPose CameraPoseFromFrame(TrackFrame frame, ViewPreset preset, float halfWidth)
+        {
             if (!(halfWidth > 0f) || !float.IsFinite(halfWidth))
                 throw new ArgumentOutOfRangeException(nameof(halfWidth), halfWidth, "Half width must be positive and finite.");
 
-            TrackFrame frame = line.FrameAt(s);
             Vector3 position;
             Vector3 pivot;
             switch (preset)
@@ -113,10 +118,12 @@ namespace ProtoHarness.ChainRush.Track
                 throw new ArgumentOutOfRangeException(nameof(s), s, "S must be finite.");
 
             IReadOnlyList<TrackDefinition.Segment> segments = definition.Segments;
-            if (segments.Count == 0) return -1;
+            if (segments.Count == 0)
+                throw new ArgumentException("TrackDefinition has no segments.", nameof(definition));
 
             double lap = definition.LapLength;
-            if (!(lap > 0d)) return 0;
+            if (!(lap > 0d) || !double.IsFinite(lap))
+                throw new ArgumentException("TrackDefinition lap length must be positive and finite.", nameof(definition));
 
             double wrapped = WrapS(s, lap, !definition.IsOpenCourse);
             double acc = 0d;
@@ -138,10 +145,12 @@ namespace ProtoHarness.ChainRush.Track
                 throw new ArgumentOutOfRangeException(nameof(direction), direction, "Direction must be non-zero.");
 
             IReadOnlyList<TrackDefinition.Segment> segments = definition.Segments;
-            if (segments.Count == 0) return 0d;
+            if (segments.Count == 0)
+                throw new ArgumentException("TrackDefinition has no segments.", nameof(definition));
 
             double lap = definition.LapLength;
-            if (!(lap > 0d)) return 0d;
+            if (!(lap > 0d) || !double.IsFinite(lap))
+                throw new ArgumentException("TrackDefinition lap length must be positive and finite.", nameof(definition));
 
             bool isLoop = !definition.IsOpenCourse;
             double wrapped = WrapS(currentS, lap, isLoop);
@@ -170,25 +179,31 @@ namespace ProtoHarness.ChainRush.Track
             return isLoop ? starts[starts.Length - 1] : starts[0];
         }
 
-        public static string FormatCoord(TrackCoord coord, int segmentIndex)
+        public static string FormatCoord(TrackCoord coord, int segmentIndex, int branch = -1)
         {
-            return string.Format(
+            string baseText = string.Format(
                 CultureInfo.InvariantCulture,
                 "S={0:F1}m  D={1:+0.0;-0.0;0.0}m  H={2:+0.0;-0.0;0.0}m  seg#{3}",
                 coord.S,
                 coord.D,
                 coord.H,
                 segmentIndex);
+            return branch >= 0
+                ? string.Format(CultureInfo.InvariantCulture, "{0}  [shortcut#{1}]", baseText, branch)
+                : baseText;
         }
 
-        public static string FormatCopySnippet(TrackCoord coord)
+        public static string FormatCopySnippet(TrackCoord coord, int branch = -1)
         {
-            return string.Format(
+            string baseText = string.Format(
                 CultureInfo.InvariantCulture,
                 "s: {0:F1}f, offset: {1:F1}f, height: {2:F1}f",
                 coord.S,
                 coord.D,
                 coord.H);
+            return branch >= 0
+                ? string.Format(CultureInfo.InvariantCulture, "{0} /* shortcut#{1} */", baseText, branch)
+                : baseText;
         }
     }
 }

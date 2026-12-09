@@ -130,6 +130,28 @@ namespace ProtoHarness.Tests.EditMode
 
             Assert.That(TrackTourMath.FormatCoord(coord, 3), Is.EqualTo("S=123.5m  D=-4.5m  H=+2.3m  seg#3"));
             Assert.That(TrackTourMath.FormatCopySnippet(coord), Is.EqualTo("s: 123.5f, offset: -4.5f, height: 2.3f"));
+            Assert.That(TrackTourMath.FormatCoord(coord, 3, 0), Is.EqualTo("S=123.5m  D=-4.5m  H=+2.3m  seg#3  [shortcut#0]"));
+            Assert.That(TrackTourMath.FormatCopySnippet(coord, 0), Is.EqualTo("s: 123.5f, offset: -4.5f, height: 2.3f /* shortcut#0 */"));
+        }
+
+        [Test]
+        public void SegmentStepping_EmptyDefinition_ThrowsArgumentException()
+        {
+            TrackDefinition empty = ScriptableObject.CreateInstance<TrackDefinition>();
+            try
+            {
+                var so = new UnityEditor.SerializedObject(empty);
+                so.FindProperty("segments").ClearArray();
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Error, "TrackDefinition: a circuit needs at least two segments.");
+                so.ApplyModifiedPropertiesWithoutUndo();
+
+                Assert.Throws<ArgumentException>(() => TrackTourMath.SegmentIndexAt(empty, 0d));
+                Assert.Throws<ArgumentException>(() => TrackTourMath.AdjacentSegmentS(empty, 0d, 1));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(empty);
+            }
         }
 
         private static readonly System.Collections.Generic.IEqualityComparer<Vector3> Vector3Comparer =
