@@ -21,9 +21,14 @@
   - 회귀: `dev` 최근 병합 40개(`git log --first-parent --merges -40`)마다 `<m>^1...<m>^2` 로 고치기 전·후 도구 출력을 비교 — 다른 것 3개(`54c27f3`·`2e987f8` 의도한 축소, `304259a` 보고 줄번호만), 37개 동일.
   - `Test-WholeMemberDeletion` 가짜 입력 8종: 헬퍼 메서드 통째·필드 = 참, 본문 한 줄·`[UnitySetUp]`·`[OneTimeTearDown]`·반쪽 메서드·닫는 괄호와 다음 멤버 시작·12칸 중첩 멤버 = 거짓.
   - Unity 실행 없음(도구 출력만 바뀐다).
+- **리뷰** (Codex `adversarial-review --base dev`, 커밋 `cb9be52`, **`CLAUDE_PLUGIN_DATA` 를 뺀 채 실행** — Antigravity 와 같은 조건에서 돌았고 기록이 `%TEMP%/codex-companion/ProtoHarness-…` 에 생겼다): `needs-attention`, high 2 · medium 1.
+  - [high] 여러 줄 verbatim 문자열 안의 `// …` 줄을 바꾸면 주석만 바뀐 것으로 본다 → 반영: 그 파일의 어느 판(전·후)에든 `@"`·`"""` 가 있으면 주석 판정·지운 빈 줄/`//` 줄 무시·멤버 통째 삭제를 모두 쓰지 않는다(`Test-HasMultiLineString`, 지금 스크립트 5파일).
+  - [high] `[NUnit.Framework.SetUpAttribute]` 표기와 hunk 바로 위에 남는 특성을 놓친다 → 반영: 지운 줄에 `SetUp`·`TearDown` 이 어디든 있으면, 생성자·정적 생성자·종료자면, hunk 바로 위 줄이 특성이면 거부. 가짜 입력 12종(전 8종 + 한정 표기·생성자·정적 생성자·위에 남는 특성)으로 확인, 병합 40개 비교는 반영 전과 같다(다른 3개).
+  - [medium] 로비 규칙이 `LobbyLapSetup`(직렬화 `tracks` 를 이름으로 읽음, `ChainRushFlowTests.cs:2903-2908`)을 부르는 `Race_FinishFromTheLobby_…`(`:978`)·Lap(`:1491`)을 빼먹는다 → **반영 안 함**: 같은 헬퍼를 이미 고르는 `Lobby_TrackChoices_AreChosenWithTheirSavedSetup`(`:1283`)이 부르므로 필드 이름 계약이 깨지면 그 테스트가 실패한다. 나머지 호출자는 같은 계약의 반복이거나 Lap(`VERIFICATION.md` §4-4 Lap 기준: 맵 구조·주행 변경 때만)이고, 고치기 전 규칙도 고르지 않았다.
+  - 반영 커밋은 다시 리뷰하지 않았다(§7-5 "다시 부르는 것은 지시가 있을 때만").
 - **버린 대안**: 지운 헬퍼가 있어도 클래스 전체 유지(오늘 109건의 원인이라 버림). `/* */` 주석 판정(문자열·코드와 구분하려면 파서가 필요해 버림). EditMode 도 좁히기(4.5 s 라 이득 없음).
 - **남은 것 (찾았지만 이번에 안 한 것)**: 최근 병합 40개에서 테스트 파일이 클래스 전체로 넓어진 11건 중 다수가 ⓐ 새 헬퍼·필드·`using` 을 **더하기만** 한 경우(`2e987f8`·`149317e`·`fe0d0b3`·`85f79f7`·`a26884a`) ⓑ 공용 헬퍼를 고친 경우(`304259a`·`7e11985` — 그 헬퍼를 부르는 테스트만 고를 수 있다) ⓒ `[Explicit]` 벤치 전용 필드·헬퍼(`ChainRushRaceFieldTests` 29건 중 실행 8건). 별도 합의.
-- **구현**: `구현: claude`. 하네스 파일(`docs/RULES/`) 변경이라 병합 전 Codex `adversarial-review` 와 사용자 승인.
+- **구현**: `구현: claude`, `검토: codex`. 하네스 파일(`docs/RULES/`) 변경 — 사용자 승인 "커밋 리뷰 병합해"·"문제없다면 커밋 병합 푸시해줘"(2026-12-09).
 
 ## 2026-12-09 · 타이틀 러너 프리뷰 제거 — 마지막 러너 색만 (`feature/ui-title-colors-only`)
 

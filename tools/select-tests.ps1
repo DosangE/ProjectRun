@@ -165,6 +165,12 @@ function Test-OnlyPaintChange([string]$path) {
     return $hunks -gt 0
 }
 
+# A // line or a blank line inside a multi-line verbatim or raw string is part of a value, and a zero-context diff
+# cannot tell it from a comment (Codex review 2026-12-09). Files that have such strings get none of the shortcuts.
+function Test-HasMultiLineString([string[]]$lines) {
+    return @($lines | Where-Object { $_ -match '@"|"""' }).Count -gt 0
+}
+
 # A .cs change whose every added and removed line is blank or starts with // runs no test: the compile still checks
 # it (user 2026-12-09). Code with a trailing comment and /* */ blocks are not recognised and go through the table.
 function Test-CommentOnlyChange([string]$path) {
@@ -181,6 +187,9 @@ function Test-CommentOnlyChange([string]$path) {
         }
         $diff = @(Invoke-GitLines $diffArgs)
         if ($diff.Count -eq 0 -or $diff -match '^(new file mode|deleted file mode|Binary files)') { return $false }
+        $newLines = if ($Range -ne '') { @(Invoke-GitLines @('show', "$right`:$path")) }
+                    else { @(Get-Content -LiteralPath (Join-Path $root $path) -Encoding UTF8) }
+        if ((Test-HasMultiLineString $newLines) -or (Test-HasMultiLineString @(Invoke-GitLines @('show', "$base`:$path")))) { return $false }
         $changedLines = 0
         foreach ($line in $diff) {
             if ($line -match '^(\+\+\+|---) ') { continue }
@@ -223,15 +232,23 @@ function Get-TestMethods([string[]]$lines) {
     }
 }
 
-# A pure deletion of whole class members (8-space members, braces balanced, no set-up/tear-down) changes nothing that
-# still compiles: whatever used them would no longer build (user 2026-12-09). Anything else is not recognised.
+# A pure deletion of whole class members (8-space members, braces balanced) changes nothing that still compiles:
+# whatever used them would no longer build (user 2026-12-09). Not recognised (Codex review 2026-12-09): anything
+# naming SetUp/TearDown in any spelling, constructors and finalizers (they run without being called), and a hunk right
+# under an attribute that stays (it would now sit on the next member).
 function Test-WholeMemberDeletion([string[]]$oldLines, [int]$from, [int]$to) {
+    for ($n = $from - 1; $n -ge 1; $n--) {
+        if ([string]::IsNullOrWhiteSpace($oldLines[$n - 1])) { continue }
+        if ($oldLines[$n - 1] -match '^\s*\[') { return $false }
+        break
+    }
     $depth = 0; $firstCode = $null; $lastCode = $null
     for ($n = $from; $n -le $to; $n++) {
         $line = $oldLines[$n - 1]
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         if ($line -notmatch '^        ') { return $false }
-        if ($line -match '\[(Unity)?(OneTime)?(SetUp|TearDown)\b') { return $false }
+        if ($line -match 'SetUp|TearDown') { return $false }
+        if ($line -match '^        (?:(?:public|private|protected|internal|static|extern)\s+)*~?\w+\s*\(') { return $false }
         if ($null -eq $firstCode -and $line -notmatch '^        //') { $firstCode = $line }
         $lastCode = $line
         $depth += ([regex]::Matches($line, '\{')).Count - ([regex]::Matches($line, '\}')).Count
@@ -284,6 +301,7 @@ function Get-OwnTestSelection([string]$path) {
         if ($methods.Count -eq 0 -or $oldMethods.Count -eq 0) { return $fallback }
         $picked = New-Object System.Collections.Generic.List[string]
         $removedCount = 0
+        $shortcuts = -not ((Test-HasMultiLineString $lines) -or (Test-HasMultiLineString $oldLines))
         foreach ($hunk in $hunks) {
             $first = [Math]::Max(1, $hunk.Start)
             $last = $first + [Math]::Max(1, $hunk.Count) - 1
@@ -294,7 +312,7 @@ function Get-OwnTestSelection([string]$path) {
             $removedCount += @($oldMethods | Where-Object {
                 $methods.Name -notcontains $_.Name -and $_.Start -ge $hunk.OldStart -and $_.Start -le $hunkOldEnd
             }).Count
-            if ($hunk.Count -eq 0 -and (Test-WholeMemberDeletion $oldLines $hunk.OldStart $hunkOldEnd)) {
+            if ($shortcuts -and $hunk.Count -eq 0 -and (Test-WholeMemberDeletion $oldLines $hunk.OldStart $hunkOldEnd)) {
                 $removedCount++
                 continue
             }
@@ -307,7 +325,7 @@ function Get-OwnTestSelection([string]$path) {
                     continue
                 }
                 $oldText = $oldLines[$oldLine - 1].Trim()
-                if ($oldText -eq '' -or $oldText.StartsWith('//')) { continue }
+                if ($shortcuts -and ($oldText -eq '' -or $oldText.StartsWith('//'))) { continue }
                 $fallback.Why = "메서드 밖이 바뀌어 클래스 전체: $first (삭제 전 $oldLine)"
                 return $fallback
             }
