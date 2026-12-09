@@ -24,7 +24,8 @@
   - [medium, Codex] 저장하지 않은 새 기록에도 결과 화면이 "새 기록! 고스트로 저장했습니다." (`ChainRushHud.cs` 가 `LastFinish.IsNewBest` 만 봄) → `KeepRecord=false` 면 "새 기록! (Quick Start — 저장하지 않음)", 테스트용 `ChainRushHud.FinishLine` 공개.
   - [제안] `LogError` 에 `this`, 원래 시작 씬이 사라졌으면 `LogError`, 테스트 이름을 실제 단언에 맞춤(`…KeepsTheSavedRunner`), 무저장 완주 테스트에 느린 기존 기록을 넣어 비교값·보존·결과 문구 단언, `RaceSetup_KeepRecord_DefaultsOnAndCarriesThroughOpponents`(`WithOpponents`·`ForOpponent` 보존) 추가.
   - 안 한 것: `LaunchDirect` 의 비활성·이탈 중 가드 테스트(Codex 제안), Play 진입 거절의 자동 테스트(에디터 상태 변경). 반영 커밋은 다시 리뷰하지 않았다(§7-5).
-- **남은 것**: 창 수동 확인(시작 → 레이스 진입, Play 종료 뒤 시작 씬 설정 복원, 도메인 리로드 뒤 요청 유지, 컴파일 에러 상태에서 시작 → 되돌림 경고) — 병합 시점 미확인. `EnteredPlayMode` 가 첫 씬 `Awake` 뒤라는 가정은 Unity 소스로 확인 못 함(어긋나면 `LaunchDirect` 가 `InvalidOperationException`).
+- **사용자 확인**: 2026-12-09 병합(`d729595`) 뒤 창을 직접 써 보고 "정상작동된다."
+- **남은 것**: 컴파일 에러 상태에서 시작 → 되돌림 경고 경로는 따로 확인하지 않았다(사용자 확인은 정상 경로). `EnteredPlayMode` 가 첫 씬 `Awake` 뒤라는 가정은 Unity 소스로 확인 못 함(어긋나면 `LaunchDirect` 가 `InvalidOperationException`).
 - **구현**: `구현: claude`, `검토: codex`(`unity-reviewer` 는 같은 계열이라 체크리스트 보조).
 
 ## 2026-12-09 · 테스트 범위 2차 — 테스트 메서드 인식 보강만 (`fix/select-tests-helpers`)
