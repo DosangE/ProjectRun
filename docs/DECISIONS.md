@@ -19,9 +19,12 @@
   - 가짜 입력 14종(`Get-TestMethods` 만 떼어 실행): 한 줄·여러 줄 시그니처·첫 줄 안 `)`·`[TestCase]` 여러 줄·`[TestCaseSource]`·특성 뒤 `//`·앞 `//` = 인식, `[UnitySetUp]`+`//`·주석 처리된 `// [Test]`·매개변수 줄 `{ }`·닫히지 않음·8칸 매개변수·식 본문·특성 뒤 빈 줄 = 불인식. 새 판 14/14, 고치기 전 판은 새 형태 5종에서 불인식.
   - 회귀: `dev` 최근 병합 40개(`git log --first-parent --merges -40`)마다 `<m>^1...<m>^2` 로 고치기 전·후 전체 출력 비교 — 다른 것은 `22b5395` 의 `ChainRushFlowTests.cs` 줄 하나(클래스 전체 → `Race_EveryLobbyTrack_LightsTheRaceWithItsLooksOwnLight`). 그 병합의 최종 `PlayMode: 클래스 4개` 는 그대로다(같은 병합의 다른 파일이 `ChainRushFlowTests` 클래스를 고른다).
   - 인자 없이 실행(현재 브랜치) 정상. Unity 실행 없음(도구 출력만 바뀐다).
+- **리뷰** (Codex `adversarial-review --base dev`, 커밋 `a132873`): `needs-attention`, medium 1.
+  - [medium] 특성 판정이 문자열 안을 구분하지 않아 `[Description("…, TestCase(1)")]` 뒤의 두 줄 시그니처 헬퍼를 테스트로 보고, 그 헬퍼만 바꾸면 헬퍼 이름만 골라 실제 테스트를 놓친다 → 반영: `Test-TestAttribute` 가 문자열·괄호 인수를 지운 뒤 최상위 특성 이름(`NUnit.Framework.` 접두·`Attribute` 꼬리 허용)만 본다. 따옴표가 남으면(문자 리터럴 등) 테스트로 보지 않는다(→ 클래스 전체). 가짜 입력 21종(위 14종 + Codex 재현·`Category("a, Test]")`·한정 표기·`TestAttribute`·이스케이프 따옴표·문자 리터럴·`TestFixtureSource`) 21/21, 현재 파일 미인식은 식 본문 3건 그대로, 병합 40개 비교는 반영 전과 같다(`22b5395` 한 줄).
+  - 반영 커밋은 다시 리뷰하지 않았다(§7-5 "다시 부르는 것은 지시가 있을 때만").
 - **버린 대안**: 헬퍼 추적(ⓐ 추가만 한 멤버 생략·ⓑ 고친 private 헬퍼의 호출 테스트만) — 40개 중 이득 2~4건인데, Antigravity 가 찾은 반례(인식 못 한 새 테스트를 "새 멤버" 로 삼켜 0건 선택, SetUp/TearDown 경유, `(` 없는 초기화식 부작용, `partial`·`override`, 한 줄 다중 필드, 이름 바꿈 뒤 오버로드 재바인딩, 문자열 안 `{`)가 많아 보류. `[Explicit]` 분리 — 실데이터 이득 0(TearDown 경로), `groupNames` 로 개별 `[Explicit]` 메서드를 넘길 때 실행 여부 확인 못 함.
 - **남은 것**: 헬퍼 추적은 위 반례를 막는 단일 전이 추적 설계(Antigravity 권고: 이름이 테스트·private 헬퍼 밖에서 한 번이라도 나오면 클래스 전체)로 별도 합의. 식 본문 테스트 인식.
-- **구현**: `구현: claude`. 판단 보조 Antigravity(Gemini, `agy-run -Role ask`, RunId `select-tests-wide-judge`, `VERDICT: NEEDS_FIX` — 계획을 ①만으로 줄인 근거).
+- **구현**: `구현: claude`, `검토: codex`. 사용자 "커밋병합하고 문제없다면 푸시까지"(2026-12-09). 판단 보조 Antigravity(Gemini, `agy-run -Role ask`, RunId `select-tests-wide-judge`, `VERDICT: NEEDS_FIX` — 계획을 ①만으로 줄인 근거).
 
 ## 2026-12-09 · 테스트 범위 다시 좁히기 · Antigravity 메인도 반박 리뷰 (`fix/select-tests-narrow-and-agy-review`)
 

@@ -205,6 +205,16 @@ function Test-CommentOnlyChange([string]$path) {
     }
 }
 
+# Only top-level attribute names count: strings and arguments are dropped first, so [Description("…, TestCase(1)")]
+# is not a test (Codex review 2026-12-09). A quote that is left over (char literal, odd escape) makes it no test,
+# which leaves the change to the whole class.
+function Test-TestAttribute([string]$line) {
+    $a = $line -replace '"(?:[^"\\]|\\.)*"', ''
+    if ($a.Contains('"') -or $a.Contains("'")) { return $false }
+    while ($a -match '\([^()]*\)') { $a = $a -replace '\([^()]*\)', '' }
+    return $a -match '(?:\[|,)\s*(?:NUnit\.Framework\.)?(?:Test|UnityTest|TestCase|TestCaseSource)(?:Attribute)?\s*(?:,|\])'
+}
+
 # 프로젝트의 8칸 멤버 들여쓰기를 따른다. 해석 못 한 형태는 범위를 만들지 않는다.
 # Also read (user 2026-12-09, Antigravity review): [TestCase] attributes, // lines between the attributes and the
 # signature, and a signature whose parameters run on over 12-space lines up to the closing ")" (22b5395 missed a new
@@ -216,7 +226,7 @@ function Get-TestMethods([string[]]$lines) {
         $start = $i
         $isTest = $false
         while ($i -lt $lines.Count -and ($lines[$i] -match '^        \[.+\]\s*$' -or $lines[$i] -match '^        //')) {
-            if ($lines[$i] -match '^        \[' -and $lines[$i] -match '(?:\[|,\s*)(?:Test|UnityTest|TestCase|TestCaseSource)\s*(?:\(|,|\])') { $isTest = $true }
+            if ($lines[$i] -match '^        \[' -and (Test-TestAttribute $lines[$i])) { $isTest = $true }
             $i++
         }
         if (-not $isTest -or $i -ge $lines.Count) { continue }
