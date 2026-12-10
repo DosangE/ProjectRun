@@ -83,6 +83,9 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Track/(TrackFrame|TrackCoord)\.cs$'; All = $true; LapTracks = @('*'); Why = 'RunnerMotor·GrappleController 가 쓰는 트랙 좌표계' }
     @{ Pattern = '^' + $runtime + 'Track/LapCounter\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushFlowTests', 'ChainRushBotRaceTests') + $net; LapTracks = @('*'); Why = '서킷 랩 카운터 (RaceOrder·SimSnapshotCodec·ChainRushFlowTests·ChainRushBotRaceTests 가 쓴다)' }
     @{ Pattern = '^' + $runtime + 'Track/TrackDefinition\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushFlowTests') + $net; LapTracks = @('*'); Why = '서킷 정의 (RaceOrder·SimSnapshotCodec·ChainRushFlowTests 가 쓴다)' }
+    # Circuit Maker core (docs/PROPOSAL_CIRCUIT_MAKER.md 2-1/2-2/2-4). Only TrackDefinition.FromData/TryFromData/ToData and
+    # the maker's own files and tests use them; no race or sim code does (grep 2026-12-10). EditMode TrackMakerTests only.
+    @{ Pattern = '^' + $runtime + 'Track/(TrackData|TrackCodec|TrackHash|TrackClosureSolver|TrackReport)\.cs$'; Classes = @(); Fingerprint = $false; Why = '서킷 제작기 코어 (TrackDefinition.FromData·ToData 와 제작기만 쓴다, 시뮬 참조 없음, EditMode 만)' }
     @{ Pattern = '^' + $runtime + 'Track/TrackTourMath\.cs$';        Classes = @(); Fingerprint = $false; Why = 'Track Tour 에디터 전용 순수 계산 (시뮬 참조 없음, EditMode 만)' }
     @{ Pattern = '^' + $runtime + 'Track/';                         Classes = $course + @('ChainRushPresentationTests', 'ChainRushReplayTests'); LapTracks = @('*'); Why = '노면·트랙 조각' }
     @{ Pattern = '^' + $runtime + 'Race/CircuitRace\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushWorldTests', 'ChainRushControllerCostTests', 'ChainRushReplayTests', 'ChainRushRollbackTests', 'ChainRushFlowTests') + $net; LapTracks = @('*'); Why = '서킷 구성·랩·앵커' }

@@ -70,6 +70,10 @@ namespace ProtoHarness.ChainRush.Track
             public static Segment Kicker(float length, float endGrade, float launch, float endHalfWidth = 0f) => new Segment(length, 0f, 0f, endGrade, endHalfWidth, false, launch);
             public static Segment BoostStraight(float length, float boostAt, float endGrade = 0f, float endHalfWidth = 0f) => new Segment(length, 0f, 0f, endGrade, endHalfWidth, false, 0f, true, boostAt);
 
+            // The stored length field: a straight's length; an arc's is unused (Length follows from radius and degrees).
+            // TrackHash and TrackCodec read it so a track round-trips through JSON field for field.
+            public float RawLength => length;
+
             public bool IsArc => radius != 0f;
             public bool IsGap => gap;
             public float Radius => radius;
@@ -323,6 +327,70 @@ namespace ProtoHarness.ChainRush.Track
             if (course.TryValidate(out string error)) return course;
             Destroy(course);
             throw new ArgumentException(error, nameof(pieces));
+        }
+
+        // An in-memory track from its text form (docs/PROPOSAL_CIRCUIT_MAKER.md 2-1), like Ring and OpenCourse: nothing
+        // is saved. Named runtimeName, or the record key of its id and content hash (TrackHash.CustomKey) so records and
+        // ghosts of an edited track never mix with the old one's. Throws when TryValidate rejects it, with its message.
+        public static TrackDefinition FromData(TrackData data, string runtimeName = null)
+        {
+            if (TryFromData(data, runtimeName, out TrackDefinition track, out string error)) return track;
+            throw new ArgumentException(error, nameof(data));
+        }
+
+        // FromData for a caller that reports a rejected track instead of stopping (TrackReport, the closure solver, the
+        // editor's validation panel): false with TryValidate's message, and nothing left behind. A missing list or an
+        // empty name is still a programming error and throws.
+        public static bool TryFromData(TrackData data, string runtimeName, out TrackDefinition track, out string error)
+        {
+            if (data == null) throw new ArgumentNullException(nameof(data));
+            if (data.Segments == null || data.Anchors == null || data.Poles == null || data.Shortcuts == null || data.Bays == null ||
+                data.OpenEdges == null || data.CheckpointFractions == null || data.StartSlots == null)
+                throw new ArgumentException("TrackDefinition: the track data is missing a list; read it with TrackCodec.ParseJson or start from TrackData.NewDraft.", nameof(data));
+            if (runtimeName != null && runtimeName.Length == 0) throw new ArgumentException("A runtime name cannot be empty.", nameof(runtimeName));
+            track = CreateInstance<TrackDefinition>();
+            track.name = runtimeName ?? TrackHash.CustomKey(data.Id, TrackHash.Compute(data));
+            track.segments = new List<Segment>(data.Segments);
+            track.anchors = new List<Anchor>(data.Anchors);
+            track.poles = new List<Pole>(data.Poles);
+            track.shortcuts = new List<Shortcut>(data.Shortcuts);
+            track.bays = new List<Bay>(data.Bays);
+            track.openEdges = new List<OpenEdge>(data.OpenEdges);
+            track.checkpointFractions = (float[])data.CheckpointFractions.Clone();
+            track.startSlots = (float[])data.StartSlots.Clone();
+            track.lapCount = data.LapCount;
+            track.openCourse = data.OpenCourse;
+            track.finishRunout = data.FinishRunout;
+            track.startRunway = data.StartRunway;
+            track.roadHalfWidth = data.RoadHalfWidth;
+            track.roadThickness = data.RoadThickness;
+            if (track.TryValidate(out error)) return true;
+            if (Application.isPlaying) Destroy(track);
+            else DestroyImmediate(track);
+            track = null;
+            return false;
+        }
+
+        // This track as text data, with the editor-side fields given here (not verified: a run must finish it first).
+        public TrackData ToData(string id, string title, string lookPreset = "")
+        {
+            TrackData data = TrackData.NewDraft(id, title);
+            data.LookPreset = lookPreset;
+            data.Segments = new List<Segment>(segments);
+            data.Anchors = new List<Anchor>(anchors);
+            data.Poles = new List<Pole>(poles);
+            data.Shortcuts = new List<Shortcut>(shortcuts);
+            data.Bays = new List<Bay>(bays);
+            data.OpenEdges = new List<OpenEdge>(openEdges);
+            data.CheckpointFractions = (float[])checkpointFractions.Clone();
+            data.StartSlots = (float[])startSlots.Clone();
+            data.LapCount = lapCount;
+            data.OpenCourse = openCourse;
+            data.FinishRunout = finishRunout;
+            data.StartRunway = startRunway;
+            data.RoadHalfWidth = roadHalfWidth;
+            data.RoadThickness = roadThickness;
+            return data;
         }
 
         public IReadOnlyList<Segment> Segments => segments;
