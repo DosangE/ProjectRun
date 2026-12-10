@@ -867,6 +867,25 @@ namespace ProtoHarness.Tests.EditMode
             Assert.That(gaps[0], Is.EqualTo((180d, 230d, true)));
         }
 
+        // Two bays on one side overlap even when their stretches are exactly the same (circuit maker 2-C: the check
+        // used to take an identical stretch for the bay itself and let a duplicate through).
+        [Test]
+        public void Bay_SameStretchTwiceOnOneSide_IsRejected()
+        {
+            SetField("bays", new List<TrackDefinition.Bay>
+            {
+                new TrackDefinition.Bay(180f, 230f, 6f, 20f, true),
+                new TrackDefinition.Bay(180f, 230f, 6f, 20f, true),
+            });
+            Assert.That(Error(), Does.Contain("bay 0").And.Contain("overlaps another bay on the same side"));
+            SetField("bays", new List<TrackDefinition.Bay>
+            {
+                new TrackDefinition.Bay(180f, 230f, 6f, 20f, true),
+                new TrackDefinition.Bay(180f, 230f, 6f, 20f, false),
+            });
+            Assert.That(definition.TryValidate(out string error), Is.True, "The same stretch on the other side is no overlap: " + error);
+        }
+
         [Test]
         public void TryValidate_BayOverACornerTooSharpOrOffTheLap_IsRejected()
         {

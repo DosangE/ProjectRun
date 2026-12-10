@@ -612,25 +612,27 @@ namespace ProtoHarness.ChainRush.Flow.Maker
         {
             GUILayout.Label($"다각형으로 만들기 (꼭짓점 {polyCorners.Count}개)", headerStyle);
             GUILayout.Label("꼭짓점 (x, z) 와 모서리 반지름을 정하고 적용하면 조각 전체가 그 다각형 루프로 바뀝니다. 봉·앵커 등 요소는 그대로 둡니다.", smallStyle);
+            // Every "삭제" in this window only marks a row; the row goes after its loop, so each pass draws the same
+            // controls its Layout pass counted (as the saved-file delete does, Codex 2-B).
+            int removeAt = -1;
             for (int i = 0; i < polyCorners.Count; i++)
             {
                 GUILayout.BeginVertical("box");
                 GUILayout.BeginHorizontal();
                 GUILayout.Label($"꼭짓점 #{i}", bodyStyle);
-                bool remove = GUILayout.Button("삭제", GUILayout.Width(54));
+                if (GUILayout.Button("삭제", GUILayout.Width(54))) removeAt = i;
                 GUILayout.EndHorizontal();
-                if (remove && polyCorners.Count <= 3)
-                {
-                    SetStatus("꼭짓점은 3개 이상이어야 합니다.", true);
-                    remove = false;
-                }
-                if (remove) { polyCorners.RemoveAt(i); polyRadii.RemoveAt(i); GUILayout.EndVertical(); break; }
                 float x = FloatStepper("x (m)", polyCorners[i].x, -1000f, 1000f, 10f);
                 float z = FloatStepper("z (m)", polyCorners[i].y, -1000f, 1000f, 10f);
                 float r = FloatStepper("반지름 (m)", polyRadii[i], TrackDefinition.MinRadius, 300f, 5f);
                 polyCorners[i] = new Vector2(x, z);
                 polyRadii[i] = r;
                 GUILayout.EndVertical();
+            }
+            if (removeAt >= 0)
+            {
+                if (polyCorners.Count <= 3) SetStatus("꼭짓점은 3개 이상이어야 합니다.", true);
+                else { polyCorners.RemoveAt(removeAt); polyRadii.RemoveAt(removeAt); }
             }
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("+ 꼭짓점 (마지막 뒤)", GUILayout.Height(26)))
@@ -829,13 +831,14 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 draft.Poles.Add(new TrackDefinition.Pole(defaultS, 0f, 15f));
                 MarkDirty();
             }
+            int removePole = -1;
             for (int i = 0; i < draft.Poles.Count; i++)
             {
                 TrackDefinition.Pole p = draft.Poles[i];
                 GUILayout.BeginVertical("box");
                 GUILayout.BeginHorizontal();
                 GUILayout.Label($"봉 #{i}", bodyStyle);
-                if (GUILayout.Button("삭제", GUILayout.Width(54))) { draft.Poles.RemoveAt(i); MarkDirty(); GUILayout.EndHorizontal(); GUILayout.EndVertical(); break; }
+                if (GUILayout.Button("삭제", GUILayout.Width(54))) removePole = i;
                 GUILayout.EndHorizontal();
                 float s = FloatStepper("S (m)", p.S, 0f, maxS, 5f);
                 float off = FloatStepper("오프셋 (m)", p.Offset, -20f, 20f, 1f);
@@ -847,6 +850,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 }
                 GUILayout.EndVertical();
             }
+            if (removePole >= 0) { draft.Poles.RemoveAt(removePole); MarkDirty(); }
 
             GUILayout.Space(10);
             GUILayout.Label($"그래플 앵커 ({draft.Anchors.Count} / {TrackReport.SceneAnchorPool})", headerStyle);
@@ -858,13 +862,14 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 draft.Anchors.Add(new TrackDefinition.Anchor(defaultS, 0f, 6f));
                 MarkDirty();
             }
+            int removeAnchor = -1;
             for (int i = 0; i < draft.Anchors.Count; i++)
             {
                 TrackDefinition.Anchor a = draft.Anchors[i];
                 GUILayout.BeginVertical("box");
                 GUILayout.BeginHorizontal();
                 GUILayout.Label($"앵커 #{i}", bodyStyle);
-                if (GUILayout.Button("삭제", GUILayout.Width(54))) { draft.Anchors.RemoveAt(i); MarkDirty(); GUILayout.EndHorizontal(); GUILayout.EndVertical(); break; }
+                if (GUILayout.Button("삭제", GUILayout.Width(54))) removeAnchor = i;
                 GUILayout.EndHorizontal();
                 float s = FloatStepper("S (m)", a.S, 0f, maxS, 5f);
                 float off = FloatStepper("오프셋 (m)", a.Offset, -20f, 20f, 1f);
@@ -876,6 +881,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 }
                 GUILayout.EndVertical();
             }
+            if (removeAnchor >= 0) { draft.Anchors.RemoveAt(removeAnchor); MarkDirty(); }
 
             GUILayout.Space(10);
             DrawShortcuts(maxS);
@@ -905,15 +911,15 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 }
                 else SetStatus("지름길 추가 실패: " + error, true);
             }
+            int removeAt = -1;
             for (int i = 0; i < draft.Shortcuts.Count; i++)
             {
                 TrackDefinition.Shortcut c = draft.Shortcuts[i];
                 GUILayout.BeginVertical("box");
                 GUILayout.BeginHorizontal();
                 GUILayout.Label($"지름길 #{i} (길이 {c.Length:F0} m)", bodyStyle);
-                bool remove = GUILayout.Button("삭제", GUILayout.Width(54));
+                if (GUILayout.Button("삭제", GUILayout.Width(54))) removeAt = i;
                 GUILayout.EndHorizontal();
-                if (remove) { draft.Shortcuts.RemoveAt(i); MarkDirty(); GUILayout.EndVertical(); break; }
                 float from = FloatStepper("출발 S (m)", c.FromS, 0f, maxS, 5f);
                 float to = FloatStepper("도착 S (m)", c.ToS, 0f, maxS, 5f);
                 float radius = FloatStepper("반지름 (m)", c.Radius, TrackDefinition.MinShortcutRadius, 120f, 2f);
@@ -938,6 +944,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 }
                 GUILayout.EndVertical();
             }
+            if (removeAt >= 0) { draft.Shortcuts.RemoveAt(removeAt); MarkDirty(); }
         }
 
         // Dead-end widenings beside a flat straight (TrackDefinition.Bay). A straight deck (Bay.Highway) keeps its kind
@@ -958,15 +965,15 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                     MarkDirty();
                 }
             }
+            int removeAt = -1;
             for (int i = 0; i < draft.Bays.Count; i++)
             {
                 TrackDefinition.Bay b = draft.Bays[i];
                 GUILayout.BeginVertical("box");
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(b.StraightDeck ? $"베이 #{i} (고가 덱)" : $"베이 #{i}", bodyStyle);
-                bool remove = GUILayout.Button("삭제", GUILayout.Width(54));
+                if (GUILayout.Button("삭제", GUILayout.Width(54))) removeAt = i;
                 GUILayout.EndHorizontal();
-                if (remove) { draft.Bays.RemoveAt(i); MarkDirty(); GUILayout.EndVertical(); break; }
                 float from = FloatStepper("시작 S (m)", b.FromS, 0f, maxS, 5f);
                 float to = FloatStepper("끝 S (m)", b.ToS, 0f, maxS, 5f);
                 float width = FloatStepper("확장 폭 (m)", b.Width, TrackDefinition.MinHalfWidth, 2f * TrackDefinition.MaxHalfWidth, 1f);
@@ -993,6 +1000,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 }
                 GUILayout.EndVertical();
             }
+            if (removeAt >= 0) { draft.Bays.RemoveAt(removeAt); MarkDirty(); }
         }
 
         // Road edges without a guard (TrackDefinition.OpenEdge).
@@ -1005,15 +1013,15 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 draft.OpenEdges.Add(new TrackDefinition.OpenEdge(segFrom, Mathf.Max(segFrom + 1f, segTo), false));
                 MarkDirty();
             }
+            int removeAt = -1;
             for (int i = 0; i < draft.OpenEdges.Count; i++)
             {
                 TrackDefinition.OpenEdge e = draft.OpenEdges[i];
                 GUILayout.BeginVertical("box");
                 GUILayout.BeginHorizontal();
                 GUILayout.Label($"열린 가장자리 #{i}", bodyStyle);
-                bool remove = GUILayout.Button("삭제", GUILayout.Width(54));
+                if (GUILayout.Button("삭제", GUILayout.Width(54))) removeAt = i;
                 GUILayout.EndHorizontal();
-                if (remove) { draft.OpenEdges.RemoveAt(i); MarkDirty(); GUILayout.EndVertical(); break; }
                 float from = FloatStepper("시작 S (m)", e.FromS, 0f, maxS, 5f);
                 float to = FloatStepper("끝 S (m)", e.ToS, 0f, maxS, 5f);
                 bool left = GUILayout.Toggle(e.Left, " 왼쪽 가장자리");
@@ -1024,6 +1032,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 }
                 GUILayout.EndVertical();
             }
+            if (removeAt >= 0) { draft.OpenEdges.RemoveAt(removeAt); MarkDirty(); }
         }
 
         private float SelectedSegmentStartS() =>
