@@ -248,16 +248,19 @@ namespace ProtoHarness.Editor.ChainRush
             using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button(new GUIContent("새 초안", "직선 하나짜리 새 트랙으로 시작합니다")) &&
-                    (data == null || EditorUtility.DisplayDialog("Circuit Maker", "지금 초안을 버리고 새로 시작할까요? (저장하지 않은 변경은 사라집니다)", "새로 시작", "취소")))
+                if (GUILayout.Button(new GUIContent("새 초안", "직선 하나짜리 새 트랙으로 시작합니다")) && MayDiscard("새로 시작"))
                     Replace(TrackData.NewDraft("my-track", "MY TRACK"), "");
-                if (GUILayout.Button(new GUIContent("JSON 열기", "트랙 JSON(초안 포함)을 엽니다"))) OpenJson();
-                if (GUILayout.Button(new GUIContent("트랙 에셋 열기", "TrackDefinition 에셋을 사본으로 엽니다"))) OpenAsset();
+                if (GUILayout.Button(new GUIContent("JSON 열기", "트랙 JSON(초안 포함)을 엽니다")) && MayDiscard("열기")) OpenJson();
+                if (GUILayout.Button(new GUIContent("트랙 에셋 열기", "TrackDefinition 에셋을 사본으로 엽니다")) && MayDiscard("열기")) OpenAsset();
                 if (GUILayout.Button(new GUIContent("씬 뷰 맞추기", "씬 뷰를 트랙 전체에 맞춥니다"), GUILayout.Width(80f))) CircuitScenePreview.Frame();
             }
             string source = SessionState.GetString(SourceKey, "");
             EditorGUILayout.LabelField("출처: " + (source.Length == 0 ? "(새 초안)" : source), EditorStyles.miniLabel);
         }
+
+        // The draft has one slot, so anything that replaces it asks first (Codex review 2026-12-10).
+        private bool MayDiscard(string action) =>
+            data == null || EditorUtility.DisplayDialog("Circuit Maker", "지금 초안을 바꿉니다. 저장하지 않은 변경은 사라집니다. 계속할까요?", action, "취소");
 
         private void TrackFields()
         {
@@ -266,7 +269,12 @@ namespace ProtoHarness.Editor.ChainRush
             bool idOk = TrackData.IsValidId(idText);
             if (!idOk) EditorGUILayout.HelpBox("ID 는 영문·숫자·_·- 로 1~40자여야 합니다. 고칠 때까지 이전 ID 를 씁니다.", MessageType.Warning);
             string title = EditorGUILayout.TextField(new GUIContent("제목", "레이스 화면에 보이는 이름"), data.Title);
-            int look = EditorGUILayout.Popup(new GUIContent("모습 (Look)", "노면·벽·하늘·조명 프리셋. 장식 씬은 없습니다."), looks.IndexOf(data.LookPreset) + 1, lookLabels);
+            // A preset this project does not have (a typo, another folder) is kept as written, not turned into "none".
+            bool unknownLook = data.LookPreset.Length > 0 && !looks.Contains(data.LookPreset);
+            int shownLook = looks.IndexOf(data.LookPreset) + 1;
+            int look = EditorGUILayout.Popup(new GUIContent("모습 (Look)", "노면·벽·하늘·조명 프리셋. 장식 씬은 없습니다."), shownLook, lookLabels);
+            if (unknownLook)
+                EditorGUILayout.HelpBox($"모습 프리셋 '{data.LookPreset}' 을(를) {DataFolder} 에서 찾지 못했습니다. 그대로 두면 시주행은 씬 기본 모습으로 달리고, 봇 1랩 테스트(CustomTrackLapTests)는 실패합니다. 목록에서 고르면 바뀝니다.", MessageType.Warning);
             int laps = EditorGUILayout.IntSlider(new GUIContent("랩 수"), data.LapCount, 1, 20);
             bool open = EditorGUILayout.Toggle(new GUIContent("편도 코스", "끝이 출발선으로 돌아오지 않는 코스"), data.OpenCourse);
             float half = EditorGUILayout.Slider(new GUIContent("도로 반폭 (m)", "기본 도로 폭의 절반. 조각별 끝 반폭이 0 이면 이 값으로 돌아옵니다."), data.RoadHalfWidth, 3f, 12f);
@@ -281,7 +289,7 @@ namespace ProtoHarness.Editor.ChainRush
                 string typed = idText;
                 if (idOk) data.Id = idText;
                 data.Title = title;
-                data.LookPreset = look <= 0 ? "" : looks[look - 1];
+                if (look != shownLook) data.LookPreset = look <= 0 ? "" : looks[look - 1];
                 data.LapCount = laps;
                 data.OpenCourse = open;
                 data.RoadHalfWidth = half;
@@ -666,7 +674,7 @@ namespace ProtoHarness.Editor.ChainRush
             catch (Exception e) when (e is InvalidDataException || e is ArgumentException || e is IOException)
             {
                 Notify("JSON 을 열지 못했습니다: " + e.Message, MessageType.Error);
-                Debug.LogWarning("CircuitMakerWindow: could not open " + path + ": " + e.Message, this);
+                Debug.LogError("CircuitMakerWindow: could not open " + path + ": " + e.Message, this);
             }
         }
 
@@ -733,7 +741,13 @@ namespace ProtoHarness.Editor.ChainRush
             Notify("트랙 에셋을 저장했습니다: " + path + " (완주 검증 표시는 JSON 에만 남습니다)", MessageType.Info);
         }
 
-        private static bool IsBuiltIn(string path) => Array.IndexOf(BuiltIn, path) >= 0;
+        // Paths on Windows ignore case, and so does the asset lookup SaveTrack makes (Codex review 2026-12-10).
+        private static bool IsBuiltIn(string path)
+        {
+            foreach (string builtIn in BuiltIn)
+                if (string.Equals(builtIn, path, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
 
         private static string ProjectRelative(string path)
         {
@@ -767,6 +781,7 @@ namespace ProtoHarness.Editor.ChainRush
         private static bool driveBot;
         private static ChainRushGame driveGame;
         private static CircuitRace driveCircuit;
+        private static double nextLookup;
 
         [InitializeOnLoadMethod]
         private static void RegisterDrive()
@@ -832,6 +847,7 @@ namespace ProtoHarness.Editor.ChainRush
             driveTrack = track;
             driveGame = null;
             driveCircuit = null;
+            nextLookup = 0d;
             RaceLaunch.Request(new RaceSetup(track, data.Title, "", RaceMode.Single, SpeedClass.Fast, runner, look, keepRecord: false));
             SceneManager.LoadScene(RaceLaunch.RaceScene);
             EditorApplication.update -= WatchDrive;
@@ -848,7 +864,13 @@ namespace ProtoHarness.Editor.ChainRush
                 EditorApplication.update -= WatchDrive;
                 return;
             }
-            if (driveGame == null && !FindRace()) return;
+            if (driveGame == null)
+            {
+                // Looked up a few times a second, not every editor frame, while the race is not there yet.
+                if (EditorApplication.timeSinceStartup < nextLookup) return;
+                nextLookup = EditorApplication.timeSinceStartup + 0.25d;
+                if (!FindRace()) return;
+            }
             if (driveGame.HasFinished)
             {
                 Record("finished", driveCircuit.Laps.TotalTicks);

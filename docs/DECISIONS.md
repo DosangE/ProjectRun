@@ -10,6 +10,53 @@
 
 ---
 
+## 2026-12-10 · 서킷 제작기 1단계 — 트랙 JSON·자동 닫힘·창 없는 입구·제작기 창 (`feature/circuit-maker-phase1`)
+
+- **결정 (요청서 `docs/PROPOSAL_CIRCUIT_MAKER.md` 3절, 사용자 2026-12-09 "셋다 추천대로 ㄱㄱ", 단계마다 "진행"·"ㄱㄱ")**: 요청서 2-1~2-4 그대로 넷을 만들었다.
+  - 코어(`Runtime/ChainRush/Track/`): `TrackData`(JSON 형식 v1), `TrackCodec`(`JsonUtility`), `TrackHash`(SplitMix64), `TrackClosureSolver`(Dubins + 경사 하나·폭 선형), `TrackReport`(`키: 값` 보고·`launchReady`), `TrackDefinition.FromData/TryFromData/ToData`.
+  - 창 없는 입구: `CircuitMakerBatch.ValidateFolder()`, `[Explicit]` `CustomTrackLapTests`, `Data/CustomTracks/sample-loop.json`.
+  - `CircuitMakerWindow`·`CircuitScenePreview`(메뉴 `ProtoHarness/Chain Rush/Circuit Maker`).
+  - `EditorRaceLaunch`: Quick Start 의 시작 씬 바꿈·되돌림을 옮겨 두 창이 공유한다(Q4-a). SessionState 키는 `ProtoHarness.QuickStart.*` → `ProtoHarness.EditorRaceLaunch.*`.
+  - `ChainRushCircuitSceneBuilder.SaveTrack` 을 `internal` 로 열고 앵커·출발 슬롯·두께 선택 인자를 더했다. 기존 4개 메뉴는 넘기지 않아 동작이 같다.
+- **합의 문구 밖 변경 1건**: `RaceAssembler.cs:525,529` 의 주석·로그 "(Quick Start)" → "(an editor test drive)". 요청서 :178 은 이 파일을 범위에서 뺐는데, ②단계 보고에서 따로 물어 사용자 "ㄱㄱ"(2026-12-10) 로 바꿨다. 동작은 바뀌지 않았다. 결과 화면 문구는 요청서 :185 대로 "새 기록! (저장하지 않음)".
+- **`tools/select-tests.ps1` 경로 분할·지문 제외 근거** (`docs/RULES/VERIFICATION.md` §4-4):
+  - grep 2026-12-10: `TrackHash|TrackCodec|TrackReport|TrackData|TrackClosureSolver|EditorRaceLaunch|CircuitScenePreview|CircuitMakerWindow|CircuitMakerBatch`·`FromData(`·`TryFromData(`·`ToData(` 를 쓰는 파일은 그 자신들, `TrackDefinition.cs`, `QuickLaunchWindow.cs`, `TrackMakerTests.cs`, `CustomTrackLapTests.cs` 뿐이다.
+  - `CustomTracks` 를 읽는 파일은 `TrackReport.cs`(상수)·`CircuitMakerBatch.cs`·`CircuitMakerWindow.cs`·`CustomTrackLapTests.cs` 뿐이다.
+  - 그래서 코어 5개·Editor 4개·`Data/CustomTracks/`·`CustomTrackLapTests` 는 PlayMode 없음·지문 없음이다. `TrackDefinition.cs` 는 기존 규칙(서킷 정의 클래스들) 그대로다. unity-reviewer 가 같은 grep 을 따로 돌려 근거가 맞음을 확인했다.
+- **검증** (에디터 6000.3.25f1):
+  - ① 코어: EditMode `589/589` (`03:03:00Z`), 기존 5트랙 JSON 왕복 해시 비트 일치.
+  - ② 입구: `ValidateFolder` 원문 — 샘플 `status: ok`·`launchReady: yes`, 임시로 둔 틀린 JSON(틈 뒤 10 m) `status: draft`·`error: ... a gap needs at least 15 m of flat straight before (97.8 m) and after (10.0 m).` (임시 파일은 지움). `CustomTrackLapTests` sample-loop `1/1`(`03:10:37Z`, finished yes·fell no·2206 ticks 44.12 s·기록·고스트 없음).
+  - ③ 창: EditMode `589/589`(`03:24:15Z`). PlayMode 선택 10클래스 + 서킷 지문 `226건 Passed 205 Failed 0 Skipped 21`(`03:25:30Z`). Lap 은 요청서 3절 근거로 뺐다(`Circuit_*.asset`·주행 규칙 불변).
+  - 리뷰 반영 뒤: EditMode `590/590`(`04:05:05Z`, 새 테스트 `Report_VeryLongLap_SkipsTheCrossingCheckAndSaysSo` 포함). 이 테스트는 처음에 입력 탓으로 1회 실패했다(편도인데 3랩 → `an open course needs exactly one lap`). 입력만 1랩으로 고치고 기대값은 그대로 두었다. 반영은 `TrackReport`·창·EditMode 테스트뿐이라 선택기상 PlayMode 대상이 없어 PlayMode 는 다시 돌리지 않았다.
+- **사용자 확인 (2026-12-10, Editor.log 로 대조)**: 사용자 "확인했는데 다 된거 같은데?", "봇 1렙 검증 이후 종료 후 초안 저장 후 quickstart로 기존 서킷도 잘 들어가진다".
+  - 로그: 내장 SUMMIT DROP 사본 시주행 진입. 직접 만든 `my-track` 시주행 완주 34.28 s(1714 ticks) → `the draft is marked verified`. 봇 1랩 완주 17.40 s(870 ticks) → 검증 표시. 초안 JSON 저장 `Data/CustomTracks/my-track.json`. Quick Start → 로비 → 레이스 → `ChainRushTrackStadium` 진입.
+  - 결과 화면 문구, 씬 뷰 미리보기, 닫힘 제안은 로그를 남기지 않아 사용자 말로만 확인했다.
+- **리뷰** (커밋 `07e8d04`): `unity-reviewer`(Tier 1) 치명 0·중대 1·보통 2·제안 8. Codex `adversarial-review --base dev` `needs-attention` high 2·medium 1.
+  - 반영한 것:
+    - [high, Codex] 아주 긴 랩에서 교차 검사 O(n²)가 에디터를 멈춤 → 표본 6000개(12 km) 넘으면 건너뛰고 `warning: road crossings were not checked: ...` 로 알림, EditMode 테스트 추가.
+    - [high, Codex] JSON·에셋 열기가 초안을 확인 없이 덮음 → 새 초안과 같은 확인 창.
+    - [medium, Codex] 내장 트랙 판정이 대소문자 구분 → 대소문자 무시.
+    - [중대, reviewer] 프로젝트에 없는 `lookPreset` 이 다른 필드를 고칠 때 조용히 "" 로 바뀜 → 팝업을 바꿨을 때만 덮고, 없으면 경고 표시.
+    - [보통, reviewer] 경로 분할 근거를 DECISIONS 에 → 위 항목.
+    - [제안] JSON 열기 실패를 `LogError` 로 올림. 레이스 찾기를 0.25 s 마다로 줄임.
+  - 안 한 것 (제안, 다음 단계 후보):
+    - 원호 조각의 `length` 를 0 으로 강제할지 — 원호에 length 를 적은 JSON 은 해시가 다르고, 에셋으로 저장했다 다시 열면 해시가 바뀐다.
+    - `TrackClosureSolver.TryBuild` 를 public 으로 열어 미리보기의 같은 코드를 한 벌로.
+    - `TrackData.RequiredKeys` 를 `IReadOnlyList` 로.
+    - `ValidateFolder` 가 Console 에 직접 찍지 않음 — 메뉴만 찍고, RunCommand 는 반환값으로 읽는다. 요청서 :155 문구와 다르다.
+    - 문자열로 바꾸는 catch(`TrackReport`·솔버·미리보기, 오류 원문이 보고·화면으로 간다)를 §5 로 허용할지 규칙에 적기.
+    - Quick Start 키 이름 변경으로, 업데이트 순간 옛 키에 걸린 바꿈은 새 코드가 보지 못한다(일회성).
+  - 반영 커밋은 다시 리뷰하지 않았다(§7-5).
+- **남은 것**:
+  - 2단계(인게임 제작기·로비 동적 목록·`persistentDataPath/Tracks/`).
+  - 다각형 마법사(`TryFromPolygon`)의 창 버튼.
+  - `Shortcut`·`Bay`·`OpenEdge` 편집 UI.
+  - 도메인 리로드를 끈 설정에서의 시주행.
+  - 슬라이더(`IntSlider`·`Slider`)가 범위 밖 값을 조용히 자르는지(reviewer 확인 못 함).
+  - `JsonUtility` 가 타입이 틀린 값을 만났을 때의 동작(reviewer 확인 못 함).
+  - `EnteredPlayMode` 시점의 로비 `Start` 순서.
+- **구현**: `구현: claude`, `검토: codex`(`unity-reviewer` 는 같은 계열이라 체크리스트 보조).
+
 ## 2026-12-09 · Quick Start — 로비 데이터로 바로 출격, 기록·고스트는 기본 저장 안 함 (`feature/editor-quick-launch`)
 
 - **결정 (사용자 2026-12-09 합의 요청에 "a a ㄱㄱ")**: 메뉴 `ProtoHarness/Chain Rush/Quick Start` 창 (처음 이름 "빠른 출격 (Quick Launch)" 은 사용자 2026-12-09 "명칭이 이상하다" 로 바꿈)(`Editor/ChainRush/QuickLaunchWindow.cs`)에서 트랙·러너·속도·모드(싱글/봇전)·봇 난이도·시드를 골라 타이틀·로비 페이지 없이 출격한다.

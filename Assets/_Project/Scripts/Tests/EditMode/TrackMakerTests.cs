@@ -261,6 +261,21 @@ namespace ProtoHarness.Tests.EditMode
             Assert.That(Value(broken, "launchReady"), Is.EqualTo("no"));
         }
 
+        [Test]
+        public void Report_VeryLongLap_SkipsTheCrossingCheckAndSaysSo()
+        {
+            // 13 km of flat one-way road: valid, but past the pairwise crossing check's budget (Codex review 2026-12-10).
+            TrackData data = Draft(TrackDefinition.Segment.Straight(7000f), TrackDefinition.Segment.Straight(6000f));
+            data.OpenCourse = true;
+            data.LapCount = 1;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            string report = TrackReport.Describe(TrackCodec.ToJson(data));
+            watch.Stop();
+            Assert.That(Value(report, "status"), Is.EqualTo("ok"), report);
+            Assert.That(report, Does.Contain("warning: road crossings were not checked: a lap of 13000 m"));
+            Assert.That(watch.Elapsed.TotalSeconds, Is.LessThan(5d), "The report must not stall on a long lap.");
+        }
+
         [TestCase(4, true)]
         [TestCase(5, false)]
         public void Report_AnchorsBeyondTheScenePool_AreNotLaunchReady(int anchors, bool ready)

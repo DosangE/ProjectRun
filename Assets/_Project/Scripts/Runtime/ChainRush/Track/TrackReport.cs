@@ -24,6 +24,9 @@ namespace ProtoHarness.ChainRush.Track
         private const double SampleStep = 2d;
         private const float SameLevel = 4f;
         private const int MaxCrossings = 3;
+        // The crossing check compares every pair of samples; past this many (a 12 km lap) it is skipped and said so, so a
+        // length typo cannot stall the editor that re-checks on every edit (Codex review 2026-12-10).
+        private const int MaxCrossingSamples = 6000;
 
         public static string Describe(string json)
         {
@@ -170,6 +173,11 @@ namespace ProtoHarness.ChainRush.Track
             Centerline line = definition.BuildCenterline(Vector3.zero, 0f);
             double lap = definition.LapLength;
             int count = Math.Max(2, (int)(lap / SampleStep));
+            if (count > MaxCrossingSamples)
+            {
+                warnings.Add($"road crossings were not checked: a lap of {lap:F0} m is longer than the check covers ({MaxCrossingSamples * SampleStep:F0} m).");
+                return;
+            }
             var points = new Vector3[count];
             var widths = new float[count];
             var at = new double[count];
