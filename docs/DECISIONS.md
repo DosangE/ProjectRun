@@ -10,6 +10,38 @@
 
 ---
 
+## 2026-12-10 · 서킷 제작기 2-C — 지름길·베이·열린 가장자리 편집, 다각형 마법사, 제작기 안개 제거 (`feature/circuit-maker-2c`, `fix/maker-no-fog`)
+
+- **결정**:
+  - 2-B 사용자 플레이 확인(2026-12-10 "플레이확인했다")에서 나온 두 요청을 `fix/maker-no-fog` 로 고쳤다.
+    - 제작기의 안개 — 사용자 "제작기에선 없었으면 한다". 제작기에서는 `RenderSettings.fog` 를 끄고 카메라 farClip 을 max(씬 값, 3000 m, 트랙 반경×8)로 둔다(`TrackEditorPreview`). 하늘·조명과 시주행 레이스의 안개는 그대로다.
+    - 시주행 ESC "제작기로" 를 누르면 "로비로" 가 잠깐 보임. `ReturnToEditor` 가 `testDrive` 를 바로 끄지 않고, 제작기가 `TryTakeEditorEntry` 로 진입을 받을 때 끈다.
+  - 2-C(§3-2 요청, 사용자 "ㄱㄱ"):
+    - 요소 탭에 지름길·베이·열린 가장자리를 넣었다. 지름길은 "끝 자동 맞춤"(`TrackEditorOps.TryFitShortcut`)으로 도착 S·직선을 계산한다.
+    - 기본 탭에 다각형 마법사를 넣었다(`TryApplyPolygon` → 기존 `TrackClosureSolver.TryFromPolygon`).
+    - 조각 길이를 바꾸면 세 요소의 양 끝도 S 연동한다.
+    - 미리보기는 지름길을 보라, 베이를 파랑, 열린 가장자리를 빨강 선으로 그린다.
+  - 사용자 플레이 확인(2026-12-10): 2-C 기능은 "네 작업 에 대해서 다 확인은했다". 안개 수정은 그때 브랜치에 없었고, 병합한 뒤 "ㄱㄱ" 로 넘어갔다 — **병합본에서 안개·"제작기로" 표시를 화면으로 다시 확인했다는 말은 받지 못했다.**
+- **리뷰**: `unity-reviewer` 파견(Tier 2, `Flow/**` 462줄), Codex `adversarial-review --base dev`(대상 `bc5b2c9`, 노력: config 값).
+  - `unity-reviewer`: 치명·중대·보통 0, 제안 4.
+  - Codex: `needs-attention`, medium 4 — **모두 반영**(`abe9cb6`):
+    - 자동 맞춤이 높이 다른 도로에 성공함 → 후보마다 3D 끝 검사(0.5 m·1°, `TrackDefinition` 검증과 같은 한계)를 하고, 실패한 후보는 건너뛴다.
+    - 조각을 줄였다 되돌리면 범위가 뒤집힘 → `Shifted` 가 잘린 구간 안의 점을 새 끝으로 보낸다(순서 보존, 완전 복원은 아님).
+    - 같은 베이 두 번 추가 → `FindOverlappingBay` 로 추가·편집을 거부한다.
+    - 복귀 요청 뒤 결승이 초안을 검증할 수 있음 → `MarkTestDriveFinished` 가 `pendingEditor` 이면 거부한다.
+  - `unity-reviewer` 제안 반영: `TryFitShortcut` 인자 검사, 꼭짓점 3개 삭제 안내, 지름길 기본 반폭 `DraftHalfWidthAt`, `ApplyPolygon` private. 안 함: `SampleEdge`/`SampleEdges` 루프 합치기.
+  - 반영 커밋은 Codex 가 다시 리뷰하지 않았다.
+- **검증** (Unity `6000.3.25f1`, 모두 `tools/test-runs.ps1 -Record`):
+  - 수정 전 코드 + 새 단언: `TrackMakerPlayTests` `2/2 failed`(`06:30:23Z`, 안개·`IsTestDrive` 단언) → 수정 뒤 통과.
+  - 최종(`abe9cb6` 코드): EditMode `TrackEditorOpsTests` `16/16`(`09:10:20Z`), EditMode 전체 `618/618`(`09:10:45Z`), PlayMode `TrackMakerPlayTests + ChainRushFlowTests.Lobby_*` `30/30`(`09:11:29Z`). 지문·Lap 은 돌리지 않았다(시뮬 경로 불변, `select-tests` 판정).
+- **남은 것 / 확인 못 함**:
+  - `TrackDefinition.cs:722` 베이 겹침 검사가 끝이 같은 베이를 자기 자신으로 보고 건너뛴다. 검증 코드는 그대로 두었다(`Track/` 변경이라 범위 밖) — 제작기 밖에서 만든 JSON 은 여전히 중복 베이를 통과한다.
+  - `SceneManager.LoadScene` 실패 뒤 재시도 경로(실패를 돌려주지 않음).
+  - IMGUI 삭제 버튼 뒤 같은 패스의 레이아웃 오류 여부(실클릭 미확인).
+  - 병합본의 안개·"제작기로" 화면 재확인.
+  - 길이 되돌리기의 완전 복원.
+- **구현·검토**: `구현: claude`, `검토: codex`.
+
 ## 2026-12-10 · 서킷 제작기 2-B — 개발자 도구 전용 인게임 IMGUI 제작 모드 (`feature/circuit-maker-2b`)
 
 - **결정** (요청서 `docs/PROPOSAL_CIRCUIT_MAKER_2B.md`, 사용자 2026-12-10 A1~A4 추천안 + "ㄱㄱ", A5 "인게임 개발자 도구로 남기는 것으로 할까? 빌드 배포용 버전에는 빠지는 느낌으로" → "적용해줘"):
