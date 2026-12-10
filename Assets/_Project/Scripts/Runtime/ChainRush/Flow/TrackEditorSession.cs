@@ -57,6 +57,8 @@ namespace ProtoHarness.ChainRush.Flow
                 return false;
             }
             pendingEditor = false;
+            testDrive = false;
+            testDriveHash = "";
             ReleaseTestDriveTrack();
             currentDraft = draft;
             availableLooks = looks;
@@ -90,7 +92,9 @@ namespace ProtoHarness.ChainRush.Flow
         // Called by RaceAssembler.KeepFinish when a test drive finishes: marks the draft verified for its exact content hash.
         public static bool MarkTestDriveFinished()
         {
-            if (!testDrive || draft == null) return false;
+            // Once the return to the maker is requested, the drive is over: a finish after it verifies nothing, even
+            // though IsTestDrive stays on for the HUD until the maker takes the entry (Codex 2026-12-10).
+            if (!testDrive || pendingEditor || draft == null) return false;
             string currentHash = TrackHash.ToHex(TrackHash.Compute(draft));
             if (!string.Equals(currentHash, testDriveHash, StringComparison.Ordinal)) return false;
             draft.AuthorVerified = true;
@@ -99,11 +103,11 @@ namespace ProtoHarness.ChainRush.Flow
             return true;
         }
 
-        // Prepares the next load of ChainRushCircuit to re-open the maker with the current draft.
+        // Prepares the next load of ChainRushCircuit to re-open the maker with the current draft. The test drive stays
+        // on until the maker takes the entry (TryTakeEditorEntry): the race HUD draws again before the scene load
+        // lands and must keep saying "제작기로", not flash "로비로" (user 2026-12-10).
         public static void ReturnToEditor()
         {
-            testDrive = false;
-            testDriveHash = "";
             pendingEditor = true;
         }
 
