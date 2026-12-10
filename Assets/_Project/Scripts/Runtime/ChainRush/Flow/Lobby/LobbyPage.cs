@@ -63,6 +63,12 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         // What a locked row refuses with. A page that locks a row must say why.
         public virtual string LockedNotice =>
             throw new InvalidOperationException($"LobbyPage: the {Id} page locks a row but has no notice.");
+        // What this locked row refuses with: the page's notice unless its rows have reasons of their own (the track page).
+        public virtual string LockedNoticeAt(int row) => LockedNotice;
+        // The description panel's tag over a locked row.
+        public virtual string LockedTagAt(int row) => "LOCKED  ·  준비 중";
+        // Whether the row is drawn: all of them unless the page scrolls a window over a long list (the track page).
+        public virtual bool RowShown(int row) => true;
         // The description panel's small heading; empty for a page without the panel.
         public virtual string DescriptionTag => "";
         public virtual string Description(int row) => "";
