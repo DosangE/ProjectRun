@@ -8,7 +8,7 @@
 
 - **마일스톤**: **v0.7 (M5)**·**v0.7.1**(`main` 태그 끝, `git log --merges -1 main`). **v1.0 = PC 싱글 + 봇전(M5 까지), 하네스 실험 공동 주목적** — UI 는 IMGUI 유지, `Runtime/Net/` 은 컴파일만, 멀티(M7)·모바일·아이템전은 v1.0 밖(`DECISIONS.md` 2026-11-12 "방향 재설정"). 다음 태그 **v0.8 = M7 멀티 재개**(열 때 v1.0 범위 재확인, `docs/DESIGN.md` §5-1).
 - **완료 상태 요약** (상세·수치·검증은 `DECISIONS.md` 와 `HANDOFF-2026-11-30.md`): 봇전(MP1~MP2·난이도 3단계·드래프트·추월 1차·견인·가속 조향 상한), 러너 캐릭터 1~4단계, 건물 킷 v2(K8~K11)·5트랙 자기 조명·장식 보충(SUMMIT·FINGER·SKYWAY·PALM 1~2단계), 로비 B 팔레트·후속 ①~⑤·타이틀 러너 색(12-08 3D 프리뷰는 12-09 취소)·부스터/봉 표시, 하네스(Codex 계약·agy 편입·`agent-relay`·sparse worktree·`unity-reviewer` 4단·`select-tests` 보강·보안/서킷 제작기 1단계 요청서).
-- **보존 브랜치·스태시**: origin 현황은 `git fetch --prune` 뒤 git 으로 구한다(§9-2 ⓓ). 미병합 보존: origin `docs/mp2-contact-brief`, 로컬 `spike/mp1-isolated-worlds`(8인·프레임 재측정용). D:/PCUBE `stash@{0}` "MP2a 중복 구현"(불필요 시 삭제). 큰 작업 전 다른 PC 에 미푸시 작업이 있는지 사용자에게 묻는다.
+- **보존 브랜치·스태시**: origin 현황은 `git fetch --prune` 뒤 git 으로 구한다(§9-2 ⓓ). 미병합 보존: 로컬 `spike/mp1-isolated-worlds`(8인·프레임 재측정용). origin `docs/mp2-contact-brief` 는 2026-12-10 `git fetch --prune` 뒤 origin 에 없다(사용자: 다른 PC 에서 지운 것 같다). D:/PCUBE `stash@{0}` "MP2a 중복 구현"(불필요 시 삭제). 큰 작업 전 다른 PC 에 미푸시 작업이 있는지 사용자에게 묻는다.
 - **플레이 확인 대기** (`gameplay-designer` 가 이 절을 읽는다):
   - 2026-11-17 일괄 확인 뒤 미답: SUMMIT 지름길 표지판 화살표 방향 — 해당 작업 때 묻는다. (튜토리얼 그림 2건은 2026-12-02 U2a·U2b 로 답해 반영, `DECISIONS.md` 2026-12-02 "UI 시각 결함 1단계")
   - **2026-12-09 일괄 확인 끝** — 사용자 "사용자 확인에 대해서 다 확인했다. 문제 없었어." (그 직전 보고에서 묶어 물은 항목): 타이틀 마지막 러너 색·오른쪽 가운데, 봇전 Easy 체감 난이도, PALM 드래프트 바람 선·HUD 작은 글씨 그림자·튜토리얼 그림 8종/회전 그림/봉 표시/3D 준비 링·로비 초상 MipMap, Track Tour SceneView 직접 조작, Quick Start 두 항목(레이스 진입·Play 종료 뒤 원래 씬). 항목별 관찰 원문은 없다. 그 전 기록: Easy 새 프리셋·드래프트 추월 개선 "안 붙어다니고 추월도 잘하고 좋네"(`DECISIONS.md` 2026-12-09 "타이틀 러너 프리뷰 제거").
@@ -93,7 +93,7 @@
 - **씬 값 저장 (사용자 몫, 에디터)**: `ChainRushCircuit`·`ChainRushTestBench` 의 `turnSpeedLoss` 를 0.1 로 저장하면 `RunnerMotor.turnSpeedLossScale` 제거 가능. `slingTurnRate: 90` 은 다음 저장 때 정리.
 - **보류 결정**: 헤딩 범위 제한(계속 꺾으면 뒤로 돔 — `DECISIONS.md` T2a).
 - **단발 에러 (미확인)**: `TrackDefinition: pole 0: the offset -20 must be within the road (6.0 m there).` (2026-11-04 1건, 재현 안 됨).
-- **브랜치 삭제**: D:/PCUBE 로컬 병합 완료 브랜치는 그 PC 에서 `git fetch --prune` 뒤 `git branch --merged dev` 로 정리(`spike/mp1-isolated-worlds`·`docs/mp2-contact-brief` 보존).
+- **브랜치 삭제**: D:/PCUBE 로컬 병합 완료 브랜치는 그 PC 에서 `git fetch --prune` 뒤 `git branch --merged dev` 로 정리(`spike/mp1-isolated-worlds` 보존).
 
 ## 4. 작업 흐름 메모
 
