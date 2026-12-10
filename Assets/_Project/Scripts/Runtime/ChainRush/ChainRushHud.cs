@@ -110,7 +110,7 @@ namespace ProtoHarness.ChainRush
 
         // The title at the top left: the lobby's track name, or what the scene is when it was opened directly.
         public string Heading => FromLobby ? assembler.Setup.Title : game.IsCircuit ? "CIRCUIT" : "CHAIN RUSH";
-        // The result screen's line under FINISH. A new best says it was kept only when it was (Quick Start may keep none).
+        // The result screen's line under FINISH. A new best says it was kept only when it was (an editor test drive — Quick Start or the Circuit Maker — may keep none).
         public string FinishLine => FinishMessage(game.HasFinished && FromLobby && assembler.HasLastFinish);
 
         // The caption under the title outside bot races and the tutorial: a circuit's single race, or the test bench's
@@ -1339,7 +1339,7 @@ namespace ProtoHarness.ChainRush
         private string FinishMessage(bool compared)
         {
             if (!compared || !assembler.LastFinish.IsNewBest) return "결승선 도착. 다음 기록에 도전하세요.";
-            return assembler.Setup.KeepRecord ? "새 기록! 고스트로 저장했습니다." : "새 기록! (Quick Start — 저장하지 않음)";
+            return assembler.Setup.KeepRecord ? "새 기록! 고스트로 저장했습니다." : "새 기록! (저장하지 않음)";
         }
 
         private void DrawResult(float width, float height)

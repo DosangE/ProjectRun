@@ -1,0 +1,172 @@
+{
+    "formatVersion": 1,
+    "id": "sample-loop",
+    "title": "SAMPLE LOOP",
+    "lookPreset": "TrackLook_Stadium",
+    "authorVerified": false,
+    "verifiedHash": "",
+    "openCourse": false,
+    "lapCount": 3,
+    "roadHalfWidth": 6.0,
+    "roadThickness": 1.2000000476837159,
+    "finishRunout": 40.0,
+    "startRunway": 10.0,
+    "checkpointFractions": [
+        0.25,
+        0.5,
+        0.75
+    ],
+    "startSlots": [
+        0.0
+    ],
+    "segments": [
+        {
+            "length": 20.0,
+            "radius": 0.0,
+            "degrees": 0.0,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 6.0,
+            "radius": 0.0,
+            "degrees": 0.0,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": true,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 51.790626525878909,
+            "radius": 0.0,
+            "degrees": 0.0,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 0.0,
+            "radius": 30.0,
+            "degrees": 51.34019470214844,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 94.44876861572266,
+            "radius": 0.0,
+            "degrees": 0.0,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 0.0,
+            "radius": 30.0,
+            "degrees": 65.224853515625,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 96.42809295654297,
+            "radius": 0.0,
+            "degrees": 0.0,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 0.0,
+            "radius": 30.0,
+            "degrees": 63.43495178222656,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 171.458984375,
+            "radius": 0.0,
+            "degrees": 0.0,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 0.0,
+            "radius": 30.0,
+            "degrees": 90.0,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 160.0,
+            "radius": 0.0,
+            "degrees": 0.0,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 0.0,
+            "radius": 30.0,
+            "degrees": 90.0,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": false,
+            "boostAt": 0.0
+        },
+        {
+            "length": 77.7906265258789,
+            "radius": 0.0,
+            "degrees": 0.0,
+            "endGrade": 0.0,
+            "endHalfWidth": 0.0,
+            "gap": false,
+            "launch": 0.0,
+            "boostZone": true,
+            "boostAt": 38.89531326293945
+        }
+    ],
+    "anchors": [],
+    "poles": [],
+    "shortcuts": [],
+    "bays": [],
+    "openEdges": []
+}

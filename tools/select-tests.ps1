@@ -43,7 +43,7 @@ $course  = @('ChainRushCurveTests', 'ChainRushSlopeTests', 'ChainRushRoadTests',
 
 # 전체 실행에서만 도는 클래스, 이름으로 따로 돌리는 클래스. 표가 모든 클래스를 아는지 확인할 때 쓴다.
 $allOnly      = @('ChainRushTests')
-$explicitOnly = @('NetworkRaceTests', 'ChainRushProbeTests', 'BotLapBenchTests')
+$explicitOnly = @('NetworkRaceTests', 'ChainRushProbeTests', 'BotLapBenchTests', 'CustomTrackLapTests')
 
 # 위에서부터 처음 맞는 줄을 쓴다. All = 전체, Classes = 돌릴 클래스, Tests = 클래스 일부('클래스.이름접두사정규식'),
 # Fingerprint = $false 면 지문을 넣지 않는다, Note = 보고에 붙일 말.
@@ -65,8 +65,14 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Race/TrackLook\.cs$'; Tests = @('ChainRushFlowTests.Race_WithATrackLook', 'ChainRushFlowTests.Race_EveryLobbyTrack_LightsTheRaceWithItsLooksOwnLight(\(|$)', 'ChainRushFlowTests.Race_FingerLanesLook_', 'ChainRushFlowTests.Race_SkywayHighway_ClosesBothEndsAndJoinsRampsWithoutInteriorGuards(\(|$)'); Fingerprint = $false; Why = '도로·벽·차선 표현 (시뮬 참조 없음)' }
     @{ Pattern = '^' + $runtime + 'Race/CircuitScenery\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushRoadTests'); CheckPaint = $true; Why = '도로 깔기·가드 틈과 차선 칠을 diff로 구분' }
     @{ Pattern = '^(Packages|ProjectSettings)/';                    All = $true;  Why = '패키지·프로젝트 설정' }
+    # Custom track JSON (docs/PROPOSAL_CIRCUIT_MAKER.md Q5): read only by CircuitMakerBatch and the Explicit
+    # CustomTrackLapTests (TrackReport.CustomTracksFolder), never by the built-in tracks, lobby or race scenes.
+    @{ Pattern = '^Assets/_Project/Data/CustomTracks(/|$)'; Classes = @(); Fingerprint = $false; Why = '커스텀 트랙 JSON (제작기 폴더 검증·Explicit 봇 1랩만 읽는다, 내장 트랙·씬 무관)'; Note = '바뀐 트랙은 CustomTrackLapTests 를 이름으로 돌려 봇 1랩을 본다' }
     @{ Pattern = '^Assets/_Project/(Data|Scenes)/';                 All = $true;  Why = 'SO 값·씬은 시뮬에 들어간다' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/QuickLaunchWindow\.cs$'; Classes = @(); Fingerprint = $false; Why = 'Quick Start 에디터 창 (LobbyMenu.LaunchDirect 만 부른다, 시뮬 참조 없음)' }
+    @{ Pattern = '^' + $scripts + 'Editor/ChainRush/EditorRaceLaunch\.cs$'; Classes = @(); Fingerprint = $false; Why = 'Quick Start·제작기 공용 Play 진입·시작 씬 되돌림 (에디터 SessionState 만, 시뮬 참조 없음)'; Note = '바뀌면 사용자 Quick Start 1회와 제작기 시주행 1회로 확인한다' }
+    @{ Pattern = '^' + $scripts + 'Editor/ChainRush/(CircuitMakerWindow|CircuitScenePreview)\.cs$'; Classes = @(); Fingerprint = $false; Why = '서킷 제작기 창·씬 뷰 미리보기 (TrackReport·솔버·EditorRaceLaunch 만 부른다, 시뮬 참조 없음)'; Note = '바뀌면 사용자 제작기 시주행 1회로 확인한다' }
+    @{ Pattern = '^' + $scripts + 'Editor/ChainRush/CircuitMakerBatch\.cs$'; Classes = @(); Fingerprint = $false; Why = '커스텀 트랙 폴더 읽기 전용 검증 (TrackReport 만 부른다, 시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/TrackTourWindow\.cs$'; Classes = @(); Fingerprint = $false; Why = '읽기 전용 트랙 장식 둘러보기 에디터 창 (시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/';                        All = $true;  Why = '씬 빌더·테스트 메뉴' }
     @{ Pattern = '\.asmdef$';                                       All = $true;  Why = '어셈블리 정의' }
@@ -74,6 +80,7 @@ $rules = @(
     @{ Pattern = '^' + $scripts + 'Tests/EditMode/';                Classes = @(); Why = 'EditMode 만 (EditMode 전체는 늘 돈다)' }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/NetworkRaceTests\.cs$'; Classes = @(); Why = '네트워크 레이스'; Note = 'NetworkRaceTests 는 [Explicit] 이라 여기서 고르지 않는다. 플레이어 빌드 뒤 이름으로 따로 돌린다 (HANDOFF 1절)' }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/BotLapBenchTests\.cs$'; Classes = @(); Why = '봇 측정은 Explicit, 이름으로만 실행'; Fingerprint = $false }
+    @{ Pattern = '^' + $scripts + 'Tests/PlayMode/CustomTrackLapTests\.cs$'; Classes = @(); Why = '커스텀 트랙 봇 1랩은 Explicit, 이름으로만 실행'; Fingerprint = $false }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/TestLogsTests\.cs$'; Classes = @('TestLogsTests'); Why = 'TearDown 로그 검사 도우미 테스트'; Fingerprint = $false }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/(\w+)\.cs$';      Own = $true;  Why = '테스트 클래스 파일' }
     @{ Pattern = '^' + $scripts + 'Runtime/Net/';                   Classes = $net; Why = 'ProtoHarness.Net (다른 런타임·에디터 어셈블리가 참조하지 않는다)' }
@@ -83,6 +90,9 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Track/(TrackFrame|TrackCoord)\.cs$'; All = $true; LapTracks = @('*'); Why = 'RunnerMotor·GrappleController 가 쓰는 트랙 좌표계' }
     @{ Pattern = '^' + $runtime + 'Track/LapCounter\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushFlowTests', 'ChainRushBotRaceTests') + $net; LapTracks = @('*'); Why = '서킷 랩 카운터 (RaceOrder·SimSnapshotCodec·ChainRushFlowTests·ChainRushBotRaceTests 가 쓴다)' }
     @{ Pattern = '^' + $runtime + 'Track/TrackDefinition\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushFlowTests') + $net; LapTracks = @('*'); Why = '서킷 정의 (RaceOrder·SimSnapshotCodec·ChainRushFlowTests 가 쓴다)' }
+    # Circuit Maker core (docs/PROPOSAL_CIRCUIT_MAKER.md 2-1/2-2/2-4). Only TrackDefinition.FromData/TryFromData/ToData and
+    # the maker's own files and tests use them; no race or sim code does (grep 2026-12-10). EditMode TrackMakerTests only.
+    @{ Pattern = '^' + $runtime + 'Track/(TrackData|TrackCodec|TrackHash|TrackClosureSolver|TrackReport)\.cs$'; Classes = @(); Fingerprint = $false; Why = '서킷 제작기 코어 (TrackDefinition.FromData·ToData 와 제작기만 쓴다, 시뮬 참조 없음, EditMode 만)' }
     @{ Pattern = '^' + $runtime + 'Track/TrackTourMath\.cs$';        Classes = @(); Fingerprint = $false; Why = 'Track Tour 에디터 전용 순수 계산 (시뮬 참조 없음, EditMode 만)' }
     @{ Pattern = '^' + $runtime + 'Track/';                         Classes = $course + @('ChainRushPresentationTests', 'ChainRushReplayTests'); LapTracks = @('*'); Why = '노면·트랙 조각' }
     @{ Pattern = '^' + $runtime + 'Race/CircuitRace\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushWorldTests', 'ChainRushControllerCostTests', 'ChainRushReplayTests', 'ChainRushRollbackTests', 'ChainRushFlowTests') + $net; LapTracks = @('*'); Why = '서킷 구성·랩·앵커' }

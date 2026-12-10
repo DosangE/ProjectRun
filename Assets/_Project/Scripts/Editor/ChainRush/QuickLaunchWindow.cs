@@ -5,19 +5,17 @@ using ProtoHarness.ChainRush.Bots;
 using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Track;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace ProtoHarness.Editor.ChainRush
 {
     // Starts a race straight from the editor, skipping the title and the lobby's pages (DECISIONS 2026-12-09
-    // "Quick Start"). Play mode starts in the lobby scene so its own track and runner lists (title, environment scene,
-    // look) decide the race; once the lobby is awake, LobbyMenu.LaunchDirect races the chosen entry. The play mode
-    // start scene is put back as it was. Changes no scene, asset or project setting.
+    // "Quick Start"). Play mode starts in the lobby scene (EditorRaceLaunch) so its own track and runner lists (title,
+    // environment scene, look) decide the race; once the lobby is awake, LobbyMenu.LaunchDirect races the chosen entry.
+    // The play mode start scene is put back as it was. Changes no scene, asset or project setting.
     public sealed class QuickLaunchWindow : EditorWindow
     {
-        private const string LobbyScenePath = "Assets/_Project/Scenes/ChainRushLobby.unity";
+        private const string Launcher = "Quick Start";
         // Only the game's own data; test-made definitions and runners live elsewhere.
         private const string DataFolder = "Assets/_Project/Data";
 
@@ -36,12 +34,8 @@ namespace ProtoHarness.Editor.ChainRush
         [SerializeField] private int seed;
         [SerializeField] private bool keepRecord;
 
-        // The request and the swapped start scene live in SessionState, not in the window: they survive the domain reload
-        // of entering play mode and outlive the window, so closing it never strands the start scene on the lobby.
+        // The request lives in SessionState, not in the window: it survives the domain reload of entering play mode.
         private const string KeyPrefix = "ProtoHarness.QuickStart.";
-        private const string SwappedKey = KeyPrefix + "Swapped";
-        private const string PreviousKey = KeyPrefix + "PreviousStartScene";
-        private const string PendingKey = KeyPrefix + "Pending";
         private const string TrackKey = KeyPrefix + "Track";
         private const string RunnerKey = KeyPrefix + "Runner";
         private const string SpeedKey = KeyPrefix + "Speed";
@@ -49,11 +43,6 @@ namespace ProtoHarness.Editor.ChainRush
         private const string DifficultyKey = KeyPrefix + "Difficulty";
         private const string SeedKey = KeyPrefix + "Seed";
         private const string KeepRecordKey = KeyPrefix + "KeepRecord";
-        // How long a requested play mode may take to start leaving edit mode before the request counts as refused.
-        private const double EnterTimeout = 3d;
-
-        private static double requestedAt;
-        private static bool leavingEditMode;
 
         private readonly List<TrackDefinition> tracks = new List<TrackDefinition>();
         private readonly List<RunnerProfile> runners = new List<RunnerProfile>();
@@ -70,15 +59,9 @@ namespace ProtoHarness.Editor.ChainRush
 
         private void OnEnable() => RefreshLists();
 
-        // After every domain reload, window open or not. Outside play mode a swap still standing means play mode never
-        // came (a compile error refused it, then the fix reloaded the domain): undo it and drop the request, loudly.
+        // After every domain reload, window open or not: the launch must be known when play mode is entered.
         [InitializeOnLoadMethod]
-        private static void Register()
-        {
-            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
-            if (!EditorApplication.isPlayingOrWillChangePlaymode && (SessionState.GetBool(SwappedKey, false) || SessionState.GetBool(PendingKey, false)))
-                Abandon("play mode did not start after the last Quick Start");
-        }
+        private static void Register() => EditorRaceLaunch.Register(Launcher, LaunchPending);
 
         private void OnFocus() => RefreshLists();
 
@@ -158,17 +141,6 @@ namespace ProtoHarness.Editor.ChainRush
         private void Launch()
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-            // A swap left from a request that never started must not become the "previous" start scene.
-            if (SessionState.GetBool(SwappedKey, false) || SessionState.GetBool(PendingKey, false))
-                Abandon("an earlier Quick Start never reached play mode");
-            var lobby = AssetDatabase.LoadAssetAtPath<SceneAsset>(LobbyScenePath);
-            if (lobby == null)
-            {
-                Debug.LogError($"QuickLaunchWindow: the lobby scene was not found at {LobbyScenePath}.", this);
-                return;
-            }
-            SceneAsset previous = EditorSceneManager.playModeStartScene;
-            SessionState.SetString(PreviousKey, previous == null ? "" : AssetDatabase.GetAssetPath(previous));
             SessionState.SetString(TrackKey, AssetDatabase.GetAssetPath(track));
             SessionState.SetString(RunnerKey, AssetDatabase.GetAssetPath(runner));
             SessionState.SetInt(SpeedKey, speedIndex);
@@ -176,50 +148,10 @@ namespace ProtoHarness.Editor.ChainRush
             SessionState.SetInt(DifficultyKey, difficultyIndex);
             SessionState.SetInt(SeedKey, seed);
             SessionState.SetBool(KeepRecordKey, keepRecord && Modes[modeIndex] == RaceMode.Single);
-            EditorSceneManager.playModeStartScene = lobby;
-            SessionState.SetBool(SwappedKey, true);
-            SessionState.SetBool(PendingKey, true);
-            leavingEditMode = false;
-            requestedAt = EditorApplication.timeSinceStartup;
-            EditorApplication.update -= WatchForRefusal;
-            EditorApplication.update += WatchForRefusal;
-            EditorApplication.EnterPlaymode();
+            EditorRaceLaunch.Request(Launcher, this);
         }
 
-        // Play mode that does not even start leaving edit mode was refused (no state change event comes then).
-        private static void WatchForRefusal()
-        {
-            if (leavingEditMode || !SessionState.GetBool(PendingKey, false))
-            {
-                EditorApplication.update -= WatchForRefusal;
-                return;
-            }
-            if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.timeSinceStartup - requestedAt < EnterTimeout) return;
-            EditorApplication.update -= WatchForRefusal;
-            Abandon($"play mode did not start within {EnterTimeout:0} s (see the Console for why)");
-        }
-
-        private static void OnPlayModeStateChanged(PlayModeStateChange change)
-        {
-            if (change == PlayModeStateChange.ExitingEditMode) leavingEditMode = true;
-            // Whatever happens next, the start scene goes back as soon as play mode is entered or abandoned.
-            if (change == PlayModeStateChange.EnteredEditMode)
-            {
-                RestoreStartScene();
-                if (SessionState.GetBool(PendingKey, false))
-                {
-                    SessionState.EraseBool(PendingKey);
-                    Debug.LogError("QuickLaunchWindow: play mode ended before the Quick Start race was launched; nothing was launched.");
-                }
-                return;
-            }
-            if (change != PlayModeStateChange.EnteredPlayMode) return;
-            RestoreStartScene();
-            if (!SessionState.GetBool(PendingKey, false)) return;
-            SessionState.EraseBool(PendingKey);
-            LaunchPending();
-        }
-
+        // Runs once play mode has entered the lobby (EditorRaceLaunch), with the start scene already put back.
         private static void LaunchPending()
         {
             var track = AssetDatabase.LoadAssetAtPath<TrackDefinition>(SessionState.GetString(TrackKey, ""));
@@ -231,67 +163,10 @@ namespace ProtoHarness.Editor.ChainRush
                 Debug.LogError("QuickLaunchWindow: the Quick Start request could not be read back (a track or runner asset moved?); nothing was launched.");
                 return;
             }
-            LobbyMenu menu = FindLobby();
+            LobbyMenu menu = EditorRaceLaunch.FindLobby();
             if (menu == null) return;
             menu.LaunchDirect(track, Speeds[speed], runner, Modes[mode], Difficulties[difficulty], SessionState.GetInt(SeedKey, 0),
                 SessionState.GetBool(KeepRecordKey, false));
-        }
-
-        // Undoes the swap and drops the request, saying why.
-        private static void Abandon(string why)
-        {
-            RestoreStartScene();
-            SessionState.EraseBool(PendingKey);
-            Debug.LogWarning($"QuickLaunchWindow: {why}; the play mode start scene was put back and nothing was launched.");
-        }
-
-        // Puts back the start scene only while it is still the lobby this set: a start scene another tool chose since
-        // is left alone.
-        private static void RestoreStartScene()
-        {
-            if (!SessionState.GetBool(SwappedKey, false)) return;
-            SessionState.EraseBool(SwappedKey);
-            string previousPath = SessionState.GetString(PreviousKey, "");
-            SessionState.EraseString(PreviousKey);
-            SceneAsset current = EditorSceneManager.playModeStartScene;
-            if (current == null || AssetDatabase.GetAssetPath(current) != LobbyScenePath)
-            {
-                Debug.Log($"QuickLaunchWindow: the play mode start scene was changed to '{(current == null ? "(none)" : AssetDatabase.GetAssetPath(current))}' since Quick Start set it; left as it is.");
-                return;
-            }
-            if (string.IsNullOrEmpty(previousPath))
-            {
-                EditorSceneManager.playModeStartScene = null;
-                return;
-            }
-            var previous = AssetDatabase.LoadAssetAtPath<SceneAsset>(previousPath);
-            if (previous == null)
-                Debug.LogError($"QuickLaunchWindow: the previous play mode start scene '{previousPath}' is gone; the start scene is cleared instead.");
-            EditorSceneManager.playModeStartScene = previous;
-        }
-
-        // The lobby is the scene play mode started in; its menu is looked up once, from that scene's roots.
-        private static LobbyMenu FindLobby()
-        {
-            Scene scene = SceneManager.GetSceneByPath(LobbyScenePath);
-            if (!scene.isLoaded)
-            {
-                Debug.LogError($"QuickLaunchWindow: play mode did not start in {LobbyScenePath}; nothing was launched.");
-                return null;
-            }
-            LobbyMenu found = null;
-            foreach (GameObject root in scene.GetRootGameObjects())
-                foreach (LobbyMenu menu in root.GetComponentsInChildren<LobbyMenu>(true))
-                {
-                    if (found != null)
-                    {
-                        Debug.LogError("QuickLaunchWindow: the lobby scene has more than one LobbyMenu; nothing was launched.", menu);
-                        return null;
-                    }
-                    found = menu;
-                }
-            if (found == null) Debug.LogError("QuickLaunchWindow: the lobby scene has no LobbyMenu; nothing was launched.");
-            return found;
         }
     }
 }
