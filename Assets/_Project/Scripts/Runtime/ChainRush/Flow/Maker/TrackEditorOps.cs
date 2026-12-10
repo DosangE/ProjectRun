@@ -64,7 +64,8 @@ namespace ProtoHarness.ChainRush.Flow.Maker
         }
 
         // Replaces segment[index]. When shiftFollowingElements is true (Q2-a), every anchor and pole at or after the
-        // old segment's end shifts by (newLength - oldLength), clamped to >= 0.
+        // old segment's end shifts by (newLength - oldLength), clamped to >= 0; so does each end of a shortcut, bay or
+        // open edge (circuit maker 2-C), each end on its own.
         public static void ReplaceSegment(TrackData data, int index, TrackDefinition.Segment replacement, bool shiftFollowingElements)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
@@ -163,8 +164,97 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             return baseWidth;
         }
 
+        // Replaces every piece with a closed loop round a polygon on the ground (TrackClosureSolver.TryFromPolygon), as a
+        // circuit. Poles, anchors, shortcuts, bays and open edges stay as they were: the report shows any that no longer fit.
+        public static bool TryApplyPolygon(TrackData data, IReadOnlyList<Vector2> corners, IReadOnlyList<float> radii, out string error)
+        {
+            if (data == null) throw new ArgumentNullException(nameof(data));
+            if (!TrackClosureSolver.TryFromPolygon(corners, radii, out List<TrackDefinition.Segment> segments, out error))
+                return false;
+            data.Segments.Clear();
+            data.Segments.AddRange(segments);
+            data.OpenCourse = false;
+            return true;
+        }
+
+        // A shortcut leaving the main road's right side at fromS: a right quarter turn, a straight and another right
+        // quarter turn end (2 radius + straight) metres to the right of where it left, heading back the other way
+        // (TrackDefinition.ShortcutLine). This finds the first later S where the main road passes that line heading back,
+        // and sets ToS and Straight so the shortcut lands on it. Fails when no such S exists or the straight would be <= 0.
+        public static bool TryFitShortcut(TrackData data, float fromS, float radius, float halfWidth,
+            out TrackDefinition.Shortcut shortcut, out string error)
+        {
+            if (data == null) throw new ArgumentNullException(nameof(data));
+            shortcut = default;
+            if (!TryBuildOpenCenterline(data, out Centerline line, out error)) return false;
+            if (!(fromS >= 0f) || !(fromS < line.EndS))
+            {
+                error = $"출발 S {fromS:F1} m 가 코스 [0, {line.EndS:F1}) 밖입니다.";
+                return false;
+            }
+            TrackFrame leave = line.FrameAt(fromS);
+            Vector3 origin = Flat(leave.Position), forward = Flat(leave.Forward).normalized, right = Flat(leave.Right).normalized;
+            const double Step = 0.5d;
+            const float HeadingBack = 0.995f;
+            double prevS = fromS + Step;
+            float prevAcross = Vector3.Dot(Flat(line.FrameAt(prevS).Position) - origin, forward);
+            for (double s = prevS + Step; s <= line.EndS; s += Step)
+            {
+                TrackFrame f = line.FrameAt(s);
+                float across = Vector3.Dot(Flat(f.Position) - origin, forward);
+                bool crossed = (prevAcross > 0f) != (across > 0f) || across == 0f;
+                if (crossed && Vector3.Dot(Flat(f.Forward).normalized, -forward) >= HeadingBack)
+                {
+                    double lo = prevS, hi = s;
+                    for (int k = 0; k < 40; k++)
+                    {
+                        double mid = (lo + hi) * 0.5d;
+                        float m = Vector3.Dot(Flat(line.FrameAt(mid).Position) - origin, forward);
+                        if ((m > 0f) == (prevAcross > 0f)) lo = mid; else hi = mid;
+                    }
+                    double toS = (lo + hi) * 0.5d;
+                    float along = Vector3.Dot(Flat(line.FrameAt(toS).Position) - origin, right);
+                    float straight = along - 2f * radius;
+                    if (along > 0f && straight > 0f)
+                    {
+                        shortcut = new TrackDefinition.Shortcut(fromS, (float)toS, radius, straight, halfWidth);
+                        error = null;
+                        return true;
+                    }
+                }
+                prevS = s;
+                prevAcross = across;
+            }
+            error = $"출발 S {fromS:F1} m 에서 오른쪽으로 반지름 {radius:F0} m 지름길이 돌아올 반대 방향 도로를 찾지 못했습니다.";
+            return false;
+        }
+
+        private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
+
+        private static float Shifted(float s, float boundaryS, float delta) =>
+            s >= boundaryS - 1e-4f ? Mathf.Max(0f, s + delta) : s;
+
         private static void ShiftElementsAfter(TrackData data, float boundaryS, float delta)
         {
+            for (int i = 0; i < data.Shortcuts.Count; i++)
+            {
+                TrackDefinition.Shortcut c = data.Shortcuts[i];
+                data.Shortcuts[i] = new TrackDefinition.Shortcut(Shifted(c.FromS, boundaryS, delta), Shifted(c.ToS, boundaryS, delta),
+                    c.Radius, c.Straight, c.HalfWidth);
+            }
+            for (int i = 0; i < data.Bays.Count; i++)
+            {
+                TrackDefinition.Bay b = data.Bays[i];
+                float from = Shifted(b.FromS, boundaryS, delta), to = Shifted(b.ToS, boundaryS, delta);
+                data.Bays[i] = b.StraightDeck
+                    ? TrackDefinition.Bay.Highway(from, to, b.Width, b.Extension)
+                    : new TrackDefinition.Bay(from, to, b.Width, b.Taper, b.Left);
+            }
+            for (int i = 0; i < data.OpenEdges.Count; i++)
+            {
+                TrackDefinition.OpenEdge e = data.OpenEdges[i];
+                data.OpenEdges[i] = new TrackDefinition.OpenEdge(Shifted(e.FromS, boundaryS, delta), Shifted(e.ToS, boundaryS, delta), e.Left);
+            }
             for (int i = 0; i < data.Anchors.Count; i++)
             {
                 TrackDefinition.Anchor a = data.Anchors[i];

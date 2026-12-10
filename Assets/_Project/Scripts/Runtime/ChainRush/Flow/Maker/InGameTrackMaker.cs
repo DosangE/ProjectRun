@@ -44,6 +44,8 @@ namespace ProtoHarness.ChainRush.Flow.Maker
         private List<TrackDefinition.Segment> closurePreview;
         private readonly List<string> closureWarnings = new List<string>(4);
         private SpeedClass testSpeed = SpeedClass.Fast;
+        private readonly List<Vector2> polyCorners = new List<Vector2>(8);
+        private readonly List<float> polyRadii = new List<float>(8);
 
         private bool isLaunchReady;
         private string reportText = "";
@@ -89,6 +91,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             viewCamera = camera;
             looks = availableLooks ?? Array.Empty<TrackLook>();
 
+            ResetPolygon();
             freeCamera = new TrackEditorCamera(viewCamera);
             preview = new TrackEditorPreview(transform, viewCamera, roadMaterial, railMaterial, lightMaterial);
 
@@ -598,11 +601,74 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             if (GUILayout.Button(testSpeed == SpeedClass.Fast ? "[빠름]" : "빠름", GUILayout.Height(26))) testSpeed = SpeedClass.Fast;
             if (GUILayout.Button(testSpeed == SpeedClass.VeryFast ? "[매우 빠름]" : "매우 빠름", GUILayout.Height(26))) testSpeed = SpeedClass.VeryFast;
             GUILayout.EndHorizontal();
+
+            GUILayout.Space(8);
+            DrawPolygonWizard();
+        }
+
+        // Polygon wizard (circuit maker 2-C): corners on the ground (x, z) each rounded by its radius, applied as the whole
+        // loop through TrackClosureSolver.TryFromPolygon. The lap starts halfway along the first edge.
+        private void DrawPolygonWizard()
+        {
+            GUILayout.Label($"다각형으로 만들기 (꼭짓점 {polyCorners.Count}개)", headerStyle);
+            GUILayout.Label("꼭짓점 (x, z) 와 모서리 반지름을 정하고 적용하면 조각 전체가 그 다각형 루프로 바뀝니다. 봉·앵커 등 요소는 그대로 둡니다.", smallStyle);
+            for (int i = 0; i < polyCorners.Count; i++)
+            {
+                GUILayout.BeginVertical("box");
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"꼭짓점 #{i}", bodyStyle);
+                bool remove = GUILayout.Button("삭제", GUILayout.Width(54)) && polyCorners.Count > 3;
+                GUILayout.EndHorizontal();
+                if (remove) { polyCorners.RemoveAt(i); polyRadii.RemoveAt(i); GUILayout.EndVertical(); break; }
+                float x = FloatStepper("x (m)", polyCorners[i].x, -1000f, 1000f, 10f);
+                float z = FloatStepper("z (m)", polyCorners[i].y, -1000f, 1000f, 10f);
+                float r = FloatStepper("반지름 (m)", polyRadii[i], TrackDefinition.MinRadius, 300f, 5f);
+                polyCorners[i] = new Vector2(x, z);
+                polyRadii[i] = r;
+                GUILayout.EndVertical();
+            }
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("+ 꼭짓점 (마지막 뒤)", GUILayout.Height(26)))
+            {
+                Vector2 last = polyCorners[polyCorners.Count - 1], first = polyCorners[0];
+                polyCorners.Add((last + first) * 0.5f);
+                polyRadii.Add(polyRadii[polyRadii.Count - 1]);
+            }
+            if (GUILayout.Button("사각형으로 초기화", GUILayout.Height(26))) ResetPolygon();
+            GUILayout.EndHorizontal();
+            if (GUILayout.Button("다각형 적용 (조각 전체 교체)", GUILayout.Height(30))) ApplyPolygon();
+        }
+
+        public bool ApplyPolygon()
+        {
+            if (!TrackEditorOps.TryApplyPolygon(draft, polyCorners, polyRadii, out string error))
+            {
+                SetStatus("다각형 적용 실패: " + error, true);
+                return false;
+            }
+            selectedSegment = 0;
+            closurePreview = null;
+            SetStatus($"다각형 적용: {draft.Segments.Count}조각, 총 {TrackEditorOps.TotalLength(draft):F0} m", false);
+            MarkDirty();
+            RebuildNow();
+            freeCamera?.SetIsometric(preview.TrackBounds.center, preview.TrackBounds.extents.magnitude);
+            return true;
+        }
+
+        private void ResetPolygon()
+        {
+            polyCorners.Clear();
+            polyRadii.Clear();
+            polyCorners.Add(new Vector2(-60f, -100f));
+            polyCorners.Add(new Vector2(-60f, 100f));
+            polyCorners.Add(new Vector2(60f, 100f));
+            polyCorners.Add(new Vector2(60f, -100f));
+            for (int i = 0; i < polyCorners.Count; i++) polyRadii.Add(30f);
         }
 
         private void DrawSegmentsTab()
         {
-            shiftElements = GUILayout.Toggle(shiftElements, " 조각 길이 변경 시 뒤 봉·앵커 S 연동 이동");
+            shiftElements = GUILayout.Toggle(shiftElements, " 조각 길이 변경 시 뒤 요소(봉·앵커·지름길·베이·열린 가장자리) S 연동 이동");
             GUILayout.Space(4);
             GUILayout.Label("조각 추가", headerStyle);
             GUILayout.BeginHorizontal();
@@ -804,6 +870,159 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                     MarkDirty();
                 }
                 GUILayout.EndVertical();
+            }
+
+            GUILayout.Space(10);
+            DrawShortcuts(maxS);
+            GUILayout.Space(10);
+            DrawBays(maxS);
+            GUILayout.Space(10);
+            DrawOpenEdges(maxS);
+        }
+
+        // Shortcuts off the right side (circuit maker 2-C): set where it leaves, its radius and width, and "끝 자동 맞춤"
+        // finds where it lands on the road coming back (TrackEditorOps.TryFitShortcut).
+        private void DrawShortcuts(float maxS)
+        {
+            GUILayout.Label($"지름길 (오른쪽, {draft.Shortcuts.Count}개)", headerStyle);
+            GUILayout.Label("출발 S·반지름·반폭을 정하고 '끝 자동 맞춤'으로 돌아올 S·직선을 맞춥니다. 출발·도착 모두 평평한 직선이어야 합니다.", smallStyle);
+            if (GUILayout.Button("+ 지름길 추가 (선택 조각에서 출발)", GUILayout.Height(26)))
+            {
+                float mainHalf = draft.RoadHalfWidth > 0f ? draft.RoadHalfWidth : RoadProfile.DeckHalfWidth;
+                float halfWidth = Mathf.Max(TrackDefinition.MinHalfWidth, Mathf.Round(mainHalf * 0.6f));
+                float radius = Mathf.Max(TrackDefinition.MinShortcutRadius, Mathf.Ceil(mainHalf + halfWidth + 6f));
+                float fromS = SelectedSegmentStartS() + 10f;
+                if (TrackEditorOps.TryFitShortcut(draft, fromS, radius, halfWidth, out TrackDefinition.Shortcut fitted, out string error))
+                {
+                    draft.Shortcuts.Add(fitted);
+                    SetStatus($"지름길 추가: S {fitted.FromS:F1} → {fitted.ToS:F1} m, 직선 {fitted.Straight:F1} m", false);
+                    MarkDirty();
+                }
+                else SetStatus("지름길 추가 실패: " + error, true);
+            }
+            for (int i = 0; i < draft.Shortcuts.Count; i++)
+            {
+                TrackDefinition.Shortcut c = draft.Shortcuts[i];
+                GUILayout.BeginVertical("box");
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"지름길 #{i} (길이 {c.Length:F0} m)", bodyStyle);
+                bool remove = GUILayout.Button("삭제", GUILayout.Width(54));
+                GUILayout.EndHorizontal();
+                if (remove) { draft.Shortcuts.RemoveAt(i); MarkDirty(); GUILayout.EndVertical(); break; }
+                float from = FloatStepper("출발 S (m)", c.FromS, 0f, maxS, 5f);
+                float to = FloatStepper("도착 S (m)", c.ToS, 0f, maxS, 5f);
+                float radius = FloatStepper("반지름 (m)", c.Radius, TrackDefinition.MinShortcutRadius, 120f, 2f);
+                float straight = FloatStepper("직선 (m)", c.Straight, 0.5f, 500f, 5f);
+                float half = FloatStepper("반폭 (m)", c.HalfWidth, TrackDefinition.MinHalfWidth, TrackDefinition.MaxHalfWidth, 0.5f);
+                if (!Mathf.Approximately(from, c.FromS) || !Mathf.Approximately(to, c.ToS) || !Mathf.Approximately(radius, c.Radius) ||
+                    !Mathf.Approximately(straight, c.Straight) || !Mathf.Approximately(half, c.HalfWidth))
+                {
+                    draft.Shortcuts[i] = new TrackDefinition.Shortcut(from, to, radius, straight, half);
+                    MarkDirty();
+                }
+                if (GUILayout.Button("끝 자동 맞춤", GUILayout.Height(24)))
+                {
+                    TrackDefinition.Shortcut current = draft.Shortcuts[i];
+                    if (TrackEditorOps.TryFitShortcut(draft, current.FromS, current.Radius, current.HalfWidth, out TrackDefinition.Shortcut fitted, out string error))
+                    {
+                        draft.Shortcuts[i] = fitted;
+                        SetStatus($"지름길 #{i} 맞춤: 도착 S {fitted.ToS:F1} m, 직선 {fitted.Straight:F1} m", false);
+                        MarkDirty();
+                    }
+                    else SetStatus($"지름길 #{i} 맞춤 실패: " + error, true);
+                }
+                GUILayout.EndVertical();
+            }
+        }
+
+        // Dead-end widenings beside a flat straight (TrackDefinition.Bay). A straight deck (Bay.Highway) keeps its kind
+        // and extension; only its ends and width are edited here.
+        private void DrawBays(float maxS)
+        {
+            GUILayout.Label($"베이 (옆 확장, {draft.Bays.Count}개)", headerStyle);
+            if (GUILayout.Button("+ 베이 추가 (선택 조각 안쪽)", GUILayout.Height(26)))
+            {
+                SelectedSegmentRange(out float segFrom, out float segTo);
+                float from = segFrom + 5f, to = Mathf.Max(from + 30f, segTo - 5f);
+                draft.Bays.Add(new TrackDefinition.Bay(from, to, 6f, 15f, false));
+                MarkDirty();
+            }
+            for (int i = 0; i < draft.Bays.Count; i++)
+            {
+                TrackDefinition.Bay b = draft.Bays[i];
+                GUILayout.BeginVertical("box");
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(b.StraightDeck ? $"베이 #{i} (고가 덱)" : $"베이 #{i}", bodyStyle);
+                bool remove = GUILayout.Button("삭제", GUILayout.Width(54));
+                GUILayout.EndHorizontal();
+                if (remove) { draft.Bays.RemoveAt(i); MarkDirty(); GUILayout.EndVertical(); break; }
+                float from = FloatStepper("시작 S (m)", b.FromS, 0f, maxS, 5f);
+                float to = FloatStepper("끝 S (m)", b.ToS, 0f, maxS, 5f);
+                float width = FloatStepper("확장 폭 (m)", b.Width, TrackDefinition.MinHalfWidth, 2f * TrackDefinition.MaxHalfWidth, 1f);
+                float taper = b.Taper;
+                bool left = b.Left;
+                if (!b.StraightDeck)
+                {
+                    taper = FloatStepper("넓어지는 길이 (m)", b.Taper, 1f, 100f, 5f);
+                    left = GUILayout.Toggle(b.Left, " 왼쪽에 둔다");
+                }
+                if (!Mathf.Approximately(from, b.FromS) || !Mathf.Approximately(to, b.ToS) || !Mathf.Approximately(width, b.Width) ||
+                    !Mathf.Approximately(taper, b.Taper) || left != b.Left)
+                {
+                    draft.Bays[i] = b.StraightDeck
+                        ? TrackDefinition.Bay.Highway(from, to, width, b.Extension)
+                        : new TrackDefinition.Bay(from, to, width, taper, left);
+                    MarkDirty();
+                }
+                GUILayout.EndVertical();
+            }
+        }
+
+        // Road edges without a guard (TrackDefinition.OpenEdge).
+        private void DrawOpenEdges(float maxS)
+        {
+            GUILayout.Label($"열린 가장자리 (가드 없음, {draft.OpenEdges.Count}개)", headerStyle);
+            if (GUILayout.Button("+ 열린 가장자리 추가 (선택 조각 구간)", GUILayout.Height(26)))
+            {
+                SelectedSegmentRange(out float segFrom, out float segTo);
+                draft.OpenEdges.Add(new TrackDefinition.OpenEdge(segFrom, Mathf.Max(segFrom + 1f, segTo), false));
+                MarkDirty();
+            }
+            for (int i = 0; i < draft.OpenEdges.Count; i++)
+            {
+                TrackDefinition.OpenEdge e = draft.OpenEdges[i];
+                GUILayout.BeginVertical("box");
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"열린 가장자리 #{i}", bodyStyle);
+                bool remove = GUILayout.Button("삭제", GUILayout.Width(54));
+                GUILayout.EndHorizontal();
+                if (remove) { draft.OpenEdges.RemoveAt(i); MarkDirty(); GUILayout.EndVertical(); break; }
+                float from = FloatStepper("시작 S (m)", e.FromS, 0f, maxS, 5f);
+                float to = FloatStepper("끝 S (m)", e.ToS, 0f, maxS, 5f);
+                bool left = GUILayout.Toggle(e.Left, " 왼쪽 가장자리");
+                if (!Mathf.Approximately(from, e.FromS) || !Mathf.Approximately(to, e.ToS) || left != e.Left)
+                {
+                    draft.OpenEdges[i] = new TrackDefinition.OpenEdge(from, to, left);
+                    MarkDirty();
+                }
+                GUILayout.EndVertical();
+            }
+        }
+
+        private float SelectedSegmentStartS() =>
+            selectedSegment >= 0 && selectedSegment < draft.Segments.Count ? TrackEditorOps.SegmentStartS(draft, selectedSegment) : 0f;
+
+        private void SelectedSegmentRange(out float from, out float to)
+        {
+            if (selectedSegment >= 0 && selectedSegment < draft.Segments.Count)
+            {
+                from = TrackEditorOps.SegmentStartS(draft, selectedSegment);
+                to = TrackEditorOps.SegmentStartS(draft, selectedSegment + 1);
+            }
+            else
+            {
+                from = 0f;
+                to = Mathf.Min(40f, TrackEditorOps.TotalLength(draft));
             }
         }
 

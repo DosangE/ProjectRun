@@ -239,6 +239,48 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 AddLine($"Anchor_{i}", new[] { pos - f.Right * 1.4f, pos + f.Right * 1.4f }, anchorColor, 0.55f);
                 AddLine($"AnchorDrop_{i}", new[] { pos, f.Position + f.Right * a.Offset }, anchorColor * 0.6f, 0.2f);
             }
+
+            // Circuit maker 2-C: shortcuts along their own line, bays along their outer edge, open edges along the road edge.
+            Color shortcutColor = new Color(0.75f, 0.45f, 1f);
+            for (int i = 0; i < data.Shortcuts.Count; i++)
+            {
+                TrackDefinition.Shortcut c = data.Shortcuts[i];
+                if (!(c.FromS >= 0f && c.FromS < endS && c.Radius > 0f && c.Straight > 0f)) continue;
+                Centerline own = TrackDefinition.ShortcutLine(line, c);
+                AddLine($"Shortcut_{i}", SampleCenter(own, 0d, own.EndS, OverlayLift + 0.2f), shortcutColor, 0.5f);
+            }
+            Color bayColor = new Color(0.4f, 0.7f, 1f);
+            for (int i = 0; i < data.Bays.Count; i++)
+            {
+                TrackDefinition.Bay b = data.Bays[i];
+                double from = Math.Max(0d, Math.Min(endS, b.FromS)), to = Math.Max(0d, Math.Min(endS, b.ToS));
+                if (to <= from + 1e-3d) continue;
+                float side = b.Left ? -1f : 1f;
+                AddLine($"Bay_{i}", SampleEdge(data, line, from, to, side, b.Width), bayColor, 0.4f);
+            }
+            Color openColor = new Color(1f, 0.35f, 0.35f);
+            for (int i = 0; i < data.OpenEdges.Count; i++)
+            {
+                TrackDefinition.OpenEdge e = data.OpenEdges[i];
+                double from = Math.Max(0d, Math.Min(endS, e.FromS)), to = Math.Max(0d, Math.Min(endS, e.ToS));
+                if (to <= from + 1e-3d) continue;
+                AddLine($"OpenEdge_{i}", SampleEdge(data, line, from, to, e.Left ? -1f : 1f, 0f), openColor, 0.45f);
+            }
+        }
+
+        // Points along one road edge (side -1 left, +1 right), pushed beyond it by extra metres.
+        private static Vector3[] SampleEdge(TrackData data, Centerline line, double fromS, double toS, float side, float extra)
+        {
+            int steps = Mathf.Clamp(Mathf.CeilToInt((float)((toS - fromS) / SampleStep)), 2, 256);
+            var pts = new Vector3[steps + 1];
+            for (int i = 0; i <= steps; i++)
+            {
+                double s = fromS + (toS - fromS) * i / steps;
+                TrackFrame f = line.FrameAt(s);
+                float half = TrackEditorOps.DraftHalfWidthAt(data, s);
+                pts[i] = f.Position + f.Right * (side * (half + extra)) + Vector3.up * (OverlayLift + 0.2f);
+            }
+            return pts;
         }
 
         private static Vector3[] SampleCenter(Centerline line, double fromS, double toS, float lift)

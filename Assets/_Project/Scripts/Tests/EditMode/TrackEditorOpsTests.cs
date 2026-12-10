@@ -96,6 +96,76 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
+        public void ReplaceSegment_WithShiftEnabled_MovesEachEndOfShortcutsBaysAndOpenEdges()
+        {
+            TrackData data = TrackEditorOps.CreateDefaultOval("shift_more", "ShiftMore");
+            data.Shortcuts.Add(new TrackDefinition.Shortcut(20f, 290f, 16f, 38f, 4f));
+            data.Bays.Add(new TrackDefinition.Bay(230f, 280f, 6f, 15f, true));
+            data.Bays.Add(TrackDefinition.Bay.Highway(120f, 160f, 8f, 25f));
+            data.OpenEdges.Add(new TrackDefinition.OpenEdge(40f, 150f, false));
+
+            // Segment 0 is Straight(100); expand it to 130 (+30 m).
+            TrackEditorOps.ReplaceSegment(data, 0, TrackDefinition.Segment.Straight(130f), shiftFollowingElements: true);
+
+            Assert.That(data.Shortcuts[0].FromS, Is.EqualTo(20f).Within(1e-3f), "A shortcut end inside segment 0 stays.");
+            Assert.That(data.Shortcuts[0].ToS, Is.EqualTo(320f).Within(1e-3f), "A shortcut end after segment 0 shifts by +30.");
+            Assert.That(data.Shortcuts[0].Straight, Is.EqualTo(38f), "The shortcut's shape is kept.");
+            Assert.That(data.Bays[0].FromS, Is.EqualTo(260f).Within(1e-3f));
+            Assert.That(data.Bays[0].ToS, Is.EqualTo(310f).Within(1e-3f));
+            Assert.That(data.Bays[0].Left, Is.True);
+            Assert.That(data.Bays[0].Taper, Is.EqualTo(15f));
+            Assert.That(data.Bays[1].StraightDeck, Is.True, "A straight deck stays a straight deck.");
+            Assert.That(data.Bays[1].Extension, Is.EqualTo(25f));
+            Assert.That(data.Bays[1].FromS, Is.EqualTo(150f).Within(1e-3f));
+            Assert.That(data.OpenEdges[0].FromS, Is.EqualTo(40f).Within(1e-3f));
+            Assert.That(data.OpenEdges[0].ToS, Is.EqualTo(180f).Within(1e-3f));
+        }
+
+        [Test]
+        public void TryFitShortcut_OnTheDefaultOval_LandsOnTheOppositeStraightAndValidates()
+        {
+            TrackData data = TrackEditorOps.CreateDefaultOval("fit_1", "Fit");
+            // The oval: Straight(100) up +z, a right half turn of 35 m, Straight(100) back down 70 m to the right.
+            Assert.That(TrackEditorOps.TryFitShortcut(data, 20f, 16f, 4f, out TrackDefinition.Shortcut fitted, out string error), Is.True, error);
+
+            float expectedTo = 100f + Mathf.PI * 35f + 80f;
+            Assert.That(fitted.FromS, Is.EqualTo(20f));
+            Assert.That(fitted.ToS, Is.EqualTo(expectedTo).Within(0.05f), "It lands straight across, 80 m into the second straight.");
+            Assert.That(fitted.Straight, Is.EqualTo(70f - 2f * 16f).Within(0.05f), "2 radius + straight spans the 70 m between the straights.");
+
+            data.Shortcuts.Add(fitted);
+            Assert.That(TrackDefinition.TryFromData(data, "fit_test", out TrackDefinition def, out string valError), Is.True, valError);
+            made.Add(def);
+        }
+
+        [Test]
+        public void TryFitShortcut_WithNoRoadComingBack_Fails()
+        {
+            TrackData draft = TrackEditorOps.CreateStarterDraft("fit_open", "FitOpen");
+            Assert.That(TrackEditorOps.TryFitShortcut(draft, 10f, 16f, 4f, out _, out string error), Is.False);
+            Assert.That(error, Is.Not.Empty);
+        }
+
+        [Test]
+        public void TryApplyPolygon_ReplacesThePiecesWithAValidCircuit_AndRefusesTwoCorners()
+        {
+            TrackData data = TrackEditorOps.CreateStarterDraft("poly_1", "Poly");
+            data.OpenCourse = true;
+            var corners = new List<Vector2> { new Vector2(-60f, -100f), new Vector2(-60f, 100f), new Vector2(60f, 100f), new Vector2(60f, -100f) };
+            var radii = new List<float> { 30f, 30f, 30f, 30f };
+
+            Assert.That(TrackEditorOps.TryApplyPolygon(data, corners, radii, out string error), Is.True, error);
+            Assert.That(data.OpenCourse, Is.False, "A polygon is a circuit.");
+            Assert.That(TrackDefinition.TryFromData(data, "poly_test", out TrackDefinition def, out string valError), Is.True, valError);
+            made.Add(def);
+
+            int before = data.Segments.Count;
+            Assert.That(TrackEditorOps.TryApplyPolygon(data, corners.GetRange(0, 2), radii.GetRange(0, 2), out string refused), Is.False);
+            Assert.That(refused, Is.Not.Empty);
+            Assert.That(data.Segments.Count, Is.EqualTo(before), "A refused polygon leaves the pieces as they were.");
+        }
+
+        [Test]
         public void Session_MarkTestDriveFinished_VerifiesExactHashAndInvalidatesOnEdit()
         {
             RunnerProfile runner = ScriptableObject.CreateInstance<RunnerProfile>();
