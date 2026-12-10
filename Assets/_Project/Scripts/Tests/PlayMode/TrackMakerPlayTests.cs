@@ -1,3 +1,4 @@
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System.Collections;
 using System.IO;
 using NUnit.Framework;
@@ -91,6 +92,20 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(maker.LoadById("play_oval"), Is.True, maker.StatusMessage);
             Assert.That(maker.Draft.Id, Is.EqualTo("play_oval"));
             Assert.That(maker.IsLaunchReady, Is.True);
+
+            // A fresh oval with the same id as an existing file must require explicit overwrite confirmation.
+            maker.NewOval();
+            maker.Draft.Id = "play_oval";
+            maker.Draft.Title = "Should Not Overwrite";
+            Assert.That(maker.SaveCurrent(allowOverwrite: false), Is.False, "Fresh draft must not silently overwrite existing file.");
+            Assert.That(maker.SaveCurrent(allowOverwrite: true), Is.True, "Explicit overwrite succeeds.");
+
+            // Deleting a mismatched copy.json must not erase play_oval.json even if copy.json embeds id 'play_oval'.
+            string copyPath = Path.Combine(CustomFolder, "copy.json");
+            File.WriteAllText(copyPath, TrackCodec.ToJson(maker.Draft));
+            Assert.That(maker.DeleteFile("copy.json"), Is.True, maker.StatusMessage);
+            Assert.That(File.Exists(copyPath), Is.False);
+            Assert.That(File.Exists(customTracks.PathOf("play_oval")), Is.True);
 
             maker.ExitToLobby();
             yield return WaitForScene(RaceLaunch.LobbyScene);
@@ -190,3 +205,4 @@ namespace ProtoHarness.Tests.PlayMode
         }
     }
 }
+#endif

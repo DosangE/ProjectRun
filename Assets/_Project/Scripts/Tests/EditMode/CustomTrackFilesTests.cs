@@ -190,5 +190,22 @@ namespace ProtoHarness.Tests.EditMode
             Assert.Throws<ArgumentException>(() => files.PathOf(""));
             Assert.Throws<ArgumentException>(() => new CustomTrackFiles(""));
         }
+
+        [Test]
+        public void DeleteFile_DeletesOnlyExactFile_AndRejectsTraversal()
+        {
+            files.Save(RingData("oval", "Real Oval"));
+            string mismatched = Path.Combine(Folder, "copy.json");
+            File.WriteAllText(mismatched, TrackCodec.ToJson(RingData("oval", "Copy")));
+
+            files.DeleteFile("copy.json");
+
+            Assert.That(File.Exists(mismatched), Is.False, "Exact listed file is removed.");
+            Assert.That(File.Exists(files.PathOf("oval")), Is.True, "Real oval.json with the same embedded id stays.");
+            Assert.Throws<ArgumentException>(() => files.DeleteFile("../escape.json"));
+            Assert.Throws<ArgumentException>(() => files.DeleteFile("sub/a.json"));
+            Assert.Throws<ArgumentException>(() => files.DeleteFile("oval.txt"));
+            Assert.Throws<ArgumentException>(() => files.DeleteFile(""));
+        }
     }
 }

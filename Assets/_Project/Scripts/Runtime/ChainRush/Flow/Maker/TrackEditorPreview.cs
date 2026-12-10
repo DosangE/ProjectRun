@@ -4,6 +4,7 @@ using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
 namespace ProtoHarness.ChainRush.Flow.Maker
@@ -18,6 +19,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
         private const float MaxPieceLength = 50f;
 
         private readonly Transform root;
+        private readonly Scene ownerScene;
         private readonly Camera viewCamera;
         private readonly Material defaultRoad;
         private readonly Material defaultRail;
@@ -41,9 +43,9 @@ namespace ProtoHarness.ChainRush.Flow.Maker
         private Color origAmbientSky;
         private Color origAmbientEquator;
         private Color origAmbientGround;
+        private Light origSun;
         private Color origSunColor;
         private float origSunIntensity;
-        private bool hadSun;
 
         public Bounds TrackBounds { get; private set; } = new Bounds(Vector3.zero, new Vector3(100f, 20f, 100f));
         public Vector3 SelectedFocusPoint { get; private set; }
@@ -60,6 +62,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             var go = new GameObject("TrackEditorPreview");
             go.transform.SetParent(parent, false);
             root = go.transform;
+            ownerScene = parent.gameObject.scene;
 
             Shader shader = Shader.Find("Sprites/Default");
             if (shader != null) lineMaterial = new Material(shader) { name = "M_TrackEditorLine" };
@@ -309,6 +312,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
 
         private void SaveRenderSettings()
         {
+            if (savedRenderSettings || SceneManager.GetActiveScene() != ownerScene) return;
             origSkybox = RenderSettings.skybox;
             origFog = RenderSettings.fog;
             origFogMode = RenderSettings.fogMode;
@@ -321,18 +325,19 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             origAmbientSky = RenderSettings.ambientSkyColor;
             origAmbientEquator = RenderSettings.ambientEquatorColor;
             origAmbientGround = RenderSettings.ambientGroundColor;
-            Light sun = RenderSettings.sun;
-            hadSun = sun != null;
-            if (hadSun)
+            origSun = RenderSettings.sun;
+            if (origSun != null)
             {
-                origSunColor = sun.color;
-                origSunIntensity = sun.intensity;
+                origSunColor = origSun.color;
+                origSunIntensity = origSun.intensity;
             }
             savedRenderSettings = true;
         }
 
         private void ApplyLookEnvironment(TrackLook look)
         {
+            if (SceneManager.GetActiveScene() != ownerScene) return;
+            if (!savedRenderSettings) SaveRenderSettings();
             RestoreRenderSettings();
             if (look == null) return;
             if (look.Sky != null)
@@ -346,9 +351,9 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 viewCamera.clearFlags = CameraClearFlags.Skybox;
                 viewCamera.farClipPlane = Mathf.Max(origFarClip, look.FogEnd);
             }
-            if (look.OwnLight && RenderSettings.sun != null)
+            Light sun = origSun != null ? origSun : RenderSettings.sun;
+            if (look.OwnLight && sun != null)
             {
-                Light sun = RenderSettings.sun;
                 sun.color = look.SunColor;
                 sun.intensity = look.SunIntensity;
                 RenderSettings.ambientMode = AmbientMode.Trilight;
@@ -361,7 +366,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
 
         private void RestoreRenderSettings()
         {
-            if (!savedRenderSettings) return;
+            if (!savedRenderSettings || SceneManager.GetActiveScene() != ownerScene) return;
             RenderSettings.skybox = origSkybox;
             RenderSettings.fog = origFog;
             RenderSettings.fogMode = origFogMode;
@@ -377,10 +382,10 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             RenderSettings.ambientSkyColor = origAmbientSky;
             RenderSettings.ambientEquatorColor = origAmbientEquator;
             RenderSettings.ambientGroundColor = origAmbientGround;
-            if (hadSun && RenderSettings.sun != null)
+            if (origSun != null)
             {
-                RenderSettings.sun.color = origSunColor;
-                RenderSettings.sun.intensity = origSunIntensity;
+                origSun.color = origSunColor;
+                origSun.intensity = origSunIntensity;
             }
             DynamicGI.UpdateEnvironment();
         }

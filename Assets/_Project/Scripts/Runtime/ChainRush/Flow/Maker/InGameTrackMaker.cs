@@ -33,6 +33,9 @@ namespace ProtoHarness.ChainRush.Flow.Maker
         private string idInput = "custom_track";
         private bool idDirty;
         private string titleInput = "My Track";
+        private string loadedOrSavedFileName = "";
+        private string pendingOverwriteId = "";
+        private string pendingDeleteFile = "";
         private Tab activeTab = Tab.Segments;
         private bool panelOpen = true;
         private int selectedSegment;
@@ -130,6 +133,9 @@ namespace ProtoHarness.ChainRush.Flow.Maker
         {
             draft = TrackEditorOps.CreateDefaultOval("custom_track", "My Track");
             SyncHeaderInputs();
+            loadedOrSavedFileName = "";
+            pendingOverwriteId = "";
+            pendingDeleteFile = "";
             selectedSegment = 0;
             closurePreview = null;
             SetStatus("새 오벌 트랙을 만들었습니다.", false);
@@ -142,6 +148,9 @@ namespace ProtoHarness.ChainRush.Flow.Maker
         {
             draft = TrackEditorOps.CreateStarterDraft("custom_draft", "New Draft");
             SyncHeaderInputs();
+            loadedOrSavedFileName = "";
+            pendingOverwriteId = "";
+            pendingDeleteFile = "";
             selectedSegment = 0;
             closurePreview = null;
             SetStatus("새 초안(직선 1개)을 만들었습니다.", false);
@@ -150,7 +159,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             freeCamera?.SetIsometric(preview.TrackBounds.center, preview.TrackBounds.extents.magnitude);
         }
 
-        public bool SaveCurrent()
+        public bool SaveCurrent(bool allowOverwrite = false)
         {
             if (idDirty || !TrackData.IsValidId(draft.Id))
             {
@@ -159,12 +168,23 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 return false;
             }
             SyncHeaderInputs();
+            string existingFile = store.FindFileNameForId(draft.Id);
+            if (!string.IsNullOrEmpty(existingFile) &&
+                !string.Equals(existingFile, loadedOrSavedFileName, StringComparison.OrdinalIgnoreCase) &&
+                !allowOverwrite)
+            {
+                pendingOverwriteId = draft.Id;
+                SetStatus($"기존 파일 '{existingFile}' 이(가) 있습니다. 덮어쓰기 확인을 누르거나 ID를 바꾸세요.", true);
+                return false;
+            }
             try
             {
                 string path = store.Save(draft);
+                loadedOrSavedFileName = Path.GetFileName(path);
+                pendingOverwriteId = "";
                 TrackEditorSession.SetDraft(draft);
                 RefreshSavedList();
-                SetStatus($"저장 완료: {Path.GetFileName(path)}", false);
+                SetStatus($"저장 완료: {loadedOrSavedFileName}", false);
                 return true;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException || e is ArgumentException)
@@ -186,6 +206,9 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 // Re-parse JSON so editing the loaded TrackData never mutates the cached list entry.
                 draft = TrackCodec.ParseJson(TrackCodec.ToJson(entry.Data, false));
                 SyncHeaderInputs();
+                loadedOrSavedFileName = entry.FileName;
+                pendingOverwriteId = "";
+                pendingDeleteFile = "";
                 selectedSegment = draft.Segments.Count > 0 ? 0 : -1;
                 closurePreview = null;
                 TrackEditorSession.SetDraft(draft);
@@ -199,13 +222,16 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             return false;
         }
 
-        public bool DeleteById(string id)
+        public bool DeleteFile(string fileName)
         {
             try
             {
-                store.Delete(id);
+                store.DeleteFile(fileName);
+                if (string.Equals(loadedOrSavedFileName, fileName, StringComparison.OrdinalIgnoreCase))
+                    loadedOrSavedFileName = "";
+                pendingDeleteFile = "";
                 RefreshSavedList();
-                SetStatus($"삭제 완료: {id}.json", false);
+                SetStatus($"삭제 완료: {fileName}", false);
                 return true;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
@@ -422,8 +448,15 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             float right = width - 16;
             if (SmallButton(new Rect(right - 104, 10, 104, 34), "로비로")) { UiSound.Play(UiSound.Cue.Back); ExitToLobby(); }
             right -= 114;
-            if (SmallButton(new Rect(right - 92, 10, 92, 34), "저장")) { UiSound.Play(UiSound.Cue.Confirm); SaveCurrent(); }
-            right -= 102;
+            bool confirmOverwrite = !string.IsNullOrEmpty(pendingOverwriteId) && string.Equals(pendingOverwriteId, draft.Id, StringComparison.Ordinal);
+            float saveW = confirmOverwrite ? 128 : 92;
+            if (NightUi.CardButton(new Rect(right - saveW, 10, saveW, 34), confirmOverwrite ? "덮어쓰기 확인" : "저장", btnStyle,
+                confirmOverwrite ? NightUi.CardLook.Selected : NightUi.CardLook.Plain))
+            {
+                UiSound.Play(UiSound.Cue.Confirm);
+                SaveCurrent(allowOverwrite: confirmOverwrite);
+            }
+            right -= saveW + 10;
 
             NightUi.CardLook driveLook = isLaunchReady ? NightUi.CardLook.Action : NightUi.CardLook.Locked;
             if (NightUi.CardButton(new Rect(right - 150, 10, 150, 34), "시주행 (검증)", btnStyle, driveLook))
@@ -472,6 +505,8 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             if (GUILayout.Button("목록 새로고침", GUILayout.Height(26))) RefreshSavedList();
             GUILayout.Space(4);
 
+            string idToLoad = null;
+            string fileToDelete = null;
             for (int i = 0; i < savedEntries.Count; i++)
             {
                 CustomTrackFiles.Entry entry = savedEntries[i];
@@ -479,15 +514,25 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 string badge = entry.Definition == null ? "[오류]" : entry.Verified ? "[검증됨]" : "[타임어택]";
                 GUILayout.Label($"{entry.Title} ({entry.FileName}) {badge}", bodyStyle);
                 if (entry.Problem.Length > 0) GUILayout.Label(entry.Problem, errorStyle);
+                bool confirmingDelete = string.Equals(pendingDeleteFile, entry.FileName, StringComparison.Ordinal);
                 GUILayout.BeginHorizontal();
                 GUI.enabled = entry.Data != null;
-                if (GUILayout.Button("열기", GUILayout.Height(26))) LoadById(entry.Data.Id);
-                GUI.enabled = entry.Data != null;
-                if (GUILayout.Button("삭제", GUILayout.Height(26), GUILayout.Width(64))) { DeleteById(entry.Data.Id); break; }
+                if (GUILayout.Button("열기", GUILayout.Height(26))) idToLoad = entry.Data.Id;
                 GUI.enabled = true;
+                if (confirmingDelete)
+                {
+                    if (GUILayout.Button("삭제 확인", GUILayout.Height(26), GUILayout.Width(84))) fileToDelete = entry.FileName;
+                    if (GUILayout.Button("취소", GUILayout.Height(26), GUILayout.Width(54))) pendingDeleteFile = "";
+                }
+                else
+                {
+                    if (GUILayout.Button("삭제", GUILayout.Height(26), GUILayout.Width(64))) pendingDeleteFile = entry.FileName;
+                }
                 GUILayout.EndHorizontal();
                 GUILayout.EndVertical();
             }
+            if (fileToDelete != null) DeleteFile(fileToDelete);
+            else if (idToLoad != null) LoadById(idToLoad);
         }
 
         private void DrawSettingsTab()
@@ -498,6 +543,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             if (nextId != idInput)
             {
                 idInput = nextId;
+                pendingOverwriteId = "";
                 if (TrackData.IsValidId(nextId)) { draft.Id = nextId; idDirty = false; }
                 else idDirty = true;
             }
