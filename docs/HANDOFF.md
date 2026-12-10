@@ -68,12 +68,14 @@
    - **화면 미니맵 — 구현·리뷰 반영·사용자 플레이 확인 끝** (`feature/ui-minimap`, `docs/PROPOSAL_UI_MINIMAP.md`, `DECISIONS.md` 2026-12-04 "화면 미니맵"; 작업대 문구 `TEST BENCH` 도 반영). 남은 것:
      - 프레임 최적화(`feature/perf-minimap-texture`, `DECISIONS.md` 2026-12-06): `GL.QUADS` 단일 배치 + 플레이어 삼각형 사전 베이크 반영. 새 합격 기준(`GUI.Repaint` p99 ≤ 0.5 ms · `dt` p50 ≤ 0.5 ms)으로 FINGER 합격, PALM 은 2026-12-07 마커 합계 기준으로 합격(4번). GC 0 B·`Sprites/Default` 플레이어 빌드 포함은 Phase B 에서 최종 확인.
      - 트랙 선 10 px 화면 재확인, 실제 `Tab` 키 경로·앱 재실행 뒤 자리 유지, 범위 밖 상대·고스트 제외 테스트, 지름길·고가 deck·갭 점선 실제 캡처, 반영 커밋(`a804462`·`48f915b`) 재리뷰(선택), M7 멀티 상대 연결(자리만 둠).
-   - **보안(값 변조·치트 방지) 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_SECURITY.md`, 2026-11-30, 검토 `claude` PASS): 싱글 "어렵게 만들기"(HMAC-SHA256 + `BestRecords`/`GhostTrace` v2·타당성 검사·구형 초기화·격리), 멀티 M7 분리. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1).
+   - **보안(값 변조·치트 방지) 1단계 — 요청서·방향 확정 끝** (`docs/PROPOSAL_SECURITY.md`, 2026-11-30, 검토 `claude` PASS): 싱글 "어렵게 만들기"(HMAC-SHA256 + `BestRecords`/`GhostTrace` v2·타당성 검사·구형 초기화·격리), 멀티 M7 분리. 착수 시 3절 합의 요청서 승인 후 Claude 메인 트리(Tier 1). 착수 때 함께 볼 것: 서킷 제작기 2-A 의 커스텀 트랙 JSON `authorVerified`·`verifiedHash` 는 손 편집으로 위조할 수 있다(봇전 잠금을 연다, `docs/PROPOSAL_CIRCUIT_MAKER_2.md` Q2).
    - **서킷 제작기 1단계 — 구현·리뷰 반영·사용자 확인 끝** (`feature/circuit-maker-phase1`, `docs/PROPOSAL_CIRCUIT_MAKER.md`, `DECISIONS.md` 2026-12-10 "서킷 제작기 1단계").
      - 만든 것: 트랙 JSON v1·내용 해시·자동 닫힘 솔버·`TrackReport`, 창 없는 입구(`CircuitMakerBatch.ValidateFolder()`·`[Explicit]` `CustomTrackLapTests`·`Data/CustomTracks/`), 메뉴 `ProtoHarness/Chain Rush/Circuit Maker` 창 + 씬 뷰 미리보기, Quick Start 와 공용 Play 진입(`EditorRaceLaunch`).
      - 사용자 확인(2026-12-10, Editor.log 대조): 시주행 완주 → 검증 표시, 봇 1랩 완주, 초안 JSON 저장, 공용화 뒤 Quick Start 로 STADIUM 진입.
+     - **2-A 끝 — 게임이 커스텀 트랙 파일을 읽는다** (`feature/circuit-maker-phase2`, `docs/PROPOSAL_CIRCUIT_MAKER_2.md` Q1~Q5=(a), `DECISIONS.md` 2026-12-10 "서킷 제작기 2-A"): `persistentDataPath/Tracks/<id>.json` → 로비 트랙 목록(씬 트랙 뒤, 6행 창 + 스크롤 바), 기록·고스트는 `Custom_<id>_<hash>` 로 분리, 미검증은 타임어택만, 달릴 수 없는 파일은 잠긴 행 + 사유, 제작기 "게임 트랙 목록으로 내보내기". 사용자 플레이 확인 끝(2026-12-10).
+       - 2-A 남은 것: 플레이어 빌드의 `persistentDataPath` 가 에디터와 같은지, 커스텀 트랙에서 고른 정의(레이스로 넘긴 것)는 해제하지 않음(레이스마다 최대 1개), `CustomTrackFiles` LogError 에 컨텍스트 오브젝트 없음, 제작기 Look 목록과 로비 Look 이 어긋나면 내보낸 트랙이 로비에서 잠김(내보내기 때 경고 없음 — 지금은 5개 일치), `[Explicit]` 벤치·프로브(`ChainRushRaceFieldTests`·`ChainRushProbeTests`)는 플레이어 폴더를 읽음, 폴더 읽기 실패·파일 접근 거부 경로는 자동 테스트 없음.
      - 남은 것:
-       - 2단계(인게임 제작기·로비 동적 목록·`persistentDataPath/Tracks/`), 다각형 마법사 창 버튼, `Shortcut`·`Bay`·`OpenEdge` 편집 UI.
+       - **2-B**(게임 안 IMGUI 제작 모드 — 자유 카메라·실시간 재생성·시주행/검증, 별도 요청서), 다각형 마법사 창 버튼, `Shortcut`·`Bay`·`OpenEdge` 편집 UI.
        - 리뷰 제안 미반영 6건(DECISIONS 같은 항목 "안 한 것" — 원호 `length` 0 강제 여부, `TryBuild` 한 벌화 등).
        - 확인 못 한 것: 도메인 리로드를 끈 설정, 슬라이더의 범위 밖 값 자르기, `JsonUtility` 타입 오류 동작.
    - **에디터 툴 후보 (2026-12-09 조사 · Claude 교차 검토, 각각 §3-2 요청서부터)** — 권장 순서: **트랙 장식 둘러보기 & S좌표 오버레이(`Track Tour`) → Quick Start → 서킷 제작기 본체 → Look 렌더 캡처(아트 후속 Phase 2 와 함께)**.

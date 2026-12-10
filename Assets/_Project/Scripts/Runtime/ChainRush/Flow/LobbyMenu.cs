@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using ProtoHarness.ChainRush.Bots;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Flow.Lobby;
@@ -32,14 +34,42 @@ namespace ProtoHarness.ChainRush.Flow
             [SerializeField] private string environmentScene;
             [Tooltip("The track's own road and wall materials; empty keeps the race scene's.")]
             [SerializeField] private TrackLook look;
+            // A custom track's (made at runtime from CustomTrackFiles, never saved with the scene).
+            [NonSerialized] private bool custom;
+            [NonSerialized] private bool verified;
+            [NonSerialized] private string problem;
 
             public string Title => title;
+            // Null for a custom track that cannot race (Problem says why).
             public TrackDefinition Definition => definition;
             public string EnvironmentScene => environmentScene;
             public TrackLook Look => look;
+            public bool IsCustom => custom;
+            // Whether bots may race here: every scene track, and a custom one its author finished as it is (Q1-a).
+            public bool BotsAllowed => !custom || verified;
+            // Why a custom track cannot race; empty when it can.
+            public string Problem => problem ?? "";
+
+            // A custom track from its file: raced with no environment scene and a look from the scene's tracks (D3).
+            public static TrackChoice Custom(string title, TrackDefinition definition, TrackLook look, bool verified)
+            {
+                if (string.IsNullOrEmpty(title)) throw new ArgumentException("A track needs a title.", nameof(title));
+                if (definition == null) throw new ArgumentNullException(nameof(definition));
+                return new TrackChoice { title = title, definition = definition, environmentScene = "", look = look, custom = true, verified = verified };
+            }
+
+            // A custom track file that cannot race, listed locked with the reason (Q3-a).
+            public static TrackChoice Broken(string title, string problem)
+            {
+                if (string.IsNullOrEmpty(title)) throw new ArgumentException("A track needs a title.", nameof(title));
+                if (string.IsNullOrEmpty(problem)) throw new ArgumentException("A broken track needs its reason.", nameof(problem));
+                return new TrackChoice { title = title, environmentScene = "", custom = true, problem = problem };
+            }
         }
 
         [SerializeField] private TrackChoice[] tracks;
+        // The scene's tracks, then the custom tracks read in Awake: what the track page lists and BuildSetup indexes.
+        private TrackChoice[] listed;
         [SerializeField] private RunnerProfile[] runners;
         [SerializeField] private Texture2D runnerArtwork;
         private BestRecords records = BestRecords.Player;
@@ -55,6 +85,8 @@ namespace ProtoHarness.ChainRush.Flow
         private LobbyView view;
         private string notice = "";
         private bool leaving;
+        // The custom track a race was launched on: the race scene still needs it, so OnDestroy leaves it.
+        private TrackDefinition launched;
 
         // Where the track page reads best records from (the player's; a test gives its own).
         public BestRecords Records
@@ -83,13 +115,23 @@ namespace ProtoHarness.ChainRush.Flow
         // Test-only seam: when set before Awake, new lobbies use this store instead of GameSettings.Player.
         public static GameSettings DefaultSettings { get; set; }
 
+        // Test-only seam: when set before Awake, new lobbies list the custom tracks of this folder instead of
+        // CustomTrackFiles.Player.
+        public static CustomTrackFiles DefaultCustomTracks { get; set; }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void ResetDefaultSettings() => DefaultSettings = null;
+        private static void ResetDefaultSettings()
+        {
+            DefaultSettings = null;
+            DefaultCustomTracks = null;
+        }
 
         public Page CurrentPage => page.Id;
         public string CurrentHelp => page.Help;
         // The track page's record line for a track: "최고 기록 (빠름)  01:19.2  ·  BETA", or "빠름 기록 없음".
         public string TrackRecordText(int index) => trackPage.RecordText(index);
+        // The first track row the track page shows (it scrolls a window of TrackPage.VisibleRows over a long list).
+        public int TrackFirstShown => trackPage.FirstShown;
         public int Cursor => cursor;
         // The runner the lobby colors follow: on the runner page the highlighted one, elsewhere the last launched one.
         public int SetupRunner => page.Id == Page.Runner ? cursor : context.Runner;
@@ -155,7 +197,8 @@ namespace ProtoHarness.ChainRush.Flow
                 enabled = false;
                 return;
             }
-            context = new LobbyContext(tracks, runners, preview, settings, records);
+            listed = ListTracks(DefaultCustomTracks ?? CustomTrackFiles.Player);
+            context = new LobbyContext(listed, runners, preview, settings, records);
             RestoreRunner();
             trackPage = new TrackPage(context);
             pages = new LobbyPage[]
@@ -171,6 +214,55 @@ namespace ProtoHarness.ChainRush.Flow
         }
 
         private void RestoreRunner() => context.Runner = LastRunnerIndex(runners, settings, this);
+
+        // The scene's tracks, then each custom track file. A custom track takes its look by name from the scene's tracks'
+        // looks (Q4-a, no Resources); a name none of them has makes it a broken entry, logged, not a track in another look.
+        private TrackChoice[] ListTracks(CustomTrackFiles files)
+        {
+            List<CustomTrackFiles.Entry> entries;
+            try
+            {
+                entries = files.List();
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                // Recovered by keeping the scene's tracks and listing the folder itself as a locked row with the reason:
+                // a folder the game cannot read does not take the lobby down with it (Codex review 2026-12-10).
+                Debug.LogException(e, this);
+                var withFolder = new TrackChoice[tracks.Length + 1];
+                Array.Copy(tracks, withFolder, tracks.Length);
+                withFolder[tracks.Length] = TrackChoice.Broken("커스텀 트랙 폴더", "폴더를 읽지 못했습니다(" + files.Folder + "): " + e.Message);
+                return withFolder;
+            }
+            var all = new TrackChoice[tracks.Length + entries.Count];
+            Array.Copy(tracks, all, tracks.Length);
+            for (int i = 0; i < entries.Count; i++)
+            {
+                CustomTrackFiles.Entry entry = entries[i];
+                if (entry.Definition == null)
+                {
+                    all[tracks.Length + i] = TrackChoice.Broken(entry.Title, entry.Problem);
+                    continue;
+                }
+                string preset = entry.Data.LookPreset;
+                TrackLook look = null;
+                if (preset.Length > 0)
+                {
+                    for (int t = 0; t < tracks.Length && look == null; t++)
+                        if (tracks[t].Look != null && tracks[t].Look.name == preset) look = tracks[t].Look;
+                    if (look == null)
+                    {
+                        string problem = $"모습 프리셋 '{preset}' 을(를) 로비의 트랙들이 쓰지 않습니다. 제작기에서 모습을 다시 고르세요.";
+                        Debug.LogError($"LobbyMenu: the custom track {entry.FileName} cannot race: {problem}", this);
+                        CustomTrackFiles.Release(entry.Definition);
+                        all[tracks.Length + i] = TrackChoice.Broken(entry.Title, problem);
+                        continue;
+                    }
+                }
+                all[tracks.Length + i] = TrackChoice.Custom(entry.Title, entry.Definition, look, entry.Verified);
+            }
+            return all;
+        }
 
         // The index in runners of the stored last runner, or 0 (the first) when none is stored. A stored name that is not
         // among runners is logged against owner and also gives 0. The lobby and the title both start from it.
@@ -243,7 +335,7 @@ namespace ProtoHarness.ChainRush.Flow
             if (!enabled || leaving) return;
             if (page.Count > 0 && page.IsLocked(cursor))
             {
-                notice = page.LockedNotice;
+                notice = page.LockedNoticeAt(cursor);
                 UiSound.Play(UiSound.Cue.Denied);
                 return;
             }
@@ -272,7 +364,7 @@ namespace ProtoHarness.ChainRush.Flow
 
         // The race the current choices make (track, speed class and runner as last confirmed).
         public RaceSetup BuildSetup() =>
-            Compose(tracks[context.Track], SpeedPage.ClassAt(context.Speed), runners[context.Runner], context.Mode,
+            Compose(listed[context.Track], SpeedPage.ClassAt(context.Speed), runners[context.Runner], context.Mode,
                 context.Difficulty, context.Seed, true);
 
         // The editor's Quick Start: races this lobby's own entry for the track and runner (its title, environment scene
@@ -302,6 +394,9 @@ namespace ProtoHarness.ChainRush.Flow
             BotDifficulty difficulty, int seed, bool keepRecord)
         {
             bool bots = mode == RaceMode.Bots;
+            // The track page locks these; reaching here anyway is a bug, not a race on something else.
+            if (track.Definition == null) throw new InvalidOperationException($"LobbyMenu: the custom track '{track.Title}' cannot race: {track.Problem}");
+            if (bots && !track.BotsAllowed) throw new InvalidOperationException($"LobbyMenu: bots race only on a verified custom track, not '{track.Title}'.");
             var setup = new RaceSetup(track.Definition, track.Title, track.EnvironmentScene, mode, speed, runner, track.Look,
                 seed: bots ? seed : 0, difficulty: bots ? difficulty : BotDifficulty.Easy, keepRecord: keepRecord);
             if (!bots) return setup;
@@ -323,7 +418,9 @@ namespace ProtoHarness.ChainRush.Flow
                     Open(step.Page, step.Highlight);
                     break;
                 case LobbyPage.Step.Kind.Launch:
-                    RaceLaunch.Request(BuildSetup());
+                    RaceSetup setup = BuildSetup();
+                    launched = setup.Track;
+                    RaceLaunch.Request(setup);
                     leaving = true;
                     SceneManager.LoadScene(RaceLaunch.RaceScene);
                     // Queue the scene before saving so a preferences error cannot strand the launch request.
@@ -386,6 +483,10 @@ namespace ProtoHarness.ChainRush.Flow
         {
             view?.Release();
             preview?.Release();
+            // The custom tracks made for this lobby (CustomTrackFiles.List), all but the one a race was launched on.
+            if (listed == null) return;
+            for (int i = tracks.Length; i < listed.Length; i++)
+                if (listed[i].Definition != null && listed[i].Definition != launched) CustomTrackFiles.Release(listed[i].Definition);
         }
     }
 }

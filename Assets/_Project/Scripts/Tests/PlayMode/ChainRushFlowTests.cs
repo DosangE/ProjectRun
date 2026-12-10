@@ -51,6 +51,10 @@ namespace ProtoHarness.Tests.PlayMode
         // Ghosts in a folder of the tests' own, emptied after each test, so the player's ghosts are never touched.
         private GhostFiles ghosts;
         private GameSettings lobbySettings;
+        // Custom tracks in a folder of the tests' own, emptied before and after each test: the lobby lists these, never
+        // the player's (CustomTrackFiles.Player).
+        private static readonly string CustomFolder = Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "FlowCustomTracks");
+        private CustomTrackFiles customTracks;
 
         [SetUp]
         public void SetUp()
@@ -58,6 +62,9 @@ namespace ProtoHarness.Tests.PlayMode
             lobbySettings = new GameSettings("ChainRush.Test.FlowLobby.");
             lobbySettings.Clear();
             LobbyMenu.DefaultSettings = lobbySettings;
+            if (Directory.Exists(CustomFolder)) Directory.Delete(CustomFolder, true);
+            customTracks = new CustomTrackFiles(CustomFolder);
+            LobbyMenu.DefaultCustomTracks = customTracks;
             RaceLaunch.Clear();
             runner = ScriptableObject.CreateInstance<RunnerProfile>();
             runner.name = "TestRunner";
@@ -80,6 +87,8 @@ namespace ProtoHarness.Tests.PlayMode
             finally
             {
                 LobbyMenu.DefaultSettings = null;
+                LobbyMenu.DefaultCustomTracks = null;
+                if (Directory.Exists(CustomFolder)) Directory.Delete(CustomFolder, true);
                 lobbySettings?.Clear();
             }
         }
@@ -557,6 +566,152 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(menu.BuildSetup().Track, Is.SameAs(Stadium()), "A refused track is not chosen.");
             menu.Confirm();
             Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Runner));
+        }
+
+        // ---- custom tracks (circuit maker 2-A, docs/PROPOSAL_CIRCUIT_MAKER_2.md) ---------------------------------
+
+        // A closed track that races: the 40 m ring, as its file holds it; verified when its author finished it as it is.
+        private TrackData SaveRing(string id, string title, bool verified, string lookPreset = "")
+        {
+            TrackDefinition ring = TrackDefinition.Ring("ring", 40f);
+            TrackData data;
+            try
+            {
+                data = TrackCodec.FromDefinition(ring, id, title, lookPreset);
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(ring);
+            }
+            if (verified)
+            {
+                data.AuthorVerified = true;
+                data.VerifiedHash = TrackHash.ToHex(TrackHash.Compute(data));
+            }
+            customTracks.Save(data);
+            return data;
+        }
+
+        private static void OpenTrackPage(LobbyMenu menu, bool bots)
+        {
+            menu.Highlight(ProtoHarness.ChainRush.Flow.Lobby.MainPage.SingleRow);
+            menu.Confirm();
+            menu.Highlight(bots ? ProtoHarness.ChainRush.Flow.Lobby.SingleModePage.BotsRow : ProtoHarness.ChainRush.Flow.Lobby.SingleModePage.TimeAttackRow);
+            menu.Confirm();
+            if (bots) menu.Confirm();
+            menu.Confirm();
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track));
+        }
+
+        // Q5-a/D5: a custom track is listed after the scene's tracks and before the placeholders, and races with no
+        // environment scene under its record key, so its records and ghost are its own.
+        [UnityTest]
+        public IEnumerator Lobby_CustomTrack_IsListedAfterTheSceneTracksAndRacesUnderItsRecordKey()
+        {
+            TrackData data = SaveRing("ring-a", "RING A", false);
+            LobbyMenu menu = null;
+            yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+            OpenTrackPage(menu, false);
+            menu.Highlight(5);
+            Assert.That(menu.Description, Does.Contain("커스텀 트랙").And.Contain("미검증"));
+            Assert.That(menu.TrackRecordText(5), Is.EqualTo("빠름 기록 없음"));
+            Assert.That(menu.TrackRecordText(6), Is.EqualTo("준비 중"), "The placeholder comes after the custom tracks.");
+            menu.Confirm();
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Runner), "An unverified track races in time attack.");
+            RaceSetup setup = menu.BuildSetup();
+            Assert.That(setup.Track.name, Is.EqualTo(TrackHash.CustomKey("ring-a", TrackHash.Compute(data))));
+            Assert.That(setup.Title, Is.EqualTo("RING A"));
+            Assert.That(setup.EnvironmentScene, Is.Empty);
+            Assert.That(setup.Look, Is.Null, "No look preset keeps the race scene's.");
+            Assert.That(setup.KeepRecord, Is.True);
+        }
+
+        // Q1-a: in a bot race only a track its author finished as it is opens; the others refuse with their own notice.
+        [UnityTest]
+        public IEnumerator Lobby_CustomTrack_InABotRace_OpensOnlyWhenVerified()
+        {
+            SaveRing("a-unverified", "UNVERIFIED", false);
+            SaveRing("b-verified", "VERIFIED", true);
+            LobbyMenu menu = null;
+            yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+            OpenTrackPage(menu, true);
+            menu.Highlight(5);
+            menu.Confirm();
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track), "Unverified: locked for bots.");
+            Assert.That(menu.Notice, Does.Contain("봇전은 완주 검증된"));
+            menu.Highlight(6);
+            Assert.That(menu.Description, Does.Contain("완주 검증됨"));
+            menu.Confirm();
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Runner));
+            RaceSetup setup = menu.BuildSetup();
+            Assert.That(setup.Mode, Is.EqualTo(RaceMode.Bots));
+            Assert.That(setup.Title, Is.EqualTo("VERIFIED"));
+            Assert.That(setup.OpponentCount, Is.EqualTo(3));
+        }
+
+        // Q3-a/Q4-a: a file that does not read, and a look the lobby's tracks do not use, are listed locked with their
+        // reason and logged.
+        [UnityTest]
+        public IEnumerator Lobby_CustomTrack_ThatCannotRace_IsLockedWithItsReason()
+        {
+            Directory.CreateDirectory(CustomFolder);
+            File.WriteAllText(Path.Combine(CustomFolder, "a-broken.json"), "not a track");
+            SaveRing("b-no-look", "NO LOOK", false, "TrackLook_NoSuchLook");
+            LobbyMenu menu = null;
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*a-broken\\.json cannot race"));
+            LogAssert.Expect(LogType.Error, new Regex("LobbyMenu: the custom track b-no-look\\.json cannot race"));
+            yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+            OpenTrackPage(menu, false);
+            menu.Highlight(5);
+            Assert.That(menu.TrackRecordText(5), Is.EqualTo("달릴 수 없음"));
+            menu.Confirm();
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track));
+            Assert.That(menu.Notice, Does.StartWith("이 트랙은 달릴 수 없습니다"));
+            menu.Highlight(6);
+            Assert.That(menu.Description, Does.Contain("TrackLook_NoSuchLook"));
+            menu.Confirm();
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track));
+            Assert.That(menu.BuildSetup().Track, Is.SameAs(Stadium()), "A refused track is not chosen.");
+        }
+
+        [UnityTest]
+        public IEnumerator Lobby_CustomTrack_TakesItsLookByNameFromTheSceneTracks()
+        {
+            LobbyMenu probe = null;
+            yield return Load(LobbyPath, scene => probe = Find<LobbyMenu>(scene));
+            TrackLook stadiumLook = LobbyLapSetup(probe, "STADIUM", SpeedClass.Fast, runner).Look;
+            Assert.That(stadiumLook, Is.Not.Null, "The stadium entry has a look to borrow.");
+            SaveRing("ring-look", "RING LOOK", false, stadiumLook.name);
+            LobbyMenu menu = null;
+            yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+            OpenTrackPage(menu, false);
+            menu.Highlight(5);
+            menu.Confirm();
+            Assert.That(menu.BuildSetup().Look, Is.SameAs(stadiumLook));
+        }
+
+        // A list longer than the page scrolls a window of TrackPage.VisibleRows with the highlight, wrapping included.
+        [UnityTest]
+        public IEnumerator Lobby_TrackPage_ScrollsALongListWithTheHighlight()
+        {
+            for (int i = 0; i < 8; i++) SaveRing("ring-" + i, "RING " + i, false);
+            LobbyMenu menu = null;
+            yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+            OpenTrackPage(menu, false);
+            Assert.That(menu.TrackFirstShown, Is.EqualTo(0));
+            menu.Move(-1);
+            Assert.That(menu.Cursor, Is.EqualTo(13), "Five scene tracks, eight custom ones and one placeholder.");
+            Assert.That(menu.TrackFirstShown, Is.EqualTo(13 - ProtoHarness.ChainRush.Flow.Lobby.TrackPage.VisibleRows + 1), "Wrapping to the end shows it.");
+            menu.Highlight(9);
+            Assert.That(menu.TrackFirstShown, Is.EqualTo(8), "Moving up inside the window does not scroll.");
+            menu.Highlight(2);
+            Assert.That(menu.TrackFirstShown, Is.EqualTo(2));
+            menu.Move(1);
+            Assert.That(menu.Cursor, Is.EqualTo(3));
+            Assert.That(menu.TrackFirstShown, Is.EqualTo(2));
+            menu.Highlight(10);
+            menu.Confirm();
+            Assert.That(menu.BuildSetup().Title, Is.EqualTo("RING 5"));
         }
 
         // The lobby tells UiSound each moment once (user 2026-10-21; the sounds come later): a move that moves the highlight,

@@ -71,7 +71,7 @@ $rules = @(
     @{ Pattern = '^Assets/_Project/(Data|Scenes)/';                 All = $true;  Why = 'SO 값·씬은 시뮬에 들어간다' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/QuickLaunchWindow\.cs$'; Classes = @(); Fingerprint = $false; Why = 'Quick Start 에디터 창 (LobbyMenu.LaunchDirect 만 부른다, 시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/EditorRaceLaunch\.cs$'; Classes = @(); Fingerprint = $false; Why = 'Quick Start·제작기 공용 Play 진입·시작 씬 되돌림 (에디터 SessionState 만, 시뮬 참조 없음)'; Note = '바뀌면 사용자 Quick Start 1회와 제작기 시주행 1회로 확인한다' }
-    @{ Pattern = '^' + $scripts + 'Editor/ChainRush/(CircuitMakerWindow|CircuitScenePreview)\.cs$'; Classes = @(); Fingerprint = $false; Why = '서킷 제작기 창·씬 뷰 미리보기 (TrackReport·솔버·EditorRaceLaunch 만 부른다, 시뮬 참조 없음)'; Note = '바뀌면 사용자 제작기 시주행 1회로 확인한다' }
+    @{ Pattern = '^' + $scripts + 'Editor/ChainRush/(CircuitMakerWindow|CircuitScenePreview)\.cs$'; Classes = @(); Fingerprint = $false; Why = '서킷 제작기 창·씬 뷰 미리보기 (TrackReport·솔버·EditorRaceLaunch·CustomTrackFiles.Save(내보내기) 만 부른다, 시뮬 참조 없음 — 내보내기를 읽는 PlayMode 테스트는 없다)'; Note = '바뀌면 사용자 제작기 시주행 1회로 확인한다' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/CircuitMakerBatch\.cs$'; Classes = @(); Fingerprint = $false; Why = '커스텀 트랙 폴더 읽기 전용 검증 (TrackReport 만 부른다, 시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/TrackTourWindow\.cs$'; Classes = @(); Fingerprint = $false; Why = '읽기 전용 트랙 장식 둘러보기 에디터 창 (시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/';                        All = $true;  Why = '씬 빌더·테스트 메뉴' }
@@ -109,6 +109,9 @@ $rules = @(
     # tests of four classes; Title_* opens it with Enter (docs/DECISIONS.md 2026-12-09 "테스트 범위 다시 좁히기").
     @{ Pattern = '^' + $runtime + 'Flow/TitleScreen\.cs$'; Tests = @('ChainRushFlowTests.Title_'); Fingerprint = $false; Why = '타이틀 화면 (TitleScreen 을 읽는 테스트는 Title_* 뿐, 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/(Lobby(/|$)|LobbyMenu\.cs$|RunnerPreview\.cs$)'; Tests = @('ChainRushFlowTests.Title_', 'ChainRushFlowTests.Lobby_', 'ChainRushFlowTests.Race_FromTheLobby_RacesTheChosenDefinitionAndCountsIn', 'ChainRushBotRaceTests.Lobby_', 'ChainRushTutorialTests.Lobby_', 'RaceBotTests.Lobby_'); Fingerprint = $false; Why = '로비 화면 (로비 씬을 여는 Lobby_*·Title_*, Lobby_TrackChoices가 실제 메뉴와 저장 원본을 비교, 시뮬은 읽지 않는다)' }
+    # CustomTrackFiles is read by LobbyMenu.Awake (every lobby load lists its folder) and the Circuit Maker's export;
+    # no race or sim code reads it (grep 2026-12-10). Its own EditMode CustomTrackFilesTests run with the EditMode set.
+    @{ Pattern = '^' + $runtime + 'Flow/CustomTrackFiles\.cs$'; Tests = @('ChainRushFlowTests.Title_', 'ChainRushFlowTests.Lobby_', 'ChainRushBotRaceTests.Lobby_', 'ChainRushTutorialTests.Lobby_', 'RaceBotTests.Lobby_'); Fingerprint = $false; Why = '커스텀 트랙 파일 (로비가 열릴 때마다 읽고 제작기 내보내기가 쓴다, 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/';                          Classes = @('ChainRushFlowTests', 'ChainRushProfileTests'); Why = '타이틀·로비·레이스 조립 (DECISIONS 2026-10-19 "M2 씬 구성")' }
     @{ Pattern = '^' + $runtime + 'RunnerProfile\.cs$';             Classes = @('ChainRushProfileTests', 'ChainRushFlowTests', 'ChainRushReplayTests', 'ChainRushTutorialTests'); Tests = @('ChainRushCornerSwingTests.Swing_BoosterOnAShortenedRope_GoesAtTheHooksSpeed(\(|$)'); LapTracks = @('*'); Why = '러너 프로필 (DECISIONS 2026-10-19 "M2-b 러너 프로필", CreateInstance<RunnerProfile> 테스트 포함)' }
     @{ Pattern = '^' + $runtime + 'Control/(KeyboardMouseInputSource|InputLatch)\.cs$'; Classes = @('ChainRushInputSourceTests'); LapTracks = @('*'); Why = '장치 입력 경로'; Note = '②에서 Run Device Input Tests 도 1회 (§9-2)' }

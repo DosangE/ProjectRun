@@ -246,6 +246,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
             int count = page.Count;
             for (int i = 0; i < count; i++)
             {
+                if (!page.RowShown(i)) continue;
                 Rect row = page.RowRect(i, count, width, height);
                 NightUi.CardLook look = page.IsLocked(i) ? NightUi.CardLook.Locked
                     : i == cursor ? NightUi.CardLook.Selected : NightUi.CardLook.Plain;
@@ -279,7 +280,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
             NightUi.PanelCard(panel, Palette);
             float left = panel.x + 34, inner = panel.width - 68;
             GUI.Label(new Rect(left, panel.y + 26, inner, 28), page.DescriptionTag, Small);
-            if (page.IsLocked(cursor)) GUI.Label(new Rect(left, panel.y + 26, inner, 28), "LOCKED  ·  준비 중", lockTag);
+            if (page.IsLocked(cursor)) GUI.Label(new Rect(left, panel.y + 26, inner, 28), page.LockedTagAt(cursor), lockTag);
             GUI.Label(new Rect(left, panel.y + 62, inner, 52), page.Label(cursor), infoTitle);
             NightUi.Block(new Rect(left, panel.y + 126, 48, 3), Yellow);
             GUI.Label(new Rect(left, panel.y + 148, inner, 120), page.Description(cursor), infoBody);

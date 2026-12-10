@@ -659,6 +659,41 @@ namespace ProtoHarness.Editor.ChainRush
                 using (new EditorGUI.DisabledScope(Fact("status") != "ok"))
                     if (GUILayout.Button(new GUIContent("트랙 에셋 저장", "TrackDefinition 에셋(.asset)으로 저장합니다. 완주 검증 표시는 에셋에 남지 않습니다."))) SaveAsset();
             }
+            using (new EditorGUI.DisabledScope(!LaunchReady))
+                if (GUILayout.Button(new GUIContent("게임 트랙 목록으로 내보내기",
+                        "게임 로비의 트랙 목록에 넣습니다(" + CustomTrackFiles.Player.Folder + "). 완주 검증된 트랙은 봇전도, 미검증 트랙은 타임어택만 열립니다.")))
+                    ExportToGame();
+        }
+
+        // Writes the draft where the game's lobby lists custom tracks (CustomTrackFiles.Player, 2-A). Kept verified only
+        // when this very content was finished; otherwise the lobby opens it for time attack only (Q1-a).
+        private void ExportToGame()
+        {
+            TrackData copy = data.Clone();
+            bool verified = Verified;
+            if (!verified)
+            {
+                copy.AuthorVerified = false;
+                copy.VerifiedHash = "";
+            }
+            CustomTrackFiles files = CustomTrackFiles.Player;
+            string path = files.PathOf(copy.Id);
+            if (File.Exists(path) && !EditorUtility.DisplayDialog("게임 트랙 덮어쓰기",
+                    $"게임 트랙 목록에 id '{copy.Id}' 가 이미 있습니다.\n{path}\n\n덮어쓰면 내용이 바뀐 트랙은 기록·고스트가 새로 시작합니다. 덮어쓸까요?", "덮어쓰기", "취소"))
+                return;
+            try
+            {
+                files.Save(copy);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException)
+            {
+                // Save leaves the old file as it was; the export is reported failed, with the reason.
+                Notify("게임 목록으로 내보내지 못했습니다: " + e.Message, MessageType.Error);
+                Debug.LogError($"CircuitMakerWindow: could not export {copy.Id} to {path}: {e.Message}", this);
+                return;
+            }
+            Notify((verified ? "완주 검증된 트랙으로" : "미검증 트랙으로(타임어택만)") + " 게임 목록에 내보냈습니다: " + path, MessageType.Info);
+            Debug.Log($"CircuitMakerWindow: exported {(verified ? "verified" : "unverified")} track {copy.Id} to {path} (hash {Fact("hash")}).", this);
         }
 
         private void OpenJson()

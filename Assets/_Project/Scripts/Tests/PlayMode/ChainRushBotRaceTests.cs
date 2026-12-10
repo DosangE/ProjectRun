@@ -43,6 +43,8 @@ namespace ProtoHarness.Tests.PlayMode
             lobbySettings = new GameSettings("ChainRush.Test.BotRaceLobby.");
             lobbySettings.Clear();
             LobbyMenu.DefaultSettings = lobbySettings;
+            // A folder never made: the lobby lists no custom tracks, never the player's (CustomTrackFiles.Player).
+            LobbyMenu.DefaultCustomTracks = new CustomTrackFiles(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ProtoHarnessTests", "NoBotRaceCustomTracks"));
             timeScale = Time.timeScale;
             listenerVolume = AudioListener.volume;
             AudioListener.volume = 0f;
@@ -72,6 +74,7 @@ namespace ProtoHarness.Tests.PlayMode
             finally
             {
                 LobbyMenu.DefaultSettings = null;
+                LobbyMenu.DefaultCustomTracks = null;
                 lobbySettings?.Clear();
             }
         }
