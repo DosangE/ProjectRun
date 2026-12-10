@@ -40,7 +40,9 @@
   - PlayMode 로비 범위: `37/37`(`04:26:16Z`), 스크롤 바 변경 뒤 `37/37`(`04:42:40Z`).
   - `select-tests -Range dev...HEAD` 범위(`ChainRushFlowTests` 전체 + 다른 3클래스 `Lobby_`):
     - 커밋 `24ec032` 코드: `100/100`(`04:50:42Z`). 실행 직후 리뷰 반영 편집을 시작해 작업 트리가 달라져 `-Record` 하지 않았다.
-    - 리뷰 반영 뒤: (병합 보고 참고)
+    - 리뷰 반영 뒤(`da61d80` 코드): `100/100`(`05:05:55Z`).
+    - 리뷰 반영으로 SetUp 이 바뀐 `ChainRushBotRaceTests`·`ChainRushTutorialTests`·`RaceBotTests` 클래스 전체(`select-tests -Range dev...HEAD` 재판정): `75/75`(`05:11:20Z`).
+    - 지문·Lap 없음(시뮬 경로 불변, `select-tests` 판정).
   - 사용자 플레이 확인(2026-12-10): 내보내기 → 로비 목록 → 타임어택 완주·기록·고스트 → 미검증 봇전 잠김 → 스크롤, "직접확인목록 다 했다. 다 보인다".
 - **남은 것**: 2-B. 플레이어 빌드의 `persistentDataPath` 가 에디터와 같은지. 폴더 읽기 실패·접근 거부 경로는 자동 테스트가 없다. `[Explicit]` 벤치·프로브는 플레이어 폴더를 읽는다.
 
