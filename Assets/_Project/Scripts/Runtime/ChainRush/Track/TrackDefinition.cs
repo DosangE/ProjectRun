@@ -719,9 +719,13 @@ namespace ProtoHarness.ChainRush.Track
                     return Fail($"bay {i}: the main road must be a flat straight of one width beside it (S {s:F1}).", out error);
             for (int g = 0; g < gaps.Count; g++)
                 if (gaps[g].End > bay.FromS && gaps[g].Start < bay.ToS) return Fail($"bay {i}: it is beside a gap.", out error);
-            foreach ((double from, double to, bool left) in BayGuardGaps())
-                if (left == bay.Left && (from != bay.FromS || to != bay.ToS) && to > bay.FromS && from < bay.ToS)
+            // By index, not by stretch: a second bay on exactly the same stretch is an overlap, not this bay (2-C follow-up).
+            for (int j = 0; j < bays.Count; j++)
+            {
+                Bay other = bays[j];
+                if (j != i && !other.StraightDeck && other.Left == bay.Left && other.ToS > bay.FromS && other.FromS < bay.ToS)
                     return Fail($"bay {i}: it overlaps another bay on the same side.", out error);
+            }
             if (!bay.Left)
                 foreach ((double from, double to) in ShortcutGuardGaps())
                     if (to > bay.FromS && from < bay.ToS) return Fail($"bay {i}: it overlaps a shortcut's crossing.", out error);

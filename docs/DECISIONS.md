@@ -10,6 +10,28 @@
 
 ---
 
+## 2026-12-10 · 서킷 제작기 2-C 후속 — 같은 구간 중복 베이 거부, 삭제 버튼은 루프 뒤에 지운다 (`fix/circuit-maker-2c-followup`)
+
+- **사용자 확인 (2026-12-10)**: 병합본에서 "안개제거 확인했고 시주행에서 제작기로 표시도 봤다" — 2-C 항목의 "병합본 화면 재확인" 끝.
+- **결정** (§3-2 요청, 사용자 "ㄱㄱ"):
+  - `TrackDefinition.TryValidateBay` 의 같은 쪽 베이 겹침 검사를 **구간 값이 아니라 인덱스로** 자기 자신을 거른다. 전에는 `(from,to)` 가 같으면 자기로 보고 건너뛰어, 완전히 같은 구간의 중복 베이가 통과했다(제작기만 `FindOverlappingBay` 로 막았다). 직선 데크는 예전처럼 제외한다(`BayGuardGaps` 와 같은 범위).
+  - `InGameTrackMaker` 삭제 버튼 6곳(꼭짓점·봉·앵커·지름길·베이·열린 가장자리)은 그리는 도중 `RemoveAt` + `break` 하지 않고, 인덱스만 적고 루프 뒤에 지운다 — 2-B 파일 삭제(Codex high)와 같은 방식. 레이아웃 패스와 그리는 컨트롤 수가 어긋나지 않는다. 꼭짓점 3개 하한 안내는 그대로.
+  - **코드 없이 닫음**:
+    - `LoadScene` 실패 뒤 재시도: 두 씬(`ChainRushLobby`·`ChainRushCircuit`)이 빌드 목록에 있다는 것을 `ChainRushFlowTests.cs:3213-3214` 가 단언한다. 실패 경로가 생기지 않는다.
+    - 길이 되돌리기의 완전 복원: 편집 이력(undo)이 있어야 해서 알려진 한계로 둔다. 조각을 줄였다 늘리면 잘린 구간의 요소는 새 끝에 모인 채 남는다(`TrackEditorOps.Shifted`).
+- **영향**: 내장 5트랙 정의를 `TryValidate` 로 직접 검사(읽기 전용 `Unity_RunCommand`) — 모두 `valid=True`, 베이는 SKYWAY 2개뿐. 커스텀 트랙 JSON 3개(`sample-loop`·플레이어 폴더 `custom_track`·`my-track`)는 베이 0. 판정이 바뀌는 정의가 없어 Lap 은 돌리지 않았다(맵 구조·주행 불변, `VERIFICATION.md` §4-4 Lap 축소).
+- **검증** (Unity `6000.3.25f1`, 모두 `tools/test-runs.ps1 -Record`):
+  - 고치기 전 새 테스트 `TrackDefinitionTests.Bay_SameStretchTwiceOnOneSide_IsRejected`: `1/1 failed`(`09:31:01Z`, `Expected: False But was: True` — 중복 베이가 통과).
+  - 고친 뒤 EditMode 전체 `619/619`(`09:33:31Z`).
+  - PlayMode `select-tests` 목록 그대로(클래스 8개 + 서킷 지문, `!Device !NetEndReplay !^Lap$`): `171건 Failed(Child) passed 169 failed 2`(`09:35:10Z`). 두 실패 `ChainRushFlowTests.BoostZone_PalmCoastZ1_RaisesSpeedAtOnceAndCutsARunningBooster(False,Normal)`·`Lobby_MovesChoicesRefusalsAndBack_EachPlayTheirCueOnce` 는 모두 TearDown `Unhandled log message: '[Warning] Token refresh timed out after 30 seconds.'` — `com.unity.ai.assistant` `Auth.cs:72` 가 낸 경고다. `TestLogs.cs:15-16` 는 같은 패키지의 `Account API did not become accessible…` 만 예외로 둔다. 서킷 지문은 통과. 코드 그대로 두 테스트만 다시: `2/2 Passed`(`09:42:24Z`).
+  - 컴파일: `Tundra build success`, Console Error 0.
+- **사용자 확인 (2026-12-10)**: "삭제 버튼 직접 눌러봤다 문제없다." 그 뒤 Console(`Unity_GetConsoleLogs` Error·Warning): 에러 0, 경고 10건은 `Deleting invalid font reference.` 4건(12-08 부터 원인 미확인)과 `Token refresh timed out after 30 seconds.` 6건 — GUILayout 오류 없음. Console 은 마지막 지움 이후 기록만 보인다.
+- **리뷰** (Tier 4 — `Track/**` 8줄·시그니처 불변, `Flow/**` 39줄, 테스트는 새 메서드만):
+  - 메인 체크리스트 대조(`.claude/agents/unity-reviewer.md`, 바뀐 줄): §0·§1·§5·§4-4·§2 위반 없음.
+  - Codex `adversarial-review --wait --base dev`(대상 `0b2c75c`): `needs-attention`, medium 1 — 업그레이드 뒤 `dev` 가 받던 "같은 구간 중복 베이" 커스텀 JSON 이 로비에서 잠긴다, 복구·마이그레이션을 넣으라. **반영 안 함** (사용자 "병합 푸시 ㄱㄱ"): 베이 편집은 2-C 에서 처음 들어왔고 처음부터 `FindOverlappingBay` 가 같은 구간 중복을 막아 손 편집 말고는 그런 파일이 생길 경로가 없다, 지금 커스텀 트랙 3개는 베이 0, 잠긴 행은 사유를 보이고 제작기에서 열어 고칠 수 있다, 개발자 도구 전용이라 배포한 플레이어가 없다.
+- **남은 것 / 확인 못 함**: AI 패키지 `Token refresh` 경고를 `TestLogs` 예외에 넣을지(테스트 도구 변경, 별도 합의).
+- **구현·검토**: `구현: claude`, `검토: codex`.
+
 ## 2026-12-10 · 서킷 제작기 2-C — 지름길·베이·열린 가장자리 편집, 다각형 마법사, 제작기 안개 제거 (`feature/circuit-maker-2c`, `fix/maker-no-fog`)
 
 - **결정**:
