@@ -17,6 +17,9 @@ namespace ProtoHarness.ChainRush.Track
         // The anchor pool saved in ChainRushCircuit.unity (GrappleController and CircuitRace both hold 4, grep 2026-12-08,
         // docs/PROPOSAL_CIRCUIT_MAKER.md 1-3). Change it with the scene.
         public const int SceneAnchorPool = 4;
+        // Where the maker and an AI keep track JSON in the repository (docs/PROPOSAL_CIRCUIT_MAKER.md Q5): read by the
+        // editor's folder check (CircuitMakerBatch) and the bot lap test (CustomTrackLapTests), never by a player build.
+        public const string CustomTracksFolder = "Assets/_Project/Data/CustomTracks";
         private const int RacersOnTheGrid = 4;
         private const double SampleStep = 2d;
         private const float SameLevel = 4f;
