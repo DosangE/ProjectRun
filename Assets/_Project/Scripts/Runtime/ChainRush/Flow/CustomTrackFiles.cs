@@ -106,6 +106,39 @@ namespace ProtoHarness.ChainRush.Flow
             if (File.Exists(path)) File.Delete(path);
         }
 
+        // Deletes an exact listed *.json file inside this folder (never by embedded id, so a mismatched file name
+        // cannot erase another track). Rejects any path separator or traversal outside the folder.
+        public void DeleteFile(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName))
+                throw new ArgumentException("CustomTrackFiles: a file name is required.", nameof(fileName));
+            if (!fileName.EndsWith(Extension, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetFileName(fileName), fileName, StringComparison.Ordinal) ||
+                fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                fileName.Contains(".."))
+                throw new ArgumentException($"CustomTrackFiles: '{fileName}' is not a valid track file name.", nameof(fileName));
+            string fullFolder = Path.GetFullPath(folder);
+            string prefix = fullFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string fullPath = Path.GetFullPath(Path.Combine(fullFolder, fileName));
+            if (!fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"CustomTrackFiles: '{fileName}' resolves outside the tracks folder.", nameof(fileName));
+            if (File.Exists(fullPath)) File.Delete(fullPath);
+        }
+
+        // Returns the existing file name in this folder that matches <id>.json (case-insensitively), or empty if none.
+        public string FindFileNameForId(string id)
+        {
+            TrackData.CheckId(id);
+            if (!Directory.Exists(folder)) return "";
+            string wanted = id + Extension;
+            foreach (string existing in Directory.GetFiles(folder, "*" + Extension))
+            {
+                string name = Path.GetFileName(existing);
+                if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase)) return name;
+            }
+            return "";
+        }
+
         public string PathOf(string id)
         {
             TrackData.CheckId(id);

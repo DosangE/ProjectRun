@@ -50,6 +50,8 @@ namespace ProtoHarness.ChainRush.Race
 
         public LapCounter Laps => counter;
         public TrackDefinition Definition => definition;
+        public Material RoadMaterial => roadMaterial;
+        public Material RailMaterial => railMaterial;
         public Material LightMaterial => lightMaterial;
         public bool IsArena => arena;
         public Centerline Track => track;

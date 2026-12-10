@@ -10,6 +10,27 @@
 
 ---
 
+## 2026-12-10 · 서킷 제작기 2-B — 개발자 도구 전용 인게임 IMGUI 제작 모드 (`feature/circuit-maker-2b`)
+
+- **결정** (요청서 `docs/PROPOSAL_CIRCUIT_MAKER_2B.md`, 사용자 2026-12-10 A1~A4 추천안 + "ㄱㄱ", A5 "인게임 개발자 도구로 남기는 것으로 할까? 빌드 배포용 버전에는 빠지는 느낌으로" → "적용해줘"):
+  - 로비 메인 메뉴에 `"트랙 제작 (DEV)"`(`MainPage.MakerRow = 4`)을 추가해 기존 `ChainRushCircuit` 씬을 제작 모드로 진입한다(`.unity`·`ProjectSettings`·`Resources` 수정 0).
+  - **배포 빌드 제외(A5)**: `#if UNITY_EDITOR || DEVELOPMENT_BUILD` 로 로비 메뉴·`LobbyMenu`·`RaceAssembler`·`ChainRushHud`·`TrackMakerPlayTests` 를 가드한다. 에디터 Play 와 `Development Build` 체크 빌드에서만 노출되고, 배포용 릴리즈 빌드(`Development Build` 해제)에서는 원래 4행 메뉴만 노출되며 진입 경로가 빠진다(`docs/HANDOFF.md` 5절에 구분 기준 명시).
+  - 구성: `TrackEditorSession`(로비↔제작기↔시주행 상태 및 임시 `TrackDefinition` 해제), `TrackEditorOps`(기본 오벌/초안·조각 편집·뒤 봉/앵커 S 연동 이동·자동 닫힘·열린 `Centerline`), `TrackEditorCamera`(Input System 자유 카메라·`1`/`2`/`3`/`F` 프리셋), `TrackEditorPreview`(유효 트랙은 `CircuitScenery`+`TrackLook` 실시간 3D, 미완성 초안은 와이어프레임, `ownerScene`·`origSun` 기반 `RenderSettings` 복구), `InGameTrackMaker`(`NightUi` IMGUI 4탭·`TrackReport` 실시간 상태·`keepRecord: false` 시주행 완주 검증 및 제작기 복귀).
+- **리뷰** (Codex `adversarial-review --wait --base dev`, 대상 `e48ce08`): `needs-attention` — high 2·medium 2, **4건 모두 반영**:
+  - [high] 파일 행 삭제가 `entry.FileName` 대신 `entry.Data.Id` 로 지워 파일명 불일치 시 다른 트랙을 지울 수 있고 `break` 로 IMGUI 레이아웃 짝이 깨짐 → `CustomTrackFiles.DeleteFile(string)`(단일 파일명 검증·폴더 경계 확인) 추가, 2단계 `"삭제 확인/취소"` + 루프 밖 삭제로 수정.
+  - [high] 새 초안 기본 ID(`custom_track`) 저장 시 기존 파일을 경고 없이 덮어씀 → `loadedOrSavedFileName` 추적 + `CustomTrackFiles.FindFileNameForId(string)` 으로 충돌 시 `"덮어쓰기 확인"` 단계 추가.
+  - [medium] `TrackEditorPreview.Dispose()` 가 활성 씬 소유권 확인 없이 전역 `RenderSettings` 와 현재 `RenderSettings.sun` 에 기록 → `ownerScene`·`origSun` 캡처, 활성 씬이 `ownerScene` 일 때만 적용/복원.
+  - [medium] `TrackMakerPlayTests` 가 비-개발 테스트 빌드(`UNITY_INCLUDE_TESTS` + `!DEVELOPMENT_BUILD`)에서 `MainPage.MakerRow` 참조로 컴파일 실패 → `#if UNITY_EDITOR || DEVELOPMENT_BUILD` 가드 추가.
+  - 반영분 재리뷰 및 Tier 1 Claude 검토: 현재 Claude 미실행 상태에서 사용자 "병합 푸시 ㄱㄱ" 지시로 Codex 1회 검토 + 4건 반영 후 병합.
+- **검증** (Unity `6000.3.25f1`, 모두 `tools/test-runs.ps1 -Record`):
+  - 컴파일: `AssetDatabase.Refresh` 후 `Unity_GetConsoleLogs(Error)` 0건.
+  - EditMode 전체(최종, 리뷰 반영 후): `2026-12-10T06:08:41Z testcasecount=609 result=Passed passed=609 failed=0 skipped=0` (신규 `TrackEditorOpsTests` 7건 + `CustomTrackFilesTests.DeleteFile_DeletesOnlyExactFile_AndRejectsTraversal` 포함).
+  - PlayMode 대상(1차 33건 중 `Lobby_*`·`Race_FromTheLobby`·`Race_PauseMenuFromTheLobby`·서킷 지문·시주행 완주 검증 통과; `idInput` 동기화 수정 후):
+    - 가드 반영 뒤 `TrackMakerPlayTests + ChainRushFlowTests.Lobby_`: `2026-12-10T05:50:22Z testcasecount=30 result=Passed passed=30 failed=0 skipped=0`.
+    - 리뷰 수정 뒤 `TrackMakerPlayTests`(덮어쓰기 차단/허용·`copy.json` 삭제 격리 포함): `2026-12-10T06:09:51Z testcasecount=2 result=Passed passed=2 failed=0 skipped=0`.
+- **남은 것 / 확인 못 함**: 사용자 직접 플레이 확인, 실제 릴리즈 플레이어 빌드(`Development Build` 해제, 테스트 포함/미포함) 컴파일 및 메뉴 제외 확인(마일스톤 빌드 시), 다각형 마법사 창 버튼·`Shortcut`/`Bay`/`OpenEdge` 편집 UI.
+- **구현·검토**: `구현: antigravity`, `검토: codex`.
+
 ## 2026-12-10 · 서킷 제작기 2-A — 게임이 커스텀 트랙 파일을 읽어 로비에 띄운다 (`feature/circuit-maker-phase2`)
 
 - **결정** (요청서 `docs/PROPOSAL_CIRCUIT_MAKER_2.md`, 사용자 2026-12-10 "A ㄱㄱ" → "진행하라", Q1~Q5 모두 (a)):
