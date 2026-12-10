@@ -17,6 +17,8 @@ namespace ProtoHarness.ChainRush.Flow.Maker
         private const float SampleStep = 4f;
         private const float OverlayLift = 0.35f;
         private const float MaxPieceLength = 50f;
+        private const float MinViewDistance = 3000f;
+        private const float ViewDistanceTrackRadii = 8f;
 
         private readonly Transform root;
         private readonly Scene ownerScene;
@@ -77,6 +79,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             {
                 TrackBounds = new Bounds(Vector3.zero, new Vector3(80f, 10f, 80f));
                 SelectedFocusPoint = Vector3.zero;
+                ApplyViewDistance();
                 return;
             }
 
@@ -108,6 +111,15 @@ namespace ProtoHarness.ChainRush.Flow.Maker
 
             if (closurePreview != null && closurePreview.Count > 0)
                 DrawClosurePreview(data, closurePreview);
+            ApplyViewDistance();
+        }
+
+        // The camera draws the whole track from any of its presets and well past it, never less than the scene's own.
+        private void ApplyViewDistance()
+        {
+            if (SceneManager.GetActiveScene() != ownerScene) return;
+            float reach = TrackBounds.extents.magnitude * ViewDistanceTrackRadii;
+            viewCamera.farClipPlane = Mathf.Max(origFarClip, MinViewDistance, reach);
         }
 
         public void Dispose()
@@ -339,17 +351,14 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             if (SceneManager.GetActiveScene() != ownerScene) return;
             if (!savedRenderSettings) SaveRenderSettings();
             RestoreRenderSettings();
+            // No fog in the maker (user 2026-12-10, "제작기에선 없었으면 한다"): the whole track stays clear however far
+            // the camera flies, unlike the race (RaceAssembler) whose fog and far clip end at the look's FogEnd.
+            RenderSettings.fog = false;
             if (look == null) return;
             if (look.Sky != null)
             {
                 RenderSettings.skybox = look.Sky;
-                RenderSettings.fog = true;
-                RenderSettings.fogMode = FogMode.Linear;
-                RenderSettings.fogColor = look.Horizon;
-                RenderSettings.fogStartDistance = look.FogStart;
-                RenderSettings.fogEndDistance = look.FogEnd;
                 viewCamera.clearFlags = CameraClearFlags.Skybox;
-                viewCamera.farClipPlane = Mathf.Max(origFarClip, look.FogEnd);
             }
             Light sun = origSun != null ? origSun : RenderSettings.sun;
             if (look.OwnLight && sun != null)
