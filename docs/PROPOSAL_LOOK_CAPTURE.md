@@ -1,6 +1,7 @@
 # Look 적용 미리보기 렌더 캡처 + Track Tour 2단계 구현 요청서 (§3-2)
 
 > 2026-12-10 작성 (Antigravity, 비-Unity sparse worktree `docs/proposal-look-capture`, 기준 `dev` `15d2d01`).
+> 2026-12-10 Codex 반박 반영 (2건: `EditorSceneManager.sceneSaving` 저장 직전 원복·UI 동기화, `BeginScope`/`Apply` 예외 시 부분 적용 즉시 원복 + 오타 수정).
 > **이 문서는 구현 승인이 아니다** — 0절 결정 질문(L1~L5)에 답하고 4절 합의 요청서에 명시적 승인("ㄱㄱ" 등)을 받은 뒤 메인 작업 트리에서 구현을 시작한다.
 > 근거 원본: `docs/HANDOFF.md:31-34,45-46,79-83,98`, `docs/PROPOSAL_TRACK_TOUR.md:1-50`, `docs/PROPOSAL_ART_LIGHTING_FOLLOWUP.md:54-58,68-73`, `docs/DECISIONS.md:13-76,457-466,497-506,1151-1180`.
 > 접두사: `R/` = `Assets/_Project/Scripts/Runtime/ChainRush/`, `Ed/` = `Assets/_Project/Scripts/Editor/ChainRush/`, `E/` = `Assets/_Project/Scripts/Tests/EditMode/`, `T/` = `Assets/_Project/Scripts/Tests/PlayMode/`.
@@ -11,7 +12,7 @@
 
 | # | 질문 | 선택지 | 권고 |
 |---|---|---|---|
-| L1 | `TrackLook` 임시 적용/원복의 에디터 생명주기·씬 오염 방지 방식 | **(a)** `RenderSettings` 스냅샷 + `HideFlags.HideAndDontSave` 임시 방향광(씬 기존 활성 방향광은 임시 비활성화 후 원복) + 씬이 원래 깨끗했다면 dirty 플래그 복구 시도, 수명은 `IDisposable` 과 정적 가드(`AssemblyReloadEvents.beforeAssemblyReload`·`playModeStateChanged`·`sceneClosing`/`activeSceneChangedInEditMode`·`EditorApplication.quitting`·창 `OnDisable`)로 자동 원복 · **(b)** 활성 씬은 건드리지 않고 격리된 `NewPreviewScene` 에서만 Look 을 적용(Track Tour 2단계 SceneView 직접 미리보기는 포기) | **(a)** Track Tour 2단계는 열려 있는 `ChainRushTrack*.unity` 장식 씬 위에서 바로 Look 을 켜고 끄는 것이 목적이다(`docs/PROPOSAL_TRACK_TOUR.md:14`). 단, `RenderSettings` 변경이 활성 씬을 dirty 로 만드는지 여부는 에디터 실측이 필요하므로(3절), dirty 방지와 모든 종료 이벤트 원복을 1순위로 둔다. |
+| L1 | `TrackLook` 임시 적용/원복의 에디터 생명주기·씬 오염 방지 방식 | **(a)** `RenderSettings` 스냅샷 + `HideFlags.HideAndDontSave` 임시 방향광(씬 기존 활성 방향광은 임시 비활성화 후 원복) + 씬이 원래 깨끗했다면 dirty 플래그 복구 시도, 수명은 `IDisposable` 과 정적 가드(`EditorSceneManager.sceneSaving`·`AssemblyReloadEvents.beforeAssemblyReload`·`playModeStateChanged`·`sceneClosing`/`activeSceneChangedInEditMode`·`EditorApplication.quitting`·창 `OnDisable`)로 자동 원복(씬 저장 직전 원복으로 임시 조명·안개·기존 방향광 비활성화 직렬화 방지) · **(b)** 활성 씬은 건드리지 않고 격리된 `NewPreviewScene` 에서만 Look 을 적용(Track Tour 2단계 SceneView 직접 미리보기는 포기) | **(a)** Track Tour 2단계는 열려 있는 `ChainRushTrack*.unity` 장식 씬 위에서 바로 Look 을 켜고 끄는 것이 목적이다(`docs/PROPOSAL_TRACK_TOUR.md:14`). 단, `RenderSettings` 변경이 활성 씬을 dirty 로 만드는지 여부는 에디터 실측이 필요하므로(3절), dirty 방지와 씬 저장 직전·모든 종료 이벤트 원복을 1순위로 둔다. |
 | L2 | `TrackTourWindow` 2단계 UI 토글 범위 | **(a)** `BuiltInTracks` 에 `TrackLook_*.asset` 자동 매핑 + 수동 `TrackLook` 슬롯 교체 허용 + "Look 미리보기 켜기/끄기" 토글 1개 + 임시 방향광 각도(기본 `(42, -32, 0)` 또는 레이스 씬 기준) 초기화 버튼 · **(b)** 내장 5트랙 `TrackLook` 만 고정 토글(수동 슬롯·각도 없음) | **(a)** 커스텀 트랙이나 다른 트랙 Look 비교(`FINGER` vs `PALM` 등)에도 바로 쓸 수 있고, 수동 슬롯을 비우면 내장 매핑으로 돌아가는 구조가 단순하다. `TrackLook` 에셋 자체는 절대 수정하지 않는다. |
 | L3 | 다각도 PNG 캡처 도구의 카메라·해상도·출력 경로·프리셋 | **(a)** 기본 해상도 `1280×720` (프리셋 `768×432`, `1280×720`, `1920×1080` 선택), 출력 기본 경로 `Path.GetTempPath()/ProtoHarness-LookCapture/<타임스탬프>/` (프로젝트 `Assets/` 밖, 지정 변경 가능), 촬영 모드 2종: ① **트랙 중심선 모드**(`S` 간격 또는 지정 `S` 목록 × `TrackTourMath.ViewPreset` 4종) ② **오브젝트/프리팹 다각도 모드**(바운딩 중심 턴테이블 4/8방위 + 상단/정면/측면) · **(b)** 트랙 중심선 모드만 먼저 만들고 오브젝트/프리팹 다각도는 아트 후속 Phase 2 로 미룸 | **(a)** `docs/HANDOFF.md:82` 와 `docs/PROPOSAL_ART_LIGHTING_FOLLOWUP.md:57` 의 공용 요구를 한 번에 만족한다. 두 모드 모두 카메라 포즈 계산은 순수 `Runtime` 수학으로 두고, 캡처 엔진(`NewPreviewScene` 또는 현재 씬 + `RenderTexture` + `EncodeToPNG`) 하나를 공유한다. |
 | L4 | 아트 후속 Phase 2 FBX 도구(`PROPOSAL_ART_LIGHTING_FOLLOWUP.md:57`)와의 공용 API 경계 | **(a)** 창 없는 정적 API 2종(`TrackLookPreviewScope` · `LookPreviewCapture`)을 `ProtoHarness.Editor.ChainRush` 에 `public static` 으로 열고, `TrackTourWindow`·`LookCaptureWindow`·향후 FBX 도구가 모두 이 API 만 호출(메타 출력: 렌더러·정점 수, 메모리 메시 사본 옵션 포함) · **(b)** 캡처 창 안에 로직을 두고 나중에 FBX 도구 때 추출 | **(a)** `docs/HANDOFF.md:45-46,82` 에서 이미 FBX 도구 렌더 단계 공용을 전제했고, `Unity_RunCommand` 기반 agy 시각 검수도 창 없이 정적 API 를 직접 호출하는 편이 결정론적이다. |
@@ -67,11 +68,12 @@
 **목적**: `RaceAssembler.UseSky` / `UseLight` (`R/Flow/RaceAssembler.cs:421-452`)와 동일한 시각 규칙을 에디터(열린 씬 또는 `NewPreviewScene`)에 임시 적용하고, 어떤 종료 경로에서도 원래 `RenderSettings` 와 씬 상태를 정확히 되돌린다.
 
 1. **스냅샷 구조 (`RenderSettingsSnapshot`)**
-   - 저장 대상 11개 필드: `skybox`, `fog`, `fogMode`, `fogColor`, `fogStartDistance`, `fogEndDistance`, `ambientMode`, `ambientLight`, `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor`, `sun` (총 12개).
+   - 저장 대상 12개 필드: `skybox`, `fog`, `fogMode`, `fogColor`, `fogStartDistance`, `fogEndDistance`, `ambientMode`, `ambientLight`, `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor`, `sun` (총 12개).
    - 추가 저장: 임시 적용 전 활성 씬이 이미 dirty 였는지(`bool sceneWasDirty`), 임시 비활성화한 기존 방향광 목록(열린 씬에 이미 방향광이 있는 경우 대비).
 2. **적용 규칙 (`Apply`)**
    - `EditorApplication.isPlayingOrWillChangePlaymode` 가 참이면 즉시 거부(예외 또는 경고 + false 반환) — Play 진입과 경합하지 않는다.
    - `look == null` 이면 `ArgumentNullException`, `!look.TryValidate(out string err)` 이면 경고 로그 또는 예외(§5 시끄러운 실패).
+   - **부분 적용 방지(예외 안전성)**: `using`/`Dispose` 는 `BeginScope` 가 정상 반환된 뒤에만 실행되므로, 공용 적용 코드(`Apply` / `BeginScope` 내부)는 **첫 상태 변경 전에** `RenderSettingsSnapshot` 과 기존 방향광 상태를 먼저 확보하고, 임시 방향광 등 생성한 임시 리소스는 생성 즉시 추적 슬롯에 등록한다. 설정 도중 어느 단계에서든 예외가 발생하면 `catch` 에서 즉시 원복(`RenderSettings` 복원·임시 리소스 파괴·기존 방향광 재활성화·활성 상태 해제)을 수행한 뒤 원래 예외를 재전파(`throw;`)해 부분 적용 잔류와 재시도 불능을 막는다.
    - 하늘·안개(`look.Sky != null`): `RaceAssembler.UseSky` 와 동일하게 `skybox`, `fog = true`, `fogMode = FogMode.Linear`, `fogColor = look.Horizon`, `fogStartDistance`, `fogEndDistance` 적용.
    - 조명(`look.OwnLight`):
      - 임시 방향광 `GameObject` (`"[Temp] TrackLookPreviewSun"`) 생성, `hideFlags = HideFlags.HideAndDontSave` 부여(씬 저장 대상 제외·Hierarchy 오염 방지).
@@ -83,16 +85,17 @@
 3. **두 가지 사용 모드 (공용 경계)**
    - **단기 스코프 (`TrackLookPreview.BeginScope(TrackLook look, Scene targetScene, Quaternion sunRotation)` → `IDisposable`)**:
      - 다각도 PNG 캡처(`LookPreviewCapture`)와 향후 FBX 도구가 `using (TrackLookPreview.BeginScope(...))` 로 호출한다.
-     - 예외가 나도 `Dispose()` (`finally`)에서 임시 방향광 `DestroyImmediate` + `RenderSettings` 스냅샷 복원 + `DynamicGI.UpdateEnvironment()` 실행.
+     - `BeginScope` 반환 뒤 스코프 본문에서 예외가 나면 `Dispose()` (`finally`)에서, `BeginScope`/`Apply` 내부에서 예외가 나면 위 `catch` 경로에서 반환 전에 즉시 임시 방향광 `DestroyImmediate` + `RenderSettings` 스냅샷 복원 + 기존 방향광 재활성화 + `DynamicGI.UpdateEnvironment()` 를 실행한다(내부 예외는 원복 후 `throw;` 재전파).
      - 중첩 호출은 허용하지 않고 예외로 막아(`InvalidOperationException`) 스냅샷 덮어쓰기를 원천 차단한다(§5).
    - **장기 에디터 토글 (`TrackLookPreview.ActivateForActiveScene(...)` / `Restore()`)**:
      - `TrackTourWindow` 2단계가 사용한다.
-     - `[InitializeOnLoadMethod]` 로 정적 가드를 등록해 아래 5개 이벤트에서 자동으로 `Restore()` 를 호출한다:
-       1. `AssemblyReloadEvents.beforeAssemblyReload` (도메인 리로드·스크립트 재컴파일 직전)
-       2. `EditorApplication.playModeStateChanged` (`ExitingEditMode`)
-       3. `EditorSceneManager.sceneClosing` / `EditorSceneManager.activeSceneChangedInEditMode`
-       4. `EditorApplication.quitting`
-       5. 소유 창(`TrackTourWindow`)의 `OnDisable`
+     - `[InitializeOnLoadMethod]` 로 정적 가드를 등록해 아래 6개 이벤트에서 자동으로 `Restore()` 를 호출한다:
+       1. `EditorSceneManager.sceneSaving` (씬 저장 직전 — 미리보기 중 사용자가 씬을 저장할 때 임시 `RenderSettings`·안개·기존 방향광 비활성화 상태가 직렬화되지 않도록 저장 직전에 원복하고, 상태 변경 알림을 통해 `TrackTourWindow` 토글 UI 를 즉시 동기화한다)
+       2. `AssemblyReloadEvents.beforeAssemblyReload` (도메인 리로드·스크립트 재컴파일 직전)
+       3. `EditorApplication.playModeStateChanged` (`ExitingEditMode`)
+       4. `EditorSceneManager.sceneClosing` / `EditorSceneManager.activeSceneChangedInEditMode`
+       5. `EditorApplication.quitting`
+       6. 소유 창(`TrackTourWindow`)의 `OnDisable`
      - 복구 시: `RenderSettings` 원복 → 임시 방향광 파괴 → 기존 방향광 재활성화 → `DynamicGI.UpdateEnvironment()` → 적용 전 씬이 clean 이었고 다른 수정이 없다면 dirty 정리(3절 미확인 항목 참조).
 
 ---
@@ -107,11 +110,11 @@
 2. **UI 섹션 추가 (`DrawLookPreview()`, `OnGUI` 의 `DrawOverlayToggles()` 아래)**
    - `TrackLook` 에셋 슬롯(`ObjectField`, 읽기 전용 — 에셋 미수정).
    - **"Look 미리보기 적용 (임시 · 씬 미저장)"** 토글 버튼.
-   - 적용 중일 때 눈에 띄는 `HelpBox(MessageType.Warning)` 표시: `"임시 Look 적용 중 (하늘·조명·안개). 창 닫기·씬 전환·Play 진입·컴파일 시 자동 원복됩니다."`
+   - 적용 중일 때 눈에 띄는 `HelpBox(MessageType.Warning)` 표시: `"임시 Look 적용 중 (하늘·조명·안개). 씬 저장·창 닫기·씬 전환·Play 진입·컴파일 시 자동 원복됩니다."`
    - 선택(L2=(a)): 해 방향 프리셋/초기화(기본 `(42, -32, 0)`, Pitch/Yaw 슬라이더 — `TrackLook` 에셋에는 저장하지 않는 임시 값).
    - SceneView 의 안개/스카이박스 표시(`SceneView.lastActiveSceneView.sceneViewState`)가 꺼져 있으면 안내 줄 표시(강제 변경 안 함).
 3. **안전 원복 연결**
-   - `OnDisable()`, `OnPlayModeStateChanged(ExitingEditMode)`, `OnSceneOpened()`, `OnActiveSceneChanged()` 에서 반드시 `TrackLookPreview.Restore()` 를 호출하고 토글 상태를 `false` 로 동기화한다.
+   - `OnDisable()`, `OnPlayModeStateChanged(ExitingEditMode)`, `OnSceneOpened()`, `OnActiveSceneChanged()` 에서 반드시 `TrackLookPreview.Restore()` 를 호출하고 토글 상태를 `false` 로 동기화한다. `EditorSceneManager.sceneSaving` 등 정적 가드로 원복된 경우에도 `TrackTourWindow` 토글 UI 상태를 즉시 `false` 로 동기화하고 `Repaint()` 한다.
    - `TrackLook` 슬롯을 적용 중에 바꾸면 즉시 `Restore()` → 새 `TrackLook` 으로 재적용한다.
 
 ---
@@ -146,7 +149,7 @@
 
 ### 3-1. 규칙·구조 제약
 - **`CLAUDE.md` §0 금지선**:
-  - `.unity`(씬), `.prefab`, `.asset` 을 수정하거나 저장하지 않는다. 임시 방향광·임시 카메라는 반드시 `HideFlags.HideAndDontSave` 로 만들고, 캡처 출력은 프로젝트 밖(`%TEMP%` 등)으로 보낸다.
+  - `.unity`(씬), `.prefab`, `.asset` 을 수정하거나 저장하지 않는다. 임시 방향광·임시 카메라는 반드시 `HideFlags.HideAndDontSave` 로 만들고, 캡처 출력은 프로젝트 밖(`%TEMP%` 등)으로 보낸다. 또한 사용자가 미리보기 ON 상태에서 다른 편집을 마치고 씬을 저장할 때 임시 조명·안개·기존 방향광 비활성화가 씬에 직렬화되지 않도록 `EditorSceneManager.sceneSaving` 에서 저장 직전 원복과 UI 동기화를 강제한다.
   - 빈 `catch {}`·로그 없는 `catch` 금지(§0/§5): 원복 중 예외가 나면 `Debug.LogException` 으로 남기고 남은 원복 단계를 계속 수행한 뒤 원래 예외를 전파한다(`Ed/ExteriorAssets.cs:784-790` 선례).
 - **EditMode 테스트 asmdef 제약**:
   - `Assets/_Project/Scripts/Tests/EditMode/ProtoHarness.Tests.EditMode.asmdef` 는 `ProtoHarness.Runtime` 만 참조한다. `ProtoHarness.Editor` 를 참조하지 않으므로, 순수 계산(`LookCaptureMath`)은 `R/Track/` 에 두고 Editor 코드(`TrackLookPreview`·`LookPreviewCapture`)의 동작은 Unity 에디터 실측으로 검증한다(L5=(a)).
@@ -159,7 +162,7 @@
   - `Assets/` 코드 작성·컴파일·에디터 실측·EditMode 테스트 실행이 필요하므로 **메인 작업 트리에서 직렬 진행**한다.
 
 ### 3-2. 확인 못 한 것 (메인 트리 구현·에디터 실측 시 반드시 확인, `CLAUDE.md` §4-1)
-1. **`RenderSettings` 변경이 활성 장식 씬을 dirty 로 표시하는지 여부**: Unity 6 (`6000.3.25f1`)에서 `RenderSettings.skybox` / `fog` / `ambient*` / `sun` 대입 시 `Scene.isDirty` 가 `true` 로 바뀌는지, 원복 후 `EditorSceneManager.ClearSceneDirty` 가 필요한지(또는 `ClearSceneDirty` 호출이 사용자의 이전 미저장 변경과 충돌하지 않도록 `sceneWasDirty == false` 일 때만 호출할지) 실제 에디터에서 확인 못 했다.
+1. **`RenderSettings` 변경이 활성 장식 씬을 dirty 로 표시하는지 여부 및 `sceneSaving` 원복 타이밍**: Unity 6 (`6000.3.25f1`)에서 `RenderSettings.skybox` / `fog` / `ambient*` / `sun` 대입 시 `Scene.isDirty` 가 `true` 로 바뀌는지, 원복 후 `EditorSceneManager.ClearSceneDirty` 가 필요한지(`sceneWasDirty == false` 일 때만 호출), 그리고 `EditorSceneManager.sceneSaving` 콜백 안에서 원복한 `RenderSettings` 와 기존 방향광 상태가 실제 직렬화 전에 완전히 반영되는지 실제 에디터에서 확인 못 했다.
 2. **프리뷰 씬(`NewPreviewScene`)의 `RenderSettings` 범위**: Unity 에서 `RenderSettings` 는 전역(활성 씬 기준)이므로 `NewPreviewScene` 에 카메라를 두어도 `RenderSettings` 변경이 에디터 전역에 영향을 줄 수 있다(`docs/DECISIONS.md:1172` 에서도 `try/finally` 로 되돌렸다). URP 6000.3.25f1 에서 `camera.scene = preview` 일 때 `RenderSettings.sun` 과 `skybox`/`fog` 가 어떻게 적용되는지 실제 에디터에서 확인 못 했다.
 3. **`HideFlags.HideAndDontSave` 방향광의 URP 그림자·조명 반영**: 임시 방향광에 `HideFlags.HideAndDontSave` 를 부여했을 때 URP `MainLight` 선정(`RenderSettings.sun` 지정 포함)과 그림자 렌더링이 정상 동작하는지 확인 못 했다.
 4. **`ChainRushCircuit.unity` 의 실제 Sun 회전값**: §6-4(씬 YAML 통독 금지)에 따라 `ChainRushCircuit.unity` 의 방향광 회전은 확인 못 했다(`ChainRushSceneBuilder.cs:166` 의 TestBench 값 `(42, -32, 0)` 만 확인). 구현 전 메인 트리에서 `Unity_RunCommand` 읽기로 `ChainRushCircuit.unity` 의 실제 Sun 방향을 확인해 기본값으로 맞춘다.
@@ -177,19 +180,22 @@
 ```text
 목표:        TrackLook(하늘·해·앰비언트·안개)을 씬 비파괴로 임시 적용/원복하는 공용 에디터 유틸을 만들고, TrackTourWindow 2단계 토글에 연결한다.
 건드릴 것:
-  - Assets/_Project/Scripts/Editor/ChainRush/TrackTourWindow.cs:17-38,77-176,210-242 (BuiltInTracks LookPath 매핑, Look 미리보기 토글 UI, 종료·씬전환·Play 진입 자동 원복)
+  - Assets/_Project/Scripts/Editor/ChainRush/TrackTourWindow.cs:17-38,77-176,210-242 (BuiltInTracks LookPath 매핑, Look 미리보기 토글 UI, 씬 저장·종료·씬전환·Play 진입 자동 원복 및 토글 UI 동기화)
   - tools/select-tests.ps1:72-77 (TrackLookPreview.cs 전용 규칙 1줄 추가)
   - docs/HANDOFF.md (Track Tour 2단계 완료 반영)
 새로 만들 것:
-  1. 목적: TrackLook 하늘·방향광·앰비언트·안개를 임시 적용하고 예외·리로드·Play 진입·씬 전환 시 원복하기 위해
+  1. 목적: TrackLook 하늘·방향광·앰비언트·안개를 임시 적용하고 예외·씬 저장·리로드·Play 진입·씬 전환 시 원복하기 위해
      경로: Assets/_Project/Scripts/Editor/ChainRush/TrackLookPreview.cs
      형태: static class + IDisposable 스코프 (namespace ProtoHarness.Editor.ChainRush)
 검증 방법:
   1) Unity 에디터 컴파일(Tundra build success) + Console 에러 0 확인
   2) EditMode 전체 실행 + tools/test-runs.ps1 -Record (기존 테스트 회귀 0)
   3) tools/select-tests.ps1 실행 확인(TrackLookPreview.cs·TrackTourWindow.cs 가 PlayMode 0건·지문 없음으로 판정되는지)
-  4) 에디터 실측: ChainRushTrackPalmCoast.unity·ChainRushTrackStadium.unity 에서 Track Tour 로 Look 켜기/끄기 →
-     원복 후 RenderSettings·임시 방향광 잔존 0·씬 dirty 미오염 확인, 창 닫기·씬 전환·Play 진입·컴파일 리로드 시 자동 원복 확인
+  4) 에디터 실측:
+     - ChainRushTrackPalmCoast.unity·ChainRushTrackStadium.unity 에서 Track Tour 로 Look 켜기/끄기 →
+       원복 후 RenderSettings·임시 방향광 잔존 0·씬 dirty 미오염 확인, 창 닫기·씬 전환·Play 진입·컴파일 리로드 시 자동 원복 확인
+     - 일회용 씬에서 무관한 편집 후 미리보기 ON 상태로 저장·재오픈했을 때 원래 조명·안개·방향광 상태가 보존되고 무관한 편집만 유지되며 TrackTourWindow 토글 UI 가 OFF 로 동기화되는지 확인
+     - BeginScope/Apply 에서 첫 씬 상태 변경 뒤 실패를 주입했을 때 원래 상태로 즉시 원복되고 임시 오브젝트 잔존 0·재시도가 가능한지 확인
   5) 최종 diff 기준 Tier 1 ④·⑤ 리뷰(unity-reviewer 1회 + Codex adversarial-review)
 안 하는 것:  다각도 PNG 캡처 창/유틸(Phase B), TrackLook.cs 스키마 변경, 씬·프리팹·TrackLook_*.asset 수정 및 저장, Editor 테스트 asmdef 신설
 ```
