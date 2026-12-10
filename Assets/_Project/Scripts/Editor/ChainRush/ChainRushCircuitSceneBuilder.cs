@@ -203,11 +203,13 @@ namespace ProtoHarness.Editor.ChainRush
         }
 
         // Builds the definition on a new instance, checks it (TryValidate) and only then writes it to path: a new asset, or
-        // over the existing one in place so its GUID (the lobby's reference) and best records stay. Null checkpoints and a
-        // road half width of 0 keep the definition's defaults; no shortcuts leaves none.
-        private static void SaveTrack(string path, string label, TrackDefinition.Segment[] segments, TrackDefinition.Pole[] poles,
+        // over the existing one in place so its GUID (the lobby's reference) and best records stay. Null checkpoints, null
+        // start slots and a road half width or thickness of 0 keep the definition's defaults; no shortcuts and no anchors
+        // leave none (the default anchor belongs to the class's own Stadium layout). Shared with the Circuit Maker.
+        internal static void SaveTrack(string path, string label, TrackDefinition.Segment[] segments, TrackDefinition.Pole[] poles,
             float[] checkpoints, int lapCount, float roadHalfWidth = 0f, TrackDefinition.Shortcut[] shortcuts = null, TrackDefinition.Bay[] bays = null,
-            bool openCourse = false, float finishRunout = 40f, float startRunway = 10f, TrackDefinition.OpenEdge[] openEdges = null)
+            bool openCourse = false, float finishRunout = 40f, float startRunway = 10f, TrackDefinition.OpenEdge[] openEdges = null,
+            TrackDefinition.Anchor[] anchors = null, float[] startSlots = null, float roadThickness = 0f)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Exit Play mode before creating the track.");
 
@@ -231,7 +233,15 @@ namespace ProtoHarness.Editor.ChainRush
                 element.FindPropertyRelative("boostZone").boolValue = segments[i].HasBoostZone;
                 element.FindPropertyRelative("boostAt").floatValue = segments[i].BoostAt;
             }
-            data.FindProperty("anchors").arraySize = 0;
+            SerializedProperty anchorList = data.FindProperty("anchors");
+            anchorList.arraySize = anchors == null ? 0 : anchors.Length;
+            for (int i = 0; i < anchorList.arraySize; i++)
+            {
+                SerializedProperty element = anchorList.GetArrayElementAtIndex(i);
+                element.FindPropertyRelative("s").floatValue = anchors[i].S;
+                element.FindPropertyRelative("offset").floatValue = anchors[i].Offset;
+                element.FindPropertyRelative("height").floatValue = anchors[i].Height;
+            }
             SerializedProperty poleList = data.FindProperty("poles");
             poleList.arraySize = poles.Length;
             for (int i = 0; i < poles.Length; i++)
@@ -271,6 +281,12 @@ namespace ProtoHarness.Editor.ChainRush
                 checkpointList.arraySize = checkpoints.Length;
                 for (int i = 0; i < checkpoints.Length; i++) checkpointList.GetArrayElementAtIndex(i).floatValue = checkpoints[i];
             }
+            if (startSlots != null)
+            {
+                SerializedProperty slotList = data.FindProperty("startSlots");
+                slotList.arraySize = startSlots.Length;
+                for (int i = 0; i < startSlots.Length; i++) slotList.GetArrayElementAtIndex(i).floatValue = startSlots[i];
+            }
             SerializedProperty edgeList = data.FindProperty("openEdges");
             edgeList.arraySize = openEdges == null ? 0 : openEdges.Length;
             for (int i = 0; i < edgeList.arraySize; i++)
@@ -285,6 +301,7 @@ namespace ProtoHarness.Editor.ChainRush
             data.FindProperty("startRunway").floatValue = startRunway;
             data.FindProperty("lapCount").intValue = lapCount;
             if (roadHalfWidth > 0f) data.FindProperty("roadHalfWidth").floatValue = roadHalfWidth;
+            if (roadThickness > 0f) data.FindProperty("roadThickness").floatValue = roadThickness;
             data.ApplyModifiedPropertiesWithoutUndo();
             if (!definition.TryValidate(out string error))
             {

@@ -1152,7 +1152,7 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(kept.Ticks, Is.EqualTo(slowBest), "The kept best is untouched.");
                 Assert.That(kept.Runner, Is.EqualTo("OLDBEST"));
                 Assert.That(ghosts.TryLoad(Stadium().name, SpeedClass.Fast, out _), Is.False, "No ghost was kept.");
-                Assert.That(Find<ChainRushHud>(scene).FinishLine, Is.EqualTo("새 기록! (Quick Start — 저장하지 않음)"));
+                Assert.That(Find<ChainRushHud>(scene).FinishLine, Is.EqualTo("새 기록! (저장하지 않음)"));
                 yield return LeaveLapRace(assembler, setup.EnvironmentScene);
             }
             finally
