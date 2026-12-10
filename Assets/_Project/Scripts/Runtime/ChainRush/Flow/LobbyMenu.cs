@@ -408,6 +408,20 @@ namespace ProtoHarness.ChainRush.Flow
         // The tutorial from a stage on: the first runner, with the first track's materials and sky on its round floor.
         public RaceSetup BuildTutorialSetup(int stage) => TutorialCourse.Setup(runners[0], tracks[0].Look, stage);
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        // Unique non-null TrackLooks from the scene's tracks, handed to the in-game maker (Q4-a, no Resources).
+        private TrackLook[] CollectLooks()
+        {
+            var unique = new List<TrackLook>(tracks.Length);
+            for (int i = 0; i < tracks.Length; i++)
+            {
+                TrackLook look = tracks[i].Look;
+                if (look != null && !unique.Contains(look)) unique.Add(look);
+            }
+            return unique.ToArray();
+        }
+#endif
+
         private void Go(LobbyPage.Step step)
         {
             switch (step.What)
@@ -431,6 +445,13 @@ namespace ProtoHarness.ChainRush.Flow
                     leaving = true;
                     SceneManager.LoadScene(RaceLaunch.RaceScene);
                     break;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                case LobbyPage.Step.Kind.Maker:
+                    TrackEditorSession.Enter(CollectLooks(), runners[context.Runner], DefaultCustomTracks ?? CustomTrackFiles.Player);
+                    leaving = true;
+                    SceneManager.LoadScene(RaceLaunch.RaceScene);
+                    break;
+#endif
                 case LobbyPage.Step.Kind.Title:
                     leaving = true;
                     SceneManager.LoadScene(RaceLaunch.TitleScene);

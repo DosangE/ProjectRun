@@ -12,7 +12,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         // What choosing a row or going back asks of the menu.
         public readonly struct Step
         {
-            public enum Kind { Stay, Open, Launch, Tutorial, Title }
+            public enum Kind { Stay, Open, Launch, Tutorial, Maker, Title }
 
             private Step(Kind what, LobbyMenu.Page page, int highlight)
             {
@@ -34,6 +34,8 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
             public static Step Open(LobbyMenu.Page page, int highlight) => new Step(Kind.Open, page, highlight);
             // The tutorial from a stage on, then the race scene.
             public static Step Tutorial(int stage) => new Step(Kind.Tutorial, default, stage);
+            // The in-game circuit maker on the race scene.
+            public static Step Maker => new Step(Kind.Maker, default, 0);
         }
 
         // The help line under most lists; the settings and runner pages name their own keys too.

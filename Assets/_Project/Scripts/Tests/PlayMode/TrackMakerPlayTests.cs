@@ -1,0 +1,192 @@
+using System.Collections;
+using System.IO;
+using NUnit.Framework;
+using ProtoHarness.ChainRush;
+using ProtoHarness.ChainRush.Bots;
+using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Flow.Lobby;
+using ProtoHarness.ChainRush.Flow.Maker;
+using ProtoHarness.ChainRush.Race;
+using ProtoHarness.ChainRush.Track;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace ProtoHarness.Tests.PlayMode
+{
+    // End-to-end flow for the in-game track maker (circuit maker 2-B, docs/PROPOSAL_CIRCUIT_MAKER_2B.md):
+    // lobby entry -> maker mode on ChainRushCircuit -> save/load -> test drive finish verifies -> return to maker -> lobby.
+    public sealed class TrackMakerPlayTests
+    {
+        private static readonly string CustomFolder = Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "MakerPlayTracks");
+        private CustomTrackFiles customTracks;
+        private GameSettings lobbySettings;
+        private float savedTimeScale;
+
+        [SetUp]
+        public void SetUp()
+        {
+            savedTimeScale = Time.timeScale;
+            lobbySettings = new GameSettings("ChainRush.Test.MakerPlay.");
+            lobbySettings.Clear();
+            LobbyMenu.DefaultSettings = lobbySettings;
+            if (Directory.Exists(CustomFolder)) Directory.Delete(CustomFolder, true);
+            customTracks = new CustomTrackFiles(CustomFolder);
+            LobbyMenu.DefaultCustomTracks = customTracks;
+            RaceLaunch.Clear();
+            TrackEditorSession.Clear();
+        }
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            try
+            {
+                Time.timeScale = savedTimeScale;
+                RaceLaunch.Clear();
+                TrackEditorSession.Clear();
+                yield return null;
+                TestLogs.AssertNoUnexpected();
+            }
+            finally
+            {
+                LobbyMenu.DefaultSettings = null;
+                LobbyMenu.DefaultCustomTracks = null;
+                if (Directory.Exists(CustomFolder)) Directory.Delete(CustomFolder, true);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Maker_FromLobby_EntersMakerMode_SavesLoadsAndReturnsToLobby()
+        {
+            AsyncOperation load = SceneManager.LoadSceneAsync(RaceLaunch.LobbyScene);
+            while (!load.isDone) yield return null;
+            yield return null;
+
+            LobbyMenu menu = FindInActiveScene<LobbyMenu>();
+            Assert.That(menu, Is.Not.Null, "LobbyMenu must be present.");
+
+            menu.Highlight(MainPage.MakerRow);
+            menu.Confirm();
+
+            yield return WaitForScene(RaceLaunch.RaceScene);
+            yield return null;
+
+            InGameTrackMaker maker = FindInActiveScene<InGameTrackMaker>();
+            Assert.That(maker, Is.Not.Null, "Entering MakerRow mounts InGameTrackMaker on ChainRushCircuit.");
+            Assert.That(maker.IsLaunchReady, Is.True, "Default oval is launch ready.");
+            Assert.That(maker.HasFullScenery, Is.True, "Default oval builds full 3D scenery.");
+            Assert.That(FindInActiveScene<ChainRushGame>(), Is.Null, "Race game component must be inactive in maker mode.");
+
+            // Save, switch to an unclosed draft, then load the saved oval back.
+            maker.Draft.Id = "play_oval";
+            maker.Draft.Title = "Play Oval";
+            Assert.That(maker.SaveCurrent(), Is.True, maker.StatusMessage);
+            Assert.That(File.Exists(customTracks.PathOf("play_oval")), Is.True);
+
+            maker.NewDraft();
+            Assert.That(maker.IsLaunchReady, Is.False, "Unclosed starter draft is not launch ready.");
+            Assert.That(maker.HasFullScenery, Is.False, "Unclosed draft renders wireframe, not full scenery.");
+
+            Assert.That(maker.LoadById("play_oval"), Is.True, maker.StatusMessage);
+            Assert.That(maker.Draft.Id, Is.EqualTo("play_oval"));
+            Assert.That(maker.IsLaunchReady, Is.True);
+
+            maker.ExitToLobby();
+            yield return WaitForScene(RaceLaunch.LobbyScene);
+            yield return null;
+
+            LobbyMenu returned = FindInActiveScene<LobbyMenu>();
+            Assert.That(returned, Is.Not.Null, "ExitToLobby returns to ChainRushLobby.");
+            Assert.That(TrackEditorSession.HasPendingEditor, Is.False);
+            Assert.That(TrackEditorSession.IsTestDrive, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator Maker_TestDriveFinish_VerifiesDraftAndReturnsToMaker()
+        {
+            AsyncOperation load = SceneManager.LoadSceneAsync(RaceLaunch.LobbyScene);
+            while (!load.isDone) yield return null;
+            yield return null;
+
+            LobbyMenu menu = FindInActiveScene<LobbyMenu>();
+            menu.Highlight(MainPage.MakerRow);
+            menu.Confirm();
+
+            yield return WaitForScene(RaceLaunch.RaceScene);
+            yield return null;
+
+            InGameTrackMaker maker = FindInActiveScene<InGameTrackMaker>();
+            Assert.That(maker, Is.Not.Null);
+            // Make a quick 1-lap oval so the test finishes fast.
+            maker.Draft.LapCount = 1;
+            Assert.That(TrackEditorOps.IsVerified(maker.Draft), Is.False);
+            Assert.That(maker.TryStartTestDrive(), Is.True, maker.StatusMessage);
+
+            yield return WaitForActiveComponent<RaceAssembler>();
+            yield return null;
+
+            RaceAssembler assembler = FindInActiveScene<RaceAssembler>();
+            Assert.That(assembler, Is.Not.Null);
+            Assert.That(assembler.IsLaunched, Is.True);
+            Assert.That(assembler.Setup.KeepRecord, Is.False, "Maker test drive must not write records.");
+            Assert.That(TrackEditorSession.IsTestDrive, Is.True);
+
+            while (assembler.IsAssembling) yield return null;
+
+            ChainRushGame game = FindInActiveScene<ChainRushGame>();
+            CircuitRace circuit = FindInActiveScene<CircuitRace>();
+            RunnerMotor player = FindInActiveScene<RunnerMotor>();
+            GrappleController grapple = player.GetComponent<GrappleController>();
+            game.SetInputSource(new CircuitBot(game, player, grapple, circuit));
+
+            Time.timeScale = 6f;
+            float deadline = Time.realtimeSinceStartup + 25f;
+            while (!game.HasFinished && !game.HasFailed && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Time.timeScale = savedTimeScale;
+
+            Assert.That(game.HasFinished, Is.True, "1-lap default oval test drive must finish.");
+            // Wait one frame for RaceAssembler.Update -> KeepFinish -> MarkTestDriveFinished.
+            yield return null;
+
+            assembler.ReturnToLobby();
+            yield return WaitForActiveComponent<InGameTrackMaker>();
+            yield return null;
+
+            InGameTrackMaker returnedMaker = FindInActiveScene<InGameTrackMaker>();
+            Assert.That(returnedMaker, Is.Not.Null, "Returning from test drive re-opens InGameTrackMaker.");
+            Assert.That(TrackEditorSession.IsTestDrive, Is.False);
+            Assert.That(TrackEditorOps.IsVerified(returnedMaker.Draft), Is.True, "Finishing test drive must verify the draft.");
+            Assert.That(returnedMaker.StatusMessage, Does.Contain("완주 검증 완료"));
+        }
+
+        private static IEnumerator WaitForScene(string sceneName)
+        {
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (SceneManager.GetActiveScene().name != sceneName && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(sceneName), $"Timed out waiting for scene '{sceneName}'.");
+        }
+
+        private static IEnumerator WaitForActiveComponent<T>() where T : Component
+        {
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (FindInActiveScene<T>() == null && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.That(FindInActiveScene<T>(), Is.Not.Null, $"Timed out waiting for active {typeof(T).Name}.");
+        }
+
+        private static T FindInActiveScene<T>() where T : Component
+        {
+            Scene scene = SceneManager.GetActiveScene();
+            foreach (GameObject root in scene.GetRootGameObjects())
+            {
+                if (!root.activeInHierarchy) continue;
+                T found = root.GetComponentInChildren<T>(false);
+                if (found != null) return found;
+            }
+            return null;
+        }
+    }
+}

@@ -1,6 +1,10 @@
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Bots;
 using ProtoHarness.ChainRush.Control;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+using ProtoHarness.ChainRush.Flow.Maker;
+using ProtoHarness.ChainRush.Track;
+#endif
 using ProtoHarness.ChainRush.Tutorial;
 using ProtoHarness.ChainRush.Visuals;
 using UnityEngine;
@@ -97,6 +101,13 @@ namespace ProtoHarness.ChainRush.Flow
                 enabled = false;
                 return;
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (TrackEditorSession.TryTakeEditorEntry(out TrackData draft, out TrackLook[] looks, out _, out CustomTrackFiles store, out string notice))
+            {
+                EnterTrackMaker(draft, looks, store, notice);
+                return;
+            }
+#endif
             if (!RaceLaunch.TryTake(out setup))
             {
                 Debug.Log("RaceAssembler: no race was requested; the scene runs as saved (opened directly).", this);
@@ -526,6 +537,9 @@ namespace ProtoHarness.ChainRush.Flow
             if (!setup.KeepRecord)
             {
                 LastFinishWasBest = false;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (TrackEditorSession.IsTestDrive) TrackEditorSession.MarkTestDriveFinished();
+#endif
                 Debug.Log($"RaceAssembler: this race keeps no record (an editor test drive); {ticks} ticks on {track} at {setup.Speed} were not saved.", this);
                 return;
             }
@@ -542,13 +556,50 @@ namespace ProtoHarness.ChainRush.Flow
             ghostReplaced = true;
         }
 
-        // Leaves the race (and its environment scene) for the lobby.
+        // Leaves the race (and its environment scene) for the lobby, or back to the in-game maker after a test drive.
         public void ReturnToLobby()
         {
             if (!launched) throw new System.InvalidOperationException("RaceAssembler: a race opened directly has no lobby to go back to.");
             if (leaving) return;
             leaving = true;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (TrackEditorSession.IsTestDrive)
+            {
+                TrackEditorSession.ReturnToEditor();
+                SceneManager.LoadScene(RaceLaunch.RaceScene);
+                return;
+            }
+#endif
             SceneManager.LoadScene(RaceLaunch.LobbyScene);
         }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        // Boots ChainRushCircuit in in-game maker mode (circuit maker 2-B, dev/editor only): switches off race
+        // simulation/HUD/runner before their Awake runs and mounts InGameTrackMaker on its own root object.
+        private void EnterTrackMaker(TrackData draft, TrackLook[] looks, CustomTrackFiles store, string notice)
+        {
+            Material road = circuit.RoadMaterial;
+            Material rail = circuit.RailMaterial;
+            Material light = circuit.LightMaterial;
+
+            if (viewCamera.TryGetComponent(out FollowCamera follow)) follow.enabled = false;
+            foreach (GameObject root in gameObject.scene.GetRootGameObjects())
+            {
+                foreach (ChainRushHud hud in root.GetComponentsInChildren<ChainRushHud>(true)) hud.enabled = false;
+                foreach (Audio.ChainRushAudio raceAudio in root.GetComponentsInChildren<Audio.ChainRushAudio>(true)) raceAudio.enabled = false;
+            }
+            player.gameObject.SetActive(false);
+            if (circuit.gameObject != gameObject) circuit.gameObject.SetActive(false);
+            if (game.gameObject != gameObject) game.gameObject.SetActive(false);
+
+            var makerRoot = new GameObject("InGameTrackMaker");
+            SceneManager.MoveGameObjectToScene(makerRoot, gameObject.scene);
+            InGameTrackMaker maker = makerRoot.AddComponent<InGameTrackMaker>();
+            maker.Initialize(viewCamera, road, rail, light, draft, looks, store, notice);
+
+            // Deactivate this object last so no sibling race component on the same GameObject wakes up.
+            gameObject.SetActive(false);
+        }
+#endif
     }
 }

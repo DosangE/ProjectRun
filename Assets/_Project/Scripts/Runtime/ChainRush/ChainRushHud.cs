@@ -1381,7 +1381,12 @@ namespace ProtoHarness.ChainRush
                 if (FromLobby)
                 {
                     var back = new Rect(action.xMax + 14, action.y, actionWidth, action.height);
-                    lobby = NightUi.CardButton(back, "ESC / 로비로", pauseItem);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    string backLabel = Flow.TrackEditorSession.IsTestDrive ? "ESC / 제작기로" : "ESC / 로비로";
+#else
+                    const string backLabel = "ESC / 로비로";
+#endif
+                    lobby = NightUi.CardButton(back, backLabel, pauseItem);
                 }
             }
             DrawControls(width, height);
@@ -1447,7 +1452,12 @@ namespace ProtoHarness.ChainRush
                 if (!Offers((PauseChoice)i)) continue;
                 var row = new Rect(x + 42, rowY, 436, 66);
                 bool highlighted = i == pauseCursor;
-                if (NightUi.CardButton(row, PauseLabels[i], highlighted ? button : pauseItem,
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                string label = i == (int)PauseChoice.Lobby && Flow.TrackEditorSession.IsTestDrive ? "제작기로" : PauseLabels[i];
+#else
+                string label = PauseLabels[i];
+#endif
+                if (NightUi.CardButton(row, label, highlighted ? button : pauseItem,
                     highlighted ? NightUi.CardLook.Action : NightUi.CardLook.Plain)) clicked = i;
                 rowY += 84;
             }
