@@ -10,6 +10,40 @@
 
 ---
 
+## 2026-12-10 · 서킷 제작기 2-A — 게임이 커스텀 트랙 파일을 읽어 로비에 띄운다 (`feature/circuit-maker-phase2`)
+
+- **결정** (요청서 `docs/PROPOSAL_CIRCUIT_MAKER_2.md`, 사용자 2026-12-10 "A ㄱㄱ" → "진행하라", Q1~Q5 모두 (a)):
+  - 2단계를 둘로 나눈다. 2-A 는 게임이 `persistentDataPath/Tracks/<id>.json` 을 읽는 부분이고, 2-B(게임 안 제작 UI)는 2-A 를 확인한 뒤 따로 연다.
+  - Q1 봇전은 지금 내용 해시로 완주 검증된 커스텀 트랙만 연다. Q2 JSON 손 편집으로 검증 표시를 위조하는 문제는 보안 1단계로 넘긴다. Q3 달릴 수 없는 파일은 잠긴 행 + 사유 + `LogError`. Q4 Look 은 로비 씬 트랙 Look 의 에셋 이름으로 찾는다. Q5 리포 `Data/CustomTracks/` 는 게임에 넣지 않는다.
+  - 구현 중 추가 합의(사용자 "진행"): `LobbyPage` 에 `LockedNoticeAt`·`LockedTagAt`·`RowShown` 가상 멤버를 더하고(기본값은 기존 동작), `LobbyView.DrawList` 가 숨은 행을 건너뛰게 했다. `TrackPage` 는 6행 창으로 스크롤한다. 행별 잠김 사유가 필요했고, 7행부터 안내 줄(y=760)과 겹쳤기 때문이다.
+  - 사용자 플레이 확인 뒤 "위/아래에 N개 더" 문구를 목록 오른쪽 스크롤 바(레일 + 금색 손잡이)로 바꿨다(사용자 "트랙 목록 옆에 스크롤 바를 두는 그런 느낌으로" → "스크롤 표현 잘 표현되었다").
+  - 요청서와 다르게 한 점 1건(보고함): 제작기 내보내기는 검증된 초안만이 아니라 `LaunchReady` 인 초안이면 내보낸다. Q1 의 "미검증은 타임어택만" 이 성립하려면 미검증 트랙이 목록에 들어올 수 있어야 한다.
+- **기록 키 근거**: 커스텀 정의의 이름은 `TrackHash.CustomKey(id, hash)` 다(`Track/TrackDefinition.cs:344-352`). 기록·고스트는 그 이름을 키로 쓴다(`Flow/RaceAssembler.cs:470,520-532`). 그래서 `RaceAssembler` 를 고치지 않았다.
+- **리뷰** (커밋 `24ec032`):
+  - `unity-reviewer`(Tier 1 ⑤ — `select-tests.ps1` 을 `Assets/` 와 함께 바꿈): 치명·중대·보통 0, 제안 7.
+  - Codex `adversarial-review --base dev`: `needs-attention`, high 2·medium 4.
+  - 반영한 것:
+    - [high, Codex] 앵커가 레이스 씬 풀(4)보다 많은 트랙이 로비에서 골라짐 → `TrackReport.IsLaunchReady` 를 통과해야 목록에 연다. 못 통과하면 정의를 해제하고 잠긴 행으로 둔다. EditMode 테스트를 추가했다.
+    - [high, Codex] 접근 거부 파일 하나가 로비 초기화를 멈춤(`UnauthorizedAccessException` 이 걸러지지 않음) → 파일별 catch 에 넣었다. 폴더 열거가 실패하면 `LogException` 을 남기고 씬 트랙은 그대로 두며 "커스텀 트랙 폴더" 를 잠긴 행 + 사유로 보인다.
+    - [medium, Codex] 덮어쓰기 중 실패하면 기존 JSON 이 손상됨 → 임시 파일에 쓴 뒤 `File.Replace`/`File.Move`. 실패하면 제작기가 오류를 표시하고, 임시 파일은 `finally` 에서 지운다.
+    - [medium, Codex] id 대소문자만 다르게 덮어쓰면 파일 이름이 남아 잠김 → `Save` 가 거부하고 테스트를 추가했다.
+    - [medium, Codex · 제안 1, reviewer] 다른 로비 테스트가 플레이어 폴더를 읽음 → `ChainRushBotRaceTests`·`ChainRushTutorialTests`·`RaceBotTests` 의 SetUp 이 만들지 않는 폴더를 준다.
+    - [medium, Codex · 제안 2, reviewer] Look 불일치로 거른 정의를 해제하지 않음 → 해제한다. 로비 `OnDestroy` 도 레이스로 넘긴 것 말고는 해제한다.
+    - [제안 5·6·7, reviewer] 문구 "읽기 실패" → "달릴 수 없음"(Look·앵커 사유도 들어가므로). `select-tests.ps1` 제작기 줄의 Why, 주석의 옛 화살표 표현도 고쳤다.
+  - 안 한 것:
+    - [제안 3] `CustomTrackFiles` 의 `LogError` 에 컨텍스트 오브젝트를 주지 않았다(MonoBehaviour 가 아님, `GameSettings.cs:146` 선례).
+    - [제안 7] 제작기 Look 목록과 로비 Look 이 어긋날 때 내보내기 경고를 띄우지 않았다(지금은 5개 GUID 가 일치한다).
+    - 레이스로 넘긴 커스텀 정의의 해제(소유권을 레이스 씬으로 넘기는 일).
+  - 반영 커밋은 다시 리뷰하지 않았다(§7-5).
+- **검증** (에디터 6000.3.25f1):
+  - EditMode 전체: `598/598`(`04:24:45Z`) → 리뷰 반영 뒤 `601/601`(`05:04:26Z`).
+  - PlayMode 로비 범위: `37/37`(`04:26:16Z`), 스크롤 바 변경 뒤 `37/37`(`04:42:40Z`).
+  - `select-tests -Range dev...HEAD` 범위(`ChainRushFlowTests` 전체 + 다른 3클래스 `Lobby_`):
+    - 커밋 `24ec032` 코드: `100/100`(`04:50:42Z`). 실행 직후 리뷰 반영 편집을 시작해 작업 트리가 달라져 `-Record` 하지 않았다.
+    - 리뷰 반영 뒤: (병합 보고 참고)
+  - 사용자 플레이 확인(2026-12-10): 내보내기 → 로비 목록 → 타임어택 완주·기록·고스트 → 미검증 봇전 잠김 → 스크롤, "직접확인목록 다 했다. 다 보인다".
+- **남은 것**: 2-B. 플레이어 빌드의 `persistentDataPath` 가 에디터와 같은지. 폴더 읽기 실패·접근 거부 경로는 자동 테스트가 없다. `[Explicit]` 벤치·프로브는 플레이어 폴더를 읽는다.
+
 ## 2026-12-10 · 서킷 제작기 1단계 — 트랙 JSON·자동 닫힘·창 없는 입구·제작기 창 (`feature/circuit-maker-phase1`)
 
 - **결정 (요청서 `docs/PROPOSAL_CIRCUIT_MAKER.md` 3절, 사용자 2026-12-09 "셋다 추천대로 ㄱㄱ", 단계마다 "진행"·"ㄱㄱ")**: 요청서 2-1~2-4 그대로 넷을 만들었다.

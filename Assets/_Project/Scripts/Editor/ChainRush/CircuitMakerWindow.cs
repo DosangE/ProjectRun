@@ -681,7 +681,17 @@ namespace ProtoHarness.Editor.ChainRush
             if (File.Exists(path) && !EditorUtility.DisplayDialog("게임 트랙 덮어쓰기",
                     $"게임 트랙 목록에 id '{copy.Id}' 가 이미 있습니다.\n{path}\n\n덮어쓰면 내용이 바뀐 트랙은 기록·고스트가 새로 시작합니다. 덮어쓸까요?", "덮어쓰기", "취소"))
                 return;
-            files.Save(copy);
+            try
+            {
+                files.Save(copy);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException)
+            {
+                // Save leaves the old file as it was; the export is reported failed, with the reason.
+                Notify("게임 목록으로 내보내지 못했습니다: " + e.Message, MessageType.Error);
+                Debug.LogError($"CircuitMakerWindow: could not export {copy.Id} to {path}: {e.Message}", this);
+                return;
+            }
             Notify((verified ? "완주 검증된 트랙으로" : "미검증 트랙으로(타임어택만)") + " 게임 목록에 내보냈습니다: " + path, MessageType.Info);
             Debug.Log($"CircuitMakerWindow: exported {(verified ? "verified" : "unverified")} track {copy.Id} to {path} (hash {Fact("hash")}).", this);
         }

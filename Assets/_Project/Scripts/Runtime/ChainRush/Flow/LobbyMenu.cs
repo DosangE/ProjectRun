@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using ProtoHarness.ChainRush.Bots;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Flow.Lobby;
@@ -84,6 +85,8 @@ namespace ProtoHarness.ChainRush.Flow
         private LobbyView view;
         private string notice = "";
         private bool leaving;
+        // The custom track a race was launched on: the race scene still needs it, so OnDestroy leaves it.
+        private TrackDefinition launched;
 
         // Where the track page reads best records from (the player's; a test gives its own).
         public BestRecords Records
@@ -216,7 +219,21 @@ namespace ProtoHarness.ChainRush.Flow
         // looks (Q4-a, no Resources); a name none of them has makes it a broken entry, logged, not a track in another look.
         private TrackChoice[] ListTracks(CustomTrackFiles files)
         {
-            List<CustomTrackFiles.Entry> entries = files.List();
+            List<CustomTrackFiles.Entry> entries;
+            try
+            {
+                entries = files.List();
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                // Recovered by keeping the scene's tracks and listing the folder itself as a locked row with the reason:
+                // a folder the game cannot read does not take the lobby down with it (Codex review 2026-12-10).
+                Debug.LogException(e, this);
+                var withFolder = new TrackChoice[tracks.Length + 1];
+                Array.Copy(tracks, withFolder, tracks.Length);
+                withFolder[tracks.Length] = TrackChoice.Broken("커스텀 트랙 폴더", "폴더를 읽지 못했습니다(" + files.Folder + "): " + e.Message);
+                return withFolder;
+            }
             var all = new TrackChoice[tracks.Length + entries.Count];
             Array.Copy(tracks, all, tracks.Length);
             for (int i = 0; i < entries.Count; i++)
@@ -237,6 +254,7 @@ namespace ProtoHarness.ChainRush.Flow
                     {
                         string problem = $"모습 프리셋 '{preset}' 을(를) 로비의 트랙들이 쓰지 않습니다. 제작기에서 모습을 다시 고르세요.";
                         Debug.LogError($"LobbyMenu: the custom track {entry.FileName} cannot race: {problem}", this);
+                        CustomTrackFiles.Release(entry.Definition);
                         all[tracks.Length + i] = TrackChoice.Broken(entry.Title, problem);
                         continue;
                     }
@@ -400,7 +418,9 @@ namespace ProtoHarness.ChainRush.Flow
                     Open(step.Page, step.Highlight);
                     break;
                 case LobbyPage.Step.Kind.Launch:
-                    RaceLaunch.Request(BuildSetup());
+                    RaceSetup setup = BuildSetup();
+                    launched = setup.Track;
+                    RaceLaunch.Request(setup);
                     leaving = true;
                     SceneManager.LoadScene(RaceLaunch.RaceScene);
                     // Queue the scene before saving so a preferences error cannot strand the launch request.
@@ -463,6 +483,10 @@ namespace ProtoHarness.ChainRush.Flow
         {
             view?.Release();
             preview?.Release();
+            // The custom tracks made for this lobby (CustomTrackFiles.List), all but the one a race was launched on.
+            if (listed == null) return;
+            for (int i = tracks.Length; i < listed.Length; i++)
+                if (listed[i].Definition != null && listed[i].Definition != launched) CustomTrackFiles.Release(listed[i].Definition);
         }
     }
 }

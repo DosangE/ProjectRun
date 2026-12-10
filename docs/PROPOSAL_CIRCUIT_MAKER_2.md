@@ -33,6 +33,7 @@
 ## 3. 안 한 것 · 남은 위험
 
 - 2-B 게임 안 제작 UI, `Shortcut`·`Bay`·`OpenEdge` 편집, 서명(보안 1단계), 씬·프리팹.
-- 로비가 열릴 때마다 커스텀 정의(`ScriptableObject`)를 새로 만든다. 고른 것은 레이스 씬으로 넘어가야 해서 로비가 지우지 않는다(에디터 시주행과 같은 방식). 트랙 수만큼 씬 전환마다 쌓일 수 있다 — 확인 못 함.
-- `ChainRushFlowTests` 밖의 로비 테스트(`ChainRushBotRaceTests.Lobby_` 등)는 플레이어 폴더를 읽는다. 그 PC 에 읽히지 않는 트랙 파일이 있으면 `LogError` 로 `TestLogs.AssertNoUnexpected` 가 실패한다.
+- 로비가 열릴 때마다 커스텀 정의(`ScriptableObject`)를 새로 만든다. 로비 `OnDestroy` 가 레이스로 넘긴 것 말고는 해제한다(리뷰 반영). 레이스로 넘긴 하나는 해제하지 않는다(에디터 시주행과 같은 방식, 레이스마다 최대 1개).
+- 로비를 여는 PlayMode fixture 4개는 커스텀 폴더를 격리한다(리뷰 반영). `[Explicit]` 벤치·프로브(`ChainRushRaceFieldTests`·`ChainRushProbeTests`)는 플레이어 폴더를 읽는다.
 - 에디터와 플레이어 빌드의 `persistentDataPath` 가 같은 폴더인지 확인 못 함(내보내기 경로 안내는 에디터 값).
+- 리뷰 지적과 반영은 `docs/DECISIONS.md` 2026-12-10 "서킷 제작기 2-A".

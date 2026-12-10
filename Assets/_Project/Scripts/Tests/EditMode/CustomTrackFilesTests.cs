@@ -131,6 +131,44 @@ namespace ProtoHarness.Tests.EditMode
             Assert.That(entries[0].Problem, Does.StartWith("트랙 검증 실패"));
         }
 
+        // Codex review 2026-12-10: a track that validates but has more anchors than the race scene's pool would be refused
+        // by the race (CircuitRace); it is listed as one that cannot race, not offered.
+        [Test]
+        public void List_ATrackTheRaceSceneRefuses_IsListedWithItsProblem()
+        {
+            var stadium = UnityEditor.AssetDatabase.LoadAssetAtPath<TrackDefinition>("Assets/_Project/Data/Circuit_Stadium.asset");
+            Assert.That(stadium, Is.Not.Null);
+            Assert.That(stadium.Anchors.Count, Is.EqualTo(1), "The stadium's one anchor is copied past the pool.");
+            TrackData data = TrackCodec.FromDefinition(stadium, "many-anchors", "Many");
+            while (data.Anchors.Count <= TrackReport.SceneAnchorPool) data.Anchors.Add(data.Anchors[0]);
+            files.Save(data);
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*many-anchors\\.json cannot race"));
+            List<CustomTrackFiles.Entry> entries = List();
+            Assert.That(entries[0].Definition, Is.Null);
+            Assert.That(entries[0].Problem, Does.StartWith("레이스 씬이 받지 않는 트랙"));
+        }
+
+        [Test]
+        public void Save_Again_ReplacesTheFileAndLeavesNoTemporary()
+        {
+            files.Save(RingData("ring-a", "FIRST"));
+            files.Save(RingData("ring-a", "SECOND"));
+            Assert.That(Directory.GetFiles(Folder), Is.EquivalentTo(new[] { Path.Combine(Folder, "ring-a.json") }));
+            Assert.That(List()[0].Title, Is.EqualTo("SECOND"));
+        }
+
+        // Codex review 2026-12-10: on a case-blind file system the old name would stay and List would refuse the file.
+        [Test]
+        public void Save_AnIdDifferingOnlyInCase_IsRefusedAndKeepsTheOldFile()
+        {
+            files.Save(RingData("ring", "OLD"));
+            Assert.Throws<InvalidOperationException>(() => files.Save(RingData("Ring", "NEW")));
+            List<CustomTrackFiles.Entry> entries = List();
+            Assert.That(entries.Count, Is.EqualTo(1));
+            Assert.That(entries[0].Data.Id, Is.EqualTo("ring"));
+            Assert.That(entries[0].Title, Is.EqualTo("OLD"));
+        }
+
         [Test]
         public void List_IsInFileNameOrder_AndDeleteRemovesOne()
         {

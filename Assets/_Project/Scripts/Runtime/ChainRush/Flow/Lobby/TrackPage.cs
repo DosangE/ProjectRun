@@ -19,7 +19,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         };
         private const string PlaceholderRecord = "준비 중";
         private const string PlaceholderNotice = "새 트랙은 다음 업데이트에 열립니다.";
-        private const string BrokenRecord = "읽기 실패";
+        private const string BrokenRecord = "달릴 수 없음";
         private const string BotsNotice = "봇전은 완주 검증된 커스텀 트랙만 달릴 수 있습니다. 타임어택은 됩니다.";
         // As many rows as fit above the notice line (LobbyView.DrawFooter, 900 high: the sixth ends at 738).
         public const int VisibleRows = 6;
@@ -73,12 +73,12 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         {
             if (row >= Context.Tracks.Count) return PlaceholderNotice;
             LobbyMenu.TrackChoice track = Context.Tracks[row];
-            return track.Definition == null ? "이 트랙 파일은 읽지 못했습니다: " + track.Problem : BotsNotice;
+            return track.Definition == null ? "이 트랙은 달릴 수 없습니다: " + track.Problem : BotsNotice;
         }
         public override string LockedTagAt(int row)
         {
             if (row >= Context.Tracks.Count) return base.LockedTagAt(row);
-            return Context.Tracks[row].Definition == null ? "LOCKED  ·  읽기 실패" : "LOCKED  ·  봇전은 검증 후";
+            return Context.Tracks[row].Definition == null ? "LOCKED  ·  달릴 수 없음" : "LOCKED  ·  봇전은 검증 후";
         }
         public override string DescriptionTag => "TRACK";
         public override string Description(int row) => descriptions[row];
@@ -104,7 +104,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         // A custom track's: its laps and length and whether bots may race it, or why it cannot race.
         private static string CustomDescription(in LobbyMenu.TrackChoice track)
         {
-            if (track.Definition == null) return "읽지 못한 커스텀 트랙 파일입니다.\n" + track.Problem;
+            if (track.Definition == null) return "달릴 수 없는 커스텀 트랙입니다.\n" + track.Problem;
             TrackDefinition definition = track.Definition;
             string course = definition.IsOpenCourse ? "편도" : definition.LapCount + "바퀴";
             string shape = "커스텀 트랙  ·  " + course + "  ·  한 바퀴 " + definition.LapLength.ToString("0") + " m";
@@ -114,7 +114,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         }
 
         // Reads the best records again: on waking (a race may have just set one), whenever this page opens and when the
-        // records' store changes. The placeholders keep PlaceholderRecord, an unreadable track BrokenRecord.
+        // records' store changes. The placeholders keep PlaceholderRecord, a track that cannot race BrokenRecord.
         public void RefreshRecords()
         {
             SpeedClass speed = SpeedPage.ClassAt(Context.Speed);
@@ -145,7 +145,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
 
         public override void Highlighted(int row) => Reveal(row);
 
-        // The first row shown, for tests and the window's arrows.
+        // The first row shown (where the scroll bar's thumb sits), for tests.
         public int FirstShown => first;
         public override bool RowShown(int row) => row >= first && row < first + VisibleRows;
         public override Rect RowRect(int row, int count, float width, float height) => base.RowRect(row - first, count, width, height);

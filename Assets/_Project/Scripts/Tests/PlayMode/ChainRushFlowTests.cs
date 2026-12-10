@@ -663,10 +663,10 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
             OpenTrackPage(menu, false);
             menu.Highlight(5);
-            Assert.That(menu.TrackRecordText(5), Is.EqualTo("읽기 실패"));
+            Assert.That(menu.TrackRecordText(5), Is.EqualTo("달릴 수 없음"));
             menu.Confirm();
             Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track));
-            Assert.That(menu.Notice, Does.StartWith("이 트랙 파일은 읽지 못했습니다"));
+            Assert.That(menu.Notice, Does.StartWith("이 트랙은 달릴 수 없습니다"));
             menu.Highlight(6);
             Assert.That(menu.Description, Does.Contain("TrackLook_NoSuchLook"));
             menu.Confirm();

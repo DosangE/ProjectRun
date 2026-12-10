@@ -71,7 +71,7 @@ $rules = @(
     @{ Pattern = '^Assets/_Project/(Data|Scenes)/';                 All = $true;  Why = 'SO 값·씬은 시뮬에 들어간다' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/QuickLaunchWindow\.cs$'; Classes = @(); Fingerprint = $false; Why = 'Quick Start 에디터 창 (LobbyMenu.LaunchDirect 만 부른다, 시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/EditorRaceLaunch\.cs$'; Classes = @(); Fingerprint = $false; Why = 'Quick Start·제작기 공용 Play 진입·시작 씬 되돌림 (에디터 SessionState 만, 시뮬 참조 없음)'; Note = '바뀌면 사용자 Quick Start 1회와 제작기 시주행 1회로 확인한다' }
-    @{ Pattern = '^' + $scripts + 'Editor/ChainRush/(CircuitMakerWindow|CircuitScenePreview)\.cs$'; Classes = @(); Fingerprint = $false; Why = '서킷 제작기 창·씬 뷰 미리보기 (TrackReport·솔버·EditorRaceLaunch 만 부른다, 시뮬 참조 없음)'; Note = '바뀌면 사용자 제작기 시주행 1회로 확인한다' }
+    @{ Pattern = '^' + $scripts + 'Editor/ChainRush/(CircuitMakerWindow|CircuitScenePreview)\.cs$'; Classes = @(); Fingerprint = $false; Why = '서킷 제작기 창·씬 뷰 미리보기 (TrackReport·솔버·EditorRaceLaunch·CustomTrackFiles.Save(내보내기) 만 부른다, 시뮬 참조 없음 — 내보내기를 읽는 PlayMode 테스트는 없다)'; Note = '바뀌면 사용자 제작기 시주행 1회로 확인한다' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/CircuitMakerBatch\.cs$'; Classes = @(); Fingerprint = $false; Why = '커스텀 트랙 폴더 읽기 전용 검증 (TrackReport 만 부른다, 시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/TrackTourWindow\.cs$'; Classes = @(); Fingerprint = $false; Why = '읽기 전용 트랙 장식 둘러보기 에디터 창 (시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/';                        All = $true;  Why = '씬 빌더·테스트 메뉴' }

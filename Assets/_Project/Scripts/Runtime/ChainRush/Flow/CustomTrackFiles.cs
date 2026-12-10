@@ -9,10 +9,11 @@ namespace ProtoHarness.ChainRush.Flow
 {
     // The custom tracks the game lists (circuit maker 2-A, docs/PROPOSAL_CIRCUIT_MAKER_2.md): one track JSON per file,
     // <id>.json, in a folder. The game uses Player (under Application.persistentDataPath, where the editor's Circuit
-    // Maker exports), tests their own folder so they never touch the player's tracks — as GhostFiles does. A file that
-    // does not read is not skipped: List returns it with its problem, logged, and the lobby shows it locked with that
-    // problem (Q3-a). A track races under its record key (TrackHash.CustomKey), so its records and ghosts are its own
-    // and start over when it changes (D5).
+    // Maker exports); the test fixtures that open the lobby give it their own folder (LobbyMenu.DefaultCustomTracks), as
+    // GhostFiles does — the Explicit benches and probes do not. A file that cannot race is not skipped: List returns it
+    // with its problem, logged, and the lobby shows it locked with that problem (Q3-a). That includes a track the race
+    // scene would refuse (TrackReport.IsLaunchReady: its anchors must fit the scene's pool). A track races under its
+    // record key (TrackHash.CustomKey), so its records and ghosts are its own and start over when it changes (D5).
     public sealed class CustomTrackFiles
     {
         // One file in the folder: the track it holds, or why it cannot race.
@@ -69,13 +70,33 @@ namespace ProtoHarness.ChainRush.Flow
             return entries;
         }
 
-        // Writes the track as <id>.json, replacing one of the same id, and returns the path.
+        // Writes the track as <id>.json, replacing one of the same id, and returns the path. The text goes to a temporary
+        // file first and then takes the old one's place, so a failed write leaves the old track as it was. An id that
+        // differs from a listed file's name only in case is refused: on a case-blind file system the old name would stay
+        // and List would then refuse the file for not matching its id.
         public string Save(TrackData data)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
             string path = PathOf(data.Id);
+            string fileName = data.Id + Extension;
             Directory.CreateDirectory(folder);
-            File.WriteAllText(path, TrackCodec.ToJson(data), new UTF8Encoding(false));
+            foreach (string existing in Directory.GetFiles(folder, "*" + Extension))
+            {
+                string name = Path.GetFileName(existing);
+                if (string.Equals(name, fileName, StringComparison.OrdinalIgnoreCase) && !string.Equals(name, fileName, StringComparison.Ordinal))
+                    throw new InvalidOperationException($"CustomTrackFiles: '{name}' is already there; the id '{data.Id}' differs from it only in case. Use the same id or another one.");
+            }
+            string temp = path + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, TrackCodec.ToJson(data), new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
             return path;
         }
 
@@ -99,7 +120,7 @@ namespace ProtoHarness.ChainRush.Flow
             {
                 data = TrackCodec.ParseJson(File.ReadAllText(path));
             }
-            catch (Exception e) when (e is InvalidDataException || e is ArgumentException || e is IOException)
+            catch (Exception e) when (e is InvalidDataException || e is ArgumentException || e is IOException || e is UnauthorizedAccessException)
             {
                 // Recovered by listing the file as one that cannot race, with this message.
                 return Broken(path, fileName, null, e.Message);
@@ -109,8 +130,21 @@ namespace ProtoHarness.ChainRush.Flow
                 return Broken(path, fileName, data, $"파일 이름 '{name}' 과 트랙 id '{data.Id}' 가 다릅니다. 파일 이름을 <id>.json 으로 맞추세요.");
             if (!TrackDefinition.TryFromData(data, null, out TrackDefinition definition, out string error))
                 return Broken(path, fileName, data, "트랙 검증 실패: " + error);
+            if (!TrackReport.IsLaunchReady(definition, out string reason))
+            {
+                Release(definition);
+                return Broken(path, fileName, data, "레이스 씬이 받지 않는 트랙: " + reason);
+            }
             bool verified = data.AuthorVerified && data.VerifiedHash == TrackHash.ToHex(TrackHash.Compute(data));
             return new Entry(fileName, data, definition, verified, "");
+        }
+
+        // Frees a track made here that will not race: Destroy in play mode, DestroyImmediate in the editor's tests.
+        public static void Release(TrackDefinition definition)
+        {
+            if (definition == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(definition);
+            else UnityEngine.Object.DestroyImmediate(definition);
         }
 
         private static Entry Broken(string path, string fileName, TrackData data, string problem)
