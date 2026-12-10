@@ -57,6 +57,8 @@ namespace ProtoHarness.ChainRush.Flow
                 return false;
             }
             pendingEditor = false;
+            testDrive = false;
+            testDriveHash = "";
             ReleaseTestDriveTrack();
             currentDraft = draft;
             availableLooks = looks;
@@ -99,11 +101,11 @@ namespace ProtoHarness.ChainRush.Flow
             return true;
         }
 
-        // Prepares the next load of ChainRushCircuit to re-open the maker with the current draft.
+        // Prepares the next load of ChainRushCircuit to re-open the maker with the current draft. The test drive stays
+        // on until the maker takes the entry (TryTakeEditorEntry): the race HUD draws again before the scene load
+        // lands and must keep saying "제작기로", not flash "로비로" (user 2026-12-10).
         public static void ReturnToEditor()
         {
-            testDrive = false;
-            testDriveHash = "";
             pendingEditor = true;
         }
 

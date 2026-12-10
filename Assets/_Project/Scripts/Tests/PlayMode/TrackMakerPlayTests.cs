@@ -79,6 +79,12 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(maker.HasFullScenery, Is.True, "Default oval builds full 3D scenery.");
             Assert.That(FindInActiveScene<ChainRushGame>(), Is.Null, "Race game component must be inactive in maker mode.");
 
+            // No fog in the maker (user 2026-12-10): the far track stays clear, and the camera draws well past it.
+            Camera view = Camera.main;
+            Assert.That(view, Is.Not.Null, "The race scene's camera is tagged MainCamera.");
+            Assert.That(RenderSettings.fog, Is.False, "The maker draws no fog.");
+            Assert.That(view.farClipPlane, Is.GreaterThanOrEqualTo(3000f), "The maker camera draws far past the track.");
+
             // Save, switch to an unclosed draft, then load the saved oval back.
             maker.Draft.Id = "play_oval";
             maker.Draft.Title = "Play Oval";
@@ -166,6 +172,8 @@ namespace ProtoHarness.Tests.PlayMode
             yield return null;
 
             assembler.ReturnToLobby();
+            // The HUD draws again before the scene load lands: it must still read the test drive ("제작기로").
+            Assert.That(TrackEditorSession.IsTestDrive, Is.True, "Leaving for the maker keeps the test drive until the maker re-opens.");
             yield return WaitForActiveComponent<InGameTrackMaker>();
             yield return null;
 
