@@ -11,6 +11,11 @@ namespace ProtoHarness.ChainRush.Flow.Maker
     {
         public enum SegmentKind { Straight, Arc, Gap, Kicker, BoostStraight }
 
+        // The limits TrackDefinition's shortcut check holds the shortcut's end to against the main road at ToS
+        // (TrackDefinition.cs TryValidateShortcut: 0.50 m and 1.00 degrees).
+        private const float ShortcutMissLimit = 0.5f;
+        private const float ShortcutYawLimit = 1f;
+
         // A valid closed 3-lap oval ready to preview and test-drive immediately on entering the maker.
         public static TrackData CreateDefaultOval(string id, string title)
         {
@@ -65,7 +70,8 @@ namespace ProtoHarness.ChainRush.Flow.Maker
 
         // Replaces segment[index]. When shiftFollowingElements is true (Q2-a), every anchor and pole at or after the
         // old segment's end shifts by (newLength - oldLength), clamped to >= 0; so does each end of a shortcut, bay or
-        // open edge (circuit maker 2-C), each end on its own.
+        // open edge (circuit maker 2-C), each end on its own. When the segment shrinks, points inside the removed stretch
+        // go to its new end (Shifted), so no range turns inside out.
         public static void ReplaceSegment(TrackData data, int index, TrackDefinition.Segment replacement, bool shiftFollowingElements)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
@@ -185,6 +191,10 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             out TrackDefinition.Shortcut shortcut, out string error)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
+            if (!(radius > 0f) || float.IsInfinity(radius))
+                throw new ArgumentOutOfRangeException(nameof(radius), radius, "TrackEditorOps: a shortcut's radius must be positive and finite.");
+            if (!(halfWidth > 0f) || float.IsInfinity(halfWidth))
+                throw new ArgumentOutOfRangeException(nameof(halfWidth), halfWidth, "TrackEditorOps: a shortcut's half width must be positive and finite.");
             shortcut = default;
             if (!TryBuildOpenCenterline(data, out Centerline line, out error)) return false;
             if (!(fromS >= 0f) || !(fromS < line.EndS))
@@ -217,9 +227,18 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                     float straight = along - 2f * radius;
                     if (along > 0f && straight > 0f)
                     {
-                        shortcut = new TrackDefinition.Shortcut(fromS, (float)toS, radius, straight, halfWidth);
-                        error = null;
-                        return true;
+                        var candidate = new TrackDefinition.Shortcut(fromS, (float)toS, radius, straight, halfWidth);
+                        // The same end check TrackDefinition validates with, in 3D: a road crossed on the ground plan
+                        // at another height (or angle) is no landing, so the search goes on past it.
+                        Centerline own = TrackDefinition.ShortcutLine(line, candidate);
+                        TrackFrame end = own.FrameAt(own.EndS), join = line.FrameAt(candidate.ToS);
+                        if ((end.Position - join.Position).magnitude <= ShortcutMissLimit &&
+                            Vector3.Angle(end.Forward, join.Forward) <= ShortcutYawLimit)
+                        {
+                            shortcut = candidate;
+                            error = null;
+                            return true;
+                        }
                     }
                 }
                 prevS = s;
@@ -231,8 +250,30 @@ namespace ProtoHarness.ChainRush.Flow.Maker
 
         private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
 
-        private static float Shifted(float s, float boundaryS, float delta) =>
-            s >= boundaryS - 1e-4f ? Mathf.Max(0f, s + delta) : s;
+        // Where a point at s goes when the road at boundaryS (an old segment end) grows or shrinks by delta: points at or
+        // past it move with it; when it shrinks, points inside the removed stretch go to its new end. The map never
+        // reorders two points, so a range's ends cannot cross (Codex 2026-12-10: 98-102 m became 98-97 m).
+        private static float Shifted(float s, float boundaryS, float delta)
+        {
+            if (s >= boundaryS - 1e-4f) return Mathf.Max(0f, s + delta);
+            float newEnd = boundaryS + delta;
+            return delta < 0f && s > newEnd ? Mathf.Max(0f, newEnd) : s;
+        }
+
+        // The index of another bay on the same side whose stretch overlaps [bay.FromS, bay.ToS], or -1. The maker refuses
+        // such a bay: TrackDefinition's overlap check skips a bay with exactly the same ends as itself, so a second bay
+        // added at the same place would be laid twice (Codex 2026-12-10).
+        public static int FindOverlappingBay(TrackData data, in TrackDefinition.Bay bay, int ignoreIndex)
+        {
+            if (data == null) throw new ArgumentNullException(nameof(data));
+            for (int i = 0; i < data.Bays.Count; i++)
+            {
+                if (i == ignoreIndex) continue;
+                TrackDefinition.Bay other = data.Bays[i];
+                if (other.Left == bay.Left && other.ToS > bay.FromS && other.FromS < bay.ToS) return i;
+            }
+            return -1;
+        }
 
         private static void ShiftElementsAfter(TrackData data, float boundaryS, float delta)
         {
@@ -258,14 +299,12 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             for (int i = 0; i < data.Anchors.Count; i++)
             {
                 TrackDefinition.Anchor a = data.Anchors[i];
-                if (a.S >= boundaryS - 1e-4f)
-                    data.Anchors[i] = new TrackDefinition.Anchor(Mathf.Max(0f, a.S + delta), a.Offset, a.Height);
+                data.Anchors[i] = new TrackDefinition.Anchor(Shifted(a.S, boundaryS, delta), a.Offset, a.Height);
             }
             for (int i = 0; i < data.Poles.Count; i++)
             {
                 TrackDefinition.Pole p = data.Poles[i];
-                if (p.S >= boundaryS - 1e-4f)
-                    data.Poles[i] = new TrackDefinition.Pole(Mathf.Max(0f, p.S + delta), p.Offset, p.Reach);
+                data.Poles[i] = new TrackDefinition.Pole(Shifted(p.S, boundaryS, delta), p.Offset, p.Reach);
             }
         }
     }

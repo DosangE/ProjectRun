@@ -139,6 +139,77 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
+        public void ReplaceSegment_ShrinkThenRestore_NeverTurnsARangeInsideOut()
+        {
+            TrackData data = TrackEditorOps.CreateDefaultOval("shrink_back", "ShrinkBack");
+            data.OpenEdges.Add(new TrackDefinition.OpenEdge(98f, 102f, false));
+
+            TrackEditorOps.ReplaceSegment(data, 0, TrackDefinition.Segment.Straight(95f), shiftFollowingElements: true);
+            Assert.That(data.OpenEdges[0].FromS, Is.EqualTo(95f).Within(1e-3f), "An end inside the removed stretch goes to the new end.");
+            Assert.That(data.OpenEdges[0].ToS, Is.EqualTo(97f).Within(1e-3f), "An end past the old end moves back with it.");
+
+            TrackEditorOps.ReplaceSegment(data, 0, TrackDefinition.Segment.Straight(100f), shiftFollowingElements: true);
+            Assert.That(data.OpenEdges[0].FromS, Is.LessThan(data.OpenEdges[0].ToS), "The range keeps its order after the length is restored.");
+        }
+
+        [Test]
+        public void FindOverlappingBay_FindsTheSameStretchOnTheSameSide_ButNotItselfOrTheOtherSide()
+        {
+            TrackData data = TrackEditorOps.CreateDefaultOval("bay_dup", "BayDup");
+            var bay = new TrackDefinition.Bay(10f, 60f, 6f, 15f, false);
+            data.Bays.Add(bay);
+
+            Assert.That(TrackEditorOps.FindOverlappingBay(data, bay, -1), Is.EqualTo(0), "A second bay at the same place clashes.");
+            Assert.That(TrackEditorOps.FindOverlappingBay(data, bay, 0), Is.EqualTo(-1), "A bay does not clash with itself.");
+            Assert.That(TrackEditorOps.FindOverlappingBay(data, new TrackDefinition.Bay(10f, 60f, 6f, 15f, true), -1), Is.EqualTo(-1),
+                "The other side is free.");
+        }
+
+        [Test]
+        public void TryFitShortcut_ReturnRoadAtAnotherHeight_Fails()
+        {
+            // The road climbs through the half turn, so the straight coming back is metres above where the shortcut leaves:
+            // on the ground plan it crosses, in 3D the shortcut would end in the air.
+            TrackData draft = TrackEditorOps.CreateStarterDraft("fit_high", "FitHigh");
+            draft.Segments.Clear();
+            draft.Segments.Add(TrackDefinition.Segment.Straight(100f));
+            draft.Segments.Add(TrackDefinition.Segment.Arc(35f, 180f, 0.15f));
+            draft.Segments.Add(TrackDefinition.Segment.Straight(100f, 0.15f));
+
+            Assert.That(TrackEditorOps.TryFitShortcut(draft, 20f, 16f, 4f, out _, out string error), Is.False);
+            Assert.That(error, Is.Not.Empty);
+        }
+
+        [Test]
+        public void TryFitShortcut_NonPositiveRadius_Throws()
+        {
+            TrackData data = TrackEditorOps.CreateDefaultOval("fit_bad", "FitBad");
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => TrackEditorOps.TryFitShortcut(data, 20f, -16f, 4f, out _, out _));
+        }
+
+        [Test]
+        public void Session_ReturnToEditor_KeepsTheHudLabelButVerifiesNoLaterFinish()
+        {
+            RunnerProfile runner = ScriptableObject.CreateInstance<RunnerProfile>();
+            runner.name = "MakerReturnRunner";
+            made.Add(runner);
+            TrackData oval = TrackEditorOps.CreateDefaultOval("return_1", "Return");
+            Assert.That(TrackDefinition.TryFromData(oval, null, out TrackDefinition def, out string error), Is.True, error);
+            made.Add(def);
+            var store = new CustomTrackFiles(Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "MakerSessionReturn"));
+            TrackEditorSession.Enter(new TrackLook[0], runner, store, oval);
+            TrackEditorSession.BeginTestDrive(oval, def, null, SpeedClass.Fast);
+
+            TrackEditorSession.ReturnToEditor();
+            Assert.That(TrackEditorSession.IsTestDrive, Is.True, "The race HUD still reads the test drive until the maker opens.");
+            Assert.That(TrackEditorSession.MarkTestDriveFinished(), Is.False, "A finish after leaving verifies nothing.");
+            Assert.That(TrackEditorOps.IsVerified(oval), Is.False);
+
+            Assert.That(TrackEditorSession.TryTakeEditorEntry(out _, out _, out _, out _, out _), Is.True);
+            Assert.That(TrackEditorSession.IsTestDrive, Is.False, "The maker taking the entry ends the test drive.");
+        }
+
+        [Test]
         public void TryFitShortcut_WithNoRoadComingBack_Fails()
         {
             TrackData draft = TrackEditorOps.CreateStarterDraft("fit_open", "FitOpen");

@@ -617,8 +617,13 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 GUILayout.BeginVertical("box");
                 GUILayout.BeginHorizontal();
                 GUILayout.Label($"꼭짓점 #{i}", bodyStyle);
-                bool remove = GUILayout.Button("삭제", GUILayout.Width(54)) && polyCorners.Count > 3;
+                bool remove = GUILayout.Button("삭제", GUILayout.Width(54));
                 GUILayout.EndHorizontal();
+                if (remove && polyCorners.Count <= 3)
+                {
+                    SetStatus("꼭짓점은 3개 이상이어야 합니다.", true);
+                    remove = false;
+                }
                 if (remove) { polyCorners.RemoveAt(i); polyRadii.RemoveAt(i); GUILayout.EndVertical(); break; }
                 float x = FloatStepper("x (m)", polyCorners[i].x, -1000f, 1000f, 10f);
                 float z = FloatStepper("z (m)", polyCorners[i].y, -1000f, 1000f, 10f);
@@ -639,7 +644,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             if (GUILayout.Button("다각형 적용 (조각 전체 교체)", GUILayout.Height(30))) ApplyPolygon();
         }
 
-        public bool ApplyPolygon()
+        private bool ApplyPolygon()
         {
             if (!TrackEditorOps.TryApplyPolygon(draft, polyCorners, polyRadii, out string error))
             {
@@ -888,10 +893,10 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             GUILayout.Label("출발 S·반지름·반폭을 정하고 '끝 자동 맞춤'으로 돌아올 S·직선을 맞춥니다. 출발·도착 모두 평평한 직선이어야 합니다.", smallStyle);
             if (GUILayout.Button("+ 지름길 추가 (선택 조각에서 출발)", GUILayout.Height(26)))
             {
-                float mainHalf = draft.RoadHalfWidth > 0f ? draft.RoadHalfWidth : RoadProfile.DeckHalfWidth;
+                float fromS = SelectedSegmentStartS() + 10f;
+                float mainHalf = TrackEditorOps.DraftHalfWidthAt(draft, fromS);
                 float halfWidth = Mathf.Max(TrackDefinition.MinHalfWidth, Mathf.Round(mainHalf * 0.6f));
                 float radius = Mathf.Max(TrackDefinition.MinShortcutRadius, Mathf.Ceil(mainHalf + halfWidth + 6f));
-                float fromS = SelectedSegmentStartS() + 10f;
                 if (TrackEditorOps.TryFitShortcut(draft, fromS, radius, halfWidth, out TrackDefinition.Shortcut fitted, out string error))
                 {
                     draft.Shortcuts.Add(fitted);
@@ -944,8 +949,14 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             {
                 SelectedSegmentRange(out float segFrom, out float segTo);
                 float from = segFrom + 5f, to = Mathf.Max(from + 30f, segTo - 5f);
-                draft.Bays.Add(new TrackDefinition.Bay(from, to, 6f, 15f, false));
-                MarkDirty();
+                var added = new TrackDefinition.Bay(from, to, 6f, 15f, false);
+                int clash = TrackEditorOps.FindOverlappingBay(draft, added, -1);
+                if (clash >= 0) SetStatus($"베이 추가 안 함: 같은 쪽의 베이 #{clash} 와 겹칩니다. 다른 조각을 고르거나 그 베이를 옮기세요.", true);
+                else
+                {
+                    draft.Bays.Add(added);
+                    MarkDirty();
+                }
             }
             for (int i = 0; i < draft.Bays.Count; i++)
             {
@@ -969,10 +980,16 @@ namespace ProtoHarness.ChainRush.Flow.Maker
                 if (!Mathf.Approximately(from, b.FromS) || !Mathf.Approximately(to, b.ToS) || !Mathf.Approximately(width, b.Width) ||
                     !Mathf.Approximately(taper, b.Taper) || left != b.Left)
                 {
-                    draft.Bays[i] = b.StraightDeck
+                    TrackDefinition.Bay edited = b.StraightDeck
                         ? TrackDefinition.Bay.Highway(from, to, width, b.Extension)
                         : new TrackDefinition.Bay(from, to, width, taper, left);
-                    MarkDirty();
+                    int clash = TrackEditorOps.FindOverlappingBay(draft, edited, i);
+                    if (clash >= 0) SetStatus($"베이 #{i} 변경 안 함: 같은 쪽의 베이 #{clash} 와 겹칩니다.", true);
+                    else
+                    {
+                        draft.Bays[i] = edited;
+                        MarkDirty();
+                    }
                 }
                 GUILayout.EndVertical();
             }
