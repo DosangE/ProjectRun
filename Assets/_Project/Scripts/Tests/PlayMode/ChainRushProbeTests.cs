@@ -47,6 +47,8 @@ namespace ProtoHarness.Tests.PlayMode
             lobbySettings = new GameSettings("ChainRush.Test.ProbeLobby.");
             lobbySettings.Clear();
             LobbyMenu.DefaultSettings = lobbySettings;
+            // The track page reads records in the lobby's Awake: an empty store of the tests' own, never the player's.
+            LobbyMenu.DefaultRecords = new BestRecords("ChainRush.Test.ProbeLobby.");
             timeScale = Time.timeScale;
 #if UNITY_EDITOR
             yield return EditorSceneManager.LoadSceneAsyncInPlayMode(CircuitScene, new LoadSceneParameters(LoadSceneMode.Single));
@@ -83,6 +85,7 @@ namespace ProtoHarness.Tests.PlayMode
             finally
             {
                 LobbyMenu.DefaultSettings = null;
+                LobbyMenu.DefaultRecords = null;
                 lobbySettings?.Clear();
             }
         }

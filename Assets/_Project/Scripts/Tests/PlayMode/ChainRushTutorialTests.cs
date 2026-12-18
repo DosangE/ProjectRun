@@ -26,6 +26,7 @@ namespace ProtoHarness.Tests.PlayMode
         private const string LobbyPath = "Assets/_Project/Scenes/ChainRushLobby.unity";
         private const string RacePath = "Assets/_Project/Scenes/ChainRushCircuit.unity";
         private const float RunnerHeight = 1.05f;
+        private static readonly string RaceGhostFolder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ProtoHarnessTests", "TutorialRaceGhosts");
 
         private RunnerProfile runner;
         private float timeScale;
@@ -37,8 +38,14 @@ namespace ProtoHarness.Tests.PlayMode
             lobbySettings = new GameSettings("ChainRush.Test.TutorialLobby.");
             lobbySettings.Clear();
             LobbyMenu.DefaultSettings = lobbySettings;
+            // The track page reads records in the lobby's Awake: an empty store of the tests' own, never the player's.
+            LobbyMenu.DefaultRecords = new BestRecords("ChainRush.Test.TutorialLobby.");
             // A folder never made: the lobby lists no custom tracks, never the player's (CustomTrackFiles.Player).
             LobbyMenu.DefaultCustomTracks = new CustomTrackFiles(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ProtoHarnessTests", "NoTutorialCustomTracks"));
+            // A race reads its record and ghost in Start: stores of the tests' own, never the player's.
+            RaceAssembler.DefaultRecords = new BestRecords("ChainRush.Test.TutorialRace.");
+            if (System.IO.Directory.Exists(RaceGhostFolder)) System.IO.Directory.Delete(RaceGhostFolder, true);
+            RaceAssembler.DefaultGhosts = new GhostFiles(RaceGhostFolder);
             RaceLaunch.Clear();
             timeScale = Time.timeScale;
             runner = ScriptableObject.CreateInstance<RunnerProfile>();
@@ -59,7 +66,11 @@ namespace ProtoHarness.Tests.PlayMode
             finally
             {
                 LobbyMenu.DefaultSettings = null;
+                LobbyMenu.DefaultRecords = null;
                 LobbyMenu.DefaultCustomTracks = null;
+                RaceAssembler.DefaultRecords = null;
+                RaceAssembler.DefaultGhosts = null;
+                if (System.IO.Directory.Exists(RaceGhostFolder)) System.IO.Directory.Delete(RaceGhostFolder, true);
                 lobbySettings?.Clear();
             }
         }

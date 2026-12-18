@@ -57,6 +57,9 @@ namespace ProtoHarness.Tests.PlayMode
             ghostFolder = Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "CustomTrackGhosts");
             if (Directory.Exists(ghostFolder)) Directory.Delete(ghostFolder, true);
             ghosts = new GhostFiles(ghostFolder);
+            // A race reads its record and ghost in Start, before a test hands it these: the same stores, never the player's.
+            RaceAssembler.DefaultRecords = records;
+            RaceAssembler.DefaultGhosts = ghosts;
             yield return null;
         }
 
@@ -65,6 +68,8 @@ namespace ProtoHarness.Tests.PlayMode
         {
             Time.timeScale = scale;
             RaceLaunch.Clear();
+            RaceAssembler.DefaultRecords = null;
+            RaceAssembler.DefaultGhosts = null;
             if (track != null)
             {
                 foreach (SpeedClass speed in Enum.GetValues(typeof(SpeedClass))) records.Clear(track.name, speed);

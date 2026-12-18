@@ -8,9 +8,13 @@ namespace ProtoHarness.Tests.EditMode
 {
     // A run's path for its ghost (M4, DECISIONS 2026-10-29 "M4 기록 키·고스트 형식"): bytes that come back bit for bit and
     // refuse anything else, and the files that keep one per track and speed class (in a folder of the tests' own).
+    // Version 2 (docs/PROPOSAL_SECURITY.md 2-3): signed with its track and speed, 1 to MaxTicks ticks, version 1 refused.
     public sealed class GhostTraceTests
     {
         private const string Track = "TestTrack";
+        // The 12-byte header and the 32-byte signature around the ticks.
+        private const int Frame = 12 + 32;
+        private static readonly byte[] Context = GhostFiles.Context(Track, SpeedClass.Fast);
         private GhostFiles files;
 
         [SetUp]
@@ -41,7 +45,7 @@ namespace ProtoHarness.Tests.EditMode
         public void EncodeDecode_RoundTripsEveryValueExactly()
         {
             GhostTrace trace = ThreeTicks();
-            GhostTrace back = GhostTrace.Decode(GhostTrace.Encode(trace));
+            GhostTrace back = GhostTrace.Decode(GhostTrace.Encode(trace, Context), Context);
             Assert.That(back.Count, Is.EqualTo(trace.Count));
             for (int i = 0; i < trace.Count; i++)
             {
@@ -51,34 +55,71 @@ namespace ProtoHarness.Tests.EditMode
         }
 
         [Test]
-        public void Encode_IsTwelveBytesThenSixteenPerTick()
+        public void Encode_IsTheHeaderSixteenPerTickAndTheSignature()
         {
-            Assert.That(GhostTrace.Encode(ThreeTicks()).Length, Is.EqualTo(12 + 3 * 16));
-            Assert.That(GhostTrace.Decode(GhostTrace.Encode(new GhostTrace())).Count, Is.Zero);
+            Assert.That(GhostTrace.Encode(ThreeTicks(), Context).Length, Is.EqualTo(Frame + 3 * 16));
+            Assert.That(GhostTrace.MinFileBytes, Is.EqualTo(Frame + 16));
+            Assert.That(GhostTrace.MaxFileBytes, Is.EqualTo(Frame + 16L * GhostTrace.MaxTicks));
+        }
+
+        [Test]
+        public void Encode_NoTicksOrPastMaxTicks_Throws()
+        {
+            Assert.Throws<ArgumentException>(() => GhostTrace.Encode(new GhostTrace(), Context), "A ghost holds at least one tick.");
+            var tooLong = new GhostTrace();
+            for (int i = 0; i <= GhostTrace.MaxTicks; i++) tooLong.Add(Vector3.zero, 0f);
+            Assert.Throws<ArgumentException>(() => GhostTrace.Encode(tooLong, Context));
+            Assert.Throws<ArgumentNullException>(() => GhostTrace.Encode(null, Context));
+            Assert.Throws<ArgumentNullException>(() => GhostTrace.Encode(ThreeTicks(), null));
         }
 
         [Test]
         public void Decode_AnythingElse_Throws()
         {
-            byte[] good = GhostTrace.Encode(ThreeTicks());
-            Assert.Throws<ArgumentNullException>(() => GhostTrace.Decode(null));
-            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(new byte[11]), "shorter than the header");
+            byte[] good = GhostTrace.Encode(ThreeTicks(), Context);
+            Assert.Throws<ArgumentNullException>(() => GhostTrace.Decode(null, Context));
+            Assert.Throws<ArgumentNullException>(() => GhostTrace.Decode(good, null));
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(new byte[11], Context), "shorter than the header");
 
             byte[] header = (byte[])good.Clone();
             header[0] = (byte)'X';
-            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(header), "wrong header");
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(header, Context), "wrong header");
 
             byte[] version = (byte[])good.Clone();
             version[4] = 9;
-            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(version), "another version");
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(version, Context), "another version");
+
+            byte[] unsigned = (byte[])good.Clone();
+            unsigned[4] = 1;
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(unsigned, Context), "version 1, from before signing");
+
+            byte[] none = (byte[])good.Clone();
+            BitConverter.GetBytes(0).CopyTo(none, 8);
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(none, Context), "no ticks");
+
+            byte[] tooMany = (byte[])good.Clone();
+            BitConverter.GetBytes(GhostTrace.MaxTicks + 1).CopyTo(tooMany, 8);
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(tooMany, Context), "past MaxTicks");
 
             var cut = new byte[good.Length - 1];
             Array.Copy(good, cut, cut.Length);
-            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(cut), "a cut-off tick");
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(cut, Context), "a cut-off file");
+
+            byte[] moved = (byte[])good.Clone();
+            BitConverter.GetBytes(99f).CopyTo(moved, 12);
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(moved, Context), "an edited tick");
 
             byte[] nan = (byte[])good.Clone();
             BitConverter.GetBytes(float.NaN).CopyTo(nan, 12);
-            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(nan), "a non-finite position");
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(nan, Context), "a non-finite position");
+
+            byte[] tag = (byte[])good.Clone();
+            tag[tag.Length - 1] ^= 1;
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(tag, Context), "an edited signature");
+
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(good, GhostFiles.Context("OtherTrack", SpeedClass.Fast)), "another track");
+            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(good, GhostFiles.Context(Track, SpeedClass.Normal)), "another speed");
+            Assert.That(GhostTrace.Decode(good, Context).Count, Is.EqualTo(3), "The untouched bytes still decode.");
         }
 
         [Test]
@@ -113,6 +154,28 @@ namespace ProtoHarness.Tests.EditMode
             string path = Directory.GetFiles(files.Folder)[0];
             File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
             Assert.Throws<InvalidDataException>(() => files.TryLoad(Track, SpeedClass.Fast, out _));
+        }
+
+        [Test]
+        public void Files_AGhostCopiedUnderAnotherTrackOrSpeed_Throws()
+        {
+            files.Save(Track, SpeedClass.Fast, ThreeTicks());
+            string from = Path.Combine(files.Folder, "TestTrack.Fast.ghost");
+            File.Copy(from, Path.Combine(files.Folder, "OtherTrack.Fast.ghost"));
+            File.Copy(from, Path.Combine(files.Folder, "TestTrack.Normal.ghost"));
+            Assert.Throws<InvalidDataException>(() => files.TryLoad("OtherTrack", SpeedClass.Fast, out _));
+            Assert.Throws<InvalidDataException>(() => files.TryLoad(Track, SpeedClass.Normal, out _));
+            Assert.That(files.TryLoad(Track, SpeedClass.Fast, out _), Is.True);
+        }
+
+        [Test]
+        public void Files_AFileOfNoGhostsSize_IsRefusedUnread()
+        {
+            Directory.CreateDirectory(files.Folder);
+            string path = Path.Combine(files.Folder, "TestTrack.Fast.ghost");
+            using (var stream = new FileStream(path, FileMode.Create)) stream.SetLength(GhostTrace.MaxFileBytes + 1);
+            var e = Assert.Throws<InvalidDataException>(() => files.TryLoad(Track, SpeedClass.Fast, out _));
+            Assert.That(e.Message, Does.Contain("bytes; a ghost is"), "Refused by its size, before it is read.");
         }
 
         [Test]

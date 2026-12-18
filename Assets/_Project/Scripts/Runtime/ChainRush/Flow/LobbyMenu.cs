@@ -72,7 +72,8 @@ namespace ProtoHarness.ChainRush.Flow
         private TrackChoice[] listed;
         [SerializeField] private RunnerProfile[] runners;
         [SerializeField] private Texture2D runnerArtwork;
-        private BestRecords records = BestRecords.Player;
+        // Set in Awake from DefaultRecords, so a test's store is the one the first RefreshRecords reads.
+        private BestRecords records;
         // Set in Awake, not here: GameSettings reads PlayerPrefs when it is made, which Unity refuses in a field initializer.
         private GameSettings settings;
         private LobbyContext context;
@@ -119,11 +120,16 @@ namespace ProtoHarness.ChainRush.Flow
         // CustomTrackFiles.Player.
         public static CustomTrackFiles DefaultCustomTracks { get; set; }
 
+        // Test-only seam: when set before Awake, new lobbies read best records from this store instead of
+        // BestRecords.Player (the track page reads them in Awake, before a test could set Records).
+        public static BestRecords DefaultRecords { get; set; }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetDefaultSettings()
         {
             DefaultSettings = null;
             DefaultCustomTracks = null;
+            DefaultRecords = null;
         }
 
         public Page CurrentPage => page.Id;
@@ -145,6 +151,7 @@ namespace ProtoHarness.ChainRush.Flow
         private void Awake()
         {
             if (settings == null) settings = DefaultSettings ?? GameSettings.Player;
+            if (records == null) records = DefaultRecords ?? BestRecords.Player;
             if (tracks == null || tracks.Length == 0)
             {
                 Debug.LogError("LobbyMenu: at least one track is required.", this);

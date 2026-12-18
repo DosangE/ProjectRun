@@ -39,7 +39,8 @@ namespace ProtoHarness.ChainRush.Flow
         private bool countedIn;
         private bool leaving;
         private bool wasFinished;
-        private BestRecords records = BestRecords.Player;
+        // Read on first use (DefaultRecords, DefaultGhosts): a test sets those before the race scene loads.
+        private BestRecords records;
         private GhostFiles ghosts;
         // The run's path so far, for the ghost of a new best (M4). Read after each tick, never by the simulation.
         private readonly GhostTrace trace = new GhostTrace();
@@ -60,22 +61,39 @@ namespace ProtoHarness.ChainRush.Flow
         public RaceField Field => field;
 
         // Where a finish from the lobby is kept (the player's records; a test gives its own).
+        // Changing it once the race is set up shows the ghost again against this store's record, as Ghosts does.
         public BestRecords Records
         {
-            get => records;
-            set => records = value ?? throw new System.ArgumentNullException(nameof(value));
+            get => records ??= DefaultRecords ?? BestRecords.Player;
+            set
+            {
+                records = value ?? throw new System.ArgumentNullException(nameof(value));
+                if (started) ShowGhost();
+            }
         }
         // Where the ghost of each track and speed's best is kept (the player's ghosts; a test gives its own folder). Changing it once
         // the race is set up shows that store's ghost instead, as the lobby reads its records again when they change.
         public GhostFiles Ghosts
         {
-            get => ghosts ??= GhostFiles.Player;
+            get => ghosts ??= DefaultGhosts ?? GhostFiles.Player;
             set
             {
                 ghosts = value ?? throw new System.ArgumentNullException(nameof(value));
                 if (started) ShowGhost();
             }
         }
+        // Test-only seams: when set before the race scene loads, new races use these stores instead of the player's, so
+        // a race that reads its record and ghost in Start never reads the player's (LobbyMenu.DefaultRecords likewise).
+        public static BestRecords DefaultRecords { get; set; }
+        public static GhostFiles DefaultGhosts { get; set; }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetDefaultStores()
+        {
+            DefaultRecords = null;
+            DefaultGhosts = null;
+        }
+
         // The best run here racing alongside (M4-3), or null when there is none (or its file could not be read).
         public GhostRunner Ghost => ghost;
         // The tutorial's stages in a tutorial; null in a race.
@@ -189,6 +207,12 @@ namespace ProtoHarness.ChainRush.Flow
                 traceBroken = false;
             }
             if (traceBroken) return;
+            if (trace.Count >= GhostTrace.MaxTicks)
+            {
+                Debug.LogError($"RaceAssembler: the run went past {GhostTrace.MaxTicks} ticks; this run will keep no ghost.", this);
+                traceBroken = true;
+                return;
+            }
             if (tick != trace.Count + 1)
             {
                 Debug.LogError($"RaceAssembler: tick {tick} came after {trace.Count}; this run will keep no ghost.", this);
@@ -464,7 +488,9 @@ namespace ProtoHarness.ChainRush.Flow
 
         // The best run on this track at this speed, whichever runner set it, loaded before the start and again when a race
         // that set a new best counts in once more (Update). A file that does not read is no reason to stop the race: it
-        // runs without a ghost, and says why (the file stays until the next best replaces it).
+        // runs without a ghost, and says why (the file stays until the next best replaces it). The ghost must belong to
+        // the record (docs/PROPOSAL_SECURITY.md Q1-a): a record that does not check out shows no ghost, a valid one only
+        // a ghost of its own length; with no record at all, a ghost that decodes (signed for this track and speed) runs.
         private void ShowGhost()
         {
             // An opponent's world shows no ghost, whichever store it is given.
@@ -475,6 +501,13 @@ namespace ProtoHarness.ChainRush.Flow
                 Destroy(ghost.gameObject);
                 ghost = null;
             }
+            int minTicks = BestRecords.MinPlausibleTicks(setup.Track);
+            BestRecords.ReadStatus status = Records.Read(setup.Track.name, setup.Speed, out BestRecords.Record record, out string recordError, minTicks);
+            if (status == BestRecords.ReadStatus.Tampered)
+            {
+                Debug.LogError($"RaceAssembler: the best record on {setup.Track.name} at {setup.Speed} failed its check; racing without its ghost. {recordError}", this);
+                return;
+            }
             GhostTrace best;
             try
             {
@@ -483,6 +516,11 @@ namespace ProtoHarness.ChainRush.Flow
             catch (System.Exception e) when (e is System.IO.InvalidDataException || e is System.IO.IOException)
             {
                 Debug.LogError($"RaceAssembler: the ghost on {setup.Track.name} at {setup.Speed} could not be read; racing without it. {e.Message}", this);
+                return;
+            }
+            if (status == BestRecords.ReadStatus.Valid && best.Count != record.Ticks)
+            {
+                Debug.LogError($"RaceAssembler: the ghost on {setup.Track.name} at {setup.Speed} is {best.Count} ticks but the best record is {record.Ticks}; racing without it.", this);
                 return;
             }
             Transform model = player.TryGetComponent(out RunnerTilt tilt) ? tilt.Body : null;
@@ -530,7 +568,8 @@ namespace ProtoHarness.ChainRush.Flow
             int ticks = circuit.Laps.TotalTicks;
             string track = setup.Track.name;
             // Read before the finish replaces it: the result screen compares with what was there.
-            bool hadBest = records.TryGet(track, setup.Speed, out BestRecords.Record before);
+            int minTicks = BestRecords.MinPlausibleTicks(setup.Track);
+            bool hadBest = Records.TryGet(track, setup.Speed, out BestRecords.Record before, minTicks);
             LastFinish = new FinishComparison(ticks, hadBest ? before.Ticks : 0, hadBest ? before.Runner : "");
             HasLastFinish = true;
             // A test drive (Quick Start, the Circuit Maker) is compared with the records but kept nowhere.
@@ -543,7 +582,14 @@ namespace ProtoHarness.ChainRush.Flow
                 Debug.Log($"RaceAssembler: this race keeps no record (an editor test drive); {ticks} ticks on {track} at {setup.Speed} were not saved.", this);
                 return;
             }
-            LastFinishWasBest = records.Submit(track, setup.Speed, ticks, setup.Runner.DisplayName);
+            // Faster than the track allows is not kept (it cannot be a run); the result screen still shows it.
+            if (ticks < minTicks)
+            {
+                LastFinishWasBest = false;
+                Debug.LogError($"RaceAssembler: a finish of {ticks} ticks on {track} at {setup.Speed} is under the {minTicks} any finish there takes; it and its ghost are not kept.", this);
+                return;
+            }
+            LastFinishWasBest = Records.Submit(track, setup.Speed, ticks, setup.Runner.DisplayName, minTicks);
             if (!LastFinishWasBest) return;
             if (traceBroken || trace.Count == 0)
             {

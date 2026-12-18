@@ -304,7 +304,7 @@ namespace ProtoHarness.Tests.PlayMode
         {
             string ghostPath = Path.Combine(Application.persistentDataPath, "Ghosts", "Circuit_SummitDrop.Fast.ghost");
             Assert.That(File.Exists(ghostPath), Is.True, "BotBench trace needs the player's SummitDrop Fast ghost at " + ghostPath);
-            GhostTrace ghost = GhostTrace.Decode(File.ReadAllBytes(ghostPath));
+            GhostTrace ghost = GhostTrace.Decode(File.ReadAllBytes(ghostPath), GhostFiles.Context("Circuit_SummitDrop", SpeedClass.Fast));
             yield return Trace("SummitDrop", difficulty, ghost, Path.Combine(Path.GetTempPath(), "ChainRush-GhostCompare.tsv"));
         }
 
