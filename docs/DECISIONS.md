@@ -10,6 +10,40 @@
 
 ---
 
+## 2026-12-18 · 보안 1단계 — 최고기록·고스트 HMAC 서명(v2)·타당성 검사, 옛 기록은 지우지 않고 무시 (`feature/security-records-phase1`)
+
+- **결정** (요청서 `docs/PROPOSAL_SECURITY.md`, 사용자 2026-12-11 "권장안대로"):
+  - 싱글 기록은 "막기"가 아니라 **"어렵게 만들기"**. 새 `Flow/RecordIntegrity.cs` 가 HMAC-SHA256 태그(32 B, 도메인 문자열로 용도 분리)를 만든다. 키가 실행 파일 안에 있어 실행 파일을 뜯으면 위조할 수 있다 — 손으로 PlayerPrefs·파일 값을 고치는 수준만 막는다.
+  - `BestRecords`: `.ticks`·`.runner` 옆에 `.sig` 를 둔다. `Read` 가 `Missing`·`Valid`·`Tampered` 를 돌려주고, 서명이 틀리거나 없거나 `MinPlausibleTicks`(트랙 길이 ÷ 120 m/s)보다 빠르면 `Tampered` + `LogError`, 기록 없음으로 본다. **옛 기록은 지우지 않는다** — 다음 완주가 덮어쓴다.
+  - `GhostTrace` v2: 헤더(`PHGT`·버전 2·틱 수) + 틱마다 16 B + 서명 32 B. 서명에 트랙·속도 컨텍스트를 넣어 다른 트랙 파일을 옮겨 붙이면 거부한다. 최대 `MaxTicks` 360000, 위치·방향은 유한값만. v1 파일은 읽지 않는다.
+  - `GhostFiles.TryLoad` 는 크기 범위를 검사하고 한 `FileStream` 으로 그 크기만큼만 읽는다(검사와 읽기 사이 파일이 바뀌면 거부).
+  - `RaceAssembler`: 고스트는 **기록이 `Valid` 이고 길이가 기록과 맞을 때만** 보인다(Q1-a). 하한보다 빠른 완주는 저장하지 않는다(`KeepFinish`). `DefaultRecords`/`DefaultGhosts` 로 테스트가 플레이어 저장소 대신 테스트 저장소를 쓴다.
+  - HUD 결과 문구: 하한 미달로 저장하지 않은 새 기록은 "새 기록이지만 저장하지 않았습니다 (기록 검사 실패)."(`ChainRushHud.FinishMessage`, Tier 1 리뷰 반영).
+  - 범위 밖: 커스텀 트랙 JSON 서명(①=(a), 다음 단계), 멀티·`Runtime/Net/` 수신 경계(M7, HANDOFF 9번).
+- **테스트 격리 (2차 실행의 실패 23건·`timeScale` 0 멈춤의 원인)**: 레이스를 여는 픽스처가 플레이어 저장소와 서명 도입 전 테스트 기록을 읽어 LogError 로 실패했다. 픽스처 10곳(BotRace·Contact·Flow·RaceField·Tutorial·RaceBot·TrackMaker·CustomTrackLap·Probe·BotLapBench)이 SetUp 에서 테스트 저장소·임시 고스트 폴더로 바꾸고 TearDown 에서 되돌린다. Flow 는 5트랙×속도를 비우고, `RaceBotTests.LoadSetup` 은 벤치 저장소의 그 트랙을 비운다. `timeScale` 누수는 실패한 SummitDrop 테스트가 `finally` 를 건너뛴 것으로 본다(가설, 원인 제거 뒤 멈춤 없음).
+- **검증** (Unity `6000.3.25f1`, 모두 `tools/test-runs.ps1 -Record`):
+  - 컴파일: 매번 `Tundra build success`, Console Error 0.
+  - `e056416`: EditMode `636/636`(12-11 `00:52:26Z`). PlayMode BotRace·Contact·Flow·RaceField·Tutorial `206건 passed=185 failed=0 skipped=21`(12-18 `04:24:30Z`), RaceBot `21/21`(`04:18:20Z`), TrackMaker 통과(`04:14:48Z`), Profile·서킷 지문 `0x1E5504DE6FBF58B6` 통과(`03:45:13Z`).
+  - `99198f2`(리뷰 반영): EditMode `636/636`(`04:48:49Z`), PlayMode BotRace·Flow·Profile `132/132`(`04:49:51Z`).
+  - Lap 은 돌리지 않았다 — `RaceAssembler` 변경이 기록·고스트 경로뿐이고 맵 구조·주행이 같다(`VERIFICATION.md` §4-4, `unity-reviewer` 도 동의). `select-tests` 가 고른 `ChainRushProbeTests` 는 `[Explicit]` 라 컴파일만 했다(BotLapBench·CustomTrackLap 도 같음).
+- **사용자 플레이 확인 (2026-12-18)**: "다 정상작동 확인했다" — 요청서 :202-204 세 항목(타임어택 완주 뒤 로비 최고기록·고스트, 서명 없는 옛 기록 SUMMIT DROP · Fast 가 "기록 없음"·LogError·고스트 없음, 다시 완주하면 정상 기록으로 덮어씀). 항목별 관찰 원문은 없다.
+- **리뷰** (Tier 1 — 새 파일·공개 API·저장 형식 변경):
+  - `unity-reviewer`(opus/high, 대상 `e056416`): 치명 0·중대 1(하한 미달 완주에 "고스트로 저장했습니다")·보통(Probe·BotLapBench 격리 누락)·제안 다수.
+  - Codex `adversarial-review --wait --base dev --scope branch`(대상 `e056416`): `needs-attention` — [high] Probe 픽스처 격리, [medium] `GhostFiles` 크기 검사와 읽기 사이 TOCTOU, [medium] NaN 테스트가 서명 검사에서 먼저 걸려 유한값 검사를 단언하지 않음. **모두 반영**(`99198f2`, NaN 테스트는 재서명 파일 + 양성 대조).
+  - 반영 커밋은 Codex 가 다시 리뷰하지 않았다(지시 없음).
+  - **안 한 것**(이유):
+    - `LobbyMenu.Records` 가 `Awake` 전에 null — 런타임에서 이 getter 를 부르는 곳이 없다(테스트만; `TrackPage.cs:127` 은 `Context.Records`).
+    - 튜토리얼에서 `RaceAssembler.Records` setter 가 `ShowGhost` 를 부름 — 런타임에서 이 setter 를 대입하는 곳이 없다(테스트만).
+    - `BestRecords.Submit` 이 요청서 :87 "내부 `TryGet`" 과 다르게 `Read` 를 직접 씀 — `TryGet` 이면 `Tampered` 때 LogError 가 두 번 난다. 비교 쪽 `TryGet`(`RaceAssembler.cs:572`)이 이미 알린다(`BestRecords.cs:125` 주석).
+    - 지름길이 매우 긴 커스텀 트랙에서 `MinPlausibleTicks` 가 정당한 기록을 거부할 수 있음 — 커스텀 트랙 서명 단계에서 같이 본다.
+    - 저장소를 대입할 때마다 망가진 고스트를 다시 읽어 LogError 가 3번 남 — 대입은 테스트에서만 한다.
+    - 다른 픽스처 레이스 저장소(ContactRace·TutorialRace·RaceBotRace·TrackMakerRace, RaceBotBench 고스트 폴더)를 SetUp 에서 비우기 — 지금은 서명된 기록만 쌓인다.
+    - 원래 있던 traceBroken "고스트로 저장" 문구 불일치 — 이번 변경 전부터.
+    - 업데이트한 플레이어가 서명 없는 옛 기록마다 로비·레이스에서 LogError 를 봄 — S3·S4 설계대로, 사용자 확인에서 문제 삼지 않았다.
+    - `Flow/` 폴더 파일 18개(§1-2 15개 기준 이미 초과) — 폴더 나누기는 별도 합의.
+- **남은 것 / 확인 못 함**: `KeepFinish` 하한 미달 분기·HUD "저장하지 않았습니다" 문구는 실제 완주로 만들 수 없어 자동 테스트·화면 확인 없음. 플레이어 빌드에서의 저장 경로. 커스텀 트랙 JSON 서명(보안 다음 단계).
+- **구현·검토**: `구현: claude`, `검토: codex`.
+
 ## 2026-12-10 · 서킷 제작기 2-C 후속 — 같은 구간 중복 베이 거부, 삭제 버튼은 루프 뒤에 지운다 (`fix/circuit-maker-2c-followup`)
 
 - **사용자 확인 (2026-12-10)**: 병합본에서 "안개제거 확인했고 시주행에서 제작기로 표시도 봤다" — 2-C 항목의 "병합본 화면 재확인" 끝.
