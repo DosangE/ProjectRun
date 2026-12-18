@@ -32,10 +32,24 @@ namespace ProtoHarness.ChainRush.Flow
             string path = PathOf(track, speed);
             trace = null;
             if (!File.Exists(path)) return false;
-            long length = new FileInfo(path).Length;
-            if (length < GhostTrace.MinFileBytes || length > GhostTrace.MaxFileBytes)
-                throw new InvalidDataException($"GhostFiles: {path} is {length} bytes; a ghost is {GhostTrace.MinFileBytes} to {GhostTrace.MaxFileBytes}.");
-            trace = GhostTrace.Decode(File.ReadAllBytes(path), Context(track, speed));
+            // One open file for the size check and the read: a file replaced or grown in between cannot pass the check.
+            byte[] bytes;
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                long length = stream.Length;
+                if (length < GhostTrace.MinFileBytes || length > GhostTrace.MaxFileBytes)
+                    throw new InvalidDataException($"GhostFiles: {path} is {length} bytes; a ghost is {GhostTrace.MinFileBytes} to {GhostTrace.MaxFileBytes}.");
+                bytes = new byte[length];
+                int read = 0;
+                while (read < bytes.Length)
+                {
+                    int got = stream.Read(bytes, read, bytes.Length - read);
+                    if (got == 0) throw new InvalidDataException($"GhostFiles: {path} ended after {read} of {length} bytes.");
+                    read += got;
+                }
+                if (stream.ReadByte() != -1) throw new InvalidDataException($"GhostFiles: {path} grew past {length} bytes while it was read.");
+            }
+            trace = GhostTrace.Decode(bytes, Context(track, speed));
             return true;
         }
 

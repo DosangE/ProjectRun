@@ -32,6 +32,24 @@ namespace ProtoHarness.Tests.EditMode
             if (Directory.Exists(files.Folder)) Directory.Delete(files.Folder, true);
         }
 
+        // The file with one float replaced and signed again the way GhostTrace signs (its domain, the context's length and
+        // bytes, then the file up to the signature): an edit that only the checks after the signature can refuse.
+        private static byte[] Resigned(byte[] file, int offset, float value)
+        {
+            byte[] edited = (byte[])file.Clone();
+            BitConverter.GetBytes(value).CopyTo(edited, offset);
+            int signed = edited.Length - RecordIntegrity.TagBytes;
+            using var payload = new MemoryStream();
+            using (var writer = new BinaryWriter(payload, System.Text.Encoding.UTF8, true))
+            {
+                RecordIntegrity.WriteInt32(writer, Context.Length);
+                writer.Write(Context);
+                writer.Write(edited, 0, signed);
+            }
+            RecordIntegrity.ComputeTag("PH.GhostTrace.v2", payload.ToArray()).CopyTo(edited, signed);
+            return edited;
+        }
+
         private static GhostTrace ThreeTicks()
         {
             var trace = new GhostTrace();
@@ -109,9 +127,19 @@ namespace ProtoHarness.Tests.EditMode
             BitConverter.GetBytes(99f).CopyTo(moved, 12);
             Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(moved, Context), "an edited tick");
 
-            byte[] nan = (byte[])good.Clone();
-            BitConverter.GetBytes(float.NaN).CopyTo(nan, 12);
-            Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(nan, Context), "a non-finite position");
+            // Re-signed after the edit, so only the finite check can refuse them (the signature check comes first).
+            Assert.That(Resigned(good, 12, 1.5f), Is.EqualTo(good),
+                "Re-signing an unchanged value keeps a readable ghost: the helper signs as Encode does.");
+            foreach ((int offset, float value, string what) in new[]
+            {
+                (12, float.NaN, "a NaN position"), (20, float.PositiveInfinity, "an infinite position"),
+                (24, float.NaN, "a NaN heading"), (24, float.NegativeInfinity, "an infinite heading"),
+            })
+            {
+                byte[] bad = Resigned(good, offset, value);
+                var refused = Assert.Throws<InvalidDataException>(() => GhostTrace.Decode(bad, Context), what);
+                Assert.That(refused.Message, Does.Contain("is not finite"), what);
+            }
 
             byte[] tag = (byte[])good.Clone();
             tag[tag.Length - 1] ^= 1;

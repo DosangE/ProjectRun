@@ -78,9 +78,14 @@ namespace ProtoHarness.Tests.PlayMode
             RaceAssembler.DefaultGhosts = ghosts;
             // TestRecords' store keeps what earlier runs wrote, unsigned ones from before records were signed among them:
             // every test starts it empty on the lobby's tracks.
+            // The race's default store likewise, or a record left there would not match the ghost a test saves.
             var testRecords = new BestRecords("ChainRush.Test.FlowTests.");
             foreach (string track in LobbyTrackAssets)
-                foreach (SpeedClass speed in Enum.GetValues(typeof(SpeedClass))) testRecords.Clear(track, speed);
+                foreach (SpeedClass speed in Enum.GetValues(typeof(SpeedClass)))
+                {
+                    testRecords.Clear(track, speed);
+                    RaceAssembler.DefaultRecords.Clear(track, speed);
+                }
         }
 
         private static readonly string[] LobbyTrackAssets =

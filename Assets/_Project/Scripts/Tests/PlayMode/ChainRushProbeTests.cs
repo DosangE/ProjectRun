@@ -40,6 +40,7 @@ namespace ProtoHarness.Tests.PlayMode
         private BestRecords lapRecords;
         private GhostFiles lapGhosts;
         private GameSettings lobbySettings;
+        private static readonly string RaceGhostFolder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ProtoHarnessTests", "ProbeRaceGhosts");
 
         [UnitySetUp]
         public IEnumerator SetUp()
@@ -49,6 +50,10 @@ namespace ProtoHarness.Tests.PlayMode
             LobbyMenu.DefaultSettings = lobbySettings;
             // The track page reads records in the lobby's Awake: an empty store of the tests' own, never the player's.
             LobbyMenu.DefaultRecords = new BestRecords("ChainRush.Test.ProbeLobby.");
+            // A race reads its record and ghost in Start: stores of the tests' own, never the player's.
+            RaceAssembler.DefaultRecords = new BestRecords("ChainRush.Test.ProbeRace.");
+            if (System.IO.Directory.Exists(RaceGhostFolder)) System.IO.Directory.Delete(RaceGhostFolder, true);
+            RaceAssembler.DefaultGhosts = new GhostFiles(RaceGhostFolder);
             timeScale = Time.timeScale;
 #if UNITY_EDITOR
             yield return EditorSceneManager.LoadSceneAsyncInPlayMode(CircuitScene, new LoadSceneParameters(LoadSceneMode.Single));
@@ -86,6 +91,9 @@ namespace ProtoHarness.Tests.PlayMode
             {
                 LobbyMenu.DefaultSettings = null;
                 LobbyMenu.DefaultRecords = null;
+                RaceAssembler.DefaultRecords = null;
+                RaceAssembler.DefaultGhosts = null;
+                if (System.IO.Directory.Exists(RaceGhostFolder)) System.IO.Directory.Delete(RaceGhostFolder, true);
                 lobbySettings?.Clear();
             }
         }
