@@ -70,7 +70,26 @@ namespace ProtoHarness.Tests.PlayMode
             runner.name = "TestRunner";
             ghosts = new GhostFiles(Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "FlowGhosts"));
             DeleteGhosts();
+            // The lobby reads records in Awake and a race its record and ghost in Start, before a test could hand them its
+            // stores: both start on the tests' own (empty) ones, never the player's. A test that sets Records or Ghosts
+            // still replaces them.
+            LobbyMenu.DefaultRecords = new BestRecords("ChainRush.Test.FlowLobby.");
+            RaceAssembler.DefaultRecords = new BestRecords("ChainRush.Test.FlowRace.");
+            RaceAssembler.DefaultGhosts = ghosts;
+            // TestRecords' store keeps what earlier runs wrote, unsigned ones from before records were signed among them:
+            // every test starts it empty on the lobby's tracks.
+            // The race's default store likewise, or a record left there would not match the ghost a test saves.
+            var testRecords = new BestRecords("ChainRush.Test.FlowTests.");
+            foreach (string track in LobbyTrackAssets)
+                foreach (SpeedClass speed in Enum.GetValues(typeof(SpeedClass)))
+                {
+                    testRecords.Clear(track, speed);
+                    RaceAssembler.DefaultRecords.Clear(track, speed);
+                }
         }
+
+        private static readonly string[] LobbyTrackAssets =
+            { "Circuit_Stadium", "Circuit_Skyway", "Circuit_FingerLanes", "Circuit_PalmCoast", "Circuit_SummitDrop" };
 
         [UnityTearDown]
         public IEnumerator TearDown()
@@ -87,6 +106,9 @@ namespace ProtoHarness.Tests.PlayMode
             finally
             {
                 LobbyMenu.DefaultSettings = null;
+                LobbyMenu.DefaultRecords = null;
+                RaceAssembler.DefaultRecords = null;
+                RaceAssembler.DefaultGhosts = null;
                 LobbyMenu.DefaultCustomTracks = null;
                 if (Directory.Exists(CustomFolder)) Directory.Delete(CustomFolder, true);
                 lobbySettings?.Clear();
@@ -1197,7 +1219,7 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(best.Runner, Is.EqualTo(runner.DisplayName));
                 // The best's run as the ghost for the track and speed, ending where the runner finished.
                 Assert.That(ghosts.TryLoad(Stadium().name, SpeedClass.Fast, out GhostTrace saved), Is.True);
-                Assert.That(saved.Count, Is.GreaterThan(0));
+                Assert.That(saved.Count, Is.EqualTo(best.Ticks), "One sample per tick of the best: the ghost belongs to it (RaceAssembler.ShowGhost).");
                 Assert.That(saved[saved.Count - 1].Position, Is.EqualTo(player.transform.position));
                 Assert.That(saved[saved.Count - 1].Heading, Is.EqualTo(player.Heading));
                 // There was no ghost to race in this run; RUN AGAIN counts in against the one just saved.
@@ -1365,6 +1387,77 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
+        // The ghost must belong to the best (docs/PROPOSAL_SECURITY.md Q1-a, DECISIONS 2026-12-11 "보안 1단계"): a best that
+        // does not check out, or one whose length is not its ghost's, races without the ghost and says why. The stores are
+        // the race's from the start (RaceAssembler.DefaultRecords), so the ghost is looked at once, in Start.
+        private IEnumerator RaceStadiumWith(BestRecords store, Action<RaceAssembler> found)
+        {
+            RaceAssembler.DefaultRecords = store;
+            RaceLaunch.Request(new RaceSetup(Stadium(), "STADIUM", "", RaceMode.Single, SpeedClass.Fast, runner));
+            RaceAssembler assembler = null;
+            yield return Load(RacePath, scene => assembler = Find<RaceAssembler>(scene));
+            yield return null;
+            found(assembler);
+        }
+
+        private static GhostTrace StraightTrace(int ticks)
+        {
+            var trace = new GhostTrace();
+            for (int i = 0; i < ticks; i++) trace.Add(new Vector3(i * 0.01f, 1f, 3f), 0f);
+            return trace;
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Race_ABestWithItsOwnGhost_RacesIt()
+        {
+            BestRecords store = TestRecords();
+            store.Submit(Stadium().name, SpeedClass.Fast, 3970, "BETA");
+            ghosts.Save(Stadium().name, SpeedClass.Fast, StraightTrace(3970));
+            RaceAssembler assembler = null;
+            yield return RaceStadiumWith(store, found => assembler = found);
+            Assert.That(assembler.HasGhost, Is.True);
+            Assert.That(assembler.Ghost.Count, Is.EqualTo(3970));
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Race_AnEditedBest_RacesWithoutItsGhost_Loudly()
+        {
+            BestRecords store = TestRecords();
+            store.Submit(Stadium().name, SpeedClass.Fast, 3970, "BETA");
+            ghosts.Save(Stadium().name, SpeedClass.Fast, StraightTrace(3970));
+            PlayerPrefs.SetInt("ChainRush.Test.FlowTests." + Stadium().name + ".Fast.ticks", 3000);
+            LogAssert.Expect(LogType.Error, new Regex("^RaceAssembler: the best record on Circuit_.* failed its check; racing without its ghost\\. .*does not match its signature"));
+            RaceAssembler assembler = null;
+            yield return RaceStadiumWith(store, found => assembler = found);
+            Assert.That(assembler.HasGhost, Is.False);
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Race_ABestFasterThanTheTrackAllows_RacesWithoutItsGhost_Loudly()
+        {
+            BestRecords store = TestRecords();
+            store.Submit(Stadium().name, SpeedClass.Fast, 10, "BETA");
+            ghosts.Save(Stadium().name, SpeedClass.Fast, StraightTrace(10));
+            int minTicks = BestRecords.MinPlausibleTicks(Stadium());
+            Assert.That(minTicks, Is.GreaterThan(10), "STADIUM cannot be raced in 10 ticks.");
+            LogAssert.Expect(LogType.Error, new Regex("^RaceAssembler: the best record on Circuit_.* failed its check; .*is 10 ticks, under the " + minTicks));
+            RaceAssembler assembler = null;
+            yield return RaceStadiumWith(store, found => assembler = found);
+            Assert.That(assembler.HasGhost, Is.False);
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Race_AGhostNotOfTheBestsLength_IsNotRaced_Loudly()
+        {
+            BestRecords store = TestRecords();
+            store.Submit(Stadium().name, SpeedClass.Fast, 3970, "BETA");
+            ghosts.Save(Stadium().name, SpeedClass.Fast, StraightTrace(40));
+            LogAssert.Expect(LogType.Error, new Regex("^RaceAssembler: the ghost on Circuit_.* is 40 ticks but the best record is 3970; racing without it\\."));
+            RaceAssembler assembler = null;
+            yield return RaceStadiumWith(store, found => assembler = found);
+            Assert.That(assembler.HasGhost, Is.False);
+        }
+
         // ---- the minimap (docs/PROPOSAL_UI_MINIMAP.md) ------------------------------------------------------
 
         // Waits for a repaint that drew the minimap (OnGUI runs in play mode tests; NightUi_Style_KeepsItsColourUnderTheMouse).
@@ -1525,7 +1618,11 @@ namespace ProtoHarness.Tests.PlayMode
             File.WriteAllBytes(Directory.GetFiles(ghosts.Folder)[0], new byte[] { 1, 2, 3 });
             RaceLaunch.Request(new RaceSetup(Stadium(), "STADIUM", "", RaceMode.Single, SpeedClass.Fast, runner));
             RaceAssembler assembler = null;
+            // The race reads the broken file in Start already (SetUp hands it these ghosts as DefaultGhosts)...
+            LogAssert.Expect(LogType.Error, new Regex("could not be read; racing without it"));
             yield return Load(RacePath, scene => assembler = Find<RaceAssembler>(scene));
+            // ...and again each time its record store or its ghosts are handed over.
+            LogAssert.Expect(LogType.Error, new Regex("could not be read; racing without it"));
             assembler.Records = TestRecords();
             LogAssert.Expect(LogType.Error, new Regex("could not be read; racing without it"));
             assembler.Ghosts = ghosts;

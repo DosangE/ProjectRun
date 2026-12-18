@@ -31,6 +31,7 @@ namespace ProtoHarness.Tests.PlayMode
         private RaceAssembler assembler;
         private RaceWorld[] worlds;
         private RaceField Field => assembler.Field;
+        private static readonly string RaceGhostFolder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ProtoHarnessTests", "ContactRaceGhosts");
         private float timeScale;
         private float volume;
 
@@ -42,6 +43,10 @@ namespace ProtoHarness.Tests.PlayMode
             AudioListener.volume = 0f;
             Time.timeScale = 0f;
             RaceLaunch.Clear();
+            // A race reads its record and ghost in Start: stores of the tests' own, never the player's.
+            RaceAssembler.DefaultRecords = new BestRecords("ChainRush.Test.ContactRace.");
+            if (System.IO.Directory.Exists(RaceGhostFolder)) System.IO.Directory.Delete(RaceGhostFolder, true);
+            RaceAssembler.DefaultGhosts = new GhostFiles(RaceGhostFolder);
             yield return null;
         }
 
@@ -53,6 +58,9 @@ namespace ProtoHarness.Tests.PlayMode
             RaceLaunch.Clear();
             Time.timeScale = timeScale;
             AudioListener.volume = volume;
+            RaceAssembler.DefaultRecords = null;
+            RaceAssembler.DefaultGhosts = null;
+            if (System.IO.Directory.Exists(RaceGhostFolder)) System.IO.Directory.Delete(RaceGhostFolder, true);
             yield return null;
             TestLogs.AssertNoUnexpected();
         }

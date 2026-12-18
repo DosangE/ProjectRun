@@ -43,6 +43,8 @@ namespace ProtoHarness.Tests.PlayMode
             lobbySettings = new GameSettings("ChainRush.Test.BotRaceLobby.");
             lobbySettings.Clear();
             LobbyMenu.DefaultSettings = lobbySettings;
+            // The track page reads records in the lobby's Awake: an empty store of the tests' own, never the player's.
+            LobbyMenu.DefaultRecords = new BestRecords("ChainRush.Test.BotRaceLobby.");
             // A folder never made: the lobby lists no custom tracks, never the player's (CustomTrackFiles.Player).
             LobbyMenu.DefaultCustomTracks = new CustomTrackFiles(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ProtoHarnessTests", "NoBotRaceCustomTracks"));
             timeScale = Time.timeScale;
@@ -52,6 +54,9 @@ namespace ProtoHarness.Tests.PlayMode
             records = new BestRecords("ChainRush.Test.BotRaceTests.");
             ghosts = new GhostFiles(Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "BotRaceGhosts"));
             foreach (SpeedClass speed in Enum.GetValues(typeof(SpeedClass))) records.Clear("Circuit_Stadium", speed);
+            // A race reads its record and ghost in Start, before a test hands it these: the same stores, never the player's.
+            RaceAssembler.DefaultRecords = records;
+            RaceAssembler.DefaultGhosts = ghosts;
             yield return null;
         }
 
@@ -74,7 +79,10 @@ namespace ProtoHarness.Tests.PlayMode
             finally
             {
                 LobbyMenu.DefaultSettings = null;
+                LobbyMenu.DefaultRecords = null;
                 LobbyMenu.DefaultCustomTracks = null;
+                RaceAssembler.DefaultRecords = null;
+                RaceAssembler.DefaultGhosts = null;
                 lobbySettings?.Clear();
             }
         }

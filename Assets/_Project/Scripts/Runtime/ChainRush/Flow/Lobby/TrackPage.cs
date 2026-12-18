@@ -123,7 +123,8 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
             {
                 TrackDefinition definition = Context.Tracks[i].Definition;
                 if (definition == null) { records[i] = BrokenRecord; continue; }
-                records[i] = Context.Records.TryGet(definition.name, speed, out BestRecords.Record best)
+                // A record faster than the track allows is not one (BestRecords.MinPlausibleTicks): shown as none, loudly.
+                records[i] = Context.Records.TryGet(definition.name, speed, out BestRecords.Record best, BestRecords.MinPlausibleTicks(definition))
                     ? "최고 기록 (" + speedName + ")  " + ChainRushHud.FormatTime(Ticks.ToSeconds(best.Ticks)) + "  ·  " + best.Runner
                     : speedName + " 기록 없음";
             }

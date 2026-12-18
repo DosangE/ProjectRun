@@ -20,6 +20,7 @@ namespace ProtoHarness.Tests.PlayMode
     public sealed class TrackMakerPlayTests
     {
         private static readonly string CustomFolder = Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "MakerPlayTracks");
+        private static readonly string RaceGhostFolder = Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "MakerPlayRaceGhosts");
         private CustomTrackFiles customTracks;
         private GameSettings lobbySettings;
         private float savedTimeScale;
@@ -31,9 +32,15 @@ namespace ProtoHarness.Tests.PlayMode
             lobbySettings = new GameSettings("ChainRush.Test.MakerPlay.");
             lobbySettings.Clear();
             LobbyMenu.DefaultSettings = lobbySettings;
+            // The track page reads records in the lobby's Awake: an empty store of the tests' own, never the player's.
+            LobbyMenu.DefaultRecords = new BestRecords("ChainRush.Test.TrackMakerLobby.");
             if (Directory.Exists(CustomFolder)) Directory.Delete(CustomFolder, true);
             customTracks = new CustomTrackFiles(CustomFolder);
             LobbyMenu.DefaultCustomTracks = customTracks;
+            // A race reads its record and ghost in Start: stores of the tests' own, never the player's.
+            RaceAssembler.DefaultRecords = new BestRecords("ChainRush.Test.TrackMakerRace.");
+            if (Directory.Exists(RaceGhostFolder)) Directory.Delete(RaceGhostFolder, true);
+            RaceAssembler.DefaultGhosts = new GhostFiles(RaceGhostFolder);
             RaceLaunch.Clear();
             TrackEditorSession.Clear();
         }
@@ -52,7 +59,11 @@ namespace ProtoHarness.Tests.PlayMode
             finally
             {
                 LobbyMenu.DefaultSettings = null;
+                LobbyMenu.DefaultRecords = null;
                 LobbyMenu.DefaultCustomTracks = null;
+                RaceAssembler.DefaultRecords = null;
+                RaceAssembler.DefaultGhosts = null;
+                if (Directory.Exists(RaceGhostFolder)) Directory.Delete(RaceGhostFolder, true);
                 if (Directory.Exists(CustomFolder)) Directory.Delete(CustomFolder, true);
             }
         }

@@ -25,6 +25,7 @@ namespace ProtoHarness.Tests.PlayMode
     {
         internal const string RacePath = "Assets/_Project/Scenes/ChainRushCircuit.unity";
         private static readonly MethodInfo FieldTick = typeof(RaceField).GetMethod("FixedUpdate", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly string RaceGhostFolder = Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "RaceBotRaceGhosts");
         private float scale, volume;
         private GameSettings lobbySettings;
 
@@ -34,8 +35,14 @@ namespace ProtoHarness.Tests.PlayMode
             lobbySettings = new GameSettings("ChainRush.Test.RaceBotLobby.");
             lobbySettings.Clear();
             LobbyMenu.DefaultSettings = lobbySettings;
+            // The track page reads records in the lobby's Awake: an empty store of the tests' own, never the player's.
+            LobbyMenu.DefaultRecords = new BestRecords("ChainRush.Test.RaceBotLobby.");
             // A folder never made: the lobby lists no custom tracks, never the player's (CustomTrackFiles.Player).
             LobbyMenu.DefaultCustomTracks = new CustomTrackFiles(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ProtoHarnessTests", "NoRaceBotCustomTracks"));
+            // A race reads its record and ghost in Start: stores of the tests' own, never the player's.
+            RaceAssembler.DefaultRecords = new BestRecords("ChainRush.Test.RaceBotRace.");
+            if (Directory.Exists(RaceGhostFolder)) Directory.Delete(RaceGhostFolder, true);
+            RaceAssembler.DefaultGhosts = new GhostFiles(RaceGhostFolder);
             scale = Time.timeScale;
             volume = AudioListener.volume;
             Time.timeScale = 0f;
@@ -58,7 +65,11 @@ namespace ProtoHarness.Tests.PlayMode
             finally
             {
                 LobbyMenu.DefaultSettings = null;
+                LobbyMenu.DefaultRecords = null;
                 LobbyMenu.DefaultCustomTracks = null;
+                RaceAssembler.DefaultRecords = null;
+                RaceAssembler.DefaultGhosts = null;
+                if (Directory.Exists(RaceGhostFolder)) Directory.Delete(RaceGhostFolder, true);
                 lobbySettings?.Clear();
             }
         }
@@ -659,8 +670,11 @@ namespace ProtoHarness.Tests.PlayMode
             foreach (GameObject root in scene.GetRootGameObjects())
                 if (root.TryGetComponent(out RaceAssembler found)) assembler = found;
             Assert.That(assembler, Is.Not.Null);
-            // A solo finish must write only test records/ghosts, never the player's best.
-            assembler.Records = new BestRecords("ChainRush.Test.RaceBotBench.");
+            // A solo finish must write only test records/ghosts, never the player's best. The store starts empty on this
+            // track: what earlier runs kept there (unsigned ones from before records were signed among them) is not read.
+            var benchRecords = new BestRecords("ChainRush.Test.RaceBotBench.");
+            foreach (SpeedClass speed in Enum.GetValues(typeof(SpeedClass))) benchRecords.Clear(setup.Track.name, speed);
+            assembler.Records = benchRecords;
             assembler.Ghosts = new GhostFiles(Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "RaceBotBenchGhosts"));
             float deadline = Time.realtimeSinceStartup + 60f;
             while (assembler.IsAssembling && Time.realtimeSinceStartup < deadline) yield return null;

@@ -48,6 +48,9 @@ namespace ProtoHarness.Tests.PlayMode
             RaceLaunch.Clear();
             records = new BestRecords("ChainRush.Test.RaceFieldTests.");
             ghosts = new GhostFiles(Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "RaceFieldGhosts"));
+            // A race reads its record and ghost in Start, before a test hands it these: the same stores, never the player's.
+            RaceAssembler.DefaultRecords = records;
+            RaceAssembler.DefaultGhosts = ghosts;
             assembler = null;
             player = null;
             yield return null;
@@ -64,6 +67,8 @@ namespace ProtoHarness.Tests.PlayMode
             Time.timeScale = timeScale;
             AudioListener.volume = listenerVolume;
             RaceLaunch.Clear();
+            RaceAssembler.DefaultRecords = null;
+            RaceAssembler.DefaultGhosts = null;
             if (Directory.Exists(ghosts.Folder)) Directory.Delete(ghosts.Folder, true);
             yield return null;
             TestLogs.AssertNoUnexpected();
@@ -522,6 +527,7 @@ namespace ProtoHarness.Tests.PlayMode
 
         private GameSettings benchSettings;
         private GameSettings benchPriorSettings;
+        private BestRecords benchPriorRecords;
         private GameObject benchStreets;
         private ChainRushHud benchMinimapHud;
         private FrameSampler benchSampler;
@@ -805,6 +811,8 @@ namespace ProtoHarness.Tests.PlayMode
         private void BenchUseOwnSettings()
         {
             benchPriorSettings = LobbyMenu.DefaultSettings;
+            benchPriorRecords = LobbyMenu.DefaultRecords;
+            LobbyMenu.DefaultRecords = new BestRecords("ChainRush.Test.RaceFieldBenchLobby.");
             benchSettings = new GameSettings("ChainRush.Test.RaceFieldBench.");
             benchSettings.Clear();
             LobbyMenu.DefaultSettings = benchSettings;
@@ -837,6 +845,8 @@ namespace ProtoHarness.Tests.PlayMode
                 if (benchSettings != null)
                 {
                     LobbyMenu.DefaultSettings = benchPriorSettings;
+                    LobbyMenu.DefaultRecords = benchPriorRecords;
+                    benchPriorRecords = null;
                     benchSettings.Clear();
                     benchSettings = null;
                     benchPriorSettings = null;

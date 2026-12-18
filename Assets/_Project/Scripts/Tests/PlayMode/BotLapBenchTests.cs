@@ -26,6 +26,7 @@ namespace ProtoHarness.Tests.PlayMode
         // 0.5 s (user 2026-11-16): the simulation's wait, whose 25th tick may hook again (Phase C-2 B1 — bots read it now).
         private static readonly int RehookTicks = RunnerMotor.ContactRehookTicks;
         private static readonly string[] Tracks = { "Stadium", "Skyway", "FingerLanes", "PalmCoast", "SummitDrop" };
+        private static readonly string RaceGhostFolder = Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "BotBenchRaceGhosts");
         private float scale, volume;
         private string commit;
 
@@ -37,6 +38,11 @@ namespace ProtoHarness.Tests.PlayMode
             Time.timeScale = 0f; // Synchronous fixed ticks, as in the existing SummitDrop measurements.
             AudioListener.volume = 0f;
             RaceLaunch.Clear();
+            // A solo race reads its record and ghost in Start: stores of the tests' own, never the player's. (Trace_SummitDropVsGhost
+            // reads the player's ghost file on purpose, straight from disk.)
+            RaceAssembler.DefaultRecords = new BestRecords("ChainRush.Test.BotBenchRace.");
+            if (Directory.Exists(RaceGhostFolder)) Directory.Delete(RaceGhostFolder, true);
+            RaceAssembler.DefaultGhosts = new GhostFiles(RaceGhostFolder);
             var info = new ProcessStartInfo("git", "rev-parse HEAD")
             {
                 WorkingDirectory = Path.GetFullPath(Path.Combine(Application.dataPath, "..")),
@@ -58,6 +64,9 @@ namespace ProtoHarness.Tests.PlayMode
             RaceLaunch.Clear();
             Time.timeScale = scale;
             AudioListener.volume = volume;
+            RaceAssembler.DefaultRecords = null;
+            RaceAssembler.DefaultGhosts = null;
+            if (Directory.Exists(RaceGhostFolder)) Directory.Delete(RaceGhostFolder, true);
             yield return null;
             TestLogs.AssertNoUnexpected();
         }
@@ -304,7 +313,7 @@ namespace ProtoHarness.Tests.PlayMode
         {
             string ghostPath = Path.Combine(Application.persistentDataPath, "Ghosts", "Circuit_SummitDrop.Fast.ghost");
             Assert.That(File.Exists(ghostPath), Is.True, "BotBench trace needs the player's SummitDrop Fast ghost at " + ghostPath);
-            GhostTrace ghost = GhostTrace.Decode(File.ReadAllBytes(ghostPath));
+            GhostTrace ghost = GhostTrace.Decode(File.ReadAllBytes(ghostPath), GhostFiles.Context("Circuit_SummitDrop", SpeedClass.Fast));
             yield return Trace("SummitDrop", difficulty, ghost, Path.Combine(Path.GetTempPath(), "ChainRush-GhostCompare.tsv"));
         }
 
