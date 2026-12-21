@@ -10,6 +10,21 @@
 
 ---
 
+## 2026-12-21 · 테스트 범위 3차 — `select-tests.ps1` 식 본문(`=>`) 테스트 메서드 인식 (`fix/select-tests-expr-body`)
+
+- **결정** (§3-2 3자 병렬 묶음 안 A, 사용자 "ㄱㄱ"):
+  - `tools/select-tests.ps1:236-360` 의 `Get-TestMethods` 가 식 본문(`=>`) 테스트 메서드(같은 줄 `=>`, 다음 줄 `=>`, 여러 줄 파라미터 + `=>`, 여러 줄 식 본문)를 인식하도록 `Find-MethodSignatureEnd`·`Find-ExpressionBodyEnd` 헬퍼를 분리·추가했다.
+  - 괄호·대괄호·중괄호·문자열(`"..."`)·문자 리터럴(`'...'`)·`//` 주석을 추적해 내부 람다(`() => { ...; }`)나 문자열 안 `;`·`)` 에서 조기 종료하지 않는다. 블록 주석(`/*`), 축어/보간/원시 문자열(`@"`·`$"`·`"""`), `;` 뒤 잔여 코드, 8칸 이하 들여쓰기 계속 줄은 해석하지 않고 클래스 전체로 안전 후퇴한다.
+  - 비-테스트 `=>` 헬퍼(테스트 특성 없음)는 기존과 같이 제외한다.
+- **검증** (`Assets/` 무변경 — 비-Unity 도구 실행 검증, `BRANCHING.md` §9-2):
+  - UTF-8 BOM(`EF BB BF`) 유지 확인.
+  - PlayMode 전체 `.cs` 대상 `dev` 대비 회귀 대조: `lost=0, shifted=0, gained=3` (`BotLapBenchTests.cs:104-106`, `:108-112`, `:114-117` 정확 일치).
+  - 합성 단위 테스트 12종(단일 줄/다음 줄/여러 줄 파라미터·본문 `=>`, 문자열·문자 리터럴 `;`, 내부 람다 `{ ...; }`, 비-테스트 헬퍼 제외, 반례 8종 안전 후퇴 + 후속 테스트 복구) 전원 통과.
+  - 임시 git 저장소 E2E `Get-OwnTestSelection` 5건(`edit-single-arrow`, `edit-multi-arrow`, `add-single-arrow`, `delete-multi-arrow`, `edit-helper-fallback`) 전원 통과.
+  - 실저장소 CLI `-Range 99198f2^..99198f2`, `0b2c75c^..0b2c75c`, `22b5395^..22b5395`, 기본 실행 exit 0.
+- **남은 것 / 확인 못 함**: 헬퍼 단일 전이 추적(별도 합의), 보간 문자열(`$"..."`)·블록 주석(`/* */`)을 포함한 식 본문 테스트는 의도적으로 클래스 전체 후퇴. `select-tests.ps1:60` 의 `ShortcutSign.fbx` 미참조 설명이 `ChainRushRaceFieldTests.cs:32,286-291` 과 어긋남(Codex 사전 조사 발견, 아트 Phase 2 에서 함께 정리).
+- **구현·검토**: `구현: antigravity`, `검토: codex`.
+
 ## 2026-12-18 · 보안 1단계 — 최고기록·고스트 HMAC 서명(v2)·타당성 검사, 옛 기록은 지우지 않고 무시 (`feature/security-records-phase1`)
 
 - **결정** (요청서 `docs/PROPOSAL_SECURITY.md`, 사용자 2026-12-11 "권장안대로"):
