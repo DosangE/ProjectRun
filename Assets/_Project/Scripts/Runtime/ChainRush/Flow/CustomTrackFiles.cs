@@ -98,6 +98,8 @@ namespace ProtoHarness.ChainRush.Flow
                     throw new InvalidOperationException($"CustomTrackFiles: '{name}' is already there; the id '{data.Id}' differs from it only in case. Use the same id or another one.");
             }
             byte[] jsonBytes = new UTF8Encoding(false).GetBytes(TrackCodec.ToJson(data));
+            if (jsonBytes.Length > MaxJsonBytes)
+                throw new InvalidOperationException($"CustomTrackFiles: '{fileName}' is {jsonBytes.Length} bytes, over the {MaxJsonBytes}-byte limit; the previous file was left unchanged.");
             byte[] signature = Sign(fileName, jsonBytes);
             WriteAtomic(path, jsonBytes);
             WriteAtomic(path + SignatureExtension, signature);

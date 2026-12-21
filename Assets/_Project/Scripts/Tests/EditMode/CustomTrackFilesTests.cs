@@ -369,5 +369,29 @@ namespace ProtoHarness.Tests.EditMode
             Assert.That(entries[0].Data, Is.Null);
             Assert.That(entries[0].Problem, Does.Contain("상한"));
         }
+
+        [Test]
+        public void Save_OversizedTrack_ThrowsAndKeepsPreviousJsonAndSignatureIntact()
+        {
+            TrackData original = RingData("ring-keep", "Original");
+            original.AuthorVerified = true;
+            original.VerifiedHash = TrackHash.ToHex(TrackHash.Compute(original));
+            string jsonPath = files.Save(original);
+            string sigPath = jsonPath + CustomTrackFiles.SignatureExtension;
+            byte[] beforeJson = File.ReadAllBytes(jsonPath);
+            byte[] beforeSig = File.ReadAllBytes(sigPath);
+
+            TrackData oversized = RingData("ring-keep", new string('A', CustomTrackFiles.MaxJsonBytes + 1024));
+            Assert.Throws<InvalidOperationException>(() => files.Save(oversized));
+
+            Assert.That(File.ReadAllBytes(jsonPath), Is.EqualTo(beforeJson), "Existing JSON must stay intact.");
+            Assert.That(File.ReadAllBytes(sigPath), Is.EqualTo(beforeSig), "Existing signature must stay intact.");
+            Assert.That(Directory.GetFiles(Folder), Is.EquivalentTo(new[] { jsonPath, sigPath }), "No temporary files left behind.");
+            List<CustomTrackFiles.Entry> entries = List();
+            Assert.That(entries.Count, Is.EqualTo(1));
+            Assert.That(entries[0].Problem, Is.Empty);
+            Assert.That(entries[0].Verified, Is.True);
+            Assert.That(entries[0].Title, Is.EqualTo("Original"));
+        }
     }
 }

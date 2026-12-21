@@ -278,53 +278,61 @@ namespace ProtoHarness.Tests.PlayMode
             data.Segments.Add(TrackDefinition.Segment.Straight(80f, endHalfWidth: 12f));
             data.Segments.Add(TrackDefinition.Segment.Arc(20f, 180f, endHalfWidth: 12f));
             data.Shortcuts.Add(new TrackDefinition.Shortcut(20f, (float)(100d + 20d * Math.PI + 80d), 16f, 8f, 3f));
+            string key = TrackHash.CustomKey("wide-r20-sc", TrackHash.Compute(data));
+            RaceAssembler.DefaultRecords.Clear(key, SpeedClass.Fast);
             customTracks.Save(data);
 
-            AsyncOperation load = SceneManager.LoadSceneAsync(RaceLaunch.LobbyScene);
-            while (!load.isDone) yield return null;
-            yield return null;
-
-            LobbyMenu menu = FindInActiveScene<LobbyMenu>();
-            menu.Highlight(MainPage.SingleRow);
-            menu.Confirm();
-            menu.Highlight(SingleModePage.TimeAttackRow);
-            menu.Confirm();
-            menu.Confirm(); // speed (Fast)
-            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track));
-            menu.Highlight(5);
-            menu.Confirm(); // track -> runner
-            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Runner));
-            menu.Confirm(); // start race
-
-            yield return WaitForScene(RaceLaunch.RaceScene);
-            yield return WaitForActiveComponent<RaceAssembler>();
-            yield return null;
-
-            RaceAssembler assembler = FindInActiveScene<RaceAssembler>();
-            while (assembler.IsAssembling) yield return null;
-
-            ChainRushGame game = FindInActiveScene<ChainRushGame>();
-            CircuitRace circuit = FindInActiveScene<CircuitRace>();
-            RunnerMotor player = FindInActiveScene<RunnerMotor>();
-            GrappleController grapple = player.GetComponent<GrappleController>();
-            game.SetInputSource(new CircuitBot(game, player, grapple, circuit));
-
-            Time.timeScale = 6f;
-            float deadline = Time.realtimeSinceStartup + 25f;
-            while (!game.HasFinished && !game.HasFailed && Time.realtimeSinceStartup < deadline)
+            try
+            {
+                AsyncOperation load = SceneManager.LoadSceneAsync(RaceLaunch.LobbyScene);
+                while (!load.isDone) yield return null;
                 yield return null;
-            Time.timeScale = savedTimeScale;
 
-            Assert.That(game.HasFinished, Is.True, "Wide R20 + shortcut track must finish cleanly.");
-            yield return null;
+                LobbyMenu menu = FindInActiveScene<LobbyMenu>();
+                menu.Highlight(MainPage.SingleRow);
+                menu.Confirm();
+                menu.Highlight(SingleModePage.TimeAttackRow);
+                menu.Confirm();
+                menu.Confirm(); // speed (Fast)
+                Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track));
+                menu.Highlight(5);
+                menu.Confirm(); // track -> runner
+                Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Runner));
+                menu.Confirm(); // start race
 
-            Assert.That(assembler.HasLastFinish, Is.True);
-            Assert.That(assembler.LastFinishWasBest, Is.True, "Legitimate finish must not be refused by MinPlausibleTicks.");
-            Assert.That(assembler.LastFinishKeptGhost, Is.True);
-            string key = TrackHash.CustomKey("wide-r20-sc", TrackHash.Compute(data));
-            Assert.That(RaceAssembler.DefaultRecords.TryGet(key, SpeedClass.Fast, out BestRecords.Record kept,
-                BestRecords.MinPlausibleTicks(assembler.Setup.Track)), Is.True);
-            Assert.That(kept.Ticks, Is.EqualTo(circuit.Laps.TotalTicks));
+                yield return WaitForScene(RaceLaunch.RaceScene);
+                yield return WaitForActiveComponent<RaceAssembler>();
+                yield return null;
+
+                RaceAssembler assembler = FindInActiveScene<RaceAssembler>();
+                while (assembler.IsAssembling) yield return null;
+
+                ChainRushGame game = FindInActiveScene<ChainRushGame>();
+                CircuitRace circuit = FindInActiveScene<CircuitRace>();
+                RunnerMotor player = FindInActiveScene<RunnerMotor>();
+                GrappleController grapple = player.GetComponent<GrappleController>();
+                game.SetInputSource(new CircuitBot(game, player, grapple, circuit));
+
+                Time.timeScale = 6f;
+                float deadline = Time.realtimeSinceStartup + 25f;
+                while (!game.HasFinished && !game.HasFailed && Time.realtimeSinceStartup < deadline)
+                    yield return null;
+                Time.timeScale = savedTimeScale;
+
+                Assert.That(game.HasFinished, Is.True, "Wide R20 + shortcut track must finish cleanly.");
+                yield return null;
+
+                Assert.That(assembler.HasLastFinish, Is.True);
+                Assert.That(assembler.LastFinishWasBest, Is.True, "Legitimate finish must not be refused by MinPlausibleTicks.");
+                Assert.That(assembler.LastFinishKeptGhost, Is.True);
+                Assert.That(RaceAssembler.DefaultRecords.TryGet(key, SpeedClass.Fast, out BestRecords.Record kept,
+                    BestRecords.MinPlausibleTicks(assembler.Setup.Track)), Is.True);
+                Assert.That(kept.Ticks, Is.EqualTo(circuit.Laps.TotalTicks));
+            }
+            finally
+            {
+                RaceAssembler.DefaultRecords.Clear(key, SpeedClass.Fast);
+            }
         }
 
         private static IEnumerator WaitForScene(string sceneName)

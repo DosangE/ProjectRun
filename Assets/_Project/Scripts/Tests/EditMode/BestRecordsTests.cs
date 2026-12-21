@@ -383,6 +383,7 @@ namespace ProtoHarness.Tests.EditMode
             Assert.Throws<ArgumentException>(() => BestRecords.MinPlausibleTicksFor(double.NaN, 1));
             Assert.Throws<ArgumentException>(() => BestRecords.ShortestLapLength(500d, new[] { new BestRecords.ShortcutSpan(double.NaN, 100d, 10d, 5d, 3d) }));
             Assert.Throws<ArgumentException>(() => BestRecords.ShortestLapLength(500d, new[] { new BestRecords.ShortcutSpan(0d, 100d, 10d, double.PositiveInfinity, 3d) }));
+            Assert.Throws<ArgumentException>(() => BestRecords.ShortestLapLength(500d, new[] { new BestRecords.ShortcutSpan(200d, 100d, 10d, 5d, 3d) }));
         }
     }
 }

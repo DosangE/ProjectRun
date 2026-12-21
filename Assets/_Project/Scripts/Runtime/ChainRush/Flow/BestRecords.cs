@@ -163,7 +163,9 @@ namespace ProtoHarness.ChainRush.Flow
                 CheckFinite(sc.Radius, nameof(shortcuts));
                 CheckFiniteNonNegative(sc.Straight, nameof(shortcuts));
                 CheckFinite(sc.HalfWidth, nameof(shortcuts));
-                if (sc.ToS <= sc.FromS) continue;
+                if (sc.ToS < sc.FromS)
+                    throw new ArgumentException($"BestRecords: shortcut {i} has ToS ({sc.ToS}) before FromS ({sc.FromS}).", nameof(shortcuts));
+                if (sc.ToS == sc.FromS) continue;
                 double skipped = mainInnerSpan != null ? mainInnerSpan(sc.FromS, sc.ToS) : (sc.ToS - sc.FromS);
                 CheckFinite(skipped, nameof(mainInnerSpan));
                 double path = Math.PI * Math.Max(0d, sc.Radius - sc.HalfWidth) + sc.Straight;
