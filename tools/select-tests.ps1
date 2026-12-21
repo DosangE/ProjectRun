@@ -233,10 +233,109 @@ function Test-TestAttribute([string]$line) {
     return $a -match '(?:\[|,)\s*(?:NUnit\.Framework\.)?(?:Test|UnityTest|TestCase|TestCaseSource)(?:Attribute)?\s*(?:,|\])'
 }
 
+# Find the closing ")" of a method parameter list starting at the "(" on $startIdx:$openCol.
+# Fails safe ($null -> whole class) on block comments, verbatim/interpolated/raw strings, braces, or semicolons.
+function Find-MethodSignatureEnd([string[]]$lines, [int]$startIdx, [int]$openCol) {
+    $paren = 0; $bracket = 0
+    for ($l = $startIdx; $l -lt $lines.Count; $l++) {
+        $line = $lines[$l]
+        if ($l -gt $startIdx -and $line -notmatch '^            \S') { return $null }
+        $inString = $false; $inChar = $false; $escape = $false
+        $c0 = if ($l -eq $startIdx) { $openCol } else { 0 }
+        for ($c = $c0; $c -lt $line.Length; $c++) {
+            $ch = $line[$c]
+            $next = if ($c + 1 -lt $line.Length) { $line[$c + 1] } else { [char]0 }
+            if ($inString) {
+                if ($escape) { $escape = $false }
+                elseif ($ch -eq '\') { $escape = $true }
+                elseif ($ch -eq '"') { $inString = $false }
+                continue
+            }
+            if ($inChar) {
+                if ($escape) { $escape = $false }
+                elseif ($ch -eq '\') { $escape = $true }
+                elseif ($ch -eq "'") { $inChar = $false }
+                continue
+            }
+            if ($ch -eq '/' -and $next -eq '/') { break }
+            if ($ch -eq '/' -and $next -eq '*') { return $null }
+            if (($ch -eq '@' -or $ch -eq '$') -and ($next -eq '"' -or $next -eq '@' -or $next -eq '$')) { return $null }
+            if ($ch -eq '"') {
+                if ($c + 2 -lt $line.Length -and $line.Substring($c, 3) -eq '"""') { return $null }
+                $inString = $true; continue
+            }
+            if ($ch -eq "'") { $inChar = $true; continue }
+            if ($ch -eq '{' -or $ch -eq '}' -or $ch -eq ';') { return $null }
+            if ($ch -eq '[') { $bracket++ }
+            elseif ($ch -eq ']') { $bracket--; if ($bracket -lt 0) { return $null } }
+            elseif ($ch -eq '(') { $paren++ }
+            elseif ($ch -eq ')') {
+                $paren--
+                if ($paren -lt 0) { return $null }
+                if ($paren -eq 0 -and $bracket -eq 0) { return @{ Line = $l; Col = $c } }
+            }
+        }
+        if ($inString -or $inChar) { return $null }
+    }
+    return $null
+}
+
+# Find the line index of the terminating ";" of an expression-bodied method starting right after "=>".
+# Fails safe (-1 -> whole class) on block comments, verbatim/interpolated/raw strings, trailing code after ";",
+# or continuation lines not indented deeper than 8 spaces.
+function Find-ExpressionBodyEnd([string[]]$lines, [int]$startIdx, [int]$startCol) {
+    $paren = 0; $brace = 0; $bracket = 0; $hasExpr = $false
+    for ($l = $startIdx; $l -lt $lines.Count; $l++) {
+        $line = $lines[$l]
+        if ($l -gt $startIdx -and $line -notmatch '^\s*$' -and $line -notmatch '^        \s+') { return -1 }
+        $inString = $false; $inChar = $false; $escape = $false
+        $c0 = if ($l -eq $startIdx) { $startCol } else { 0 }
+        for ($c = $c0; $c -lt $line.Length; $c++) {
+            $ch = $line[$c]
+            $next = if ($c + 1 -lt $line.Length) { $line[$c + 1] } else { [char]0 }
+            if ($inString) {
+                if ($escape) { $escape = $false }
+                elseif ($ch -eq '\') { $escape = $true }
+                elseif ($ch -eq '"') { $inString = $false }
+                continue
+            }
+            if ($inChar) {
+                if ($escape) { $escape = $false }
+                elseif ($ch -eq '\') { $escape = $true }
+                elseif ($ch -eq "'") { $inChar = $false }
+                continue
+            }
+            if ($ch -eq '/' -and $next -eq '/') { break }
+            if ($ch -eq '/' -and $next -eq '*') { return -1 }
+            if (($ch -eq '@' -or $ch -eq '$') -and ($next -eq '"' -or $next -eq '@' -or $next -eq '$')) { return -1 }
+            if ($ch -eq '"') {
+                if ($c + 2 -lt $line.Length -and $line.Substring($c, 3) -eq '"""') { return -1 }
+                $inString = $true; $hasExpr = $true; continue
+            }
+            if ($ch -eq "'") { $inChar = $true; $hasExpr = $true; continue }
+            if ($ch -eq ';' -and $paren -eq 0 -and $brace -eq 0 -and $bracket -eq 0) {
+                if (-not $hasExpr) { return -1 }
+                $tail = $line.Substring($c + 1)
+                if ($tail -notmatch '^\s*(?://.*)?$') { return -1 }
+                return $l
+            }
+            if (-not [char]::IsWhiteSpace($ch)) { $hasExpr = $true }
+            if ($ch -eq '(') { $paren++ }
+            elseif ($ch -eq ')') { $paren--; if ($paren -lt 0) { return -1 } }
+            elseif ($ch -eq '{') { $brace++ }
+            elseif ($ch -eq '}') { $brace--; if ($brace -lt 0) { return -1 } }
+            elseif ($ch -eq '[') { $bracket++ }
+            elseif ($ch -eq ']') { $bracket--; if ($bracket -lt 0) { return -1 } }
+        }
+        if ($inString -or $inChar) { return -1 }
+    }
+    return -1
+}
+
 # 프로젝트의 8칸 멤버 들여쓰기를 따른다. 해석 못 한 형태는 범위를 만들지 않는다.
 # Also read (user 2026-12-09, Antigravity review): [TestCase] attributes, // lines between the attributes and the
-# signature, and a signature whose parameters run on over 12-space lines up to the closing ")" (22b5395 missed a new
-# test that way and widened to the whole class).
+# signature, a signature whose parameters run on over 12-space lines up to the closing ")" (22b5395 missed a new
+# test that way and widened to the whole class), and expression-bodied (=>) test methods (same-line or next-line).
 function Get-TestMethods([string[]]$lines) {
     $head = '^        (?:public|private|protected|internal)\s+(?:(?:static|async|virtual|override|sealed|new)\s+)*[\w.<>,\[\]?]+\s+(\w+)\s*\('
     for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -248,26 +347,30 @@ function Get-TestMethods([string[]]$lines) {
             $i++
         }
         if (-not $isTest -or $i -ge $lines.Count) { continue }
-        if ($lines[$i] -match ($head + '[^{};]*\)\s*$')) {
-            $name = $Matches[1]
-        } elseif ($lines[$i] -match ($head + '[^{};]*$')) {
-            $name = $Matches[1]
-            # Parameter lines: deeper than 8 spaces, no braces or semicolons, the last one ending in ")".
-            $closed = $false
-            while ($i + 1 -lt $lines.Count -and $lines[$i + 1] -match '^            \S[^{};]*$') {
-                $i++
-                if ($lines[$i] -match '\)\s*$') { $closed = $true; break }
+        if ($lines[$i] -notmatch $head) { continue }
+        $name = $Matches[1]
+        $openCol = $Matches[0].Length - 1
+        $sig = Find-MethodSignatureEnd $lines $i $openCol
+        if ($null -eq $sig) { continue }
+        $sigEnd = $sig.Line
+        $after = $lines[$sigEnd].Substring($sig.Col + 1)
+        $end = -1
+        if ($after -match '^\s*$') {
+            if ($sigEnd + 1 -lt $lines.Count -and $lines[$sigEnd + 1] -match '^        \{\s*$') {
+                $scan = $sigEnd + 2
+                while ($scan -lt $lines.Count -and $lines[$scan] -notmatch '^        \}\s*$') {
+                    # 다른 멤버/특성이 나오면 닫는 괄호를 확정할 수 없다.
+                    if ($lines[$scan] -match '^        \S') { break }
+                    $scan++
+                }
+                if ($scan -lt $lines.Count -and $lines[$scan] -match '^        \}\s*$') { $end = $scan }
+            } elseif ($sigEnd + 1 -lt $lines.Count -and $lines[$sigEnd + 1] -match '^        \s+=>') {
+                $end = Find-ExpressionBodyEnd $lines ($sigEnd + 1) ($lines[$sigEnd + 1].IndexOf('=>') + 2)
             }
-            if (-not $closed) { continue }
-        } else { continue }
-        if ($i + 1 -ge $lines.Count -or $lines[$i + 1] -notmatch '^        \{\s*$') { continue }
-        $end = $i + 2
-        while ($end -lt $lines.Count -and $lines[$end] -notmatch '^        \}\s*$') {
-            # 다른 멤버/특성이 나오면 닫는 괄호를 확정할 수 없다.
-            if ($lines[$end] -match '^        \S') { break }
-            $end++
+        } elseif ($after -match '^\s*=>') {
+            $end = Find-ExpressionBodyEnd $lines $sigEnd ($sig.Col + 1 + $after.IndexOf('=>') + 2)
         }
-        if ($end -ge $lines.Count -or $lines[$end] -notmatch '^        \}\s*$') { continue }
+        if ($end -lt 0) { $i = $sigEnd; continue }
         while ($start -gt 0 -and $lines[$start - 1] -match '^        //') { $start-- }
         [pscustomobject]@{ Name = $name; Start = $start + 1; End = $end + 1 }
         $i = $end
