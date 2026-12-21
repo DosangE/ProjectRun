@@ -58,6 +58,7 @@ Unity 6 (6000.3.25f1) / URP 3D 하네싱 연습용 프로젝트.
 **Unity MCP 도구** (연결 상태에서만 해당)
 - `Unity_RunCommand` 는 에디터에서 C#을 컴파일해 **즉시 실행**한다. 읽기/조회 용도는 자유, **상태를 바꾸는 코드는 승인 후에만**. 실행 전에 코드 전문을 보여준다. 승인된 `배정:` 의 `unity-verifier` 테스트 실행·재임포트(`docs/RULES/SUBAGENTS.md` §7-1)는 그 승인으로 갈음하고, 메인이 파견 전에 실행할 코드 전문을 보여 준다.
 - `Unity_RunCommand` 로 에셋 삭제, `AssetDatabase.DeleteAsset`, ProjectSettings 변경, 패키지 설치/제거, 씬 저장 금지. → §0 위반
+  - **예외(테스트 러너 임시 씬)**: 메인 세션이 승인된·정상 PlayMode 테스트를 `TestRunnerApi.Execute` 로 돌릴 때 Unity Test Framework(`CreateBootstrapSceneTask`·`DeleteBootstrapSceneTask`)가 `.gitignore` 대상 임시 씬 `InitTestScene*` 를 자동으로 만들고·저장하고·지우는 것은 위 씬 저장·삭제 금지 위반이 아니다. 조건: ① 사용자·프로젝트 씬(`.unity`) 저장은 여전히 금지 ② 실행 코드 맨 앞에서 `EditorApplication.isPlayingOrWillChangePlaymode` 이거나 열린 씬 중 하나라도 `isDirty` 면 실행하지 않는다(러너의 `SaveModifiedSceneTask` 가 저장 창을 띄우거나 저장한다) ③ 테스트 실행 코드에 `AssetDatabase.SaveAssets()` 를 넣지 않는다(에셋 기록은 따로 승인된 에셋 수정 작업에서만. 러너 자신의 `CreateBootstrapSceneTask` 안 호출이 이 예외에 든다) ④ `unity-verifier` 는 그대로 EditMode 만(`docs/RULES/SUBAGENTS.md` §7-1).
 - `Unity_AssetGeneration_GenerateAsset` 은 생성형 AI 호출이다(비용 발생). 사용자가 명시적으로 요청할 때만 호출한다.
 - MCP가 돌아오는 Console 로그는 **근거**다. 요약하지 말고 에러 원문을 그대로 옮긴다.
 
