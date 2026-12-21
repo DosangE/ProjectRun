@@ -130,6 +130,133 @@ namespace ProtoHarness.Tests.PlayMode
             yield return null;
         }
 
+        // N1 (PROPOSAL_RUNNER_FOLLOWUP.md): RunnerAnimation must update Animator parameters before Unity's internal
+        // animation update so that on the exact frame a swing begins, the Animator is already transitioning toward
+        // PoleSwing before GrappleController.LateUpdate reads ChainOrigin.
+        [UnityTest]
+        public IEnumerator Animation_PoleSwingTransition_BeginsInAnimatorOnTheSameFrameAsChainAttach()
+        {
+            bool wasEnabled = game.enabled;
+            try
+            {
+                game.StartRun();
+                game.enabled = false;
+                yield return null;
+                yield return new WaitForEndOfFrame();
+
+                Animator animator = animation.Animator;
+                RunnerVisual visual = player.GetComponentInChildren<RunnerVisual>(true);
+                GrappleController grapple = player.GetComponent<GrappleController>();
+                Assert.That(animator, Is.Not.Null);
+                Assert.That(visual, Is.Not.Null);
+                Assert.That(grapple, Is.Not.Null);
+                Assert.That(animator.updateMode, Is.EqualTo(AnimatorUpdateMode.Normal));
+                Assert.That(animation.Current, Is.EqualTo(RunnerAnimation.Pose.Idle));
+
+                Vector3 idleOriginLocal = animator.transform.InverseTransformPoint(visual.ChainOrigin.position);
+                game.Racer.SwingTicks = 1;
+                yield return new WaitForEndOfFrame();
+
+                AnimatorStateInfo current = animator.GetCurrentAnimatorStateInfo(0);
+                AnimatorStateInfo next = animator.GetNextAnimatorStateInfo(0);
+                bool inTransition = animator.IsInTransition(0);
+                Vector3 afterOriginLocal = animator.transform.InverseTransformPoint(visual.ChainOrigin.position);
+                LineRenderer rope = grapple.GetComponentInChildren<LineRenderer>(true);
+                Vector3 ropeStart = rope != null && rope.enabled ? rope.GetPosition(0) : Vector3.zero;
+                Debug.Log(
+                    $"N1 diag: updateMode={animator.updateMode}, pose={animation.Current}, paramState={animator.GetInteger("State")}, " +
+                    $"inTransition={inTransition}, curPoleSwing={current.IsName("PoleSwing")}, nextPoleSwing={next.IsName("PoleSwing")}, " +
+                    $"idleCO={idleOriginLocal:F4}, afterCO={afterOriginLocal:F4}, deltaCO={Vector3.Distance(idleOriginLocal, afterOriginLocal):F4}, " +
+                    $"ropeMatchesCO={(rope != null && rope.enabled && Vector3.Distance(ropeStart, visual.ChainOrigin.position) < 0.001f)}");
+
+                Assert.That(animation.Current, Is.EqualTo(RunnerAnimation.Pose.PoleSwing));
+                bool enteringPoleSwing = current.IsName("PoleSwing") || (inTransition && next.IsName("PoleSwing"));
+                Assert.That(enteringPoleSwing, Is.True,
+                    "Animator must enter or transition into PoleSwing on the same frame the swing pose is chosen (no 1-frame LateUpdate lag).");
+                Assert.That(rope, Is.Not.Null, "GrappleController must have a LineRenderer.");
+                Assert.That(rope.enabled, Is.True, "Chain line must be enabled on the swing start frame.");
+                Assert.That(Vector3.Distance(rope.GetPosition(0), visual.ChainOrigin.position), Is.LessThan(0.001f),
+                    "Chain start must match ChainOrigin on the swing start frame.");
+
+                // Advance into the 0.08 s transition blend and verify ChainOrigin actually moves and the chain tracks it.
+                yield return new WaitForSeconds(0.05f);
+                yield return new WaitForEndOfFrame();
+                Vector3 blendedOriginLocal = animator.transform.InverseTransformPoint(visual.ChainOrigin.position);
+                Assert.That(Vector3.Distance(blendedOriginLocal, idleOriginLocal), Is.GreaterThan(0.05f),
+                    "ChainOrigin must move away from the Idle hand position as the PoleSwing blend progresses.");
+                Assert.That(rope.enabled, Is.True, "Chain line must remain enabled during PoleSwing.");
+                Assert.That(Vector3.Distance(rope.GetPosition(0), visual.ChainOrigin.position), Is.LessThan(0.001f),
+                    "Chain start must stay locked to the animated ChainOrigin during PoleSwing.");
+            }
+            finally
+            {
+                game.Racer.SwingTicks = 0;
+                game.enabled = wasEnabled;
+            }
+        }
+
+        // Grounding baseline (PROPOSAL_RUNNER_FOLLOWUP.md Phase A): static/sliding clips keep soles on Y=0 across
+        // 32-step interpolation (including half-frames, Boost p=11/32=0.34375, and non-loop clip endpoints);
+        // Run/Boost dip up to ~3.0 cm at intermediate phases (p~0.375/0.344, recorded for Phase B).
+        [UnityTest]
+        public IEnumerator Animation_GroundedClips_KeepSolesNearRoadAcrossInterpolation()
+        {
+            RunnerVisual visual = player.GetComponentInChildren<RunnerVisual>(true);
+            Assert.That(visual, Is.Not.Null);
+            Animator animator = visual.Animator;
+            SkinnedMeshRenderer face = visual.ClosedFace;
+            Assert.That(animator, Is.Not.Null);
+            Assert.That(face, Is.Not.Null);
+
+            AnimationClip[] clips = animator.runtimeAnimatorController.animationClips;
+            var baked = new UnityEngine.Mesh();
+            bool animatorWasEnabled = animator.enabled;
+            try
+            {
+                animator.enabled = false;
+                (string name, float minAllowed, float maxAllowed)[] checks =
+                {
+                    ("Runner_Idle", -0.005f, 0.005f),
+                    ("Runner_PoleSwing", -0.005f, 0.005f),
+                    ("Runner_PoleSwingEdge", -0.005f, 0.005f),
+                    ("Runner_Land", -0.015f, 0.01f),
+                    ("Runner_Run", -0.04f, 0.04f),
+                    ("Runner_Boost", -0.04f, 0.04f),
+                };
+                const int steps = 32;
+                foreach (var check in checks)
+                {
+                    AnimationClip clip = Array.Find(clips, c => c.name == check.name);
+                    Assert.That(clip, Is.Not.Null, $"Missing clip {check.name}");
+                    float worstMin = float.PositiveInfinity;
+                    float highestMin = float.NegativeInfinity;
+                    int lastStep = clip.isLooping ? steps - 1 : steps;
+                    for (int s = 0; s <= lastStep; s++)
+                    {
+                        clip.SampleAnimation(animator.gameObject, (s / (float)steps) * clip.length);
+                        face.BakeMesh(baked, true);
+                        Vector3[] verts = baked.vertices;
+                        float minY = float.PositiveInfinity;
+                        for (int v = 0; v < verts.Length; v++)
+                        {
+                            float localY = animator.transform.InverseTransformPoint(face.transform.TransformPoint(verts[v])).y;
+                            if (localY < minY) minY = localY;
+                        }
+                        if (minY < worstMin) worstMin = minY;
+                        if (minY > highestMin) highestMin = minY;
+                    }
+                    Assert.That(worstMin, Is.GreaterThanOrEqualTo(check.minAllowed), $"{check.name} worstMin={worstMin:F4}");
+                    Assert.That(highestMin, Is.LessThanOrEqualTo(check.maxAllowed), $"{check.name} highestMin={highestMin:F4}");
+                }
+            }
+            finally
+            {
+                animator.enabled = animatorWasEnabled;
+                UnityEngine.Object.Destroy(baked);
+            }
+            yield return null;
+        }
+
         [UnityTest]
         public IEnumerator Audio_GeneratedClips_HaveSignalAndNoClipping()
         {
