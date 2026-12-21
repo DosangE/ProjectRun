@@ -153,7 +153,11 @@ namespace ProtoHarness.Tests.EditMode
         {
             files.Save(RingData("ring-a", "FIRST"));
             files.Save(RingData("ring-a", "SECOND"));
-            Assert.That(Directory.GetFiles(Folder), Is.EquivalentTo(new[] { Path.Combine(Folder, "ring-a.json") }));
+            Assert.That(Directory.GetFiles(Folder), Is.EquivalentTo(new[]
+            {
+                Path.Combine(Folder, "ring-a.json"),
+                Path.Combine(Folder, "ring-a.json" + CustomTrackFiles.SignatureExtension),
+            }));
             Assert.That(List()[0].Title, Is.EqualTo("SECOND"));
         }
 
@@ -206,6 +210,164 @@ namespace ProtoHarness.Tests.EditMode
             Assert.Throws<ArgumentException>(() => files.DeleteFile("sub/a.json"));
             Assert.Throws<ArgumentException>(() => files.DeleteFile("oval.txt"));
             Assert.Throws<ArgumentException>(() => files.DeleteFile(""));
+        }
+
+        [Test]
+        public void Save_WritesSignatureFile_AndTamperedJsonOrSignatureDowngradesLoudly()
+        {
+            TrackData data = RingData("signed-ring", "SIGNED");
+            data.AuthorVerified = true;
+            data.VerifiedHash = TrackHash.ToHex(TrackHash.Compute(data));
+            string jsonPath = files.Save(data);
+            string sigPath = jsonPath + CustomTrackFiles.SignatureExtension;
+            Assert.That(File.Exists(sigPath), Is.True);
+            Assert.That(File.ReadAllBytes(sigPath).Length, Is.EqualTo(RecordIntegrity.TagBytes));
+
+            List<CustomTrackFiles.Entry> clean = List();
+            Assert.That(clean.Count, Is.EqualTo(1));
+            Assert.That(clean[0].Problem, Is.Empty);
+            Assert.That(clean[0].Verified, Is.True);
+            Assert.That(clean[0].Data.AuthorVerified, Is.True);
+
+            // Flip 1 byte in JSON (title text): still valid JSON and same TrackHash, but HMAC fails.
+            byte[] original = File.ReadAllBytes(jsonPath);
+            byte[] edited = (byte[])original.Clone();
+            int idx = Array.IndexOf(edited, (byte)'S');
+            Assert.That(idx, Is.GreaterThanOrEqualTo(0));
+            edited[idx] = (byte)'X';
+            File.WriteAllBytes(jsonPath, edited);
+
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*signed-ring\\.json does not match its signature"));
+            List<CustomTrackFiles.Entry> tampered = List();
+            Assert.That(tampered.Count, Is.EqualTo(1));
+            Assert.That(tampered[0].Problem, Is.Empty, "Downgraded to unverified, not locked.");
+            Assert.That(tampered[0].Verified, Is.False);
+            Assert.That(tampered[0].Data.AuthorVerified, Is.False, "Verification fields cleared in memory.");
+            Assert.That(tampered[0].Data.VerifiedHash, Is.Empty);
+
+            // Restore JSON, then test bad signature lengths (short and > 32 bytes) and deleted .sig.
+            File.WriteAllBytes(jsonPath, original);
+            File.WriteAllBytes(sigPath, new byte[16]);
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*signed-ring\\.json has a signature that is not 32 bytes"));
+            Assert.That(List()[0].Verified, Is.False);
+
+            File.WriteAllBytes(sigPath, new byte[40]);
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*signed-ring\\.json has a signature that is not 32 bytes"));
+            Assert.That(List()[0].Verified, Is.False);
+
+            File.Delete(sigPath);
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*signed-ring\\.json has no signature"));
+            List<CustomTrackFiles.Entry> unsignedClaim = List();
+            Assert.That(unsignedClaim[0].Problem, Is.Empty);
+            Assert.That(unsignedClaim[0].Verified, Is.False);
+            Assert.That(unsignedClaim[0].Data.AuthorVerified, Is.False);
+        }
+
+        [Test]
+        public void List_SignatureCopiedFromAnotherFile_IsRefusedLoudly()
+        {
+            TrackData a = RingData("track-a", "A");
+            a.AuthorVerified = true;
+            a.VerifiedHash = TrackHash.ToHex(TrackHash.Compute(a));
+            string pathA = files.Save(a);
+            TrackData b = RingData("track-b", "B");
+            b.AuthorVerified = true;
+            b.VerifiedHash = TrackHash.ToHex(TrackHash.Compute(b));
+            string pathB = files.Save(b);
+
+            File.Copy(pathA + CustomTrackFiles.SignatureExtension, pathB + CustomTrackFiles.SignatureExtension, true);
+
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*track-b\\.json does not match its signature"));
+            List<CustomTrackFiles.Entry> entries = List();
+            Assert.That(entries[0].Verified, Is.True);
+            Assert.That(entries[1].Verified, Is.False);
+            Assert.That(entries[1].Data.AuthorVerified, Is.False);
+        }
+
+        [Test]
+        public void List_UnsignedUnverifiedJson_AndBomJson_AreAcceptedWithoutError()
+        {
+            Directory.CreateDirectory(Folder);
+            TrackData hand = RingData("hand-made", "Hand Made");
+            string path = Path.Combine(Folder, "hand-made.json");
+            File.WriteAllText(path, TrackCodec.ToJson(hand), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+            List<CustomTrackFiles.Entry> entries = List();
+            Assert.That(entries.Count, Is.EqualTo(1));
+            Assert.That(entries[0].Problem, Is.Empty);
+            Assert.That(entries[0].Verified, Is.False);
+            Assert.That(entries[0].Title, Is.EqualTo("Hand Made"));
+        }
+
+        [Test]
+        public void DeleteAndDeleteFile_RemoveSignatureCompanionToo()
+        {
+            string p1 = files.Save(RingData("del-one"));
+            string p2 = files.Save(RingData("del-two"));
+            Assert.That(File.Exists(p1 + CustomTrackFiles.SignatureExtension), Is.True);
+            Assert.That(File.Exists(p2 + CustomTrackFiles.SignatureExtension), Is.True);
+
+            files.Delete("del-one");
+            files.DeleteFile("del-two.json");
+
+            Assert.That(File.Exists(p1), Is.False);
+            Assert.That(File.Exists(p1 + CustomTrackFiles.SignatureExtension), Is.False);
+            Assert.That(File.Exists(p2), Is.False);
+            Assert.That(File.Exists(p2 + CustomTrackFiles.SignatureExtension), Is.False);
+        }
+
+        [Test]
+        public void List_BrokenUnsignedFiles_ClearVerificationFields_SoResavingCannotLaunderThem()
+        {
+            Directory.CreateDirectory(Folder);
+            // Case 1: filename mismatch (Broken row with non-null Data) claiming verified.
+            TrackData forgedMismatch = RingData("forged-id", "Forged");
+            forgedMismatch.AuthorVerified = true;
+            forgedMismatch.VerifiedHash = TrackHash.ToHex(TrackHash.Compute(forgedMismatch));
+            File.WriteAllText(Path.Combine(Folder, "mismatch.json"), TrackCodec.ToJson(forgedMismatch));
+
+            // Case 2: invalid draft (Broken row with non-null Data) claiming verified.
+            TrackData forgedInvalid = TrackData.NewDraft("forged-draft", "Bad Draft");
+            forgedInvalid.AuthorVerified = true;
+            forgedInvalid.VerifiedHash = TrackHash.ToHex(TrackHash.Compute(forgedInvalid));
+            File.WriteAllText(Path.Combine(Folder, "forged-draft.json"), TrackCodec.ToJson(forgedInvalid));
+
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*forged-draft\\.json cannot race"));
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*mismatch\\.json cannot race"));
+            List<CustomTrackFiles.Entry> entries = List();
+            Assert.That(entries.Count, Is.EqualTo(2));
+            foreach (CustomTrackFiles.Entry entry in entries)
+            {
+                Assert.That(entry.Definition, Is.Null);
+                Assert.That(entry.Data, Is.Not.Null);
+                Assert.That(entry.Verified, Is.False);
+                Assert.That(entry.Data.AuthorVerified, Is.False, "Broken unsigned entry must strip AuthorVerified.");
+                Assert.That(entry.Data.VerifiedHash, Is.Empty, "Broken unsigned entry must strip VerifiedHash.");
+            }
+
+            // Re-saving the Data returned from the mismatched Broken row must NOT produce a verified entry.
+            CustomTrackFiles.Entry mismatchEntry = entries.Find(e => e.FileName == "mismatch.json");
+            files.Save(mismatchEntry.Data);
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*forged-draft\\.json cannot race"));
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*mismatch\\.json cannot race"));
+            CustomTrackFiles.Entry resaved = List().Find(e => e.FileName == "forged-id.json");
+            Assert.That(resaved.Problem, Is.Empty);
+            Assert.That(resaved.Verified, Is.False, "Re-saving stripped data cannot launder verification.");
+        }
+
+        [Test]
+        public void List_FileExceedingMaxJsonBytes_IsRejectedAsBroken()
+        {
+            Directory.CreateDirectory(Folder);
+            string hugePath = Path.Combine(Folder, "huge.json");
+            File.WriteAllBytes(hugePath, new byte[CustomTrackFiles.MaxJsonBytes + 1]);
+
+            LogAssert.Expect(LogType.Error, new Regex("CustomTrackFiles: .*huge\\.json cannot race"));
+            List<CustomTrackFiles.Entry> entries = List();
+            Assert.That(entries.Count, Is.EqualTo(1));
+            Assert.That(entries[0].Definition, Is.Null);
+            Assert.That(entries[0].Data, Is.Null);
+            Assert.That(entries[0].Problem, Does.Contain("상한"));
         }
     }
 }

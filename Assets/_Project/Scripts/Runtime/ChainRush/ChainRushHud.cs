@@ -1336,13 +1336,17 @@ namespace ProtoHarness.ChainRush
             }
         }
 
-        private string FinishMessage(bool compared)
+        public static string FinishMessageFor(bool compared, bool isNewBest, bool keepRecord, bool kept, bool ghostKept)
         {
-            if (!compared || !assembler.LastFinish.IsNewBest) return "결승선 도착. 다음 기록에 도전하세요.";
-            if (!assembler.Setup.KeepRecord) return "새 기록! (저장하지 않음)";
+            if (!compared || !isNewBest) return "결승선 도착. 다음 기록에 도전하세요.";
+            if (!keepRecord) return "새 기록! (저장하지 않음)";
             // Faster than the store compared does not mean kept: a finish under the track's plausible minimum is refused.
-            return assembler.LastFinishWasBest ? "새 기록! 고스트로 저장했습니다." : "새 기록이지만 저장하지 않았습니다 (기록 검사 실패).";
+            if (!kept) return "새 기록이지만 저장하지 않았습니다 (기록 검사 실패).";
+            return ghostKept ? "새 기록! 고스트로 저장했습니다." : "새 기록! (고스트는 저장하지 못했습니다)";
         }
+
+        private string FinishMessage(bool compared) =>
+            FinishMessageFor(compared, assembler.LastFinish.IsNewBest, assembler.Setup.KeepRecord, assembler.LastFinishWasBest, assembler.LastFinishKeptGhost);
 
         private void DrawResult(float width, float height)
         {

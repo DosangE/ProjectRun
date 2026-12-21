@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using ProtoHarness.ChainRush.Track;
 using UnityEngine;
@@ -49,12 +50,205 @@ namespace ProtoHarness.ChainRush.Flow
 
         private const string SignDomain = "PH.BestRecord.v2";
 
-        // The fewest ticks a finish on this track can take: its laps at MaxPlausibleSpeed, at least one.
+        // Pure inputs for the shortest-lap lower bound (docs/PROPOSAL_SECURITY_2.md 2-2), so boundary cases blocked by
+        // TrackDefinition.TryValidate (non-positive inner radius, total savings >= lap, non-finite values) are testable.
+        public readonly struct ShortcutSpan
+        {
+            public double FromS { get; }
+            public double ToS { get; }
+            public double Radius { get; }
+            public double Straight { get; }
+            public double HalfWidth { get; }
+
+            public ShortcutSpan(double fromS, double toS, double radius, double straight, double halfWidth)
+            {
+                FromS = fromS;
+                ToS = toS;
+                Radius = radius;
+                Straight = straight;
+                HalfWidth = halfWidth;
+            }
+        }
+
+        private readonly struct ShortcutSaving
+        {
+            public readonly double FromS;
+            public readonly double ToS;
+            public readonly double Save;
+
+            public ShortcutSaving(double fromS, double toS, double save)
+            {
+                FromS = fromS;
+                ToS = toS;
+                Save = save;
+            }
+        }
+
+        // The fewest ticks a finish on this track can take: its shortest inner-edge lap (main-road inner arcs minus the
+        // best non-overlapping combination of shortcuts) across all laps at MaxPlausibleSpeed, at least one.
         public static int MinPlausibleTicks(TrackDefinition track)
         {
             if (track == null) throw new ArgumentNullException(nameof(track));
-            double seconds = track.LapLength * track.LapCount / MaxPlausibleSpeed;
+            return MinPlausibleTicksFor(ShortestLapLength(track), track.LapCount);
+        }
+
+        // Pure ticks calculation from a shortest lap length and lap count.
+        public static int MinPlausibleTicksFor(double shortestLapLength, int lapCount)
+        {
+            CheckFiniteNonNegative(shortestLapLength, nameof(shortestLapLength));
+            if (lapCount < 1) throw new ArgumentOutOfRangeException(nameof(lapCount), lapCount, "A race needs at least one lap.");
+            double seconds = shortestLapLength * lapCount / MaxPlausibleSpeed;
             return Math.Max(1, (int)Math.Floor(seconds / Ticks.Seconds));
+        }
+
+        // Shortest possible distance for one lap on track: main-road inner-edge length minus maximum non-overlapping
+        // shortcut savings (O(n log n) weighted interval scheduling).
+        public static double ShortestLapLength(TrackDefinition track)
+        {
+            if (track == null) throw new ArgumentNullException(nameof(track));
+            IReadOnlyList<TrackDefinition.Segment> segments = track.Segments;
+            int n = segments.Count;
+            var segStarts = new double[n + 1];
+            var innerPrefixes = new double[n + 1];
+            for (int i = 0; i < n; i++)
+            {
+                TrackDefinition.Segment seg = segments[i];
+                double len = seg.Length;
+                CheckFiniteNonNegative(len, nameof(track));
+                double w0 = track.StartHalfWidth(i);
+                double w1 = track.EndHalfWidth(i);
+                CheckFiniteNonNegative(w0, nameof(track));
+                CheckFiniteNonNegative(w1, nameof(track));
+                double segInner;
+                if (seg.IsArc)
+                {
+                    double r = seg.Radius;
+                    if (!IsFinite(r) || r <= 0d)
+                        throw new ArgumentException($"BestRecords: segment {i} has a non-positive or non-finite arc radius ({r}).", nameof(track));
+                    segInner = ArcInnerLength(len, r, w0, w1, 0d, 1d);
+                }
+                else
+                {
+                    segInner = len;
+                }
+                segStarts[i + 1] = segStarts[i] + len;
+                innerPrefixes[i + 1] = innerPrefixes[i] + segInner;
+            }
+            double mainInnerLap = innerPrefixes[n];
+            IReadOnlyList<TrackDefinition.Shortcut> shortcuts = track.Shortcuts;
+            if (shortcuts == null || shortcuts.Count == 0) return mainInnerLap;
+            var spans = new ShortcutSpan[shortcuts.Count];
+            for (int i = 0; i < shortcuts.Count; i++)
+            {
+                TrackDefinition.Shortcut sc = shortcuts[i];
+                spans[i] = new ShortcutSpan(sc.FromS, sc.ToS, sc.Radius, sc.Straight, sc.HalfWidth);
+            }
+            return ShortestLapLength(mainInnerLap, spans, (fromS, toS) =>
+                MainInnerAt(segments, track, segStarts, innerPrefixes, toS) -
+                MainInnerAt(segments, track, segStarts, innerPrefixes, fromS));
+        }
+
+        // Pure shortest-lap formula: mainInnerLap minus the maximum total saving of mutually non-overlapping shortcuts
+        // (weighted interval scheduling with binary search, O(n log n)). Non-finite values throw loudly.
+        public static double ShortestLapLength(double mainInnerLap, IReadOnlyList<ShortcutSpan> shortcuts, Func<double, double, double> mainInnerSpan = null)
+        {
+            CheckFiniteNonNegative(mainInnerLap, nameof(mainInnerLap));
+            if (shortcuts == null || shortcuts.Count == 0) return mainInnerLap;
+            var candidates = new List<ShortcutSaving>(shortcuts.Count);
+            for (int i = 0; i < shortcuts.Count; i++)
+            {
+                ShortcutSpan sc = shortcuts[i];
+                CheckFinite(sc.FromS, nameof(shortcuts));
+                CheckFinite(sc.ToS, nameof(shortcuts));
+                CheckFinite(sc.Radius, nameof(shortcuts));
+                CheckFiniteNonNegative(sc.Straight, nameof(shortcuts));
+                CheckFinite(sc.HalfWidth, nameof(shortcuts));
+                if (sc.ToS <= sc.FromS) continue;
+                double skipped = mainInnerSpan != null ? mainInnerSpan(sc.FromS, sc.ToS) : (sc.ToS - sc.FromS);
+                CheckFinite(skipped, nameof(mainInnerSpan));
+                double path = Math.PI * Math.Max(0d, sc.Radius - sc.HalfWidth) + sc.Straight;
+                double save = skipped - path;
+                if (save > 0d) candidates.Add(new ShortcutSaving(sc.FromS, sc.ToS, save));
+            }
+            if (candidates.Count == 0) return mainInnerLap;
+            candidates.Sort((a, b) =>
+            {
+                int c = a.ToS.CompareTo(b.ToS);
+                return c != 0 ? c : a.FromS.CompareTo(b.FromS);
+            });
+            int m = candidates.Count;
+            var best = new double[m + 1];
+            for (int i = 0; i < m; i++)
+            {
+                int lo = 0, hi = i - 1, prev = -1;
+                double fromS = candidates[i].FromS;
+                while (lo <= hi)
+                {
+                    int mid = lo + ((hi - lo) >> 1);
+                    if (candidates[mid].ToS <= fromS)
+                    {
+                        prev = mid;
+                        lo = mid + 1;
+                    }
+                    else
+                    {
+                        hi = mid - 1;
+                    }
+                }
+                double take = candidates[i].Save + (prev >= 0 ? best[prev + 1] : 0d);
+                best[i + 1] = Math.Max(best[i], take);
+            }
+            return Math.Max(0d, mainInnerLap - best[m]);
+        }
+
+        private static double MainInnerAt(IReadOnlyList<TrackDefinition.Segment> segments, TrackDefinition track,
+            double[] segStarts, double[] innerPrefixes, double s)
+        {
+            int n = segments.Count;
+            if (n == 0 || s <= 0d) return 0d;
+            if (s >= segStarts[n]) return innerPrefixes[n];
+            int lo = 0, hi = n - 1;
+            while (lo < hi)
+            {
+                int mid = lo + ((hi - lo + 1) >> 1);
+                if (segStarts[mid] <= s) lo = mid;
+                else hi = mid - 1;
+            }
+            TrackDefinition.Segment seg = segments[lo];
+            double len = seg.Length;
+            if (len <= 0d) return innerPrefixes[lo];
+            double u = Math.Max(0d, Math.Min(1d, (s - segStarts[lo]) / len));
+            double part = seg.IsArc
+                ? ArcInnerLength(len, seg.Radius, track.StartHalfWidth(lo), track.EndHalfWidth(lo), 0d, u)
+                : len * u;
+            return innerPrefixes[lo] + part;
+        }
+
+        // Exact integral of max(0, radius - w(u)) / radius * segLen over u in [uA, uB], where w(u) goes linearly from w0 to w1.
+        private static double ArcInnerLength(double segLen, double radius, double w0, double w1, double uA, double uB)
+        {
+            double du = uB - uA;
+            if (du <= 0d) return 0d;
+            double rA = radius - (w0 + (w1 - w0) * uA);
+            double rB = radius - (w0 + (w1 - w0) * uB);
+            if (rA <= 0d && rB <= 0d) return 0d;
+            if (rA >= 0d && rB >= 0d) return segLen * du * (0.5d * (rA + rB) / radius);
+            double pos = rA > 0d ? rA : rB;
+            double neg = rA > 0d ? rB : rA;
+            double positiveFraction = pos / (pos - neg);
+            return segLen * du * positiveFraction * (0.5d * pos / radius);
+        }
+
+        private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+        private static void CheckFinite(double value, string paramName)
+        {
+            if (!IsFinite(value)) throw new ArgumentException("Value must be finite.", paramName);
+        }
+
+        private static void CheckFiniteNonNegative(double value, string paramName)
+        {
+            if (!IsFinite(value) || value < 0d) throw new ArgumentException("Value must be finite and non-negative.", paramName);
         }
 
         // Reads the slot without logging. A record is Valid only with all three keys, a signature over (track, speed,
