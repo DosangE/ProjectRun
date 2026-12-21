@@ -17,6 +17,22 @@ namespace ProtoHarness.Tests.PlayMode
             TestLogs.AssertNoUnexpected();
         }
 
+        [Test]
+        public void AssertNoUnexpected_AfterTheTokenRefreshWarning_Passes()
+        {
+            Debug.LogWarning(TestLogs.TokenRefreshWarning);
+            TestLogs.AssertNoUnexpected();
+        }
+
+        [Test]
+        public void AssertNoUnexpected_AfterInterleavedTokenRefreshAndAccountApiWarnings_Passes()
+        {
+            Debug.LogWarning(TestLogs.TokenRefreshWarning);
+            Debug.LogWarning(TestLogs.AccountApiWarning);
+            Debug.LogWarning(TestLogs.TokenRefreshWarning);
+            TestLogs.AssertNoUnexpected();
+        }
+
         // The package logs from an editor update callback, not from inside the test; a player-loop callback
         // is the nearest runtime stand-in for that call stack.
         [UnityTest]
