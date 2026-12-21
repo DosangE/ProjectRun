@@ -10,6 +10,35 @@
 
 ---
 
+## 2026-12-21 · 보안 2단계 — 커스텀 트랙 JSON HMAC 서명 · 지름길 반영 최소 완주 틱 · 완주 판정/문구 테스트 (`feature/security-custom-tracks-phase2`)
+
+- **결정** (요청서 `docs/PROPOSAL_SECURITY_2.md` `P1(a)·P2(b)·P3(a)·P4-1(a)·P4-2` 권고, 사용자 2026-12-21 "권고대로 진행" + 기존 테스트 단언 2줄 갱신/Tier 1 ⑤ 승격 "진행해"):
+  - **커스텀 트랙 서명 (`Flow/CustomTrackFiles.cs`)**: `<id>.json` 옆에 32 B 원시 `<id>.json.sig` 를 둔다(`RecordIntegrity` 재사용, 도메인 `"PH.CustomTrack.v1"`, `payload = WriteString(fileName) + jsonBytes`). `Save` 는 JSON 을 한 번 직렬화한 동일 `byte[]` 로 크기 상한(`MaxJsonBytes = 1 MiB`)을 먼저 검사한 뒤(초과 시 `InvalidOperationException` — 기존 파일 보존) JSON 과 `.sig` 를 각각 원자 쓰기한다. `Delete`/`DeleteFile` 은 짝 `.sig` 도 지운다.
+  - **읽기·세탁 차단 (`CustomTrackFiles.Read`)**: JSON(1 MiB 상한)과 `.sig`(최대 33 B)를 각각 단일 `FileStream` 으로 읽는다(`StreamReader(..., detectEncodingFromByteOrderMarks: true)` 로 BOM 호환 유지). 서명이 통과하지 못하면 파일명/`TryFromData`/`IsLaunchReady` 검사 **이전**에 `Data.AuthorVerified = false`, `Data.VerifiedHash = ""` 를 메모리에서 지워 `Broken` 잠긴 초안을 제작기로 열어 재저장해도 검증 표시가 세탁되지 않는다. 정상 행의 서명 없음(검증 주장 시)·깨짐은 잠그지 않고 미검증 격하 + `LogError`(자동 마이그레이션 없음).
+  - **최소 완주 틱 (`Flow/BestRecords.cs`)**: 본선 원호의 선형 반폭 변화를 반영한 안쪽 경계 길이 적분(`ArcInnerLength`)에서 서로 겹치지 않는 지름길의 최대 절약을 `O(n log n)` 이진 탐색 DP 로 빼는 `ShortestLapLength`·`MinPlausibleTicksFor`·`MinPlausibleTicks` 를 구현했다. `R/Track/**` 무변경. 비유한값·`ToS < FromS` 는 `ArgumentException`.
+  - **완주 판정·HUD 문구 (`Flow/RaceAssembler.cs`, `ChainRushHud.cs`)**: `RaceAssembler.KeepDecision`·`LastFinishKeptGhost`, `ChainRushHud.FinishMessageFor` 순수 정적 함수를 추출하고 `traceBroken` 등 고스트 미저장 새 기록 문구를 `"새 기록! (고스트는 저장하지 못했습니다)"` 로 고쳤다(1단계 미반영 7번).
+  - **기존 테스트 단언 2줄 갱신 (승인 → Tier 1 ⑤)**: `CustomTrackFilesTests.cs:156`(저장 후 파일 목록에 `.json.sig` 포함), `BestRecordsTests.cs:197`(기본 Stadium `TrackDefinition` 의 원호 안쪽 반지름 반영 `ShortestLapLength`).
+- **내장 5트랙 `MinPlausibleTicks` 실측 (Unity `6000.3.25f1`)**:
+  - `Circuit_Stadium`(3랩, 지름길 0): `538.23 m → 500.53 m`, `672 → 625`
+  - `Circuit_Skyway`(2랩, 지름길 0): `1599.37 m → 1448.57 m`, `1332 → 1207`
+  - `Circuit_FingerLanes`(2랩, 지름길 2): `1488.30 m → 1199.82 m`, `1240 → 999`
+  - `Circuit_PalmCoast`(2랩, 지름길 0): `2001.25 m → 1848.42 m`, `1667 → 1540`
+  - `Circuit_SummitDrop`(1랩, 지름길 1): `2279.96 m → 1928.51 m`, `949 → 803`
+- **검증** (Unity `6000.3.25f1`, 모두 `tools/test-runs.ps1 -Record`):
+  - 컴파일: 매번 `Tundra build success` (`Editor.log:1659` 9.53 s, `:8514` 27.27 s), Console Error 0.
+  - `5376ebe`: EditMode `650/650 Passed` (`02:52:07Z`), PlayMode 영향 범위 5클래스+2클래스 일부+서킷 지문 `Replay_CircuitBotRun_RepeatsEveryTickBitForBit`(`!Device !NetEndReplay !^Lap$`, Lap 제외: `RaceAssembler` 트랙/주행 전달 불변) `170건 passed=149 failed=0 skipped=21` (`02:53:21Z`, 21 skipped 는 `ChainRushRaceFieldTests` `[Explicit]` 만, `TrackMakerPlayTests` 4/4·완주 저장 계약 2/2 통과).
+  - `734a24b`(리뷰 반영): EditMode `651/651 Passed` (`03:15:44Z`). PlayMode 1차(`TrackMakerPlayTests`·`ChainRushFlowTests`·`ChainRushProfileTests`, `03:17:06Z`) `112건 passed=111 failed=1` — 실패: `Maker_MinRadiusWideRoadShortcutTrack_FinishIsNotRefusedByMinPlausibleTicks` (`TrackMakerPlayTests.cs:322`, 신설 테스트가 `RaceAssembler.DefaultRecords` `PlayerPrefs` 를 정리하지 않아 앞 실행 기록과 타이 → `Submit` `false`). 앞뒤 `Clear` 추가 후 2차 `TrackMakerPlayTests` `4/4 Passed` (`03:22:59Z`).
+- **리뷰 (Tier 1 ⑤)**:
+  - **Claude** (`tools/agent-relay.ps1 -Target claude -Role review -Model claude-opus-5-5 -Effort high`, 대상 `5376ebe`): `VERDICT: PASS` (치명 0·중대 0·보통 0, 제안 4건).
+  - **Codex** (`adversarial-review --wait --base dev`, 대상 `5376ebe`): `needs-attention` — `[high]` 1건(`CustomTrackFiles.Save` 가 `MaxJsonBytes` 초과 시 덮어씀).
+  - **반영 (`734a24b`)**: Codex `[high]` 1건(`Save` 1 MiB 사전 검사 + 덮어쓰기 회귀 EditMode 테스트) + Claude 제안 2번(`ToS < FromS` 예외). `734a24b` 반영분은 재리뷰하지 않았다(지시 없음).
+  - **메모 (Claude 제안 1·3·4번)**: `TrackMakerPlayTests` 주행 테스트는 회귀 확인용(하한 감축 자체는 `BestRecordsTests` 가 단언); 지름길 접속부 직선 절단은 2.18배 속도 여유 안이지만 산식 오차가 엄격히 단방향은 아님; `TryValidateShortcut` 이 공간 교차 지름길 간 갈아타기를 검사하지 않음(미확인).
+- **병행 작업 (같은 3자 병렬 묶음)**:
+  - Claude 서브(`docs/proposal-select-tests-helper`, `Opus 5.5 medium`): `docs/PROPOSAL_SELECT_TESTS_HELPER.md` 작성(`c7309b6`) → Codex 반박 5건 반영(`9bb9eac`) → `dev` 병합 완료(`구현: claude`, `검토: codex`).
+  - Codex 읽기 전용 진단(`040454a`): ① `Deleting invalid font reference.` 10건(프리뷰 이전부터 도메인 리로드 관측, 무수정 재현 우선 권고) ② `InitTestScene*` §0 충돌(권고 A안: 메인 PlayMode 조건부 예외 + `SaveAssets()` 범위 확인) ③ `TestLogs.cs` AI 타임아웃 예외(Tier 1 ⑤, `Auth.cs` 확인 후 정확한 문자열 분리 카운트 권고).
+- **남은 것 / 확인 못 함**: 사용자 플레이 확인 5항목(`docs/PROPOSAL_SECURITY_2.md:265-270`), 플레이어 빌드 `persistentDataPath`, 1단계 미반영 1·2·3·5·6·8·9번, 멀티 수신 경계(M7).
+- **구현·검토**: `구현: antigravity`, `검토: claude, codex`.
+
 ## 2026-12-21 · 테스트 범위 3차 — `select-tests.ps1` 식 본문(`=>`) 테스트 메서드 인식 (`fix/select-tests-expr-body`)
 
 - **결정** (§3-2 3자 병렬 묶음 안 A, 사용자 "ㄱㄱ"):
