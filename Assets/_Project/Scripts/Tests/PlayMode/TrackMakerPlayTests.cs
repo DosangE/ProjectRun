@@ -1,6 +1,8 @@
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+using System;
 using System.Collections;
 using System.IO;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Bots;
@@ -193,6 +195,144 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(TrackEditorSession.IsTestDrive, Is.False);
             Assert.That(TrackEditorOps.IsVerified(returnedMaker.Draft), Is.True, "Finishing test drive must verify the draft.");
             Assert.That(returnedMaker.StatusMessage, Does.Contain("완주 검증 완료"));
+        }
+
+        [UnityTest]
+        public IEnumerator Maker_BrokenUnsignedDraft_ReSavedCannotLaunderBotVerification()
+        {
+            // Plant a mismatched-filename unsigned JSON claiming authorVerified=true with a matching TrackHash.
+            TrackDefinition ring = TrackDefinition.Ring("ring", 40f);
+            TrackData forged;
+            try
+            {
+                forged = TrackCodec.FromDefinition(ring, "laundered", "Laundered");
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(ring);
+            }
+            forged.AuthorVerified = true;
+            forged.VerifiedHash = TrackHash.ToHex(TrackHash.Compute(forged));
+            Directory.CreateDirectory(CustomFolder);
+            File.WriteAllText(Path.Combine(CustomFolder, "copy.json"), TrackCodec.ToJson(forged));
+
+            var copyBroken = new Regex("CustomTrackFiles: .*copy\\.json cannot race");
+            // Lobby Awake lists the folder (1).
+            LogAssert.Expect(LogType.Error, copyBroken);
+            AsyncOperation load = SceneManager.LoadSceneAsync(RaceLaunch.LobbyScene);
+            while (!load.isDone) yield return null;
+            yield return null;
+
+            LobbyMenu menu = FindInActiveScene<LobbyMenu>();
+            menu.Highlight(MainPage.MakerRow);
+            // Maker Awake -> RefreshSavedList lists the folder (2).
+            LogAssert.Expect(LogType.Error, copyBroken);
+            menu.Confirm();
+
+            yield return WaitForScene(RaceLaunch.RaceScene);
+            yield return null;
+
+            InGameTrackMaker maker = FindInActiveScene<InGameTrackMaker>();
+            Assert.That(maker, Is.Not.Null);
+            Assert.That(maker.LoadById("laundered"), Is.True, maker.StatusMessage);
+            Assert.That(maker.Draft.AuthorVerified, Is.False, "Unsigned Broken entry must not carry AuthorVerified into the maker.");
+            Assert.That(TrackEditorOps.IsVerified(maker.Draft), Is.False);
+
+            // SaveCurrent writes laundered.json + .sig and refreshes the list while copy.json is still present (3).
+            LogAssert.Expect(LogType.Error, copyBroken);
+            Assert.That(maker.SaveCurrent(allowOverwrite: true), Is.True, maker.StatusMessage);
+            Assert.That(maker.DeleteFile("copy.json"), Is.True, maker.StatusMessage);
+
+            maker.ExitToLobby();
+            yield return WaitForScene(RaceLaunch.LobbyScene);
+            yield return null;
+
+            LobbyMenu returned = FindInActiveScene<LobbyMenu>();
+            returned.Highlight(MainPage.SingleRow);
+            returned.Confirm();
+            returned.Highlight(SingleModePage.BotsRow);
+            returned.Confirm();
+            returned.Confirm(); // difficulty
+            returned.Confirm(); // speed
+            Assert.That(returned.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track));
+            returned.Highlight(5);
+            Assert.That(returned.Description, Does.Contain("미검증"));
+            returned.Confirm();
+            Assert.That(returned.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track), "Laundered track must stay locked out of bot races.");
+        }
+
+        [UnityTest]
+        public IEnumerator Maker_MinRadiusWideRoadShortcutTrack_FinishIsNotRefusedByMinPlausibleTicks()
+        {
+            // Valid 1-lap track combining MinRadius (20 m), wide arc half-width (15 m), and a shortcut.
+            TrackData data = TrackData.NewDraft("wide-r20-sc", "Wide R20 SC");
+            data.LapCount = 1;
+            data.RoadHalfWidth = 12f;
+            data.CheckpointFractions = new[] { 0.5f };
+            data.StartSlots = new[] { 0f };
+            data.Segments.Clear();
+            data.Segments.Add(TrackDefinition.Segment.Straight(80f, endHalfWidth: 12f));
+            data.Segments.Add(TrackDefinition.Segment.Straight(20f, endHalfWidth: 15f));
+            data.Segments.Add(TrackDefinition.Segment.Arc(20f, 180f, endHalfWidth: 15f));
+            data.Segments.Add(TrackDefinition.Segment.Straight(20f, endHalfWidth: 12f));
+            data.Segments.Add(TrackDefinition.Segment.Straight(80f, endHalfWidth: 12f));
+            data.Segments.Add(TrackDefinition.Segment.Arc(20f, 180f, endHalfWidth: 12f));
+            data.Shortcuts.Add(new TrackDefinition.Shortcut(20f, (float)(100d + 20d * Math.PI + 80d), 16f, 8f, 3f));
+            string key = TrackHash.CustomKey("wide-r20-sc", TrackHash.Compute(data));
+            RaceAssembler.DefaultRecords.Clear(key, SpeedClass.Fast);
+            customTracks.Save(data);
+
+            try
+            {
+                AsyncOperation load = SceneManager.LoadSceneAsync(RaceLaunch.LobbyScene);
+                while (!load.isDone) yield return null;
+                yield return null;
+
+                LobbyMenu menu = FindInActiveScene<LobbyMenu>();
+                menu.Highlight(MainPage.SingleRow);
+                menu.Confirm();
+                menu.Highlight(SingleModePage.TimeAttackRow);
+                menu.Confirm();
+                menu.Confirm(); // speed (Fast)
+                Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track));
+                menu.Highlight(5);
+                menu.Confirm(); // track -> runner
+                Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Runner));
+                menu.Confirm(); // start race
+
+                yield return WaitForScene(RaceLaunch.RaceScene);
+                yield return WaitForActiveComponent<RaceAssembler>();
+                yield return null;
+
+                RaceAssembler assembler = FindInActiveScene<RaceAssembler>();
+                while (assembler.IsAssembling) yield return null;
+
+                ChainRushGame game = FindInActiveScene<ChainRushGame>();
+                CircuitRace circuit = FindInActiveScene<CircuitRace>();
+                RunnerMotor player = FindInActiveScene<RunnerMotor>();
+                GrappleController grapple = player.GetComponent<GrappleController>();
+                game.SetInputSource(new CircuitBot(game, player, grapple, circuit));
+
+                Time.timeScale = 6f;
+                float deadline = Time.realtimeSinceStartup + 25f;
+                while (!game.HasFinished && !game.HasFailed && Time.realtimeSinceStartup < deadline)
+                    yield return null;
+                Time.timeScale = savedTimeScale;
+
+                Assert.That(game.HasFinished, Is.True, "Wide R20 + shortcut track must finish cleanly.");
+                yield return null;
+
+                Assert.That(assembler.HasLastFinish, Is.True);
+                Assert.That(assembler.LastFinishWasBest, Is.True, "Legitimate finish must not be refused by MinPlausibleTicks.");
+                Assert.That(assembler.LastFinishKeptGhost, Is.True);
+                Assert.That(RaceAssembler.DefaultRecords.TryGet(key, SpeedClass.Fast, out BestRecords.Record kept,
+                    BestRecords.MinPlausibleTicks(assembler.Setup.Track)), Is.True);
+                Assert.That(kept.Ticks, Is.EqualTo(circuit.Laps.TotalTicks));
+            }
+            finally
+            {
+                RaceAssembler.DefaultRecords.Clear(key, SpeedClass.Fast);
+            }
         }
 
         private static IEnumerator WaitForScene(string sceneName)

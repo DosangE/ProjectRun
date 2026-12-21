@@ -99,8 +99,26 @@ namespace ProtoHarness.ChainRush.Flow
         // The tutorial's stages in a tutorial; null in a race.
         public TutorialDirector Tutorial => tutorial;
         public bool HasGhost => ghost != null;
-        // Whether the last finish beat the best record for its track and speed class, and so became the ghost there.
+        public enum FinishKeepOutcome
+        {
+            TestDrive,
+            BelowMinimum,
+            Submit,
+        }
+
+        // Pure decision for KeepFinish so EditMode tests cover test drives, below-minimum finishes and submissions.
+        public static FinishKeepOutcome KeepDecision(int ticks, int minTicks, bool keepRecord)
+        {
+            if (minTicks < 1) throw new System.ArgumentOutOfRangeException(nameof(minTicks), minTicks, "A finish takes at least one tick.");
+            if (!keepRecord) return FinishKeepOutcome.TestDrive;
+            if (ticks < minTicks) return FinishKeepOutcome.BelowMinimum;
+            return FinishKeepOutcome.Submit;
+        }
+
+        // Whether the last finish beat the best record for its track and speed class.
         public bool LastFinishWasBest { get; private set; }
+        // Whether the last finish also saved its ghost (false when the best was kept without a ghost because the path was incomplete).
+        public bool LastFinishKeptGhost { get; private set; }
         // The last finish against the records kept before it, for the result screen (M4-2). Valid once HasLastFinish.
         public FinishComparison LastFinish { get; private set; }
         public bool HasLastFinish { get; private set; }
@@ -572,8 +590,10 @@ namespace ProtoHarness.ChainRush.Flow
             bool hadBest = Records.TryGet(track, setup.Speed, out BestRecords.Record before, minTicks);
             LastFinish = new FinishComparison(ticks, hadBest ? before.Ticks : 0, hadBest ? before.Runner : "");
             HasLastFinish = true;
+            LastFinishKeptGhost = false;
+            FinishKeepOutcome outcome = KeepDecision(ticks, minTicks, setup.KeepRecord);
             // A test drive (Quick Start, the Circuit Maker) is compared with the records but kept nowhere.
-            if (!setup.KeepRecord)
+            if (outcome == FinishKeepOutcome.TestDrive)
             {
                 LastFinishWasBest = false;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -583,7 +603,7 @@ namespace ProtoHarness.ChainRush.Flow
                 return;
             }
             // Faster than the track allows is not kept (it cannot be a run); the result screen still shows it.
-            if (ticks < minTicks)
+            if (outcome == FinishKeepOutcome.BelowMinimum)
             {
                 LastFinishWasBest = false;
                 Debug.LogError($"RaceAssembler: a finish of {ticks} ticks on {track} at {setup.Speed} is under the {minTicks} any finish there takes; it and its ghost are not kept.", this);
@@ -599,6 +619,7 @@ namespace ProtoHarness.ChainRush.Flow
                 return;
             }
             Ghosts.Save(track, setup.Speed, trace);
+            LastFinishKeptGhost = true;
             ghostReplaced = true;
         }
 

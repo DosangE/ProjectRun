@@ -43,6 +43,16 @@ namespace ProtoHarness.ChainRush.Flow
         }
 
         public const string Extension = ".json";
+        public const string SignatureExtension = ".sig";
+        public const int MaxJsonBytes = 1024 * 1024;
+        private const string SignDomain = "PH.CustomTrack.v1";
+
+        private enum SignatureStatus
+        {
+            Valid,
+            Missing,
+            Invalid,
+        }
 
         private static CustomTrackFiles player;
 
@@ -70,8 +80,9 @@ namespace ProtoHarness.ChainRush.Flow
             return entries;
         }
 
-        // Writes the track as <id>.json, replacing one of the same id, and returns the path. The text goes to a temporary
-        // file first and then takes the old one's place, so a failed write leaves the old track as it was. An id that
+        // Writes the track as <id>.json and its HMAC signature as <id>.json.sig, replacing ones of the same id, and
+        // returns the JSON path. Both serialize once from the same byte[] and go through temporary files first so a
+        // failed write never leaves a mismatched verified track behind (docs/PROPOSAL_SECURITY_2.md 2-3). An id that
         // differs from a listed file's name only in case is refused: on a case-blind file system the old name would stay
         // and List would then refuse the file for not matching its id.
         public string Save(TrackData data)
@@ -86,17 +97,12 @@ namespace ProtoHarness.ChainRush.Flow
                 if (string.Equals(name, fileName, StringComparison.OrdinalIgnoreCase) && !string.Equals(name, fileName, StringComparison.Ordinal))
                     throw new InvalidOperationException($"CustomTrackFiles: '{name}' is already there; the id '{data.Id}' differs from it only in case. Use the same id or another one.");
             }
-            string temp = path + ".tmp";
-            try
-            {
-                File.WriteAllText(temp, TrackCodec.ToJson(data), new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(temp, path, null);
-                else File.Move(temp, path);
-            }
-            finally
-            {
-                if (File.Exists(temp)) File.Delete(temp);
-            }
+            byte[] jsonBytes = new UTF8Encoding(false).GetBytes(TrackCodec.ToJson(data));
+            if (jsonBytes.Length > MaxJsonBytes)
+                throw new InvalidOperationException($"CustomTrackFiles: '{fileName}' is {jsonBytes.Length} bytes, over the {MaxJsonBytes}-byte limit; the previous file was left unchanged.");
+            byte[] signature = Sign(fileName, jsonBytes);
+            WriteAtomic(path, jsonBytes);
+            WriteAtomic(path + SignatureExtension, signature);
             return path;
         }
 
@@ -104,10 +110,12 @@ namespace ProtoHarness.ChainRush.Flow
         {
             string path = PathOf(id);
             if (File.Exists(path)) File.Delete(path);
+            string sigPath = path + SignatureExtension;
+            if (File.Exists(sigPath)) File.Delete(sigPath);
         }
 
-        // Deletes an exact listed *.json file inside this folder (never by embedded id, so a mismatched file name
-        // cannot erase another track). Rejects any path separator or traversal outside the folder.
+        // Deletes an exact listed *.json file (and its .sig companion) inside this folder (never by embedded id, so a
+        // mismatched file name cannot erase another track). Rejects any path separator or traversal outside the folder.
         public void DeleteFile(string fileName)
         {
             if (string.IsNullOrEmpty(fileName))
@@ -123,6 +131,8 @@ namespace ProtoHarness.ChainRush.Flow
             if (!fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException($"CustomTrackFiles: '{fileName}' resolves outside the tracks folder.", nameof(fileName));
             if (File.Exists(fullPath)) File.Delete(fullPath);
+            string fullSigPath = fullPath + SignatureExtension;
+            if (File.Exists(fullSigPath)) File.Delete(fullSigPath);
         }
 
         // Returns the existing file name in this folder that matches <id>.json (case-insensitively), or empty if none.
@@ -148,15 +158,29 @@ namespace ProtoHarness.ChainRush.Flow
         private static Entry Read(string path)
         {
             string fileName = Path.GetFileName(path);
+            byte[] jsonBytes;
             TrackData data;
             try
             {
-                data = TrackCodec.ParseJson(File.ReadAllText(path));
+                jsonBytes = ReadBoundedBytes(path, MaxJsonBytes, out bool exceeded);
+                if (exceeded)
+                    return Broken(path, fileName, null, $"파일 크기가 상한({MaxJsonBytes}바이트)을 넘습니다.");
+                using var reader = new StreamReader(new MemoryStream(jsonBytes, false), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                data = TrackCodec.ParseJson(reader.ReadToEnd());
             }
             catch (Exception e) when (e is InvalidDataException || e is ArgumentException || e is IOException || e is UnauthorizedAccessException)
             {
                 // Recovered by listing the file as one that cannot race, with this message.
                 return Broken(path, fileName, null, e.Message);
+            }
+            SignatureStatus sigStatus = VerifySignature(path + SignatureExtension, fileName, jsonBytes, out string sigError);
+            bool claimedVerified = data.AuthorVerified;
+            // Clear author verification before any Broken/normal return when the signature did not check out, so opening
+            // even a locked unsigned draft in the maker and re-saving it can never launder a forged verified flag.
+            if (sigStatus != SignatureStatus.Valid)
+            {
+                data.AuthorVerified = false;
+                data.VerifiedHash = "";
             }
             string name = Path.GetFileNameWithoutExtension(path);
             if (!string.Equals(name, data.Id, StringComparison.Ordinal))
@@ -168,8 +192,95 @@ namespace ProtoHarness.ChainRush.Flow
                 Release(definition);
                 return Broken(path, fileName, data, "레이스 씬이 받지 않는 트랙: " + reason);
             }
-            bool verified = data.AuthorVerified && data.VerifiedHash == TrackHash.ToHex(TrackHash.Compute(data));
+            if (sigStatus == SignatureStatus.Missing && claimedVerified)
+                Debug.LogError($"CustomTrackFiles: {path} has no signature; raced as unverified until the maker saves it again.");
+            else if (sigStatus == SignatureStatus.Invalid)
+                Debug.LogError($"CustomTrackFiles: {path} {sigError}; raced as unverified until the maker saves it again.");
+            bool verified = sigStatus == SignatureStatus.Valid && data.AuthorVerified && data.VerifiedHash == TrackHash.ToHex(TrackHash.Compute(data));
             return new Entry(fileName, data, definition, verified, "");
+        }
+
+        private static byte[] Sign(string fileName, byte[] jsonBytes)
+        {
+            using var stream = new MemoryStream(8 + fileName.Length + jsonBytes.Length);
+            using (var writer = new BinaryWriter(stream, new UTF8Encoding(false), true))
+            {
+                RecordIntegrity.WriteString(writer, fileName);
+                writer.Write(jsonBytes);
+            }
+            return RecordIntegrity.ComputeTag(SignDomain, stream.ToArray());
+        }
+
+        private static SignatureStatus VerifySignature(string sigPath, string fileName, byte[] jsonBytes, out string error)
+        {
+            error = "";
+            byte[] stored;
+            bool exceeded;
+            try
+            {
+                stored = ReadBoundedBytes(sigPath, RecordIntegrity.TagBytes, out exceeded);
+            }
+            catch (FileNotFoundException)
+            {
+                return SignatureStatus.Missing;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                // Recovered by downgrading this track to unverified; the caller logs the message loudly.
+                error = $"could not read its signature ({e.Message})";
+                return SignatureStatus.Invalid;
+            }
+            if (exceeded || stored.Length != RecordIntegrity.TagBytes)
+            {
+                error = $"has a signature that is not {RecordIntegrity.TagBytes} bytes";
+                return SignatureStatus.Invalid;
+            }
+            if (!RecordIntegrity.EqualsConstantTime(Sign(fileName, jsonBytes), stored))
+            {
+                error = "does not match its signature";
+                return SignatureStatus.Invalid;
+            }
+            return SignatureStatus.Valid;
+        }
+
+        // Reads a file through a single open stream up to maxBytes (reads at most maxBytes + 1 to detect overflow with no
+        // separate FileInfo.Length TOCTOU check and no unbounded allocation on huge external files).
+        private static byte[] ReadBoundedBytes(string path, int maxBytes, out bool exceeded)
+        {
+            exceeded = false;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[Math.Min(8192, maxBytes + 1)];
+            int total = 0;
+            while (true)
+            {
+                int want = Math.Min(chunk.Length, (maxBytes + 1) - total);
+                int read = stream.Read(chunk, 0, want);
+                if (read == 0) break;
+                total += read;
+                if (total > maxBytes)
+                {
+                    exceeded = true;
+                    return null;
+                }
+                buffer.Write(chunk, 0, read);
+            }
+            return buffer.ToArray();
+        }
+
+        private static void WriteAtomic(string path, byte[] bytes)
+        {
+            string temp = path + ".tmp";
+            try
+            {
+                File.WriteAllBytes(temp, bytes);
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
         }
 
         // Frees a track made here that will not race: Destroy in play mode, DestroyImmediate in the editor's tests.
