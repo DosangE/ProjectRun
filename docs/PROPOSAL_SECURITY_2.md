@@ -1,6 +1,7 @@
 # 보안(값 변조 · 치트 방지) 구현 요청서 (§3-2) — 2단계 커스텀 트랙 JSON 서명 · 지름길 반영 최소 완주 틱
 
 > 2026-12-21 작성 (Claude 서브, 비-Unity sparse worktree `docs/security-phase2-proposal`). 기준: `dev` `0212b6f` (보안 1단계 병합 직후).
+> **Codex 반박 검토 반영 (2026-12-21, Antigravity, 대상 `9949b8e`)**: 6건(high 3·medium 3) 반영 — ① 잠긴 행(`Broken`) 포함 파싱 직후 검증 필드 공통 정리 및 제작기 재저장 세탁 회귀, ② 본선 원호 안쪽 경계 반지름 반영 및 최소 반지름+넓은 도로+지름길 주행 검증, ③ 가중 구간 스케줄링 `O(n log n)` 이진 탐색 + 외부 파일 크기/지름길 수 한계·대량 중복 회귀, ④ `Save` 동일 메모리 `byte[]` 직렬화·서명 및 `.sig` 단일 `FileStream` 최대 33 B 읽기(TOCTOU 제거), ⑤ `FromData` 도달 불가 경계 사례의 산식 단위/통합 테스트 분리, ⑥ `TrackMakerPlayTests` PlayMode 검증 범위 명시 추가(`select-tests.ps1` 동시 수정 시 Tier 1 ⑤).
 > **이 문서는 구현 승인이 아니다.** 0절 결정 질문에 답을 받고, 4절 합의 요청서에 명시적 구현 승인("ㄱㄱ" 등)을 받은 뒤 구현을 시작한다.
 > 출발점: `docs/HANDOFF.md:72` (보안 1단계 남은 것), `docs/DECISIONS.md:22,34-44` (2026-12-18 "보안 1단계" 범위 밖·안 한 것 9건·남은 것), `docs/DECISIONS.md:126` (2026-12-10 "서킷 제작기 2-A" Q2 — JSON 손 편집 검증 위조는 보안 단계로 넘김).
 > 참고한 기존 요청서 형식: `docs/PROPOSAL_SECURITY.md` (1단계, `CLAUDE.md` §2).
@@ -37,7 +38,7 @@
 
 | 선택지 | 내용 |
 |---|---|
-| **(a) 권고 — 지름길 최단 랩 거리 산식** | 한 랩의 최단 거리 = `LapLength − (서로 겹치지 않는 지름길 조합으로 줄일 수 있는 최대 거리)`. 지름길마다 줄이는 거리 = `max(0, (ToS − FromS) − (π·(Radius − HalfWidth) + Straight))` (지름길 안쪽 가장자리 길이, 2-2절). 하한이 **항상 지금 값 이하**로만 바뀌므로 지금 `Valid` 인 기록이 `Tampered` 로 바뀌는 일이 없다 |
+| **(a) 권고 — 본선 안쪽 경계 + 지름길 최단 랩 거리 산식** | 본선 원호도 안쪽 경계(`max(0, Radius − HalfWidth)`) 기준으로 하한을 잡고, 거기서 `서로 겹치지 않는 지름길 조합의 최대 절약 거리` (`O(n log n)` 이진 탐색 DP, 2-2절)를 뺀다. 본선 `Radius 20 m · HalfWidth 15 m` 처럼 안쪽 반지름이 중심선의 1/4 인 원호(`TrackDefinition.cs:18,21-22,88,597,621-629`)에서도 오거부하지 않으며, 하한이 **항상 지금 값 이하**로만 바뀌어 기존 `Valid` 기록이 깨지지 않는다 |
 | (b) 단축 상한 | 지름길이 하나라도 있으면 `LapLength × k`(예: 0.5)로 낮춤. 단순하지만 k 근거가 없고, 지름길이 아주 길면 여전히 오거부한다 |
 | (c) 적용 대상 축소 | 지름길 있는 커스텀 트랙은 하한을 1틱으로. 오거부는 없지만 그 트랙의 하한 검사가 사라진다(비권고) |
 
@@ -89,7 +90,7 @@
    - `List` (`:63-71`)는 폴더의 `*.json` 을 이름순으로 `Read` (`:148-173`)한다. `Read` 는 `File.ReadAllText` → `TrackCodec.ParseJson` (`:154`), 파일명 ≠ id 면 잠김(`:161-163`), 검증 실패·`IsLaunchReady` 실패면 잠김(`:164-170`), 그 밖은 `verified = data.AuthorVerified && data.VerifiedHash == TrackHash.ToHex(TrackHash.Compute(data))` (`:171`).
    - **위조 경로 (2-A Q2 가 보안 단계로 넘긴 것, `docs/DECISIONS.md:126`)**: `authorVerified` 를 `true` 로, `verifiedHash` 를 `TrackHash` 값으로 손으로 적으면 `:171` 이 그대로 검증됨으로 보고 봇전이 열린다(`R/Flow/LobbyMenu.cs:269` 가 `entry.Verified` 를 넘김). 해시는 공개 알고리즘이라 누구나 계산할 수 있다.
    - `Save` (`:77-101`)는 임시 파일 → `File.Replace`/`File.Move` 로 원자적으로 바꾸고, `Delete(id)` (`:103-107`)·`DeleteFile(fileName)` (`:111-126`)는 JSON 하나만 지운다. 실패 파일은 `Broken` (`:183-187`)이 `LogError` 후 잠긴 행으로 돌려준다(Q3-a 2-A).
-   - **세탁 경로**: 인게임 제작기 `LoadById` 는 목록 항목의 `Data` 를 그대로 복제한다(`R/Flow/Maker/InGameTrackMaker.cs:210`, `AuthorVerified`·`VerifiedHash` 포함). 그대로 다시 `Save` (`:185`)하면, `Save` 에서 서명을 만드는 순간 손으로 위조한 검증 표시에 서명이 붙는다 → 2-3절에서 막는다.
+   - **세탁 경로 (정상 행 + 잠긴 행 모두)**: 인게임 제작기 `LoadById` 는 목록 항목의 `Data` 를 `Verified`·`Problem` 검사 없이 그대로 복제한다(`R/Flow/Maker/InGameTrackMaker.cs:201-210`, `AuthorVerified`·`VerifiedHash` 포함). 게다가 `CustomTrackFiles.cs:161-169,183-187` 은 파일명 불일치·검증 실패로 잠긴 `Broken` 행에도 파싱된 `Data` 를 돌려주고 `InGameTrackMaker.cs:522-523` 은 `Data != null` 이면 열기를 허용한다. 그대로 `Save` (`:185`)하면 정상 행뿐 아니라 **파일명이 id 와 다른 미서명 잠긴 초안도 제작기를 거쳐 정상 파일명으로 서명 세탁**된다 → 2-3절에서 파싱 직후 모든 반환 경로 공통으로 막는다.
 
 5. **커스텀 트랙 JSON 형식 (`R/Track/`)**
    - `TrackData.FormatVersion = 1` (`R/Track/TrackData.cs:17`), 검증 필드 `authorVerified`·`verifiedHash` (`:24-25`), 필수 키 20개 (`:42-47`). `TrackCodec.ParseJson` 은 필수 키·버전 1·id·16자리 소문자 hex·목록·유한값을 검사한다(`R/Track/TrackCodec.cs:14-43`). 모르는 키를 거부하는 코드는 없다(`JsonUtility.FromJsonOverwrite` 의 모르는 키 처리 동작은 엔진 소스라 확인 못 함).
@@ -115,29 +116,32 @@
 - 새 도메인 `"PH.CustomTrack.v1"` (상수 `private const string SignDomain`, `CustomTrackFiles` 안). 기존 두 도메인과 문자열이 달라 같은 바이트라도 태그가 겹치지 않는다(`RecordIntegrity.cs:53` 도메인 길이 접두사).
 - `RecordIntegrity.cs` 는 **고치지 않는다**. `ComputeTag(domain, payload)` 와 `EqualsConstantTime` 만 부른다.
 
-### 2-2. `MinPlausibleTicks` 지름길 반영 (P3 (a), `R/Flow/BestRecords.cs:53-58` 만 수정)
+### 2-2. `MinPlausibleTicks` 본선 안쪽 경계 · 지름길 반영 (P3 (a), `R/Flow/BestRecords.cs:53-58` 만 수정)
 
 - **산식**:
+  - **본선 구간 안쪽 경계 길이**(`TrackDefinition.cs:18,21-22,88,597,621-629`): 본선 원호는 `Radius = 20 m`, `HalfWidth = 15 m` 일 때 안쪽 반지름이 `5 m`(중심선 길이의 1/4)이므로 중심선 `LapLength` 를 그대로 쓰면 실제 안쪽 주행이 산식보다 짧아져 2.18배 속도 여유만으로 안전성이 증명되지 않는다. 따라서 본선 각 조각의 하한 길이를 직선은 `Length`, 원호는 `ArcAngle · max(0, Radius − HalfWidth)` 비율로 계산하고(지름길이 건너뛰는 구간 `[FromS, ToS]` 에 대응하는 본선 안쪽 길이 `mainInner(FromS, ToS)` 도 같은 비율로 산출), 구현 착수 전 `TrackDefinition` 의 공개 조각 접근자 유무를 확인한다.
   - 지름길 i 의 통과 하한 `pathᵢ = π·max(0, Radiusᵢ − HalfWidthᵢ) + Straightᵢ` (안쪽 가장자리 — 중심선 `π·Radius + Straight`(`TrackDefinition.cs:164`)보다 짧아 보수적).
-  - 지름길 i 가 줄이는 거리 `saveᵢ = max(0, (ToSᵢ − FromSᵢ) − pathᵢ)`. 0 이하면 그 지름길은 무시한다(돌아가는 길).
-  - 한 랩에 함께 탈 수 있는 지름길은 구간 `[FromS, ToS]` 가 서로 겹치지 않는 것들이다(지름길 A 를 타면 `ToSᵃ` 로 복귀하므로 그 사이에서 갈라지는 B 는 지나친다). 최대 절약 `maxSave` 는 **가중 구간 스케줄링** — `ToS` 로 정렬 후 `best[k] = max(best[k−1], saveₖ + best[p(k)])`, `p(k)` = `ToS ≤ FromSₖ` 인 마지막 지름길. 지름길 수는 많아야 수 개라 O(n²) 단순 구현도 충분.
-  - `minLap = max(0, LapLength − maxSave)`, `MinPlausibleTicks = max(1, floor(minLap × LapCount / MaxPlausibleSpeed / Ticks.Seconds))`. 모든 랩이 같은 지름길을 탈 수 있으므로 `× LapCount`.
-  - 위치: `BestRecords` 안의 `private static double ShortestLap(TrackDefinition)` — `TrackDefinition.Shortcuts`(`:399`) 와 `Shortcut` 공개 속성(`:159-164`)만 읽는다. **`R/Track/` 는 고치지 않는다**(Tier 1 ③ 회피).
-- **경계 사례** (EditMode 로 모두 단언):
+  - 지름길 i 가 줄이는 거리 `saveᵢ = max(0, mainInner(FromSᵢ, ToSᵢ) − pathᵢ)`. 0 이하면 그 지름길은 무시한다(돌아가는 길).
+  - 한 랩에 함께 탈 수 있는 지름길은 구간 `[FromS, ToS]` 가 서로 겹치지 않는 것들이다(지름길 A 를 타면 `ToSᵃ` 로 복귀하므로 그 사이에서 갈라지는 B 는 지나친다). 최대 절약 `maxSave` 는 **가중 구간 스케줄링** — `ToS` 로 정렬 후 정렬된 `ToS` 배열에서 `p(k)`(`ToS ≤ FromSₖ` 인 마지막 인덱스)를 **이진 탐색**해 `best[k] = max(best[k−1], saveₖ + best[p(k)])` 로 **`O(n log n)`** 계산한다(`TrackCodec.cs:130-137`·`TrackDefinition.cs:669-670`·`TrackReport.cs:113-123` 이 지름길 개수·중복을 제한하지 않아 로비 `TrackPage.cs:118-127` 에서 이차 시간 지연이 생기는 것을 방지).
+  - `minLap = max(0, mainInnerLap − maxSave)`, `MinPlausibleTicks = max(1, floor(minLap × LapCount / MaxPlausibleSpeed / Ticks.Seconds))`. 모든 랩이 같은 지름길을 탈 수 있으므로 `× LapCount`.
+  - 위치: `BestRecords` 안의 순수 계산 헬퍼(단위 테스트 진입점 포함 — 예: `public static double ShortestLapLength(...)` 또는 `ComputeMinPlausibleTicks(...)`) — `TrackDefinition` 공개 속성만 읽는다. **`R/Track/` 는 고치지 않는다**(Tier 1 ③ 회피).
+- **경계 사례** (`TrackDefinition.FromData` `:335-338,785-789` 가 무효 정의를 `ArgumentException` 으로 먼저 막으므로, **유효 정의 통합 테스트**와 **산식 순수 헬퍼 단위 테스트**로 나눠 EditMode 로 모두 단언):
 
-  | 사례 | 기대 |
-  |---|---|
-  | 지름길 0개 | 지금 값과 같다 (`E/BestRecordsTests.cs:190-200` 그대로 통과) |
-  | 돌아가는 지름길 (`save ≤ 0`) | 지름길 0개와 같다 |
-  | 연속 (`ToSᵃ ≤ FromSᵇ`) | 두 절약의 합 |
-  | 부분 겹침·중첩 (`B ⊂ A`)·같은 구간 중복 | 함께 못 타므로 큰 쪽 하나 |
-  | `Radius − HalfWidth ≤ 0` (검증은 막지만 `:788`) | `max(0, …)` 로 0 — 하한이 더 낮아지는 쪽(보수적) |
-  | `maxSave ≥ LapLength` | `minLap = 0` → 결과 1틱 |
-  | 비유한값(NaN·∞) 길이 | `ArgumentException` 으로 시끄럽게 실패(§5, 기본값으로 갈아치우지 않는다). 하한을 부르는 세 곳은 모두 검증을 통과한 정의를 넘긴다 |
-  | 오픈 코스 (`LapCount` 1, `LapLength` 에 런아웃 제외 `:287`) | 같은 산식 |
+  | 사례 | 구분 | 기대 |
+  |---|---|---|
+  | 지름길 0개 · 직선/원호 안쪽 경계 | 통합 | 직선 트랙은 기존 값과 동일(`E/BestRecordsTests.cs:190-200` 통과), 원호 트랙은 안쪽 반지름 반영으로 ≤ 기존 값 |
+  | 돌아가는 지름길 (`save ≤ 0`) | 통합 | 지름길 0개와 같다 |
+  | 연속 (`ToSᵃ ≤ FromSᵇ`) | 통합 | 두 절약의 합 |
+  | 부분 겹침·중첩 (`B ⊂ A`)·같은 구간 중복 | 통합 | 함께 못 타므로 큰 쪽 하나 |
+  | 대량 중복 지름길(예: 2,000개) | 통합 | `O(n log n)` 으로 지연 없이 정확한 값 반환 |
+  | 최소 반지름(`20 m`)·넓은 반폭(`15 m`)·지름길 조합 주행 | PlayMode 실측 | 정상 완주가 거부되지 않음 확인 |
+  | `Radius − HalfWidth ≤ 0` (`FromData` `:788` 이 사전 차단) | 산식 단위 | `max(0, …)` 로 0 — 하한이 더 낮아지는 쪽(보수적) |
+  | `maxSave ≥ mainInnerLap` | 산식 단위 | `minLap = 0` → 결과 1틱 |
+  | 비유한값(NaN·∞) 길이 (`FromData` 가 사전 차단) | 산식 단위 | `ArgumentException` 으로 시끄럽게 실패(§5, 기본값 대체 없음) |
+  | 오픈 코스 (`LapCount` 1, `LapLength` 에 런아웃 제외 `:287`) | 통합 | 같은 산식 |
 
-- **단조성**: 새 하한 ≤ 지금 하한(절약 ≥ 0). 그래서 지금 `Valid` 인 기록·고스트 짝은 그대로 `Valid` 이고, 서명 페이로드(`BestRecords.cs:149-160`)는 하한을 담지 않아 서명이 바뀌지 않는다. FINGER·SUMMIT 하한은 낮아진다(값은 구현 때 실측 보고).
-- **알려진 느슨함 (그대로 둠)**: 본선 코너 안쪽 라인·체크포인트(지름길이 건너뛴 구간의 체크포인트 요구 여부는 `LapCounter` 를 대조하지 않아 확인 못 함)·그래플 스윙의 공중 경로는 산식에 넣지 않는다. 하한이 실제 최단보다 낮게 나오는 쪽 오차이고, 120 m/s 가 부스트 최고 55 m/s 의 2.18배라는 1단계 여유(`docs/PROPOSAL_SECURITY.md:78`)가 남는다.
+- **단조성**: `mainInnerLap ≤ LapLength` 이고 `maxSave ≥ 0` 이므로 새 하한 ≤ 지금 하한. 기존 `Valid` 기록·고스트 짝은 그대로 `Valid` 이고, 서명 페이로드(`BestRecords.cs:149-160`)는 하한을 담지 않아 서명이 바뀌지 않는다. FINGER·SUMMIT 하한은 낮아진다(값은 구현 때 실측 보고).
+- **알려진 느슨함 (그대로 둠)**: 체크포인트(지름길이 건너뛴 구간의 체크포인트 요구 여부는 `LapCounter` 를 대조하지 않아 확인 못 함)·그래플 스윙의 공중 경로는 산식에 넣지 않는다. 본선 원호·지름길 안쪽 경계까지 하한에 반영한 뒤 남는 오차는 실제 최단보다 낮거나 같은 방향이며, 120 m/s 가 부스트 최고 55 m/s 의 2.18배인 1단계 여유(`docs/PROPOSAL_SECURITY.md:78`)가 남는다.
 
 ### 2-3. 커스텀 트랙 서명 (P1 (a) · P2 (b), `R/Flow/CustomTrackFiles.cs` 만 수정)
 
@@ -146,9 +150,10 @@
   - `payload = [WriteString(fileName)][JSON 파일 원본 바이트 전부]` (`fileName` = `"<id>.json"`). `ComputeTag` 가 payload 전체 길이를 다시 접두사로 붙인다(`RecordIntegrity.cs:54`).
   - 원본 바이트를 그대로 서명하므로 공백·줄바꿈·필드 순서까지 고정된다 — 정규화가 없다. 파일명을 묶어 다른 이름 옆으로 `.sig` 를 옮겨도 맞지 않는다(어차피 파일명 = id 검사 `:161-163` 가 있지만 이중으로 막는다).
 - **읽기 (`Read`, `:148-173`)**:
-  1. `File.ReadAllBytes` **한 번**으로 JSON 바이트를 읽고, 그 바이트로 서명 검사와 `UTF8` 디코드 → `ParseJson` 을 모두 한다(1단계 `GhostFiles` TOCTOU 지적과 같은 교훈, `docs/DECISIONS.md:19,32`). 지금의 `File.ReadAllText` (`:154`) 는 BOM 을 벗기므로, 바이트 디코드도 BOM 을 같은 방식으로 다루는지 구현 때 테스트로 고정한다(`Save` 는 BOM 없이 쓴다 `:92`).
-  2. `.sig` 는 `FileInfo.Length == 32` 일 때만 읽는다(크기가 다르면 읽지 않고 "깨진 서명").
-  3. 판정과 로그 (P2 (b)):
+  1. **단일 열린 `FileStream`** 으로 JSON 바이트를 크기 상한(예: 1 MB, 상한+1바이트까지 읽어 초과 시 잠긴 행 거부 — 초대용량 외부 파일 OOM 방지) 안에서 **한 번**만 읽고, 그 바이트 배열로 서명 검사와 `UTF8` 디코드 → `ParseJson` 을 모두 한다(1단계 `GhostFiles` TOCTOU 지적과 같은 교훈, `docs/DECISIONS.md:19,32`). 지금의 `File.ReadAllText` (`:154`) 는 BOM 을 벗기므로, 바이트 디코드도 BOM 을 같은 방식으로 다루는지 구현 때 테스트로 고정한다(`Save` 는 BOM 없이 쓴다 `:92`).
+  2. `.sig` 도 `FileInfo.Length` 분리 검사 대신 **단일 열린 `FileStream` 에서 최대 33바이트만 읽어 정확히 32바이트인지 검사**한다(TOCTOU 제거 — 32바이트가 아니거나 읽기 실패면 "깨진 서명").
+  3. **파싱 직후 검증 필드 공통 정리 (정상 행 + `Broken` 잠긴 행 모두)**: 파일명 일치(`:161-163`)·`TryFromData`(`:164-165`)·`IsLaunchReady`(`:166-170`) 검사 **이전**에 서명 검사를 통과하지 못한 모든 `TrackData` 의 `AuthorVerified = false`, `VerifiedHash = ""` 를 메모리에서 지운다. 그래야 정상 행 격하뿐 아니라 **파일명 불일치·검증 실패로 `Broken` 이 된 잠긴 행을 인게임 제작기(`InGameTrackMaker.cs:201-210,522-523`)로 열어 재저장해도 위조된 검증 표시가 서명 세탁되지 않는다**(1-4 세탁 경로). `TrackHash` 는 검증 필드를 보지 않으므로 기록 키(`Definition.name`)는 바뀌지 않는다.
+  4. 판정과 로그 (P2 (b), 정상 행 기준):
 
      | 상태 | 검증 표시 | 로그 |
      |---|---|---|
@@ -156,9 +161,8 @@
      | `.sig` 없음 + 파일이 검증을 주장하지 않음(`authorVerified == false`) | 미검증 | 없음 — 손으로 쓴 JSON·미검증 내보내기와 같은 정상 상태 |
      | `.sig` 없음 + 검증 주장 | **미검증으로 격하** | `LogError` ("…has no signature; raced as unverified until the maker saves it again.") — 1단계 S3 옛 기록과 같은 성격 |
      | `.sig` 있음 + 불일치·크기 오류·읽기 실패 | **미검증으로 격하** | `LogError` (사유 포함) |
-  4. 격하할 때는 돌려주는 `Entry.Data` 의 `AuthorVerified = false`, `VerifiedHash = ""` 로 **메모리에서도 지운다**. 그래야 인게임 제작기 `LoadById` (`InGameTrackMaker.cs:210`) → `Save` 가 위조된 검증 표시에 서명을 붙이지 못한다(1-4 세탁 경로). `TrackHash` 는 검증 필드를 보지 않으므로 기록 키(`Definition.name`)는 바뀌지 않는다.
-  5. 행은 잠그지 않는다(`Problem` 빈 문자열). 잠긴 행 사유(`Broken`, `:183-187`)는 지금 그대로 읽기·검증·`IsLaunchReady` 실패에만 쓴다.
-- **쓰기 (`Save`, `:77-101`)**: JSON 을 지금처럼 임시 파일 → 교체로 쓴 뒤, **쓴 바이트**로 서명을 계산해 `.sig` 도 임시 파일 → 교체로 쓴다. 둘 사이에서 실패하면 JSON 은 새것·`.sig` 는 옛것이 되어 다음 `List` 가 "불일치 → 미검증 + LogError" 로 시끄럽게 알린다(검증 표시가 몰래 남지 않는 쪽으로 실패). `.sig` 쓰기 예외는 지금 `Save` 와 같이 호출자에게 던진다(에디터 `ED/CircuitMakerWindow.cs:688-694`, 인게임 `InGameTrackMaker.cs:193-198` 이 이미 `IOException`·`UnauthorizedAccessException` 을 받아 표시한다).
+  5. 정상 행은 잠그지 않는다(`Problem` 빈 문자열). 잠긴 행 사유(`Broken`, `:183-187`)는 지금 그대로 읽기·검증·`IsLaunchReady` 실패에만 쓰되, 그 `Broken` 의 `Data` 도 3번에 따라 서명 미통과 시 검증 필드가 지워진 상태다.
+- **쓰기 (`Save`, `:77-101`)**: JSON 을 **한 번 직렬화한 동일 메모리 `byte[]`** 로 임시 파일 쓰기(→ 교체)와 HMAC 계산(→ `.sig` 임시 파일 쓰기 → 교체)을 모두 수행한다(교체된 경로를 다시 읽지 않아 저장 대상과 서명 대상이 어긋날 수 없다). 두 교체 사이에서 실패하면 JSON 은 새것·`.sig` 는 옛것이 되어 다음 `List` 가 "불일치 → 미검증 + LogError" 로 시끄럽게 알린다(검증 표시가 몰래 남지 않는 쪽으로 실패). `.sig` 쓰기 예외는 지금 `Save` 와 같이 호출자에게 던진다(에디터 `ED/CircuitMakerWindow.cs:688-694`, 인게임 `InGameTrackMaker.cs:193-198` 이 이미 `IOException`·`UnauthorizedAccessException` 을 받아 표시한다).
 - **삭제**: `Delete(id)` (`:103-107`)·`DeleteFile(fileName)` (`:111-126`)는 짝 `.sig` 도 지운다(같은 폴더 경계 검사 안에서). `.sig` 만 남은 고아 파일은 `List` 가 보지 않는다.
 - **제작기 경로**:
   - 에디터 1단계 `ExportToGame` (`ED/CircuitMakerWindow.cs:686`)·인게임 2-B `SaveCurrent` (`InGameTrackMaker.cs:185`)는 코드 변경 없이 `Save` 를 통해 서명된다.
@@ -201,10 +205,12 @@
 ### 3-3. 테스트 범위 (`docs/RULES/VERIFICATION.md` §4-4)
 
 - **EditMode**: 전체(고정 출력, 약 4.5 s — `docs/HANDOFF.md:48`). 새 테스트:
-  - `E/CustomTrackFilesTests.cs`: 저장하면 `.sig` 생김·목록 검증 유지 / JSON 1바이트 변조 → 미검증 + `LogError` + `Data.AuthorVerified == false` / `.sig` 삭제·크기 오류·다른 파일 `.sig` 복사 / 검증 주장 없는 무서명 → 로그 없이 미검증 / `Delete`·`DeleteFile` 이 `.sig` 도 지움 / 격하된 항목을 다시 `Save` 해도 검증되지 않음(세탁 차단) / BOM 붙은 파일.
-  - `E/BestRecordsTests.cs`: 2-2 경계 사례 표 전부(합성 `TrackData` → `TrackDefinition.FromData` 로 만든 정의 — `R/Track/TrackDefinition.cs:332-356`), 내장 FINGER·SUMMIT 에서 새 하한 ≤ 옛 공식.
+  - `E/CustomTrackFilesTests.cs`: 저장하면 `.sig` 생김·목록 검증 유지 / JSON 1바이트 변조 → 미검증 + `LogError` + `Data.AuthorVerified == false` / `.sig` 삭제·33바이트 초과·크기 오류·다른 파일 `.sig` 복사 / 검증 주장 없는 무서명 → 로그 없이 미검증 / `Delete`·`DeleteFile` 이 `.sig` 도 지움 / 격하된 정상 항목 및 **파일명 불일치·검증 실패로 잠긴(`Broken`) 미서명 항목**의 `Data.AuthorVerified == false` 확인 및 재저장 세탁 차단 / JSON 크기 상한 초과 거부 / BOM 붙은 파일.
+  - `E/BestRecordsTests.cs`: 2-2 표의 **유효 정의 통합 테스트**(직선/원호 안쪽 경계·돌아감·연속·겹침·중첩·중복·대량 중복 2,000개·내장 FINGER·SUMMIT 단조성)와 **산식 순수 헬퍼 단위 테스트**(`Radius − HalfWidth ≤ 0`·`maxSave ≥ mainInnerLap`·비유한값 예외)를 분리해 모두 단언.
   - 2-4 판정·문구 함수 (P4-1 (a)).
-- **PlayMode**: `tools/select-tests.ps1 -Range dev...HEAD` 출력이 하한이다. 예상 규칙: `CustomTrackFiles.cs` `:116`(로비 `Lobby_`·`Title_`), `BestRecords.cs` `:117`(`ChainRushFlowTests`·`ChainRushProfileTests`), `RaceAssembler.cs` `:107`, `ChainRushHud.cs` `:123`.
+- **PlayMode**: `tools/select-tests.ps1 -Range dev...HEAD` 출력이 하한이며, `VERIFICATION.md` §4-4 (`:102`) 영향 평가에 따라 선택기가 빠뜨리는 테스트를 명시적으로 더한다.
+  - 예상 선택기 규칙: `CustomTrackFiles.cs` `:116`(로비 `Lobby_`·`Title_`), `BestRecords.cs` `:117`(`ChainRushFlowTests`·`ChainRushProfileTests`), `RaceAssembler.cs` `:107`, `ChainRushHud.cs` `:123`.
+  - **영향 평가 필수 추가**: **`TrackMakerPlayTests`** (`T/TrackMakerPlayTests.cs:102-118` 이 `SaveCurrent`·`LoadById`·덮어쓰기를 직접 검사하며, `select-tests.ps1:116` 규칙에 빠져 있음 — 잠긴 미서명 초안을 열어 재저장해도 봇전이 열리지 않는 회귀 포함) + 최소 반지름(`20 m`)·넓은 반폭(`15 m`)·지름길 조합 트랙 주행 하한 미거부 검증.
   - **Lap 제외 근거**: `RaceAssembler.cs` 변경은 `KeepFinish` 판정 추출과 `LastFinishKeptGhost` 뿐이고 트랙·속도·프로필 전달과 주행 시뮬은 바뀌지 않는다(1단계와 같은 판단, `docs/DECISIONS.md:28`). `Race_FinishFromTheLobby_KeepsTheBestAndItsGhost_AndRunAgainRacesIt` (`T/ChainRushFlowTests.cs:1168`)·`Race_FinishWithoutKeepRecord_…` (`:1295`)는 완주 저장 계약 테스트라 이름으로 포함한다.
   - 서킷 지문은 선택기가 고르면 돌린다(`0x1E5504DE6FBF58B6` 불변 기대).
   - `[Explicit]` (`ChainRushProbeTests`·`CustomTrackLapTests`·`BotLapBench`)는 컴파일만.
@@ -212,8 +218,7 @@
 
 ### 3-4. `tools/select-tests.ps1` 갱신 필요 여부
 
-- **필요 없음(권고안 기준)**. 새 런타임 파일을 만들지 않고 바뀌는 파일이 모두 기존 규칙(`:107,116,117,123`)에 걸린다. `CustomTrackFiles.cs` 규칙(`:114-116`)의 근거("로비가 읽고 제작기 내보내기가 쓴다, 시뮬은 읽지 않는다")도 그대로다.
-- 단 `BestRecords.cs` 가 `:117` 의 `Flow/` 포괄 규칙에 걸려 `ChainRushFlowTests` 전체가 고르므로 범위가 넓다. 좁히려면 별도 합의(Tier 1 ⑤ 가 되므로 이번에는 하지 않는다).
+- **권고안 기준 수정 안 함 — 대신 3-3절에 `TrackMakerPlayTests` 를 영향 평가 필수 추가로 고정**. `CustomTrackFiles.cs` 규칙(`:116`)에 `TrackMakerPlayTests` 를 넣거나 `BestRecords.cs` 규칙을 좁히려면 `Assets/` 변경과 함께 `tools/select-tests.ps1` 을 고치게 되어 `CROSS-REVIEW.md:36` **Tier 1 ⑤** 가 된다(이번 브랜치에서는 선택기를 고치지 않고, 별도 합의 시 `select-tests.ps1` 단독 브랜치로 보강).
 
 ---
 
@@ -225,19 +230,21 @@
              KeepFinish 하한 미달 분기와 결과 문구를 자동 테스트로 덮는다.
 
 건드릴 것:
-  R/Flow/CustomTrackFiles.cs:77-126,148-173
-    — Save 가 .json.sig 도 원자적으로 씀(도메인 "PH.CustomTrack.v1", payload = 파일명 + JSON 원본 바이트),
-      Read 가 바이트 한 번 읽기 → 서명 검사 → 디코드·ParseJson, 서명 없음/불일치는 미검증 격하
-      (+ Data 의 검증 필드 메모리에서 지움, 검증 주장이 있을 때만 LogError), Delete/DeleteFile 이 .sig 도 지움
+  R/Flow/CustomTrackFiles.cs:77-126,148-187
+    — Save 가 동일 메모리 byte[] 로 JSON 원자 쓰기와 .json.sig 계산·원자 쓰기를 모두 수행(도메인 "PH.CustomTrack.v1",
+      payload = 파일명 + JSON 원본 바이트), Read 가 JSON(크기 상한)과 .sig(최대 33 B)를 각각 단일 FileStream 으로 읽어
+      파싱 직후 Broken 포함 모든 반환 경로에서 서명 미통과 Data 의 검증 필드를 메모리에서 지움(정상 행 검증 주장 시 LogError),
+      Delete/DeleteFile 이 .sig 도 지움
   R/Flow/BestRecords.cs:46-58
-    — MinPlausibleTicks 에 지름길 최단 랩 거리(겹치지 않는 지름길 최대 절약) 반영, 비유한값 예외
+    — MinPlausibleTicks 에 본선 원호 안쪽 경계 + 겹치지 않는 지름길 O(n log n) 최대 절약 반영, 산식 순수 헬퍼 분리·비유한값 예외
   R/Flow/RaceAssembler.cs:100-106,566-603
     — KeepFinish 분기 판정을 public static 순수 함수로 추출(동작·로그 불변),
       LastFinishKeptGhost 속성 추가(미반영 7번)
   R/ChainRushHud.cs:1339-1345
     — 문구 선택을 public static FinishMessageFor(...) 로 추출, 고스트 없이 저장한 새 기록 문구 수정(미반영 7번)
-  E/CustomTrackFilesTests.cs — 새 테스트 메서드만 추가 (3-3절 목록)
-  E/BestRecordsTests.cs     — 새 테스트 메서드만 추가 (2-2절 경계 사례, 내장 FINGER·SUMMIT 하한 단조성)
+  E/CustomTrackFilesTests.cs — 새 테스트 메서드만 추가 (3-3절 목록, Broken 재저장 세탁·크기 상한 포함)
+  E/BestRecordsTests.cs     — 새 테스트 메서드만 추가 (2-2절 유효 정의 통합 + 산식 순수 헬퍼 단위·대량 중복 2,000개)
+  T/TrackMakerPlayTests.cs  — 새 테스트 메서드만 추가 (잠긴 미서명 초안 열기→재저장 시 봇전 미허용 회귀)
 
 새로 만들 것 (§1-1 세 줄):
   1) 목적: KeepFinish 판정과 결과 화면 문구 함수를 EditMode 에서 검사하기 위해
@@ -248,7 +255,8 @@
 검증 방법 (§4-3, §4-4):
   컴파일: AssetDatabase.Refresh → Editor.log Tundra build success + Console Error 0 원문
   EditMode: 전체 실행 (새 CustomTrackFiles·BestRecords·FinishKeep 테스트 포함)
-  PlayMode: tools/select-tests.ps1 -Range dev...HEAD 출력 기준(하한), Lap 은 3-3절 근거로 제외,
+  PlayMode: tools/select-tests.ps1 -Range dev...HEAD 출력 기준(하한) + 영향 평가 필수 추가(TrackMakerPlayTests,
+            최소 반지름·넓은 반폭·지름길 조합 주행 하한 미거부 검증), Lap 은 3-3절 근거로 제외,
             Race_FinishFromTheLobby_KeepsTheBestAndItsGhost_AndRunAgainRacesIt·
             Race_FinishWithoutKeepRecord_IsComparedButKeepsNoBestOrGhost 는 이름으로 포함, 지문은 고르면 실행
   실행 기록: 매 실행 tools/test-runs.ps1 -Record
