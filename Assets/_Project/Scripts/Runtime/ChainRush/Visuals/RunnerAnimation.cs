@@ -8,7 +8,8 @@ namespace ProtoHarness.ChainRush.Visuals
     // Presentation only: picks the runner's pose from the sim's state each frame and hands it to the Animator
     // (Art/Animations/Runner.controller, whose clips come from the runner FBX). The sim never reads this.
     // The footstep and landing sounds are still timed here, from the gait phase. A pose is chosen, never blended by
-    // hand: the controller's transitions blend.
+    // hand: the controller's transitions blend. Runs in Update at order 120 (after ChainRushGame.Update and before
+    // Unity's internal animation update) so GrappleController.LateUpdate reads the same frame's animated ChainOrigin.
     [DefaultExecutionOrder(120)]
     public sealed class RunnerAnimation : MonoBehaviour
     {
@@ -112,7 +113,7 @@ namespace ProtoHarness.ChainRush.Visuals
             seenContact = sequence;
         }
 
-        private void LateUpdate()
+        private void Update()
         {
             if (game.IsPaused)
             {

@@ -10,6 +10,30 @@
 
 ---
 
+## 2026-12-21 · 러너 캐릭터 Unity 반영 후속 Phase A — Animator `Update` 순서 · 바이저 `Complex Lit` · 실측 진단 4건 (`feature/runner-followup-phase-a`)
+
+- **결정** (요청서 `docs/PROPOSAL_RUNNER_FOLLOWUP.md` `N1(a)·N2(a)·N3(a Phase B 분리)·N4(a)`, 사용자 2026-12-21 3자 병렬 묶음 "ㄱㄱ"):
+  - **N1 (`Visuals/RunnerAnimation.cs`)**: `LateUpdate()` 를 `Update()` 로 이동(`[DefaultExecutionOrder(120)]` 유지). `ChainRushGame.Update`(order 0) 뒤·Unity 내부 애니메이션 평가 전에 `Animator` 파라미터(`State`·`Speed`)를 써서 `GrappleController.LateUpdate`(order 150)가 같은 프레임의 전이 상태를 읽게 했다.
+  - **N2 (`Art/Materials/M_RunnerVisor.mat`, `M_RunnerVisor_Omega.mat`)**: Unity 에디터에서 URP `Lit` → `Universal Render Pipeline/Complex Lit` 전환, `_ClearCoat=1`, `_ClearCoatMask=0.8`, `_ClearCoatSmoothness=0.88`, `m_ValidKeywords: [_CLEARCOAT]` 직렬화 저장. 기존 `_BaseColor`·`_Metallic(0.35)`·`_Smoothness(0.88)` 유지. 로비·레이스(`TrackLook_PalmCoast`) 전후 비교 렌더로 선명한 클리어코트 스페큘러·프레넬 반사와 색 유지 확인.
+  - **실측 진단 4건 결과**:
+    1. **Animator → 줄 지연(N1)**: `Animator.updateMode = Normal`. 수정 전(`LateUpdate`) 기준선 테스트 실패(`paramState=5` 인데 `inTransition=False, curPoleSwing=False, nextPoleSwing=False`) → `Update()` 이동 뒤 같은 프레임 `inTransition=True, nextPoleSwing=True, ropeMatchesCO=True` 통과(0.05 s 뒤 `ChainOrigin` 이동 > 0.05 m 및 `rope` 일치 단언 통과).
+    2. **보간 접지 · 발 미끄럼 (32분할 실측, Alpha)**: `Runner_Idle`·`Runner_PoleSwing`·`Runner_PoleSwingEdge` `minY = [0.0000, 0.0000]`, `Runner_Land` `[-0.0060 (p=0.500), 0.0000]`, `Runner_Run` `[-0.0303 (p=0.375), +0.0250]`, `Runner_Boost` `[-0.0301 (p=0.344), +0.0250]`(중간 보간 프레임 최대 약 3.0 cm 침하). 발 미끄럼: `Runner_Run` `Foot_L/R` Z 폭 `0.536 m`, 지지기 후퇴 `0.407~0.408 m`(10/32) 대 노면 이동 `1.190 m`(주기당 `3.808 m`) → **2.92배**, `Runner_Boost` 지지기 후퇴 `0.456 m` → **2.61배**.
+    3. **OMEGA 우측 어깨 관통**: `Idle 0초`(로비 `RunnerPreview.Stand` 고정 포즈)와 `Run p=0.25` 에서는 관통 없음. **`PoleSwing p=0.25` 와 `GrappleHang p=0.00` 에서 `UpperArm_R` 에 가중된 우측 어깨 패드가 흉부·겨드랑이를 관통**(`PoleSwing` 에서 분홍 끝단이 가슴 흰 판을 뚫고 돌출) — Phase B Blender 스키닝 수정 대상으로 특정.
+    4. **`PoleSwing` vs `PoleSwingEdge` (State 8, N4)**: 두 클립 차이는 `Foot_L` 20.0° 에지 기울기와 전체 본 `+0.016 m` 상승뿐(`minY=0.0000` 동일). 둘 다 오른손(`+X`, `ChainOrigin X=0.558`) 포즈이며 왼쪽 봉 미러 클립 없음 → Phase B 판단 자료 확보.
+  - **테스트 (`Tests/PlayMode/ChainRushPresentationTests.cs`)**: 신규 2건 추가(`Animation_PoleSwingTransition_BeginsInAnimatorOnTheSameFrameAsChainAttach`, `Animation_GroundedClips_KeepSolesNearRoadAcrossInterpolation`, 기존 단언 변경 없음).
+- **검증** (Unity `6000.3.25f1`, 모두 `tools/test-runs.ps1 -Record`, Console Error 0 — `Audio_UnusableSwingRecording` 예상 `LogAssert` 6건 제외):
+  - N1 수정 전 기준선: PlayMode `1건 Failed` (`04:09:49Z`, `inTransition=False` 1프레임 지연 실증).
+  - 수정 후 EditMode 전체: `testcasecount="651" result="Passed" passed="651" failed="0" skipped="0"` (`04:13:19Z`).
+  - 수정 후 PlayMode 영향 범위(`tools/select-tests.ps1` 9개 `groupNames`, `!Device !NetEndReplay !^Lap$`, 맵 구조·주행 불변으로 Lap 제외): `testcasecount="35" result="Passed" passed="35" failed="0" skipped="0"` (`04:14:24Z`, 서킷 지문 `0x1E5504DE6FBF58B6` 1700틱 불변).
+  - Codex 리뷰 반영 뒤 신규 2건 재실행: `testcasecount="2" result="Passed" passed="2" failed="0" skipped="0"` (`04:22:36Z`).
+- **리뷰 (Tier 3, `구현: antigravity`)**:
+  - Codex `adversarial-review --wait --scope working-tree` (체크리스트 초점 포함): `needs-attention` — `[high]` N1 테스트에 `rope` 활성화·`ChainOrigin` 일치 및 블렌드 중 `ChainOrigin` 이동 단언 보강, `[medium]` 접지 테스트 16→32분할(Boost `p=0.34375`·Run 반프레임·비루프 끝 포함). **2건 모두 반영 후 2/2 통과** (`RunnerAnimation.Update` 이동과 머티리얼 직렬화 회귀 없음 확인; 반영분 재리뷰 안 함).
+- **병행 작업 (같은 3자 병렬 묶음)**:
+  - Codex 읽기 전용 사전 진단(`1e99045`): ① `Deleting invalid font reference.` 10건 정적 전수 조사(프로젝트 자체 정적 `Font`/`GUIStyle` 캐시 없음, 5개 런타임 뷰의 동적 `Font` 파괴 시점 잔존 스타일 및 `TrackTourWindow` 후보, 5단계 무수정 재현 순서) ② `com.unity.ai.assistant` `Auth.cs:72` 원본 확인(`LogType.Warning`, `"Token refresh timed out after 30 seconds."`) 및 `TestLogs.cs` 설계(`LogScope` 가 `Queue` 순차 대조이므로 두 경고의 카운트와 발생 순서 목록을 함께 보존해야 함, Tier 1 ⑤ 검증 6항목).
+  - Claude Orca 서브(`docs/harness-init-scene-rule`, `Opus 5.5 medium`): `aa04f4b` 커밋 완료 → Codex 독립 검토 `[high]` 1건(`CreateBootstrapSceneTask.cs:67` 전역 `SaveAssets()` 범위 제한) 반영 진행.
+- **남은 것 / 확인 못 함**: 플레이어 빌드 `Complex Lit` `_CLEARCOAT` 셰이더 배리언트 유지 확인(`PROPOSAL_PERF_PROFILE.md` Phase B 또는 마일스톤 빌드 완료 조건으로 이관), 사용자 실제 플레이/로비 화면 확인, Phase B(열린 얼굴 로비 UI `N3`, Blender OMEGA 어깨 패드 스키닝·발 미끄럼·왼쪽 봉 미러 클립 `N4` 별도 합의).
+- **구현·검토**: `구현: antigravity`, `검토: codex`.
+
 ## 2026-12-21 · 보안 2단계 — 커스텀 트랙 JSON HMAC 서명 · 지름길 반영 최소 완주 틱 · 완주 판정/문구 테스트 (`feature/security-custom-tracks-phase2`)
 
 - **결정** (요청서 `docs/PROPOSAL_SECURITY_2.md` `P1(a)·P2(b)·P3(a)·P4-1(a)·P4-2` 권고, 사용자 2026-12-21 "권고대로 진행" + 기존 테스트 단언 2줄 갱신/Tier 1 ⑤ 승격 "진행해"):
