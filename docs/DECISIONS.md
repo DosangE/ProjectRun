@@ -10,6 +10,26 @@
 
 ---
 
+## 2026-12-21 · 테스트 범위 4차 Phase A — `select-tests.ps1` 파일 간 헬퍼 참조·삭제 생략 보강·매핑 드리프트(D1~D4) (`fix/select-tests-cross-file`)
+
+- **결정** (요청서 `docs/PROPOSAL_SELECT_TESTS_HELPER.md` Phase A `H3(a)·H4(a)·H5(a)`, 사용자 2026-12-21 D4=(c)·`VERIFICATION.md:105`·`ChainRushTests` 제외 승인 + Codex `[medium]` 반영·병합 "진행하라"):
+  - **H3 파일 간 참조 (`tools/select-tests.ps1` `Get-Members`·`Test-FileExposed`·`Get-CrossFileReferences`)**: 테스트 파일에서 테스트 메서드 밖이 바뀌어 클래스 전체를 고를 때, 옛·새 어느 판에든 비-테스트 비-`private` 멤버(중첩 타입 포함)나 `Get-Members` 미해석 8칸 줄이 있으면 다른 PlayMode 파일 중 `<Class>.` 또는 `using <Alias> = ...<Class>;`(Codex `[medium]` 반영)가 나오는 클래스를 전체로 더한다. `$explicitOnly`·`$allOnly` 클래스는 고르지 않고 `참고:` 줄만 낸다. `(global )using static` 이 있으면 경고 + 전체.
+  - **삭제 생략 보강 (`tools/select-tests.ps1` `Test-DeletedMembersGone`, `docs/RULES/VERIFICATION.md:105`)**: 멤버 통째 삭제 hunk 를 생략하는 조건을 좁혀, 지운 멤버가 테스트 메서드이거나 `private` 이고 이름이 해석되며 새 파일 어디에도 그 이름이 다시 나오지 않을 때만 생략한다(남은 오버로드 `H(float)` 로 넘어가는 호출 `H(3)` 거짓 음성 방지). 하네스 파일 `VERIFICATION.md:105` 문구도 함께 갱신(사용자 승인).
+  - **매핑 드리프트 보강 (D1~D3, `tools/select-tests.ps1:61,111,121`)**: `CustomTrackFiles.cs`·`RaceAssembler`/`RaceSetup`/`SpeedScale` 공용 규칙에 `TrackMakerPlayTests.Maker_` 추가, `ShortcutSign.fbx` 에 `ChainRushRaceFieldTests.Race_AnOpponentWhoseWorldFailsToAssemble_StopsTheRaceAndUnloadsTheCopies(\(|$)` (`Fingerprint = $false`) 추가.
+  - **참조 드리프트 경고 (D4, `tools/select-tests.ps1` `Get-ReferenceDrift`)**: 바뀐 `Assets/` 파일 이름이 PlayMode 테스트(헬퍼 4개·`$explicitOnly`·`$allOnly` `ChainRushTests` 제외)에 나오는데 **그 경로의 규칙**이 고르지 않았으면 경고만 낸다(전체로 떨어뜨리지 않음). 40개 병합 실측에서 원형 86줄(최대 22줄/병합)이 나와 **경로당 경고 1줄 요약(옵션 c)** 으로 정해 24줄(최대 5줄/병합)로 줄였다. 단일 ref `-Range`(예: `-Range dev`)에서 `Get-PlayFiles` 가 예외 없이 작업 트리를 읽도록 보강.
+- **이유**: `RaceBotTests`·`ChainRushFlowTests` 의 `internal` 헬퍼 변경과 멤버 통째 삭제 뒤 오버로드 재바인딩은 지금 있는 거짓 음성이었다. D4 는 옵션 (b)(테스트 메서드 안만 경고)를 택하면 `ShortcutSign.fbx` 가 테스트 밖 `const`(`ChainRushRaceFieldTests.cs:32`)라 Phase A 에서 D3 를 놓치므로 옵션 (c)(경로당 1줄 요약)로 탐지를 유지하면서 출력만 줄였다.
+- **검토했으나 버린 대안**: D4 옵션 (a) 원형 유지(40개 병합 86줄·최대 22줄로 과다), 옵션 (b) 테스트 메서드 안만 경고(Phase A 에서 D3 `ShortcutSign.fbx` 미탐지).
+- **검증** (`Assets/` 무변경 — 비-Unity 도구·문서 검증, `BRANCHING.md` §9-2):
+  - `tools/select-tests.ps1` UTF-8 BOM(`EF BB BF`) 유지, 기본 실행·`-Range dev...HEAD`·`-Range dev` 모두 exit 0.
+  - 임시 저장소 E2E(Claude 1차): 사례 ①~⑩(⑥·⑨·⑩ 거짓 음성 → 클래스 전체), 가짜 변경 범위 5건, D4 회귀 2건(D1·D3 전 경고 발생→후 소멸) 전부 기대 일치.
+  - D4 옵션 (c) 반영 뒤 재검증(Antigravity): `ShortcutSign.fbx` + `ArmoredRunner.prefab` D3/D4 전후 회귀 통과, `dev` 최근 병합 40개 비교(`%TEMP%\st-reg-c\` vs 수정 전 `%TEMP%\st-reg\*.before.txt`) **40/40 exit 0, `lost=0, gained=9`**(H3 7건: `0212b6f` +2·`f9a211d` +4·`2e987f8` +1, D1·D2 2건: `15d2d01` +1·`7e11985` +1), D4 경고 **86줄→24줄(최대 22→5줄, `0212b6f`)**.
+  - Codex `[medium]` 반영 뒤 임시 저장소 회귀: `using Bot = ProtoHarness.Tests.PlayMode.RaceBotTests;` 단독 호출자(`ChainRushCurveTests`) 전체 선택 확인(`using Debug = UnityEngine.Debug;` 오탐 없음), `global using static` 경고 + 전체 확인.
+  - 문서 검증: `git diff --name-only dev...HEAD` 4개 파일(`Assets/`·`Packages/`·`ProjectSettings/` 0건), `VERIFICATION.md:105` 참조(`docs/PROPOSAL_SELECT_TESTS_HELPER.md 2-1 4`) 유효.
+- **리뷰 (`구현: claude, antigravity`, `검토: codex`)**:
+  - Codex `adversarial-review --wait --base dev` (대상 `3eede4f`, Tier 표 대상 아님 + 하네스 파일 사용자 승인): `needs-attention` — `[medium]` 1건(`Get-CrossFileReferences` 가 C# `using` 타입 별칭을 놓침). `Get-CrossFileReferences` 에 `using <Alias> = ...<Class>;`·`global using static` 패턴 추가 및 회귀 테스트로 반영(반영분 재리뷰 안 함).
+- **남은 것 / 확인 못 함**: Phase B(`H1+H2` 헬퍼 단일 전이 추적·D4 `const`/헬퍼 1단 추적·`VERIFICATION.md:105` 단일 전이 예외 문구, 별도 §3-2 합의). 새로 관측된 주석 참조 2건(`ChainRushDriftTests` 가 주석에서 `ChainRushSteeringTests.`·`ChainRushTests.` 언급 → H2(a) 보수 과잉, 거짓 음성 없음). D4 가 40개 병합에서 드러낸 기존 표 누락 후보(`ChainRushHud`·`RaceField`·`TrackDefinition`·`RunnerAnimation`·`CircuitRace`·`Flow/` 의 `RaceLaunch`·`BestRecords`·`GhostFiles`) 정리는 별도 합의. Codex 반영 커밋 재리뷰 안 함(선택).
+- **구현·검토**: `구현: claude, antigravity`, `검토: codex`.
+
 ## 2026-12-21 · TestLogs — AI 패키지 `Token refresh timed out` 경고를 TearDown 예외에 추가, 발생 순서 보존 (`fix/testlogs-token-refresh`) · 옛 참조 정리 (`docs/old-refs-cleanup`)
 
 - **결정** (사용자 2026-12-21 "푸시하고 병합 작업 진행하라" → "codex와 antigravity 활용해서 적절히 보내" → 테스트 2건 범위 확장 "반영하라"):

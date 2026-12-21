@@ -664,17 +664,20 @@ function Get-PlayFiles {
     return $map
 }
 
-# Other PlayMode files that name <Class>. (strings and comments included, docs/PROPOSAL_SELECT_TESTS_HELPER.md H2 (a)),
-# and the files with any `using static`, which could call the class's members without the class name (H3 (a)).
+# Other PlayMode files that name <Class>. or alias <Class> via `using Alias = ...<Class>;` (strings and comments
+# included, docs/PROPOSAL_SELECT_TESTS_HELPER.md H2 (a); alias detection from Codex review 2026-12-21), and the
+# files with any `using static`, which could call the class's members without the class name (H3 (a)).
 function Get-CrossFileReferences([string]$own) {
     $files = Get-PlayFiles
-    $pattern = '\b' + [regex]::Escape($own) + '\s*\.'
+    $escaped = [regex]::Escape($own)
+    $pattern = '\b' + $escaped + '\s*\.'
+    $aliasPattern = '(?m)^\s*(?:global\s+)?using\s+\w+\s*=\s*(?:[\w.]+\.)?' + $escaped + '\s*;'
     $refs = New-Object System.Collections.Generic.List[string]
     $usingStatic = New-Object System.Collections.Generic.List[string]
     foreach ($k in @($files.Keys | Sort-Object)) {
         $text = $files[$k] -join "`n"
-        if ($text -match '(?m)^\s*using\s+static\b') { $usingStatic.Add($k) }
-        if ($k -ne $own -and $text -match $pattern) { $refs.Add($k) }
+        if ($text -match '(?m)^\s*(?:global\s+)?using\s+static\b') { $usingStatic.Add($k) }
+        if ($k -ne $own -and ($text -match $pattern -or $text -match $aliasPattern)) { $refs.Add($k) }
     }
     return @{ Refs = @($refs); UsingStatic = @($usingStatic) }
 }
