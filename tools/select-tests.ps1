@@ -57,7 +57,8 @@ $rules = @(
     @{ Pattern = '^Assets/_Project/(Art/(Models/Runner\w*\.(fbx|prefab|asset)|Animations/Runner\.controller|Materials/M_Runner\w*\.mat|Textures/T_Runner\w*\.png)|Prefabs/ArmoredRunner\.prefab)$'; Classes = @('ChainRushPresentationTests'); Tests = @('ChainRushProfileTests.Profiles_TheFiveRunners_EachHaveALookThatFitsTheRunnerModel', 'ChainRushFlowTests.Race_FromTheLobby_WearsTheChosenRunnersLook', 'ChainRushFlowTests.Lobby_RunnerPage_', 'ChainRushFlowTests.Race_TheBestsGhost_', 'ChainRushRaceFieldTests.Race_WithThreeOpponents_LoadsAnIsolatedWorldForEach_ShowingOnlyItsRunner', 'ChainRushContactTests.Contact_BumpSequence_'); Why = '러너 모델·Animator·겉모습·초상 (표현, 콜라이더 없음)' }
     @{ Pattern = '^Assets/_Project/(Art/(Materials/|Textures/|Models/(\w+Exterior_|StadiumSports_))|Prefabs/.*Exterior\.prefab$|Scenes/ChainRushTrack)';Classes = @(); Fingerprint = $false; Why = '장식·머티리얼 (빌더 침범 검사·해당 구조/표현 테스트는 영향 평가로 더한다)' }
     # Revisit when a prefab or builder starts using this model (docs/DECISIONS.md 2026-11-09 "Blender 시험 제작").
-    @{ Pattern = '^Assets/_Project/Art/Models/ShortcutSign\.fbx(\.meta)?$'; Classes = @(); Fingerprint = $false; Why = '지름길 표지판 FBX (아직 참조하는 코드·씬·프리팹 없음)' }
+    # ChainRushRaceFieldTests loads it as a look without the runner hierarchy (WrongLookPath, since 68ded91 MP1).
+    @{ Pattern = '^Assets/_Project/Art/Models/ShortcutSign\.fbx(\.meta)?$'; Tests = @('ChainRushRaceFieldTests.Race_AnOpponentWhoseWorldFailsToAssemble_StopsTheRaceAndUnloadsTheCopies(\(|$)'); Fingerprint = $false; Why = '지름길 표지판 FBX (러너 계층이 없는 잘못된 룩으로 RaceField 테스트 1건이 읽는다, 트랙 배치 없음)' }
     # Decoration kit FBX read only by the exterior builders (docs/ART_REQUEST_PROPS.md).
     @{ Pattern = '^Assets/_Project/Art/Models/(CabinKit|CityTowerKit|CoastKit|RoadsideKit|RoadsideNatureKit|RockKit|SkylineTowerKit|StadiumKit|TownHouseKit|TreeKit)\.fbx(\.meta)?$'; Classes = @(); Fingerprint = $false; Why = '장식 킷 FBX (장식 빌더만 읽는다, 시뮬 참조 없음)' }
     @{ Pattern = '^' + $scripts + 'Editor/ChainRush/(.*EnvironmentBuilder|CityTowerAssembly|ExteriorAssets|ExteriorKit|RoadCorridor|TownHouseAssembly)\.cs$'; Classes = @(); Fingerprint = $false; Why = '장식 빌더 (침범 검사와 구조 테스트로 확인)' }
@@ -104,7 +105,10 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Race/';                          Classes = @('ChainRushCircuitTests', 'ChainRushWorldTests', 'ChainRushControllerCostTests', 'ChainRushReplayTests', 'ChainRushRollbackTests', 'ChainRushFlowTests', 'ChainRushRaceFieldTests', 'ChainRushBotRaceTests', 'ChainRushContactTests', 'ChainRushDraftTests') + $net; Why = '서킷 레이스·격리 월드·상대 월드를 같은 틱으로, 봇전 접촉·출발 격자 (RaceAssembler 가 정의를 바꿔 끼운다)' }
     @{ Pattern = '^' + $runtime + 'Tutorial(/|$)'; Classes = @('ChainRushTutorialTests'); Fingerprint = $false; Why = '튜토리얼 스테이지·진행 판정 (레이스 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/(GameSettings|ScreenOptions)\.cs$'; Classes = @('ChainRushPresentationTests'); Tests = @('ChainRushFlowTests.Lobby_'); Fingerprint = $false; Why = '설정 값 (로비 설정 페이지가 바꾸고 레이스에서는 ChainRushAudio·FollowCamera 가 읽는다. 시뮬은 읽지 않는다)' }
-    @{ Pattern = '^' + $runtime + 'Flow/(RaceAssembler|RaceSetup|SpeedScale)\.cs$'; Classes = @('ChainRushFlowTests', 'ChainRushProfileTests', 'ChainRushRaceFieldTests', 'ChainRushBotRaceTests'); LapTracks = @('*'); Why = '트랙 정의·속도·프로필을 러너에 전달, 상대 월드 조립 (표현만 바뀌면 영향 평가로 Lap 제외)' }
+    # The in-game maker goes through all three: RaceAssembler enters the maker (TryTakeEditorEntry → EnterTrackMaker)
+    # and returns from a test drive, the test drive builds a RaceSetup (TrackEditorSession) and every race, test drive
+    # included, gets SpeedScale.Of. TrackMakerPlayTests has only Maker_ tests; one rule keeps one list (2026-12-21).
+    @{ Pattern = '^' + $runtime + 'Flow/(RaceAssembler|RaceSetup|SpeedScale)\.cs$'; Classes = @('ChainRushFlowTests', 'ChainRushProfileTests', 'ChainRushRaceFieldTests', 'ChainRushBotRaceTests'); Tests = @('TrackMakerPlayTests.Maker_'); LapTracks = @('*'); Why = '트랙 정의·속도·프로필을 러너에 전달, 상대 월드 조립, 제작기 진입·시주행 복귀 (표현만 바뀌면 영향 평가로 Lap 제외)' }
     # TitleScreen is read only by ChainRushFlowTests.Title_* (2026-12-09 grep). The lobby scene is opened by the Lobby_*
     # tests of four classes; Title_* opens it with Enter (docs/DECISIONS.md 2026-12-09 "테스트 범위 다시 좁히기").
     @{ Pattern = '^' + $runtime + 'Flow/TitleScreen\.cs$'; Tests = @('ChainRushFlowTests.Title_'); Fingerprint = $false; Why = '타이틀 화면 (TitleScreen 을 읽는 테스트는 Title_* 뿐, 시뮬은 읽지 않는다)' }
@@ -112,8 +116,9 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Flow/(TrackEditorSession\.cs$|Maker(/|$))'; Classes = @('TrackMakerPlayTests'); Tests = @('ChainRushFlowTests.Lobby_'); Fingerprint = $false; Why = '인게임 서킷 제작기 2-B (로비 진입·제작 모드, 주행 시뮬 참조 없음)' }
     @{ Pattern = '^' + $runtime + 'Flow/(Lobby(/|$)|LobbyMenu\.cs$|RunnerPreview\.cs$)'; Tests = @('ChainRushFlowTests.Title_', 'ChainRushFlowTests.Lobby_', 'ChainRushFlowTests.Race_FromTheLobby_RacesTheChosenDefinitionAndCountsIn', 'ChainRushBotRaceTests.Lobby_', 'ChainRushTutorialTests.Lobby_', 'RaceBotTests.Lobby_', 'TrackMakerPlayTests.Maker_'); Fingerprint = $false; Why = '로비 화면 (로비 씬을 여는 Lobby_*·Title_*·Maker_*, Lobby_TrackChoices가 실제 메뉴와 저장 원본을 비교, 시뮬은 읽지 않는다)' }
     # CustomTrackFiles is read by LobbyMenu.Awake (every lobby load lists its folder) and the Circuit Maker's export;
-    # no race or sim code reads it (grep 2026-12-10). Its own EditMode CustomTrackFilesTests run with the EditMode set.
-    @{ Pattern = '^' + $runtime + 'Flow/CustomTrackFiles\.cs$'; Tests = @('ChainRushFlowTests.Title_', 'ChainRushFlowTests.Lobby_', 'ChainRushBotRaceTests.Lobby_', 'ChainRushTutorialTests.Lobby_', 'RaceBotTests.Lobby_'); Fingerprint = $false; Why = '커스텀 트랙 파일 (로비가 열릴 때마다 읽고 제작기 내보내기가 쓴다, 시뮬은 읽지 않는다)' }
+    # no race or sim code reads it (grep 2026-12-21). The in-game maker saves and loads through it (TrackMakerPlayTests).
+    # Its own EditMode CustomTrackFilesTests run with the EditMode set.
+    @{ Pattern = '^' + $runtime + 'Flow/CustomTrackFiles\.cs$'; Tests = @('ChainRushFlowTests.Title_', 'ChainRushFlowTests.Lobby_', 'ChainRushBotRaceTests.Lobby_', 'ChainRushTutorialTests.Lobby_', 'RaceBotTests.Lobby_', 'TrackMakerPlayTests.Maker_'); Fingerprint = $false; Why = '커스텀 트랙 파일 (로비가 열릴 때마다 읽고 제작기 내보내기·제작기 저장/불러오기가 쓴다, 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/';                          Classes = @('ChainRushFlowTests', 'ChainRushProfileTests'); Why = '타이틀·로비·레이스 조립 (DECISIONS 2026-10-19 "M2 씬 구성")' }
     @{ Pattern = '^' + $runtime + 'RunnerProfile\.cs$';             Classes = @('ChainRushProfileTests', 'ChainRushFlowTests', 'ChainRushReplayTests', 'ChainRushTutorialTests'); Tests = @('ChainRushCornerSwingTests.Swing_BoosterOnAShortenedRope_GoesAtTheHooksSpeed(\(|$)'); LapTracks = @('*'); Why = '러너 프로필 (DECISIONS 2026-10-19 "M2-b 러너 프로필", CreateInstance<RunnerProfile> 테스트 포함)' }
     @{ Pattern = '^' + $runtime + 'Control/(KeyboardMouseInputSource|InputLatch)\.cs$'; Classes = @('ChainRushInputSourceTests'); LapTracks = @('*'); Why = '장치 입력 경로'; Note = '②에서 Run Device Input Tests 도 1회 (§9-2)' }
@@ -404,8 +409,124 @@ function Test-WholeMemberDeletion([string[]]$oldLines, [int]$from, [int]$to) {
     return ($lastCode -match '^        \}\s*$' -or $lastCode -match '^        \S.*;\s*$')
 }
 
+# Class members at the project's 8-space level (docs/PROPOSAL_SELECT_TESTS_HELPER.md 2-1, 2-2). Each member is
+# { Name (or $null), Kind = Test|Helper|Const|Opaque, Access = private|exposed, Start, End } with 1-based lines that
+# include the attribute and // lines right above. Methods reuse the test-method parsers; anything else is Opaque and
+# runs to the line before the next 8-space line that is not a brace. A member with no access word is private (C#
+# default); a nested type counts as exposed whatever it says, since its own public members follow the type.
+# Unresolved counts 8-space lines read as no member (attributes with nothing after, stray braces, #directives).
+function Get-Members([string[]]$lines) {
+    $mods = '(?:(?:public|private|protected|internal|static|async|unsafe|readonly|virtual|override|sealed|new|abstract|extern|partial|volatile)\s+)*'
+    $members = New-Object System.Collections.Generic.List[object]
+    $unresolved = 0
+    $i = 0
+    while ($i -lt $lines.Count) {
+        if ($lines[$i] -notmatch '^        \S') { $i++; continue }
+        $start = $i
+        $isTest = $false
+        $onlyComments = $true
+        while ($i -lt $lines.Count -and ($lines[$i] -match '^        \[.+\]\s*$' -or $lines[$i] -match '^        //')) {
+            if ($lines[$i] -match '^        \[') {
+                $onlyComments = $false
+                if (Test-TestAttribute $lines[$i]) { $isTest = $true }
+            }
+            $i++
+        }
+        if ($i -ge $lines.Count -or $lines[$i] -notmatch '^        [^\s{}\[/#]') {
+            # A // block standing alone between members is not a member; anything else here is unread.
+            if (-not ($onlyComments -and $i -gt $start)) { $unresolved++; if ($i -eq $start) { $i++ } }
+            continue
+        }
+        $decl = $lines[$i]
+        $prefix = if ($decl -match ('^        (' + $mods + ')')) { $Matches[1] } else { '' }
+        $access = if ($prefix -match '\b(public|protected|internal)\b') { 'exposed' } else { 'private' }
+        $name = $null; $kind = 'Opaque'; $end = -1
+        if ($decl -match ('^        ' + $mods + '(?:class|struct|enum|interface|record)\s+(\w+)')) {
+            $name = $Matches[1]; $access = 'exposed'
+        } elseif ($decl -match '^        (?:private\s+)?(?:static\s+)?const\s+[\w.<>\[\]?]+\s+(\w+)\s*=[^,;]*;\s*(?://.*)?$') {
+            $name = $Matches[1]; $kind = 'Const'; $end = $i
+        } elseif ($decl -match ('^        ' + $mods + '[\w.<>,\[\]?]+\s+(\w+)\s*\(')) {
+            $name = $Matches[1]
+            $sig = Find-MethodSignatureEnd $lines $i ($Matches[0].Length - 1)
+            if ($null -ne $sig) {
+                $sigEnd = $sig.Line
+                $after = $lines[$sigEnd].Substring($sig.Col + 1)
+                if ($after -match '^\s*$') {
+                    if ($sigEnd + 1 -lt $lines.Count -and $lines[$sigEnd + 1] -match '^        \{\s*$') {
+                        $scan = $sigEnd + 2
+                        while ($scan -lt $lines.Count -and $lines[$scan] -notmatch '^        \}\s*$') {
+                            if ($lines[$scan] -match '^        \S') { break }
+                            $scan++
+                        }
+                        if ($scan -lt $lines.Count -and $lines[$scan] -match '^        \}\s*$') { $end = $scan }
+                    } elseif ($sigEnd + 1 -lt $lines.Count -and $lines[$sigEnd + 1] -match '^        \s+=>') {
+                        $end = Find-ExpressionBodyEnd $lines ($sigEnd + 1) ($lines[$sigEnd + 1].IndexOf('=>') + 2)
+                    }
+                } elseif ($after -match '^\s*=>') {
+                    $end = Find-ExpressionBodyEnd $lines $sigEnd ($sig.Col + 1 + $after.IndexOf('=>') + 2)
+                }
+            }
+            if ($end -ge 0) {
+                $kind = if ($isTest) { 'Test' } elseif ($prefix -match '\b(virtual|override|partial|abstract|extern|new)\b') { 'Opaque' } else { 'Helper' }
+            }
+        }
+        if ($end -lt 0) {
+            $end = $i
+            for ($j = $i + 1; $j -lt $lines.Count; $j++) {
+                if ($lines[$j] -match '^        [^\s{}]' -or $lines[$j] -match '^ {0,7}\S') { break }
+                $end = $j
+            }
+            while ($end -gt $i -and [string]::IsNullOrWhiteSpace($lines[$end])) { $end-- }
+            if ($null -eq $name) {
+                # One declarator only (no 8-space-level comma once generic arguments are dropped).
+                $flat = $decl
+                while ($flat -match '<[^<>]*>') { $flat = $flat -replace '<[^<>]*>', '' }
+                $head = ($flat -split '=', 2)[0]
+                if (-not $head.Contains(',') -and $flat -match '(\w+)\s*(=>|=|;|\{)') { $name = $Matches[1] }
+            }
+        }
+        $members.Add([pscustomobject]@{ Name = $name; Kind = $kind; Access = $access; Start = $start + 1; End = $end + 1 })
+        $i = $end + 1
+    }
+    return @{ Members = $members; Unresolved = $unresolved }
+}
+
+# Can a change outside the test methods reach other files? Yes when either side of the file has a member that is not
+# private and not a test (SetUp included), or a line Get-Members could not read: a private helper may be called by
+# such a member, which other classes call as <Class>.<name> (docs/PROPOSAL_SELECT_TESTS_HELPER.md 2-1 1 (나)).
+function Test-FileExposed([string[]]$oldLines, [string[]]$newLines) {
+    foreach ($side in @(, $oldLines) + @(, $newLines)) {
+        $m = Get-Members $side
+        if ($m.Unresolved -gt 0) { return $true }
+        if (@($m.Members | Where-Object { $_.Kind -ne 'Test' -and $_.Access -ne 'private' }).Count -gt 0) { return $true }
+    }
+    return $false
+}
+
+# A whole-member deletion is skipped only when every removed member is a test method, or is private, has a name we can
+# read, and that name appears nowhere in the new file (strings and comments included). Otherwise an unchanged call
+# H(3) could still compile against a remaining overload H(float), or another file's <Class>.H could (Codex review
+# 2026-12-21, docs/PROPOSAL_SELECT_TESTS_HELPER.md 2-1 4).
+function Test-DeletedMembersGone([string[]]$oldLines, [string[]]$newLines, [int]$from, [int]$to) {
+    $members = @((Get-Members $oldLines).Members | Where-Object { $_.Start -le $to -and $_.End -ge $from })
+    if ($members.Count -eq 0) { return $false }
+    for ($n = $from; $n -le $to; $n++) {
+        $text = $oldLines[$n - 1].Trim()
+        if ($text -eq '' -or $text.StartsWith('//')) { continue }
+        if (@($members | Where-Object { $n -ge $_.Start -and $n -le $_.End }).Count -eq 0) { return $false }
+    }
+    $newText = $newLines -join "`n"
+    foreach ($m in $members) {
+        if ($m.Kind -eq 'Test') { continue }
+        if ($null -eq $m.Name -or $m.Access -ne 'private') { return $false }
+        if ($newText -match ('\b' + [regex]::Escape($m.Name) + '\b')) { return $false }
+    }
+    return $true
+}
+
 function Get-OwnTestSelection([string]$path) {
-    $fallback = @{ Tests = @(); Why = '범위를 확정하지 못해 클래스 전체' }
+    # Exposed: the class-wide fallback may also reach other test classes (see Test-FileExposed). Unknown means yes.
+    $fallback = @{ Tests = @(); Why = '범위를 확정하지 못해 클래스 전체'; Exposed = $true }
     try {
         if ($Range -ne '') {
             if ($Range -notmatch '^([^\s]+?)(\.{2,3})([^\s]+)$') {
@@ -441,6 +562,7 @@ function Get-OwnTestSelection([string]$path) {
         $lines = if ($Range -ne '') { @(Invoke-GitLines @('show', "$right`:$path")) }
                  else { @(Get-Content -LiteralPath (Join-Path $root $path) -Encoding UTF8) }
         $oldLines = @(Invoke-GitLines @('show', "$base`:$path"))
+        $fallback.Exposed = Test-FileExposed $oldLines $lines
         $methods = @(Get-TestMethods $lines)
         $oldMethods = @(Get-TestMethods $oldLines)
         if ($methods.Count -eq 0 -or $oldMethods.Count -eq 0) { return $fallback }
@@ -457,7 +579,8 @@ function Get-OwnTestSelection([string]$path) {
             $removedCount += @($oldMethods | Where-Object {
                 $methods.Name -notcontains $_.Name -and $_.Start -ge $hunk.OldStart -and $_.Start -le $hunkOldEnd
             }).Count
-            if ($shortcuts -and $hunk.Count -eq 0 -and (Test-WholeMemberDeletion $oldLines $hunk.OldStart $hunkOldEnd)) {
+            if ($shortcuts -and $hunk.Count -eq 0 -and (Test-WholeMemberDeletion $oldLines $hunk.OldStart $hunkOldEnd) -and
+                (Test-DeletedMembersGone $oldLines $lines $hunk.OldStart $hunkOldEnd)) {
                 $removedCount++
                 continue
             }
@@ -514,6 +637,102 @@ function Get-OwnTestSelection([string]$path) {
     }
 }
 
+# PlayMode test sources as the change leaves them: the -Range tip, or the working tree. Keyed by file name (= class).
+$script:playFiles = $null
+function Get-PlayFiles {
+    if ($null -ne $script:playFiles) { return $script:playFiles }
+    $map = @{}
+    $rel = 'Assets/_Project/Scripts/Tests/PlayMode/'
+    $tip = $null
+    if ($Range -ne '' -and $Range -match '^([^\s]+?)(\.{2,3})([^\s]+)$') {
+        $right = $Matches[3]
+        if (-not $right.Contains('..') -and -not $right.StartsWith('-')) {
+            $tip = @(Invoke-Git @('rev-parse', '--verify', "$right^{commit}"))[0]
+        }
+    }
+    if ($tip) {
+        foreach ($f in @(Invoke-Git @('ls-tree', '-r', '--name-only', $tip, '--', $rel))) {
+            if ($f -notmatch '^Assets/_Project/Scripts/Tests/PlayMode/(\w+)\.cs$') { continue }
+            $map[$Matches[1]] = @(Invoke-GitLines @('show', "$tip`:$f"))
+        }
+    } else {
+        foreach ($f in @(Get-ChildItem -Path $playDir -Filter *.cs -File)) {
+            $map[$f.BaseName] = @(Get-Content -LiteralPath $f.FullName -Encoding UTF8)
+        }
+    }
+    $script:playFiles = $map
+    return $map
+}
+
+# Other PlayMode files that name <Class>. (strings and comments included, docs/PROPOSAL_SELECT_TESTS_HELPER.md H2 (a)),
+# and the files with any `using static`, which could call the class's members without the class name (H3 (a)).
+function Get-CrossFileReferences([string]$own) {
+    $files = Get-PlayFiles
+    $pattern = '\b' + [regex]::Escape($own) + '\s*\.'
+    $refs = New-Object System.Collections.Generic.List[string]
+    $usingStatic = New-Object System.Collections.Generic.List[string]
+    foreach ($k in @($files.Keys | Sort-Object)) {
+        $text = $files[$k] -join "`n"
+        if ($text -match '(?m)^\s*using\s+static\b') { $usingStatic.Add($k) }
+        if ($k -ne $own -and $text -match $pattern) { $refs.Add($k) }
+    }
+    return @{ Refs = @($refs); UsingStatic = @($usingStatic) }
+}
+
+# D4 (docs/PROPOSAL_SELECT_TESTS_HELPER.md 2-4): a changed Assets/ file whose name appears in a PlayMode test the
+# path's own rule did not pick is table drift. Judged against that path's rule, not the final union, so another path's
+# partial pick cannot hide it. Inside a recognised test method the rule must pick that method; elsewhere in the class
+# (fields, SetUp, helpers) any pick from the class will do. Warns only (one summary line per changed path): a name
+# clash must not widen the run.
+function Get-ReferenceDrift([hashtable]$byPath, [System.Collections.Generic.List[string]]$finalClasses) {
+    $skip = @('ShortcutBot', 'TestRoad', 'StateTrace', 'TestLogs') + $explicitOnly + $allOnly
+    $files = Get-PlayFiles
+    $methodCache = @{}
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($path in @($byPath.Keys | Sort-Object)) {
+        if ($path -notlike 'Assets/*') { continue }
+        $name = [System.IO.Path]::GetFileNameWithoutExtension(($path -replace '\.meta$', ''))
+        if ($name.Length -le 4 -or $name.EndsWith('Tests')) { continue }
+        $pick = $byPath[$path]
+        $token = '\b' + [regex]::Escape($name) + '\b'
+        $entries = New-Object System.Collections.Generic.List[object]
+        foreach ($k in @($files.Keys | Sort-Object)) {
+            if ($skip -contains $k) { continue }
+            $lines = $files[$k]
+            $hits = @(for ($n = 0; $n -lt $lines.Count; $n++) { if ($lines[$n] -match $token) { $n + 1 } })
+            if ($hits.Count -eq 0) { continue }
+            if ($pick.Classes -contains $k) { continue }
+            if (-not $methodCache.ContainsKey($k)) { $methodCache[$k] = @(Get-TestMethods $lines) }
+            $methodMissing = New-Object System.Collections.Generic.List[string]
+            $outsideMissing = New-Object System.Collections.Generic.List[string]
+            foreach ($n in $hits) {
+                $m = @($methodCache[$k] | Where-Object { $n -ge $_.Start -and $n -le $_.End })
+                if ($m.Count -eq 1) {
+                    $full = "$k.$($m[0].Name)"
+                    if (@($pick.Tests | Where-Object { $full -match ('^' + $_) }).Count -eq 0) { $methodMissing.Add($m[0].Name) }
+                } elseif (@($pick.Tests | Where-Object { $_.StartsWith("$k.") }).Count -eq 0) {
+                    $outsideMissing.Add("(테스트 밖 $n 줄)")
+                }
+            }
+            $missing = @(@($methodMissing | Select-Object -Unique) + @($outsideMissing | Select-Object -Unique))
+            if ($missing.Count -eq 0) { continue }
+            $shown = if ($missing.Count -gt 3) { ($missing[0..2] -join ', ') + " 외 $($missing.Count - 3)개" } else { $missing -join ', ' }
+            $brief = if ($missing.Count -gt 1) { "$($missing[0]) 외 $($missing.Count - 1)개" } else { $missing[0] }
+            $cover = if ($finalClasses -contains $k) { '있음' } else { '없음' }
+            $entries.Add([pscustomobject]@{ Class = $k; Shown = $shown; Brief = $brief; Cover = $cover })
+        }
+        if ($entries.Count -eq 0) { continue }
+        if ($entries.Count -eq 1) {
+            $e = $entries[0]
+            $out.Add("$path 의 이름 $name 이 $($e.Class) ($($e.Shown)) 에 나오는데 그 경로의 규칙이 고르지 않았다 (표 확인; 최종 선택에 $($e.Class) 클래스 전체 $($e.Cover))")
+        } else {
+            $briefs = @($entries | ForEach-Object { "$($_.Class)($($_.Brief); 최종 전체 $($_.Cover))" })
+            $out.Add("$path 의 이름 $name 이 $($entries.Count)개 클래스에 나오는데 그 경로의 규칙이 고르지 않았다 (표 확인): $($briefs -join ', ')")
+        }
+    }
+    return @($out)
+}
+
 # 1. 바뀐 파일
 if ($Range -ne '') {
     $source = "git diff --name-only $Range"
@@ -544,6 +763,7 @@ $selected = New-Object System.Collections.Generic.List[string]
 $partial = New-Object System.Collections.Generic.List[string]
 $notes = New-Object System.Collections.Generic.List[string]
 $lapTracks = New-Object System.Collections.Generic.List[string]
+$byPath = @{}
 
 Write-Output "바뀐 파일 ($source): $($changed.Count)개"
 foreach ($path in $changed) {
@@ -597,11 +817,35 @@ foreach ($path in $changed) {
                     if ($choice.Tests.Count -gt 0 -or $choice.None) {
                         $classes = @()
                         $tests = @($choice.Tests | ForEach-Object { "$own.$_(\(|$)" })
+                    } elseif ($choice.Exposed) {
+                        # The whole class is picked and something outside its tests may be called from other test
+                        # classes as <Class>.<name> (docs/PROPOSAL_SELECT_TESTS_HELPER.md H3 (a)): they run whole too.
+                        $cross = Get-CrossFileReferences $own
+                        if ($cross.UsingStatic.Count -gt 0) {
+                            $all = $true
+                            $warnings.Add("PlayMode 테스트에 using static 이 있다 ($($cross.UsingStatic -join ', ')): $own 의 멤버를 클래스 이름 없이 부를 수 있어 파일 간 참조를 확정하지 못한다 (전체)")
+                        }
+                        $added = New-Object System.Collections.Generic.List[string]
+                        foreach ($k in $cross.Refs) {
+                            if ($explicitOnly -contains $k -or $allOnly -contains $k) {
+                                $notes.Add("$k 가 $own 를 참조한다 — [Explicit]/전체 전용이라 이름으로 따로")
+                            } elseif ($present -contains $k) {
+                                $added.Add($k)
+                            } else {
+                                $all = $true
+                                $warnings.Add("테스트 보조 파일 $k 가 $own 를 참조한다: 그 보조 파일을 쓰는 테스트를 확정하지 못한다 (전체)")
+                            }
+                        }
+                        if ($added.Count -gt 0) {
+                            $classes += @($added)
+                            $why += " + $own 를 <클래스>. 로 부르는 $($added -join ', ') 클래스 전체 (테스트 밖 변경이 private 아닌 멤버로 나갈 수 있다)"
+                        }
                     }
                 }
             }
             else { $all = $true; $warnings.Add("테스트 클래스 파일인데 클래스를 못 찾았다: $path (전체)") }
         }
+        $byPath[$path] = @{ Classes = @($classes); Tests = @($tests) }
         foreach ($c in $classes) { $selected.Add($c) }
         foreach ($t in $tests) { $partial.Add($t) }
         $parts = @($classes) + @($tests | ForEach-Object {
@@ -614,6 +858,7 @@ foreach ($path in $changed) {
     if ($rule.Note) { $notes.Add($rule.Note) }
 }
 
+if (-not $all) { foreach ($d in (Get-ReferenceDrift $byPath $selected)) { $warnings.Add($d) } }
 foreach ($w in $warnings) { Write-Output "경고: $w" }
 foreach ($n in ($notes | Sort-Object -Unique)) { Write-Output "참고: $n" }
 
