@@ -235,7 +235,7 @@ A 안(사용자 "A안으로 ㄱㄱ"): 규칙을 `Runtime/ChainRush/Motion/` 의 
 ## M6 효과음 2차 — Codex 지시서 (대기, 2026-11-05 작성)
 
 > 사용자 "효과음 지시서는 대기", "지시서까지만 푸쉬 병합". **보내지 않았다. 이 지시서는 구현 승인이 아니다.** 보내기 전에 사용자에게 묻고 첫 줄의 `승인:` 을 채운다.
-> 근거는 DECISIONS 2026-11-05 "트랙별 소리". 보내는 명령은 `task --write --effort high --prompt-file <이 절을 옮긴 파일>`(`docs/RULES/SUBAGENTS.md` §7-5, 쓰기는 사용자 지시가 있을 때만).
+> 근거는 DECISIONS 2026-11-05 "트랙별 소리". 보내는 명령은 `tools/codex-unity.ps1 -PromptFile <이 절을 옮긴 파일> -Write -Effort high`(`docs/RULES/CROSS-REVIEW.md` §7-5, 쓰기는 사용자 지시가 있을 때만).
 > **보내기 전 준비**: 1차 코드는 이 PC 의 로컬에만 있다. 브랜치 `feature/m6-sound-cues`(`2ff97ce`, 푸시 안 함)와 stash `sound round 1`. 먼저 그 브랜치에 `dev` 를 병합하고 stash 의 효과음 코드를 올린다. 세 맵의 WAV 는 올리지 않는다. 다른 PC 라면 1차 코드가 없으니 지시서의 "왜 그렇게 들렸는가" 는 설명으로만 읽는다.
 
 승인: <보낼 때 사용자의 승인을 날짜와 함께 적는다>

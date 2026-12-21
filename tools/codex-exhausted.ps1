@@ -1,4 +1,4 @@
-# Finds a CANDIDATE Codex usage-exhaustion message in the stderr file of a companion review and prints the line it is on.
+﻿# Finds a CANDIDATE Codex usage-exhaustion message in the stderr file of a companion review and prints the line it is on.
 # The caller checks that line against the run's own error before treating the run as exhausted: the output is a candidate,
 # never the verdict (docs/RULES/CROSS-REVIEW.md §7-5, DECISIONS 2026-12-07 "하네스 후속 2차 Phase 2"). tools/codex-unity.ps1
 # does not call it: with `task --json` the companion writes no progress to stderr and its job log mixes runs of one thread
