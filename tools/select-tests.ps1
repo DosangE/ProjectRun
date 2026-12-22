@@ -133,8 +133,28 @@ $rules = @(
 
 # 읽기 전용 git 호출. core.safecrlf=false 로 CRLF 경고(stderr)가 $ErrorActionPreference='Stop' 에 걸려 중단되는 것을 막는다.
 function Invoke-GitLines([string[]]$gitArgs) {
-    $out = & git -C $root -c core.safecrlf=false @gitArgs
-    if ($LASTEXITCODE -ne 0) { throw "git $($gitArgs -join ' ') 실패 (exit $LASTEXITCODE)" }
+    # git writes the files' own UTF-8. Read through the console code page (cp949 here), a Korean comment can swallow its
+    # newline and shift every line number after it, so the wrong tests are picked (2026-12-22). The encoding is set on
+    # this process only: [Console]::OutputEncoding would change the console other processes share.
+    $info = New-Object System.Diagnostics.ProcessStartInfo 'git'
+    $full = @('-C', $root, '-c', 'core.safecrlf=false') + $gitArgs
+    $info.Arguments = @($full | ForEach-Object {
+        if ($_.Contains('"') -or $_.EndsWith('\')) { throw "git 인수에 쓸 수 없는 문자: $_" }
+        '"' + $_ + '"'
+    }) -join ' '
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.StandardOutputEncoding = New-Object System.Text.UTF8Encoding $false
+    $process = [System.Diagnostics.Process]::Start($info)
+    try {
+        $text = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { throw "git $($gitArgs -join ' ') 실패 (exit $($process.ExitCode))" }
+    } finally { $process.Dispose() }
+    if ($text -eq '') { return }
+    $out = $text -split "\r?\n"
+    # The newline that ends the last line starts no line of its own.
+    if ($text.EndsWith("`n")) { $out = $out[0..($out.Count - 2)] }
     return $out
 }
 
@@ -524,6 +544,58 @@ function Test-DeletedMembersGone([string[]]$oldLines, [string[]]$newLines, [int]
     return $true
 }
 
+# Single-hop tracking (user 2026-12-22, docs/PROPOSAL_SELECT_TESTS_HELPER.md 2-2): a changed private helper or const
+# that only recognised test methods name can only change those tests. Anything else stays class-wide.
+
+# Files whose layout the line rules cannot vouch for: multi-line strings, block comments, partial or derived classes
+# (members may be reached from code that is not in this file).
+function Test-HopReadable([string[]]$lines) {
+    if (Test-HasMultiLineString $lines) { return $false }
+    $types = 0
+    for ($n = 0; $n -lt $lines.Count; $n++) {
+        if ($lines[$n] -match '/\*') { return $false }
+        if ($lines[$n] -cnotmatch '^ {0,4}(?:[a-z]+\s+)*(?:class|struct|record|interface)\s+\w+') { continue }
+        $types++
+        $decl = $lines[$n]
+        for ($k = $n + 1; $k -lt $lines.Count -and $lines[$k] -notmatch '^\s*\{'; $k++) { $decl += ' ' + $lines[$k] }
+        $decl = $decl -replace '//.*$', ''
+        if ($decl -cmatch '\bpartial\b' -or $decl.Contains(':')) { return $false }
+    }
+    return $types -gt 0
+}
+
+# The changed line's helper or const, or $null when the change must stay class-wide: outside any such member, a member
+# with an attribute (an unrecognised test, SetUp, ...) or one that holds a #directive.
+function Get-HopMember([object[]]$members, [string[]]$lines, [int]$line) {
+    $m = @($members | Where-Object { $line -ge $_.Start -and $line -le $_.End })
+    if ($m.Count -ne 1 -or $m[0].Kind -notin @('Helper', 'Const') -or $m[0].Access -ne 'private') { return $null }
+    for ($n = $m[0].Start; $n -le $m[0].End; $n++) {
+        if ($lines[$n - 1] -match '^        \[' -or $lines[$n - 1] -match '^\s*#') { return $null }
+    }
+    for ($n = $m[0].Start - 1; $n -ge 1; $n--) {
+        if ([string]::IsNullOrWhiteSpace($lines[$n - 1])) { continue }
+        if ($lines[$n - 1] -match '^\s*\[') { return $null }
+        break
+    }
+    return $m[0]
+}
+
+# Who names $name in this version of the file, strings and comments included (H2 (a)). The helper's own ranges (every
+# overload) do not count. Outside is the first line naming it outside the test methods, 0 when there is none.
+function Get-NameCallers([string]$name, [string[]]$lines, [object[]]$methods, [object[]]$members) {
+    $token = '\b' + [regex]::Escape($name) + '\b'
+    $self = @($members | Where-Object { $_.Name -ceq $name -and $_.Kind -in @('Helper', 'Const') })
+    $tests = New-Object System.Collections.Generic.List[string]
+    $outside = 0
+    for ($n = 1; $n -le $lines.Count; $n++) {
+        if ($lines[$n - 1] -cnotmatch $token) { continue }
+        if (@($self | Where-Object { $n -ge $_.Start -and $n -le $_.End }).Count -gt 0) { continue }
+        $in = @($methods | Where-Object { $n -ge $_.Start -and $n -le $_.End })
+        if ($in.Count -eq 1) { $tests.Add($in[0].Name) } elseif ($outside -eq 0) { $outside = $n }
+    }
+    return @{ Tests = @($tests | Select-Object -Unique); Outside = $outside }
+}
+
 function Get-OwnTestSelection([string]$path) {
     # Exposed: the class-wide fallback may also reach other test classes (see Test-FileExposed). Unknown means yes.
     $fallback = @{ Tests = @(); Why = '범위를 확정하지 못해 클래스 전체'; Exposed = $true }
@@ -569,6 +641,12 @@ function Get-OwnTestSelection([string]$path) {
         $picked = New-Object System.Collections.Generic.List[string]
         $removedCount = 0
         $shortcuts = -not ((Test-HasMultiLineString $lines) -or (Test-HasMultiLineString $oldLines))
+        $hop = (Test-HopReadable $lines) -and (Test-HopReadable $oldLines)
+        $members = (Get-Members $lines).Members.ToArray()
+        $oldMembers = (Get-Members $oldLines).Members.ToArray()
+        # Names of the changed private helpers and consts, from both sides: after a rename or a deletion an unchanged
+        # call by the old name may bind to a remaining overload.
+        $names = New-Object System.Collections.Generic.List[string]
         foreach ($hunk in $hunks) {
             $first = [Math]::Max(1, $hunk.Start)
             $last = $first + [Math]::Max(1, $hunk.Count) - 1
@@ -594,6 +672,8 @@ function Get-OwnTestSelection([string]$path) {
                 }
                 $oldText = $oldLines[$oldLine - 1].Trim()
                 if ($shortcuts -and ($oldText -eq '' -or $oldText.StartsWith('//'))) { continue }
+                $changedMember = if ($hop) { Get-HopMember $oldMembers $oldLines $oldLine } else { $null }
+                if ($null -ne $changedMember) { $names.Add($changedMember.Name); continue }
                 $fallback.Why = "메서드 밖이 바뀌어 클래스 전체: $first (삭제 전 $oldLine)"
                 return $fallback
             }
@@ -603,9 +683,17 @@ function Get-OwnTestSelection([string]$path) {
             $added = @($methods | Where-Object {
                 $hunk.OldCount -eq 0 -and $_.Start -ge $first -and $_.End -le $last -and $oldMethods.Name -notcontains $_.Name
             })
+            if ($hop) {
+                $added += @($members | Where-Object {
+                    $hunk.OldCount -eq 0 -and $_.Kind -in @('Helper', 'Const') -and $_.Start -ge $first -and
+                    $_.End -le $last -and $oldMembers.Name -cnotcontains $_.Name
+                })
+            }
             for ($line = $first; $line -le $last; $line++) {
                 $inside = @($methods | Where-Object { $line -ge $_.Start -and $line -le $_.End })
                 if ($inside.Count -eq 1) { $picked.Add($inside[0].Name); continue }
+                $changedMember = if ($hop) { Get-HopMember $members $lines $line } else { $null }
+                if ($null -ne $changedMember) { $names.Add($changedMember.Name); continue }
                 $separator = $false
                 if ($hunk.Count -gt 0 -and [string]::IsNullOrWhiteSpace($lines[$line - 1])) {
                     foreach ($method in $added) {
@@ -625,11 +713,29 @@ function Get-OwnTestSelection([string]$path) {
                 }
             }
         }
+        $names = @($names | Select-Object -Unique)
+        foreach ($name in $names) {
+            $now = Get-NameCallers $name $lines $methods $members
+            $before = Get-NameCallers $name $oldLines $oldMethods $oldMembers
+            if ($now.Outside -gt 0 -or $before.Outside -gt 0) {
+                $where = if ($now.Outside -gt 0) { "$($now.Outside) 줄" } else { "삭제 전 $($before.Outside) 줄" }
+                $fallback.Why = "헬퍼 $name 를 테스트 밖 $where 에서 써서 클래스 전체"
+                return $fallback
+            }
+            $callers = @(@($now.Tests) + @($before.Tests) | Where-Object { $methods.Name -ccontains $_ } | Select-Object -Unique)
+            if ($callers.Count -eq 0) {
+                # Never narrow to nothing: a helper nobody seems to call may be a member this tool misread.
+                $fallback.Why = "헬퍼 $name 를 쓰는 테스트를 찾지 못해 클래스 전체"
+                return $fallback
+            }
+            foreach ($c in $callers) { $picked.Add($c) }
+        }
         if ($picked.Count -eq 0) {
             if ($removedCount -gt 0) { return @{ Tests = @(); None = $true; Why = '테스트 메서드를 지우기만 함 (남은 테스트 없음, 컴파일로 확인)' } }
             return $fallback
         }
         $why = if ($removedCount -gt 0) { "테스트 메서드만 바뀜 (지운 멤버 $removedCount 개는 고를 것 없음)" } else { '테스트 메서드만 바뀜' }
+        if ($names.Count -gt 0) { $why += "; 헬퍼 $($names -join ', ') 는 부르는 테스트만 (단일 전이)" }
         return @{ Tests = @($picked | Sort-Object -Unique); Why = $why }
     } catch {
         Write-Warning "테스트 메서드 선택 실패: $path — $($_.Exception.Message) (클래스 전체로 실행)"
@@ -685,12 +791,14 @@ function Get-CrossFileReferences([string]$own) {
 # D4 (docs/PROPOSAL_SELECT_TESTS_HELPER.md 2-4): a changed Assets/ file whose name appears in a PlayMode test the
 # path's own rule did not pick is table drift. Judged against that path's rule, not the final union, so another path's
 # partial pick cannot hide it. Inside a recognised test method the rule must pick that method; elsewhere in the class
-# (fields, SetUp, helpers) any pick from the class will do. Warns only (one summary line per changed path): a name
+# (fields, SetUp, helpers) any pick from the class will do, except a private helper or const that only tests name: then
+# those tests are required (one hop, 2-2 rule 5). Warns only (one summary line per changed path): a name
 # clash must not widen the run.
 function Get-ReferenceDrift([hashtable]$byPath, [System.Collections.Generic.List[string]]$finalClasses) {
     $skip = @('ShortcutBot', 'TestRoad', 'StateTrace', 'TestLogs') + $explicitOnly + $allOnly
     $files = Get-PlayFiles
     $methodCache = @{}
+    $memberCache = @{}
     $out = New-Object System.Collections.Generic.List[string]
     foreach ($path in @($byPath.Keys | Sort-Object)) {
         if ($path -notlike 'Assets/*') { continue }
@@ -710,9 +818,20 @@ function Get-ReferenceDrift([hashtable]$byPath, [System.Collections.Generic.List
             $outsideMissing = New-Object System.Collections.Generic.List[string]
             foreach ($n in $hits) {
                 $m = @($methodCache[$k] | Where-Object { $n -ge $_.Start -and $n -le $_.End })
-                if ($m.Count -eq 1) {
-                    $full = "$k.$($m[0].Name)"
-                    if (@($pick.Tests | Where-Object { $full -match ('^' + $_) }).Count -eq 0) { $methodMissing.Add($m[0].Name) }
+                $required = @($m | ForEach-Object { $_.Name })
+                if ($m.Count -eq 0) {
+                    if (-not $memberCache.ContainsKey($k)) { $memberCache[$k] = (Get-Members $lines).Members.ToArray() }
+                    $via = Get-HopMember $memberCache[$k] $lines $n
+                    if ($null -ne $via) {
+                        $callers = Get-NameCallers $via.Name $lines $methodCache[$k] $memberCache[$k]
+                        if ($callers.Outside -eq 0) { $required = @($callers.Tests) }
+                    }
+                }
+                if ($required.Count -gt 0) {
+                    foreach ($t in $required) {
+                        $full = "$k.$t"
+                        if (@($pick.Tests | Where-Object { $full -match ('^' + $_) }).Count -eq 0) { $methodMissing.Add($t) }
+                    }
                 } elseif (@($pick.Tests | Where-Object { $_.StartsWith("$k.") }).Count -eq 0) {
                     $outsideMissing.Add("(테스트 밖 $n 줄)")
                 }
