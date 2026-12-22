@@ -10,6 +10,24 @@
 
 ---
 
+## 2026-12-22 · 테스트 범위 4차 Phase B — `select-tests.ps1` 헬퍼 단일 전이 추적 · git 출력 UTF-8 읽기 (`fix/select-tests-single-hop`)
+
+- **결정** (요청서 `docs/PROPOSAL_SELECT_TESTS_HELPER.md` 2-2 `H1(a)·H2(a)`, 사용자 2026-12-22 "ㄱㄱ" → UTF-8 수정 범위 추가 "ㄱㄱ 문제없으면 푸시까지" → "문제없으면 dev 병합까지 진행"):
+  - **단일 전이 (`Test-HopReadable`·`Get-HopMember`·`Get-NameCallers`, `Get-OwnTestSelection`)**: 바뀐 `private` 헬퍼·`const` 의 이름이 옛·새 판 모두에서 테스트 메서드 안에만 나오면 그 테스트만 고른다. 테스트 밖에 나오거나, 쓰는 테스트가 없거나, 특성·`#` 지시문이 있는 멤버, 여러 줄 문자열·`/*`·`partial`·상속이 있는 파일은 지금처럼 클래스 전체.
+  - **D4 한 단계 추적 (`Get-ReferenceDrift`)**: 바뀐 에셋 이름이 `private` 헬퍼·`const` 에 나오면 그것을 쓰는 테스트를 요구한다. 경고만 바뀌고 선택은 바뀌지 않는다.
+  - **git 출력 UTF-8 읽기 (`Invoke-GitLines`)**: 계획 밖에서 찾은 기존 결함. 콘솔 코드 페이지(cp949)로 읽으면 한글 주석 끝의 줄바꿈이 사라져 줄 번호가 1씩 밀렸다(`HEAD` 의 `ChainRushRaceFieldTests.cs` 1318줄 → 1317줄). git 프로세스의 `StandardOutputEncoding` 만 정한다.
+  - `docs/RULES/VERIFICATION.md:105` 에 단일 전이 예외와 후퇴 조건(사용자 승인).
+- **이유**: 테스트 파일만 고치며 반복할 때 헬퍼 한 줄로 클래스 전체가 도는 것을 줄인다. 병합 단위 이득은 작다(아래 40개 중 최종 선택이 준 것은 1개).
+- **검토했으나 버린 대안**: 헬퍼→헬퍼 전이 폐포(반례가 넓고 이득이 작다), `[Console]::OutputEncoding` 을 UTF-8 로 바꾸기(콘솔을 같이 쓰는 다른 프로세스의 출력 인코딩까지 바뀌는 것을 실험 중 관측).
+- **검증** (`Assets/` 무변경 — 비-Unity 도구·문서 검증, `docs/RULES/BRANCHING.md` §9-2):
+  - 임시 저장소 가짜 입력 55건(요청서 2-3 반례 ①~⑪·⑭ + 정상 형태 + 추가 사례) 전부 기대 일치. ⑮ 는 실제 `RaceBotTests.LoadSetup` 본문 변경으로 4개 클래스 전체 + `참고: BotLapBenchTests` 확인.
+  - 줄 밀림 재현: `K2` 변경에 고치기 전 `T3`, 고친 뒤 `T2`.
+  - `dev` 최근 병합 40개 전후 비교: 모두 exit 0. 테스트 파일 줄의 선택이 준 것은 `2e987f8`(`ChainRushFlowTests` 전체 + 참조 클래스 `ChainRushRaceFieldTests` → 새 테스트 4개)·`149317e`(`ChainRushContactTests` → 4개) 둘이고 모두 의도한 축소. 최종 선택은 `2e987f8` 만 줄었다. D4 경고 24줄(최대 5줄/병합)로 전후 같고 표시 개수만 늘었다.
+  - 현재 PlayMode 폴더에서 `Get-Members` 가 해석 못 한 8칸 줄 1개(`ChainRushRaceFieldTests.cs`). 단일 전이를 쓰지 않는 테스트 클래스 파일: `ChainRushPresentationTests`·`ChainRushRaceFieldTests`·`ChainRushRollbackTests`·`NetworkRaceTests`.
+- **리뷰**: Codex `adversarial-review --wait --base dev` (대상 `4437537`) `needs-attention` — `[high]` 2건. ① `private` 이 아닌 동명 오버로드 본문의 호출을 무시함 ② `partial` 을 앞줄에 나눠 쓴 선언을 놓침. 둘 다 고치기 전 판에서 재현한 뒤 반영했고, 같은 원리의 특성 달린 동명 오버로드와 특성이 같은 줄에 붙은 클래스 선언도 함께 막았다(위 55건에 포함). 반영분 재리뷰 안 함.
+- **남은 것 / 확인 못 함**: 정적 상태 누수와 조합한 리플렉션 문자열은 막지 않는다(요청서 2-3 ⑫·⑬). D4 가 드러낸 기존 표 누락 후보 정리(별도 합의). 반영분 재리뷰(선택).
+- **구현·검토**: `구현: claude`, `검토: codex`.
+
 ## 2026-12-21 · 테스트 범위 4차 Phase A — `select-tests.ps1` 파일 간 헬퍼 참조·삭제 생략 보강·매핑 드리프트(D1~D4) (`fix/select-tests-cross-file`)
 
 - **결정** (요청서 `docs/PROPOSAL_SELECT_TESTS_HELPER.md` Phase A `H3(a)·H4(a)·H5(a)`, 사용자 2026-12-21 D4=(c)·`VERIFICATION.md:105`·`ChainRushTests` 제외 승인 + Codex `[medium]` 반영·병합 "진행하라"):

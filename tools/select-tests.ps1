@@ -554,12 +554,14 @@ function Test-HopReadable([string[]]$lines) {
     $types = 0
     for ($n = 0; $n -lt $lines.Count; $n++) {
         if ($lines[$n] -match '/\*') { return $false }
-        if ($lines[$n] -cnotmatch '^ {0,4}(?:[a-z]+\s+)*(?:class|struct|record|interface)\s+\w+') { continue }
+        # Anywhere in the file: the modifier may stand on a line above the class keyword (Codex review 2026-12-22).
+        if ($lines[$n] -cmatch '\bpartial\b') { return $false }
+        if ($lines[$n] -cnotmatch '^ {0,4}[^\s/].*' -or $lines[$n] -cnotmatch '\b(?:class|struct|record|interface)\s+\w+') { continue }
         $types++
         $decl = $lines[$n]
         for ($k = $n + 1; $k -lt $lines.Count -and $lines[$k] -notmatch '^\s*\{'; $k++) { $decl += ' ' + $lines[$k] }
         $decl = $decl -replace '//.*$', ''
-        if ($decl -cmatch '\bpartial\b' -or $decl.Contains(':')) { return $false }
+        if ($decl.Contains(':')) { return $false }
     }
     return $types -gt 0
 }
@@ -580,11 +582,12 @@ function Get-HopMember([object[]]$members, [string[]]$lines, [int]$line) {
     return $m[0]
 }
 
-# Who names $name in this version of the file, strings and comments included (H2 (a)). The helper's own ranges (every
-# overload) do not count. Outside is the first line naming it outside the test methods, 0 when there is none.
+# Who names $name in this version of the file, strings and comments included (H2 (a)). The helper's own ranges do not
+# count, nor do its private overloads: whoever calls those names it too. An overload that is not private, or has an
+# attribute (SetUp), is reached without the name showing up here, so it counts as outside (Codex review 2026-12-22). Outside is the first line naming it outside the test methods, 0 when there is none.
 function Get-NameCallers([string]$name, [string[]]$lines, [object[]]$methods, [object[]]$members) {
     $token = '\b' + [regex]::Escape($name) + '\b'
-    $self = @($members | Where-Object { $_.Name -ceq $name -and $_.Kind -in @('Helper', 'Const') })
+    $self = @($members | Where-Object { $_.Name -ceq $name -and $null -ne (Get-HopMember $members $lines $_.End) })
     $tests = New-Object System.Collections.Generic.List[string]
     $outside = 0
     for ($n = 1; $n -le $lines.Count; $n++) {
