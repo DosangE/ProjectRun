@@ -23,6 +23,8 @@
   - PlayMode(Net 5개 클래스, `ChainRushBotRaceTests`, `ChainRushRaceFieldTests`, `Replay_BotRace*`, 서킷 지문): `testcasecount="134" result="Passed" passed="113" failed="0" skipped="21"`, `start-time="2026-12-23 07:20:47Z"`. 건너뛴 21건은 `[Explicit]` 측정용이다.
   - EditMode 전체: `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-23 07:24:10Z"`.
   - 플레이어 재빌드 뒤 `NetworkRaceTests`: `testcasecount="3" result="Passed" passed="3" failed="0"`, `start-time="2026-12-23 07:27:55Z"`. A·C 양쪽 1001개 비교 보정 0, B(지터) 보정 에디터 173·플레이어 81.
+- **검토**: Codex `adversarial-review` approve, 지적 0. `unity-reviewer` 치명·중대·보통 0, 제안 2(옛 이름이 남은 문서 3곳은 고침, 자기 줄이 `Left` 인 순위를 받은 클라의 동작은 묶음 4 에서 정함).
+  - 옛 큐의 계산과 새 `DelayedSender` 에 같은 신뢰 메시지를 넣어 대조했다(지연·지터 3종 × 시드 200, 600,000건): 도착 순서·시점이 다른 실행 0. 그래서 B 의 보정 수가 0단계(145·43)보다 많은 것은 큐 때문이 아니다. 같은 코드의 반복 측정은 하지 않았다.
 - **남은 것**: 비신뢰로 보낼 때의 값(`Unreliable` 로 이어 둠, 쓰는 곳 없음)은 묶음 2·3 에서 확정한다. `N/RemoteGhost.cs:10` 주석에 이탈이 빠져 있다(범위 밖).
 
 ## 2026-12-23 · M7 0단계 기준선 — "서버가 클라를 앞지름" 의 원인은 둘이다 (`docs/m7-multiplayer-proposal`)

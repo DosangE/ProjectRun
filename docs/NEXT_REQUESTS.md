@@ -393,7 +393,7 @@ A 안(사용자 "A안으로 ㄱㄱ"): 규칙을 `Runtime/ChainRush/Motion/` 의 
 - **멀티 메뉴 잠금 해제** (M2 에서 잠근 것).
 - **상대 고스트의 디자인**: `RemoteGhost` 가 로컬 `RunnerTilt.Body` 를 복제해 상대가 **내** 러너 디자인으로 보인다. 상대의 `RunnerProfile`(또는 그 Look)을 받아 입혀야 한다 (DECISIONS 2026-10-20).
 - **실제 네트워크 레이스 검증 재개**: 첫 항목은 R2 브랜치의 예측기 고장 기록(DECISIONS 2026-10-14 "서킷 낙하 → 트랙 복귀" 의 2026-10-15 줄)과 R9 레이스 A 1회차 실패(DECISIONS 2026-10-15 "R9").
-- **Play 를 멈춘 뒤의 `RaceClient` NullReferenceException** (2026-10-15 레이스 C 를 손으로 멈췄을 때): `RaceClient.Update` → `DelayedSender.Pump` → `RaceClient.SendInput` (`RaceClient.cs:179`). NetworkManager 가 사라진 뒤 지연 큐가 한 번 더 보낸 것으로 보인다(확인 못 함).
+- **Play 를 멈춘 뒤의 `RaceClient` NullReferenceException** (2026-10-15 레이스 C 를 손으로 멈췄을 때): `RaceClient.Update` → `DelayedSender.Pump` → `RaceClient.SendInput` (지금 이름 `SendToServer`, `RaceClient.cs:176`). NetworkManager 가 사라진 뒤 지연 큐가 한 번 더 보낸 것으로 보인다(확인 못 함).
 - **P3 C1 마무리 측정**: 3인 이상, 100 ms 체감, 패킷 유실, 모바일/IL2CPP 일치.
 - ~~**P3 C2 충돌·추월**: 공유 월드 선행, 러너 무게를 여기서 쓴다.~~ M5 MP2 로 앞당겼다(2026-10-30). MP5: C3 아이템, C4 확장.
 
