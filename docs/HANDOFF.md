@@ -36,7 +36,8 @@
 5. **쓰지 않는 코드 정리** — 끝(2026-12-04). 남은 것: `NetRemoteTests.cs:244` 옛 주석(선택, Unity 검증 브랜치에서).
 6. **작은 후속** — 6건 끝(2026-12-01). 남은 것(`docs/PROPOSAL_ART_LIGHTING_FOLLOWUP.md` Phase 2 에 통합): FBX 복사→임포트→확인→렌더 도구(렌더러·정점 수 표시), `ShortcutSign.fbx` 트랙 배치.
 7. **하네스·규칙 후보 (`.claude/`·`tools/` 별도 합의)**:
-   - **하네스 재설계 (2026-12-23 조사, 각각 §3-2 부터)**: 새 모델 알림, 조건부 자동 파견(모델 ID 한 곳·`agy` 허용 목록·문서 면제 참조는 끝 — `DECISIONS.md` 2026-12-23 "모델 ID"). Tier 표의 100줄 문턱·경로는 5~10건 적용 결과로 재검토하기로 한 것이 남아 있다(2026-11-28). `docs/RULES/SUBAGENTS.md` §7-0 "자동 파견" 은 시범 통과(2026-12-02 항목의 12-03 시범) 뒤에도 옛 문구다.
+   - **하네스 재설계 (2026-12-23 조사, 각각 §3-2 부터)**: 새 모델 알림(모델 ID·자동 파견 규칙은 끝 — `DECISIONS.md` 2026-12-23). Tier 표의 100줄 문턱·경로는 5~10건 적용 결과로 재검토하기로 한 것이 남아 있다(2026-11-28).
+   - **자동 파견 시범 — 1/5회** (`unity-explorer` 1, `unity-verifier` 0. 되묻기 0·재작업 0). 파견할 때마다 이 줄을 고치고, 5회가 되면 유지·되돌림을 사용자에게 묻는다(`docs/RULES/SUBAGENTS.md` §7-0). `docs/RULES/CROSS-REVIEW.md:48` 의 §7-3 요약이 옛 예외만 적고 있다(결론은 맞다, 다음에 그 파일을 고칠 때 정리).
    - `select-tests.ps1`: D4 가 드러낸 표 누락 후보(`ChainRushHud`·`RaceField`·`TrackDefinition`·`RunnerAnimation`·`CircuitRace`·`RaceLaunch`·`BestRecords`·`GhostFiles`) 정리(선택, 2026-12-21·22).
    - `unity-verifier`: EditMode 실제 작업 시범 1회 끝(2026-12-08 "Phase C-2") — 유지·되돌림은 몇 회 더 쌓은 뒤 판정. **미실증**: 미저장 에셋을 둔 상태에서 PlayMode 사전 확인이 실행을 막는지 — 다음 메인 PlayMode 때 1회 확인한다(러너가 미저장 에셋 전체를 저장한다, CLAUDE.md §0, 2026-12-21).
    - `harness-cost.py`: 알려진 한계 2건(백그라운드 `&`·하이픈 heredoc 표식, 2026-12-08). 첫 요청이 12-07 의 38k 에서 12-23 에 54k 로 다시 늘었다(system prompt 13.8k→38.6k자, 원인 미확인).

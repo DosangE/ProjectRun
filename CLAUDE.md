@@ -56,7 +56,7 @@ Unity 6 (6000.3.25f1) / URP 3D 하네싱 연습용 프로젝트.
 - 테스트를 통과시키려고 테스트를 고치거나 특수 케이스를 넣지 않는다.
 
 **Unity MCP 도구** (연결 상태에서만 해당)
-- `Unity_RunCommand` 는 에디터에서 C#을 컴파일해 **즉시 실행**한다. 읽기/조회 용도는 자유, **상태를 바꾸는 코드는 승인 후에만**. 실행 전에 코드 전문을 보여준다. 승인된 `배정:` 의 `unity-verifier` 테스트 실행·재임포트(`docs/RULES/SUBAGENTS.md` §7-1)는 그 승인으로 갈음하고, 메인이 파견 전에 실행할 코드 전문을 보여 준다.
+- `Unity_RunCommand` 는 에디터에서 C#을 컴파일해 **즉시 실행**한다. 읽기/조회 용도는 자유, **상태를 바꾸는 코드는 승인 후에만**. 실행 전에 코드 전문을 보여준다. 승인된 `배정:` 또는 승인된 요청서의 `검증 방법:` 에 적힌 `unity-verifier` 의 EditMode 테스트 실행·재임포트(`docs/RULES/SUBAGENTS.md` §7-0 "자동 파견"·§7-1)는 그 승인으로 갈음하고, 메인이 파견 전에 실행할 코드 전문을 보여 준다.
 - `Unity_RunCommand` 로 에셋 삭제, `AssetDatabase.DeleteAsset`, ProjectSettings 변경, 패키지 설치/제거, 씬 저장 금지. → §0 위반
   - **예외(테스트 러너 임시 씬)**: 메인 세션이 승인된·정상 PlayMode 테스트를 `TestRunnerApi.Execute` 로 돌릴 때 Unity Test Framework(`CreateBootstrapSceneTask`·`DeleteBootstrapSceneTask`)가 `.gitignore` 대상 임시 씬 `InitTestScene*` 를 자동으로 만들고·저장하고·지우는 것은 위 씬 저장·삭제 금지 위반이 아니다. 조건: ① 사용자·프로젝트 씬(`.unity`) 저장은 여전히 금지 ② 실행 코드 맨 앞에서 `EditorApplication.isPlayingOrWillChangePlaymode` 이거나 열린 씬 중 하나라도 `isDirty` 면 실행하지 않는다(러너의 `SaveModifiedSceneTask` 가 저장 창을 띄우거나 저장한다) ③ 테스트 실행 코드에 `AssetDatabase.SaveAssets()` 를 넣지 않는다(에셋 기록은 따로 승인된 에셋 수정 작업에서만). 러너 자신은 `CreateBootstrapSceneTask.cs:67` 에서 인자 없는 `AssetDatabase.SaveAssets()` 를 부르고, 이 호출은 열린 씬이 깨끗해도 **에디터 메모리의 미저장 프로젝트 에셋(`ScriptableObject`·`Material` 등) 전체를 디스크에 기록한다.** 그래서 실행 전에 미저장 프로젝트 에셋 변경이 없음을 확인하고(이 세션·에디터에서 에셋을 바꾸고 저장하지 않은 작업이 없다는 것), 확인할 수 없거나 변경이 있으면 그 전역 저장에 대한 사용자 승인을 따로 받은 뒤에만 실행한다. 이 조건 안에서의 러너 호출만 이 예외에 든다 ④ `unity-verifier` 는 그대로 EditMode 만(`docs/RULES/SUBAGENTS.md` §7-1).
 - `Unity_AssetGeneration_GenerateAsset` 은 생성형 AI 호출이다(비용 발생). 사용자가 명시적으로 요청할 때만 호출한다.
@@ -182,7 +182,7 @@ Unity 6 (6000.3.25f1) / URP 3D 하네싱 연습용 프로젝트.
 2. `Unity_RunCommand` 동시 호출 — 에디터는 메인 스레드 단일 펌프다. 큐잉되더라도 서로를 모르는 두 에이전트가 에디터 상태를 바꾸면 **결과를 신뢰할 수 없다.**
 3. 씬 · 프리팹을 건드리는 작업 2개.
 
-**파견 기본값** — **사용자가 파견을 지시하지 않으면 파견하지 않고 직접 한다.** 예외(병합 전 리뷰 둘, 승인된 `배정:` 줄)와 세부 기준은 §7-3 → `docs/RULES/SUBAGENTS.md`.
+**파견 기본값** — **사용자가 파견을 지시하지 않으면 파견하지 않고 직접 한다.** 예외는 병합 전 리뷰 둘, 승인된 `배정:` 줄, 그리고 **자동 파견 둘**이다: 독립 영역 3개 이상의 탐색은 `unity-explorer`, 승인된 요청서의 `검증 방법:` 에 적힌 EditMode 테스트는 `unity-verifier`. 조건은 `docs/RULES/SUBAGENTS.md` §7-0 "자동 파견", 세부 기준은 같은 문서 §7-3.
 
 **착수 한 줄** — 요청을 받으면 작업을 시작할 때 `분류 → 대상 → 에이전트 / 모델 / 노력` 을 한 줄로 알린다(High 면 이유 한 줄, 병렬로 넘길 수 있으면 `병렬 후보: <에이전트>`). 파견·서브 세션이 없으면 `메인 직접 / 세션 설정` 으로 적고, 이 줄을 쓰려고 §7-0 을 읽지는 않는다(맨 위 표의 다른 읽기 조건은 그대로다). 파견할 때의 배정 기준과 High 올림 기준은 `docs/RULES/SUBAGENTS.md` §7-0.
 
