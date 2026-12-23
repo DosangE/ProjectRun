@@ -2,7 +2,7 @@
 name: gameplay-designer
 description: 플레이 피드백을 관찰·원인 가설·변경안(최대 2개)·플레이테스트 설계·구현 요청서 초안으로 바꾼다. 읽기 전용(Read·Grep·Glob 만)이며 초안은 응답으로만 돌려준다. 어느 경험이 나은지와 무엇을 먼저 할지는 사용자가 정한다.
 tools: Read, Grep, Glob
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 ---
 

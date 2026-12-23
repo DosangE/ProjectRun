@@ -8,7 +8,7 @@
 ## 1. 지금 상태 (2026-12-23)
 
 - **마일스톤**: **v0.7 (M5)**·**v0.7.1**(`main` 태그 끝, `git log --merges -1 main`). **v1.0 = PC 싱글 + 봇전(M5 까지), 하네스 실험 공동 주목적** — UI 는 IMGUI 유지, `Runtime/Net/` 은 컴파일만, 멀티(M7)·모바일·아이템전은 v1.0 밖(2026-11-12 "방향 재설정"). 다음 태그 **v0.8 = M7 멀티 재개**(열 때 v1.0 범위 재확인, `docs/DESIGN.md` §5-1).
-- **보존 브랜치·스태시**: origin 현황은 `git fetch --prune` 뒤 git 으로 구한다. 미병합 보존: 로컬 `spike/mp1-isolated-worlds`(8인·프레임 재측정용). D:/PCUBE `stash@{0}` "MP2a 중복 구현"(불필요 시 삭제). 큰 작업 전 다른 PC 에 미푸시 작업이 있는지 사용자에게 묻는다.
+- **보존 브랜치·스태시**: origin 현황은 `git fetch --prune` 뒤 git 으로 구한다. 미병합 보존: 로컬 `spike/mp1-isolated-worlds`(8인·프레임 재측정용), 로컬 `docs/m7-multiplayer-proposal`(M7 구현·보안 설계 요청서, 설계까지만 승인 — 원격에 없다). D:/PCUBE `stash@{0}` "MP2a 중복 구현"(불필요 시 삭제). 큰 작업 전 다른 PC 에 미푸시 작업이 있는지 사용자에게 묻는다.
 - **플레이 확인 대기** (`gameplay-designer` 가 이 절을 읽는다). 2026-12-09 일괄 확인("다 확인했다. 문제 없었어")에 들지 않은 것만 남긴다:
   - **보안 2단계 5항목** (`docs/PROPOSAL_SECURITY_2.md:265-270`): 검증 트랙 내보내기→봇전 열림, JSON 손 편집→타임어택만+LogError 1건, 재내보내기→봇전 복구, 긴 지름길 타임어택 완주→기록 저장, 업데이트 전 검증 트랙→미검증+LogError.
   - **러너 Phase A 화면**: 로비·레이스의 바이저 반사와 봉 스윙 전환(2026-12-21).
@@ -36,7 +36,7 @@
 5. **쓰지 않는 코드 정리** — 끝(2026-12-04). 남은 것: `NetRemoteTests.cs:244` 옛 주석(선택, Unity 검증 브랜치에서).
 6. **작은 후속** — 6건 끝(2026-12-01). 남은 것(`docs/PROPOSAL_ART_LIGHTING_FOLLOWUP.md` Phase 2 에 통합): FBX 복사→임포트→확인→렌더 도구(렌더러·정점 수 표시), `ShortcutSign.fbx` 트랙 배치.
 7. **하네스·규칙 후보 (`.claude/`·`tools/` 별도 합의)**:
-   - **하네스 재설계 (2026-12-23 조사, 각각 §3-2 부터)**: 모델 이름을 한 곳에 두고 새 모델 알림, `agy` 모델 허용 목록(`tools/sub-launch.ps1:119`·`tools/agy-run.ps1:297` 이 `gemini-pro-orchestrator` 도 통과시킴), 조건부 자동 파견. `docs/RULES/SUBAGENTS.md` §7-0 의 "모든 변경" Codex 리뷰 문구에 문서 면제 참조 넣기(지금은 `CROSS-REVIEW.md` §7-6 이 앞선다고만 적혀 있다). Tier 표의 100줄 문턱·경로는 5~10건 적용 결과로 재검토하기로 한 것이 남아 있다(2026-11-28). `docs/RULES/SUBAGENTS.md` §7-0 "자동 파견" 은 시범 통과(2026-12-02 항목의 12-03 시범) 뒤에도 옛 문구다. 사용자: Fable 5.2 는 쓰지 않고 Opus 5.6 을 활용한다.
+   - **하네스 재설계 (2026-12-23 조사, 각각 §3-2 부터)**: 새 모델 알림, 조건부 자동 파견(모델 ID 한 곳·`agy` 허용 목록·문서 면제 참조는 끝 — `DECISIONS.md` 2026-12-23 "모델 ID"). Tier 표의 100줄 문턱·경로는 5~10건 적용 결과로 재검토하기로 한 것이 남아 있다(2026-11-28). `docs/RULES/SUBAGENTS.md` §7-0 "자동 파견" 은 시범 통과(2026-12-02 항목의 12-03 시범) 뒤에도 옛 문구다.
    - `select-tests.ps1`: D4 가 드러낸 표 누락 후보(`ChainRushHud`·`RaceField`·`TrackDefinition`·`RunnerAnimation`·`CircuitRace`·`RaceLaunch`·`BestRecords`·`GhostFiles`) 정리(선택, 2026-12-21·22).
    - `unity-verifier`: EditMode 실제 작업 시범 1회 끝(2026-12-08 "Phase C-2") — 유지·되돌림은 몇 회 더 쌓은 뒤 판정. **미실증**: 미저장 에셋을 둔 상태에서 PlayMode 사전 확인이 실행을 막는지 — 다음 메인 PlayMode 때 1회 확인한다(러너가 미저장 에셋 전체를 저장한다, CLAUDE.md §0, 2026-12-21).
    - `harness-cost.py`: 알려진 한계 2건(백그라운드 `&`·하이픈 heredoc 표식, 2026-12-08). 첫 요청이 12-07 의 38k 에서 12-23 에 54k 로 다시 늘었다(system prompt 13.8k→38.6k자, 원인 미확인).

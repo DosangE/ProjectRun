@@ -294,7 +294,7 @@ function Add-DeniedSiblings([string]$dir, [string[]]$allowFull, $denied) {
 # --- 1. 인자와 가드 ---
 if (-not [string]::IsNullOrEmpty($env:PROTOHARNESS_AGENT_RUN)) { Exit-Guard '다른 에이전트 실행 안에서 부르지 않는다 (연쇄 호출 금지, CROSS-REVIEW.md §7-6).' }
 if ($RunId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { Exit-Guard "-RunId 는 영문·숫자로 시작하고 영문·숫자·._- 만 쓴다. 입력값: '$RunId'" }
-if ($Model -notmatch '^gemini-') { Exit-Guard "agy 에는 Gemini 모델(^gemini-)만 지정한다 (CROSS-REVIEW.md §7-6). 입력값: $Model" }
+if ($Model -cnotmatch '\Agemini-4-neon-(medium|high)\z') { Exit-Guard "agy 에는 gemini-4-neon-medium·gemini-4-neon-high 만 지정한다 (SUBAGENTS.md §7-0 `"모델 ID`"). 입력값: $Model" }
 if ($TimeoutSec -lt 30) { Exit-Guard "-TimeoutSec 는 30 이상이다. 입력값: $TimeoutSec" }
 if ([string]::IsNullOrWhiteSpace($PromptFile) -or -not (Test-Path -LiteralPath $PromptFile -PathType Leaf)) { Exit-Guard "-PromptFile 이 없다: '$PromptFile'" }
 $prompt = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $PromptFile).Path, $utf8)

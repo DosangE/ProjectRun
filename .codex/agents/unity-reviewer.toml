@@ -1,7 +1,7 @@
 # 생성물 — 직접 수정하지 말 것.
 # 원본: .claude/agents/unity-reviewer.md
 # 재생성: powershell -ExecutionPolicy Bypass -File tools/sync-agents.ps1
-# model: claude-opus-5-5
+# model: claude-opus-5-6
 # tools: Read, Grep, Glob
 
 name = 'unity-reviewer'

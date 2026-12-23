@@ -10,6 +10,22 @@
 
 ---
 
+## 2026-12-23 · 모델 ID — Claude 서브 Opus 5.6, 규칙 문서의 모델 ID 한 곳, agy 허용 목록 (`feature/harness-model-opus-5-6`)
+
+- **결정** (사용자 2026-12-23 "fable5.2는 안쓸것. opus5.6은 활용할 것" → 요청서에 "하네싱관련 마저 작업 진행"):
+  - `.claude/agents/` 7종의 `model` 을 `claude-opus-5-5` → `claude-opus-5-6`. 노력은 그대로. `.codex/agents/` 는 재생성.
+  - 규칙 문서의 Claude·Gemini 모델 ID 는 `docs/RULES/SUBAGENTS.md` §7-0 "모델 ID" 표에만 둔다. 다른 표는 이름(Claude 모델·Gemini 기본·Gemini 검수)으로 가리킨다.
+  - `tools/sub-launch.ps1`·`tools/agy-run.ps1` 은 `gemini-4-neon-medium`·`gemini-4-neon-high` 만 받는다(대소문자 구분). 전에는 `^gemini-` 라 `gemini-pro-orchestrator` 도 통과했다.
+  - §7-0 의 "모든 변경" Codex 리뷰 문구에 문서 면제 참조를 넣었다.
+- **이유**: 모델 이름이 `SUBAGENTS.md` 12줄에 흩어져 새 모델 때마다 어긋나기 쉬웠다.
+- **검토했으나 버린 대안**: 별칭 `opus` 로 되돌리기(가리키는 모델이 조용히 바뀐다, 2026-10-10 결정), 모델 ID 설정 파일 신설(에이전트 frontmatter 가 읽지 못해 원본이 둘이 된다).
+- **검증** (`Assets/` 무변경 — 문서 검증 + 도구 실행):
+  - `sync-agents.ps1 -Check` 일치. `.claude`·`.codex`·`tools`·`docs/RULES` 에 옛 ID 0건.
+  - 두 스크립트에 모델 7종: `gemini-pro-orchestrator`·`gemini-pro-orchestrator-neon`·`gemini-4-neon-low`·`GEMINI-4-NEON-HIGH`·`claude-opus-5-6` 은 모델 검사에서 거부(exit 2), 허용 2종은 모델 검사를 지나 다음 검사(없는 트리·없는 지시서)에서 멈췄다. 실제 agy·Orca 실행은 안 함.
+  - `unity-explorer` 1회 파견: 세션 기록의 모델 `claude-opus-5-6`, 노력 `medium`.
+- **남은 것 / 확인 못 함**: 나머지 6종의 실제 모델은 파견해 보지 않았다. 새 모델 알림·조건부 자동 파견은 HANDOFF 2절 7번.
+- **구현·검토**: `구현: claude`, `검토: codex`.
+
 ## 2026-12-23 · 리뷰 Tier 판정 스크립트와 문서 면제 (`feature/review-tier-tool`)
 
 - **결정** (사용자 2026-12-23 "너무 과하다는것 인정한다 네 추천대로 진행" → 요청서에 "진행하라"):
