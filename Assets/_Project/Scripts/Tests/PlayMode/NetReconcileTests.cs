@@ -583,7 +583,7 @@ namespace ProtoHarness.Tests.PlayMode
         // ---- the server's buffer ----------------------------------------------------------------------
 
         [UnityTest, Timeout(120000)]
-        public IEnumerator ServerBuffer_ALateInput_RepeatsTheLastOneAndIsCounted()
+        public IEnumerator ServerBuffer_ALateInput_RunsOnWhatWasHeldAndIsCounted()
         {
             yield return Load();
             InputLog log = RecordBot(BotTicks);
@@ -594,7 +594,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(buffer.Late, Is.EqualTo(1), "The dropped input arrives after its tick and is thrown away.");
             Assert.That(buffer.Buffered, Is.EqualTo(0));
             for (int t = 0; t <= BotTicks; t++)
-                Assert.That(SimSnapshotCodec.SameState(manual[t], viaBuffer[t]), Is.True, $"The buffer's state after tick {t} differs from repeating the last input by hand.");
+                Assert.That(SimSnapshotCodec.SameState(manual[t], viaBuffer[t]), Is.True, $"The buffer's state after tick {t} differs from holding the last input by hand.");
             byte[][] truth = RunTruth(log, BotTicks);
             Assert.That(FirstDifference(truth, viaBuffer), Is.EqualTo(dropTick), "Dropping the input of tick " + dropTick + " must change the state after that very tick.");
             Assert.Throws<ArgumentOutOfRangeException>(() => buffer.Receive(0, default));
@@ -695,6 +695,24 @@ namespace ProtoHarness.Tests.PlayMode
             game.StartRun();
         }
 
+        // The server waits for every client before it starts, so an honest one can be as far ahead as its predictor lets it go
+        // (ClientPredictor.Window without a server state), and it stays that far ahead for the whole run.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ServerBuffer_AClientAsFarAheadAsItsPredictorAllows_HasEveryInputTaken()
+        {
+            yield return Load();
+            ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
+            const int lead = ClientPredictor.Window - 1;
+            for (int t = 1; t <= lead; t++) Assert.That(buffer.Receive(t, NumberedInput(t)), Is.True, $"tick {t}, before the start");
+            game.StartRun();
+            for (int t = 1; t <= 2 * lead; t++)
+            {
+                Assert.That(SameInput(ConsumeAt(buffer, start, t), NumberedInput(t)), Is.True, $"tick {t}");
+                Assert.That(buffer.Receive(lead + t, NumberedInput(lead + t)), Is.True, $"tick {lead + t}, with the server at tick {t}");
+            }
+            Assert.That((buffer.Missed, buffer.Late, buffer.Buffered), Is.EqualTo((0, 0, lead)));
+        }
+
         // Every tick that arrived is Received once, in time or not, so the ticks run are the ones missed and the ones received
         // in time: NetworkRaceTests reads Missed = ticks - Received off a run with none late.
         [UnityTest, Timeout(120000)]
@@ -783,10 +801,10 @@ namespace ProtoHarness.Tests.PlayMode
         public void ClientGuard_TooManyMessages_AreNotTaken_AndTheRateComesBack()
         {
             var guard = new ClientGuard();
-            Assert.That(TakenOf(guard, 150, 5d), Is.EqualTo(ClientGuard.Burst));
+            Assert.That(TakenOf(guard, ClientGuard.Burst + 50, 5d), Is.EqualTo(ClientGuard.Burst));
             // Half a second gives half the rate back (one less when the division rounds down).
             Assert.That(TakenOf(guard, 150, 5.5d), Is.InRange(49, 50));
-            Assert.That(TakenOf(guard, 150, 60d), Is.EqualTo(ClientGuard.Burst), "No more than the burst piles up, however long it was quiet.");
+            Assert.That(TakenOf(guard, ClientGuard.Burst + 50, 60d), Is.EqualTo(ClientGuard.Burst), "No more than the burst piles up, however long it was quiet.");
         }
 
         [Test]
@@ -821,26 +839,43 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That((guard.ShouldDisconnect, guard.Violations), Is.EqualTo((false, ClientGuard.Limit - 1 + 400)));
         }
 
-        // A server that stood still takes everything that came meanwhile in one frame, at one clock value.
+        // A server that stood still takes everything that came meanwhile in one frame, at one clock value. The most an honest
+        // client can have under way is what its predictor lets it run without a server state, and the resends of the last message.
         [Test]
-        public void ClientGuard_EverythingInOneFrame_IsOnePoint()
+        public void ClientGuard_AllAnHonestClientCanHaveUnderWay_IsTakenInOneFrame()
+        {
+            const int most = ClientPredictor.Window - 1 + RaceWire.MaxInputs - 1;
+            var guard = new ClientGuard();
+            Assert.That(TakenOf(guard, most, 40d), Is.EqualTo(most));
+            for (int i = 1; i <= 500; i++) Assert.That(guard.TryTake(40d + i * 0.02d), Is.True, $"message {i} after the pile");
+            // The next standstill, which cannot come before the client has heard from the server again: 10 s of its ticks later.
+            Assert.That(TakenOf(guard, most, 50d + most * 0.02d), Is.EqualTo(most));
+            Assert.That((guard.Violations, guard.ShouldDisconnect), Is.EqualTo((0, false)));
+        }
+
+        // Whole piles at a time, seldom: each message past the burst counts, or a client that floods one frame in many would stay.
+        [Test]
+        public void ClientGuard_AFloodInOneFrame_SendsTheClientAway()
         {
             var guard = new ClientGuard();
-            int refused = 0, firsts = 0;
-            for (int i = 0; i < 300; i++)
+            int firsts = 0;
+            for (int i = 0; i < ClientGuard.Burst + ClientGuard.Limit; i++)
             {
-                if (guard.TryTake(40d)) continue;
-                refused++;
-                if (guard.Violate(40d, ClientGuard.Violation.TooFast)) firsts++;
+                Assert.That(guard.ShouldDisconnect, Is.False, $"after {i} messages");
+                if (!guard.TryTake(40d) && guard.Violate(40d, ClientGuard.Violation.TooFast)) firsts++;
             }
-            Assert.That((refused, firsts), Is.EqualTo((200, 1)));
+            Assert.That(firsts, Is.EqualTo(1));
+            Assert.That((guard.Violations, guard.Score(40d), guard.ShouldDisconnect), Is.EqualTo((ClientGuard.Limit, ClientGuard.Limit, true)));
+            Assert.That(guard.DisconnectReason, Does.Contain("TooFast"));
+        }
+
+        [Test]
+        public void ClientGuard_OtherViolationsInOneFrame_AreOnePoint()
+        {
+            var guard = new ClientGuard();
+            for (int i = 0; i < 300; i++) guard.Violate(40d, i % 2 == 0 ? ClientGuard.Violation.OutsideWindow : ClientGuard.Violation.BeforeGo);
             Assert.That((guard.Violations, guard.Score(40d), guard.ShouldDisconnect), Is.EqualTo((1, 1, false)));
-            Assert.That(guard.Seen(ClientGuard.Violation.TooFast), Is.EqualTo(200L), "Every dropped message is counted for the summary.");
-            // Another kind at the same time is the same frame.
-            Assert.That(guard.Violate(40d, ClientGuard.Violation.OutsideWindow), Is.False);
-            Assert.That(guard.Violations, Is.EqualTo(1));
-            for (int i = 1; i <= 500; i++) Assert.That(guard.TryTake(40d + i * 0.02d), Is.True, $"message {i} after the pile");
-            Assert.That((guard.Violations, guard.ShouldDisconnect), Is.EqualTo((1, false)));
+            Assert.That((guard.Seen(ClientGuard.Violation.OutsideWindow), guard.Seen(ClientGuard.Violation.BeforeGo)), Is.EqualTo((150L, 150L)), "Every one is counted for the summary.");
         }
 
         [Test]

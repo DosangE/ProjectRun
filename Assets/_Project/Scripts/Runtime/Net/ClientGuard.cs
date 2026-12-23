@@ -5,8 +5,9 @@ namespace ProtoHarness.Net
     // How one client behaves toward the server: how fast its messages come, and what it sent that an honest client would
     // not. The server asks TryTake before it reads a message, tells the guard of every violation, and sends the client away
     // once ShouldDisconnect. A message that cannot be decoded is enough by itself (Malformed). Anything else is a point,
-    // and Limit points within WindowSeconds are enough; one clock value is one point at most, because a server that stood
-    // still takes everything that piled up in a single frame, and that is not the client's doing.
+    // and Limit points within WindowSeconds are enough. Every message past the rate is a point of its own: an honest client
+    // never has as many under way as Burst allows, even to a server that stood still. The other kinds give one point at most
+    // for one clock value, because what piled up comes in a single frame, and that is not the client's doing.
     // The clock is passed in: the caller gives the same value for a whole frame. What is remembered has a fixed size. It
     // writes no log itself; the first violation (the return values), DisconnectReason and Summary are for the caller's.
     public sealed class ClientGuard
@@ -21,9 +22,10 @@ namespace ProtoHarness.Net
             OutsideWindow,
         }
 
-        // Messages a second, and how many may come at once. An honest client sends 50 inputs a second.
+        // Messages a second, and how many may come at once. An honest client sends 50 inputs a second, and when the server
+        // stands still its predictor stops it before ClientPredictor.Window of them; the last one it sends a few times more.
         public const double RefillPerSecond = 100d;
-        public const int Burst = 100;
+        public const int Burst = 600;
         // This many points within this long is enough to be sent away.
         public const int Limit = 50;
         public const double WindowSeconds = 10d;
@@ -80,7 +82,7 @@ namespace ProtoHarness.Net
             seen[(int)kind]++;
             bool first = !anyViolation;
             anyViolation = true;
-            if (points > 0 && now == lastPointAt) return first;
+            if (kind != Violation.TooFast && points > 0 && now == lastPointAt) return first;
             pointTimes[points % Limit] = now;
             lastPointAt = now;
             points++;

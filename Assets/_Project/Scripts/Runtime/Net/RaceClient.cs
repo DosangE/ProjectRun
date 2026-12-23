@@ -58,9 +58,11 @@ namespace ProtoHarness.Net
         private readonly TickInput[] recentInputs = new TickInput[RaceWire.MaxInputs];
         private int recentCount;
         private int recentNewest;
-        // The message for the target tick, how many times it is still to be sent again, and when it was first sent (fixed time).
+        // The newest message, when it was first sent (fixed time), and, once no later one will follow it, how many times it is
+        // still to be sent again; resendsFor is the tick that was last decided for (0: none).
         private byte[] lastInputs;
         private int resendsLeft;
+        private int resendsFor;
         private double lastInputsAt;
 
         public ClientPredictor Predictor => predictor;
@@ -194,19 +196,26 @@ namespace ProtoHarness.Net
             }
             recentInputs[recentCount++] = input;
             recentNewest = tick;
-            byte[] bytes = RaceWire.EncodeInputs(tick, recentInputs, recentCount);
-            delayed.Send(RaceNetwork.InputMessage, false, bytes, Time.realtimeSinceStartupAsDouble);
-            if (tick < targetTicks) return;
-            // No later message repeats the last ticks, so this one is sent again itself (ResendLastInputs).
-            lastInputs = bytes;
-            resendsLeft = RaceWire.MaxInputs - 1;
+            lastInputs = RaceWire.EncodeInputs(tick, recentInputs, recentCount);
             lastInputsAt = Time.fixedTimeAsDouble;
+            // This message repeats what an earlier one was being sent again for (a correction put an ended run back to going).
+            resendsLeft = 0;
+            delayed.Send(RaceNetwork.InputMessage, false, lastInputs, Time.realtimeSinceStartupAsDouble);
         }
 
-        // Once a tick, as long as later ticks would have repeated the target tick's controls. Not in the tick that first sent
-        // them (whichever of the game and this runs first in it), so that a short outage does not take two at once.
+        // After the target tick, or the tick that ended this client's own run, no later message repeats the last ticks'
+        // controls, so the last message is sent again itself: once a tick, as long as later ticks would have repeated it. Not in
+        // the tick that first sent it (whichever of the game and this runs first in it), so that a short outage does not take
+        // two at once. Once the server's end is here it has no more use for them.
         private void ResendLastInputs()
         {
+            if (recentCount == 0 || predictor.ServerEnded) return;
+            bool last = recentNewest >= targetTicks || game.HasFinished || game.HasFailed;
+            if (last && resendsFor != recentNewest)
+            {
+                resendsFor = recentNewest;
+                resendsLeft = RaceWire.MaxInputs - 1;
+            }
             if (resendsLeft == 0 || Time.fixedTimeAsDouble <= lastInputsAt) return;
             resendsLeft--;
             delayed.Send(RaceNetwork.InputMessage, false, lastInputs, Time.realtimeSinceStartupAsDouble);

@@ -248,7 +248,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(o.BOrderRefused, Is.False, "The player client refused an order message. " + o.ClientB);
         }
 
-        // Jitter of up to 120 ms against a 1-tick buffer: inputs arrive late and the server repeats the last one. A missed jump
+        // Jitter of up to 120 ms against a 1-tick buffer: inputs arrive late and the server goes on with what was held. A missed jump
         // can make the server's run fall, which since 2026-10-14 puts it back on the track instead of ending it (RunnerMotor
         // .RespawnOnTrack), so within these ticks a run ends only by a finish. When a run does end, the server tells that racer's client (race.end), which ends its own run
         // on the same tick. So each client finishes, with no timeout: by comparing the state for its last tick, or by taking the

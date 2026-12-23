@@ -15,8 +15,10 @@ namespace ProtoHarness.Net
     public sealed class ServerInputBuffer : IInputSource
     {
         // How many ticks past the last one run an input may be for. Until the race starts by the clock (M7 batch 4) the
-        // server waits for every client, and one that runs ahead meanwhile must still fit: 256 ticks are 5.12 s.
-        public const int Window = 256;
+        // server waits for every client, and one that runs ahead meanwhile stays that far ahead for the whole run. Its
+        // predictor stops it short of ClientPredictor.Window ticks past the newest server state, so with the same window
+        // here no input of an honest client is ever outside.
+        public const int Window = ClientPredictor.Window;
 
         private readonly ChainRushGame game;
         // Tick t's input sits at t % Window, and pendingTicks says which tick that is (0: none).

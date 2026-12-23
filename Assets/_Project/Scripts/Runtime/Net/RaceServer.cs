@@ -254,9 +254,6 @@ namespace ProtoHarness.Net
             Slot slot = slots[index];
             // It is being sent away: nothing more is taken from it.
             if (slot.Guard.ShouldDisconnect) return;
-            // Inputs still under way when the run ended are nobody's fault.
-            ChainRushGame game = slot.World.Game;
-            if (slot.Running && (game.HasFailed || game.HasFinished)) return;
             // The time this frame began, so that everything taken in one frame has the same (ClientGuard).
             double now = Time.unscaledTimeAsDouble;
             if (!slot.Guard.TryTake(now))
@@ -279,6 +276,10 @@ namespace ProtoHarness.Net
                 RefuseMalformed(index, problem);
                 return;
             }
+            // Inputs still under way when the run ended are nobody's fault. Only here: a client whose run is over may no more
+            // flood the server or send nonsense than any other.
+            ChainRushGame game = slot.World.Game;
+            if (slot.Running && (game.HasFailed || game.HasFinished)) return;
             bool outside = false;
             for (int i = 0; i < count; i++) if (!slot.Buffer.Receive(newestTick - count + 1 + i, inputs[i])) outside = true;
             // Until the runs start the window stands still while an honest client may already be running, so only then does it count.
