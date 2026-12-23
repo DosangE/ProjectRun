@@ -20,6 +20,8 @@
   - 거부: `승인:` 줄에 테스트만 적고 `ImportAsset` 코드를 주자 실행하지 않고 되물었다(27초, 약 37k 토큰).
   - 실행: `ImportAsset`(`SpeedTrailsTests.cs`)과 EditMode `SpeedTrailsTests` 를 승인 줄에 적어 파견 → `testcasecount="7" result="Passed" passed="7" failed="0"`, `start-time="2026-12-23 06:03:15Z"`(149초, 약 46k 토큰). 메인이 XML 사본과 `Assets/` 해시를 대조해 일치. 재작업 0.
   - 관찰: 스크립트 하나의 재임포트에 빌드 27초·도메인 리로드 약 48초가 걸렸다. 그동안 옛 `bridge-*.json` 이 남아 있어 파일이 있다는 것만으로는 리로드가 끝났는지 알 수 없다 — 수정 시각이나 `isCompiling` 조회로 본다.
+- **리뷰**: Codex `adversarial-review --wait --base dev`(대상 `29eb553`) `needs-attention` medium 1건. 바뀐 문구는 표·두 스크립트와 맞다고 했다.
+  - [medium] 혼합 구현이 하네스 파일을 바꾸고 Codex 가 소진되면 "Codex 소진 대체 검토" 줄은 사용자 면제를 허용하고 혼합 구현 줄은 막는다(전부터 있던 충돌) → 면제하지 않고 Codex 리뷰가 가능해질 때까지 병합을 미룬다고 앞줄에 적었다(사용자 승인). 반영분 재리뷰는 안 함(사용자 승인).
 - **구현·검토**: `구현: claude`, `검토: codex`.
 
 ## 2026-12-23 · 리뷰 Tier 문턱 재검토 — 현행 유지 (`docs/review-tier-threshold`)
