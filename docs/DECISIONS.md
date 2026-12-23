@@ -10,6 +10,21 @@
 
 ---
 
+## 2026-12-23 · HANDOFF 3차 다이어트 — 완료 이력을 빼고 남은 일만 (`docs/handoff-diet-3`)
+
+- **결정** (사용자 2026-12-23 "핸드오프 다이어트 진행하자. 문서로 보낼것은 보내고 지울것은 지우는 등"):
+  - `dev` `18f8dfc` 의 원문을 `docs/archive/HANDOFF-2026-12-23.md` 에 그대로 보관하고 `docs/HANDOFF.md` 를 48,130 B → 17,710 B 로 줄였다. 1~5절과 2절 0~9번 번호는 그대로다(`gameplay-designer` 의 1절, `WORKTREE.md` §9-4 의 4절 참조).
+  - 끝난 일의 수치·검증·브랜치 이름은 빼고 이 파일의 날짜로 가리킨다. 머리말에 그 규칙을 한 줄로 적었다.
+  - 선택 사항이던 사후 리뷰·재리뷰 후보와 이미 하지 않기로 한 안은 뺐다. 필요하면 보관본에서 찾는다.
+- **이 파일에 없어서 옮긴 완료 기록 2건** (§9-2 ⓐ):
+  - **Track Tour 1단계** (2026-12-09, `feature/editor-track-tour`, 병합 `17b3403`, `docs/PROPOSAL_TRACK_TOUR.md` Q1~Q3=(a), `구현: antigravity`, `검토: claude, codex`): 메뉴 `ProtoHarness/Chain Rush/트랙 둘러보기 (Track Tour)`, 읽기 전용 `TrackTourMath` + `TrackTourWindow`. 도로 경계·50 m 눈금·봉·앵커·틈·지름길 표시, S 슬라이더·자동 순회·시점 4종, 선택 오브젝트 `(S, D, H)`. 리뷰 지적 7건 반영, 사용자 조작 확인 2026-12-09.
+  - **미사용 MCP 5개 끔** (2026-12-05, 사용자가 `/mcp` 로): `claude-artifacts`·`claude-in-chrome`·claude.ai Notion·Google Drive·Claude Docs. 이 PC `~/.claude.json` 의 이 프로젝트 칸 `disabledMcpServers`.
+- **이유**: 2026-12-09 이후 대화형 16세션에서 초반에 14회 읽혔고, 통째로 읽으면 컨텍스트가 중앙값 26,143 토큰 늘었다(`tools/harness-cost.py --since 2026-12-09 --breakdown`, 통째 읽기 n=3).
+- **검토했으나 버린 대안**: 완료 요약을 한 줄씩 남기기(2차 뒤 3주 만에 16 KB → 48 KB 로 다시 불어난 경로다).
+- **남은 것 / 확인 못 함**: 새 세션의 읽기 증가량 재측정.
+- **리뷰**: Codex `adversarial-review --wait --base dev`(대상 `b2ef5cf`) `needs-attention` `[medium]` 3건 — 미실증인 dirty 에셋 차단이 끝난 것처럼 읽힘, 미니맵 마커 밖 비용 미확인 누락, Tier 표 문턱 재검토 과제 누락. 보관본과 대조해 3건 모두 되살렸다(반영분 재리뷰 안 함).
+- **구현·검토**: `구현: claude`, `검토: codex`.
+
 ## 2026-12-22 · 테스트 범위 4차 Phase B — `select-tests.ps1` 헬퍼 단일 전이 추적 · git 출력 UTF-8 읽기 (`fix/select-tests-single-hop`)
 
 - **결정** (요청서 `docs/PROPOSAL_SELECT_TESTS_HELPER.md` 2-2 `H1(a)·H2(a)`, 사용자 2026-12-22 "ㄱㄱ" → UTF-8 수정 범위 추가 "ㄱㄱ 문제없으면 푸시까지" → "문제없으면 dev 병합까지 진행"):
