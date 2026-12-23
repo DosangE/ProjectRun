@@ -30,15 +30,15 @@
    - 조명: TestBench 앰비언트(`ChainRushSceneBuilder.cs:185`), PALM 타워 벽 질감, 요청서 Phase 2·3. 해 방향 스키마는 보류.
 4. **프레임 측정 후속 — 보류** (사용자 2026-12-07 "후속으로 미룬다". 끊김·로딩이 거슬릴 때 다시 연다. `docs/PROPOSAL_PERF_PROFILE.md`, 2026-12-05·06·07):
    - 최적화 후보: 봇전 로딩(씬 로드 프레임 1.5~3.3 s, 복사본 3개 각 0.44~0.59 s, GC 65~73 MB), SKYWAY `16 Ground streets`(CPU +1.6 ms·GPU +1.9 ms), SUMMIT 봇전 p99 30 ms, 공통 GC 21 KB/프레임·`GUI.Repaint` 1.5~3.2 ms(에디터 몫 미분리).
-   - 미니맵: `Graphics.DrawMeshNow` 로 draw 줄이기(필요성부터 사용자 결정), 실제 HUD 경로의 쿼드 18개 분할 확인, `dt` p50 기준이 벤치 잡음(±0.7 ms)보다 좁음, 벤치 `frames swinging` 앞 구간 누락.
+   - 미니맵: `Graphics.DrawMeshNow` 로 draw 줄이기(필요성부터 사용자 결정), 실제 HUD 경로의 쿼드 18개 분할 확인, `dt` p50 기준이 벤치 잡음(±0.7 ms)보다 좁음, 벤치 `frames swinging` 앞 구간 누락. 미확인: 마커로 재지 않은 미니맵 비용이 있는지(PALM `GUI.Repaint` p99 ON−OFF `+0.6 ms` 가 잡음인지 마커 밖 비용인지).
    - HUD: `GUI.Label` 문자열 할당·`GUIContent` 캐시, `DrawDraftWind` 블록 182→364 의 영향.
    - Phase B: 플레이어 빌드·D:/PCUBE PC(미니맵 GC 0 B·`Sprites/Default` 포함·공통 GC·GUI). 벤치는 에디터를 앞에 두고 `testNames` 로 돌린다.
 5. **쓰지 않는 코드 정리** — 끝(2026-12-04). 남은 것: `NetRemoteTests.cs:244` 옛 주석(선택, Unity 검증 브랜치에서).
 6. **작은 후속** — 6건 끝(2026-12-01). 남은 것(`docs/PROPOSAL_ART_LIGHTING_FOLLOWUP.md` Phase 2 에 통합): FBX 복사→임포트→확인→렌더 도구(렌더러·정점 수 표시), `ShortcutSign.fbx` 트랙 배치.
 7. **하네스·규칙 후보 (`.claude/`·`tools/` 별도 합의)**:
-   - **하네스 재설계 (2026-12-23 조사, 각각 §3-2 부터)**: 모델 이름을 한 곳에 두고 새 모델 알림, `agy` 모델 허용 목록(`tools/sub-launch.ps1:119`·`tools/agy-run.ps1:297` 이 `gemini-pro-orchestrator` 도 통과시킴), 리뷰 Tier 판정 스크립트와 단순 문서 병합의 리뷰 면제, 조건부 자동 파견. `docs/RULES/SUBAGENTS.md` §7-0 "자동 파견" 은 시범 통과(2026-12-02 항목의 12-03 시범) 뒤에도 옛 문구다. 사용자: Fable 5.2 는 쓰지 않고 Opus 5.6 을 활용한다.
+   - **하네스 재설계 (2026-12-23 조사, 각각 §3-2 부터)**: 모델 이름을 한 곳에 두고 새 모델 알림, `agy` 모델 허용 목록(`tools/sub-launch.ps1:119`·`tools/agy-run.ps1:297` 이 `gemini-pro-orchestrator` 도 통과시킴), 리뷰 Tier 판정 스크립트와 단순 문서 병합의 리뷰 면제, 조건부 자동 파견. Tier 표의 100줄 문턱·경로는 5~10건 적용 결과로 재검토하기로 한 것이 남아 있다(2026-11-28). `docs/RULES/SUBAGENTS.md` §7-0 "자동 파견" 은 시범 통과(2026-12-02 항목의 12-03 시범) 뒤에도 옛 문구다. 사용자: Fable 5.2 는 쓰지 않고 Opus 5.6 을 활용한다.
    - `select-tests.ps1`: D4 가 드러낸 표 누락 후보(`ChainRushHud`·`RaceField`·`TrackDefinition`·`RunnerAnimation`·`CircuitRace`·`RaceLaunch`·`BestRecords`·`GhostFiles`) 정리(선택, 2026-12-21·22).
-   - `unity-verifier`: EditMode 실제 작업 시범 1회 끝(2026-12-08 "Phase C-2") — 유지·되돌림은 몇 회 더 쌓은 뒤 판정. dirty 에셋을 둔 상태의 PlayMode 사전 차단 1회 실증(2026-12-21).
+   - `unity-verifier`: EditMode 실제 작업 시범 1회 끝(2026-12-08 "Phase C-2") — 유지·되돌림은 몇 회 더 쌓은 뒤 판정. **미실증**: 미저장 에셋을 둔 상태에서 PlayMode 사전 확인이 실행을 막는지 — 다음 메인 PlayMode 때 1회 확인한다(러너가 미저장 에셋 전체를 저장한다, CLAUDE.md §0, 2026-12-21).
    - `harness-cost.py`: 알려진 한계 2건(백그라운드 `&`·하이픈 heredoc 표식, 2026-12-08). 첫 요청이 12-07 의 38k 에서 12-23 에 54k 로 다시 늘었다(system prompt 13.8k→38.6k자, 원인 미확인).
    - Orca: `../ProtoHarness-wt/` 에 등록되지 않은 옛 폴더 `codex-fallback-rule`·`harness-followup`·`rules-split`(2026-12-07 확인, 지우기는 승인 뒤), 구현 병렬 2단계 요청서(`docs/PROPOSAL_PARALLEL_IMPL_PHASE2.md`), Phase 3 뒤 `커밋: 허용` 실제 파견 재실증. 다른 PC·옛 sparse 트리는 `dev` 를 받아야 `sub-launch.ps1` 설정 비교를 통과한다.
    - Antigravity: 시범 ②(다음 아트 킷 렌더 검수 1건), `.agents/` 정의(시범 뒤), `docs/RULES/CODEX-AGY.md` 의 "확인 못 한 것".
