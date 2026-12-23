@@ -24,6 +24,7 @@
   - 두 스크립트에 모델 7종: `gemini-pro-orchestrator`·`gemini-pro-orchestrator-neon`·`gemini-4-neon-low`·`GEMINI-4-NEON-HIGH`·`claude-opus-5-6` 은 모델 검사에서 거부(exit 2), 허용 2종은 모델 검사를 지나 다음 검사(없는 트리·없는 지시서)에서 멈췄다. 실제 agy·Orca 실행은 안 함.
   - `unity-explorer` 1회 파견: 세션 기록의 모델 `claude-opus-5-6`, 노력 `medium`.
 - **남은 것 / 확인 못 함**: 나머지 6종의 실제 모델은 파견해 보지 않았다. 새 모델 알림·조건부 자동 파견은 HANDOFF 2절 7번.
+- **리뷰**: Codex `adversarial-review --wait --base dev`(대상 `7fd62dd`) `approve`, 지적 0건. 실제 모델 파견은 Codex 가 독립 확인하지 않았다.
 - **구현·검토**: `구현: claude`, `검토: codex`.
 
 ## 2026-12-23 · 리뷰 Tier 판정 스크립트와 문서 면제 (`feature/review-tier-tool`)
