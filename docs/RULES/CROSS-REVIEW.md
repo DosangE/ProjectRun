@@ -45,7 +45,7 @@
   - **relay 로 Claude 체크리스트를 받을 때**(Codex 가 메인인 세션, 또는 Antigravity 메인의 Tier 1·하네스 파일·`구현: codex`): `tools/agent-relay.ps1 -Target claude -Role review -Base dev -RunId <고유ID> -PromptFile <지시서>`. 지시서에 ① `.claude/agents/unity-reviewer.md` 체크리스트를 수행하라는 지시(relay 는 에이전트 정의를 자동으로 읽지 않는다) ② 커밋만 볼 때(`-IncludeWorktree` 없음)는 같은 base·HEAD 의 `git diff --name-status <base>...<HEAD>` 와 해당하면 `tools/select-tests.ps1 -Range <base>...<HEAD>` 출력(`-Range` 없이 돌리면 미커밋을 섞는다) ③ `-IncludeWorktree` 일 때는 `git diff --name-status <base>` + `git status --porcelain=v1 -uall` 과 해당하면 `tools/select-tests.ps1` 출력을 넣는다. 판정·종료 코드는 §7-6 "자동 중계" 를 따른다.
 
 **지키는 것**
-- **Codex 호출은 서브에이전트 파견이다.** `docs/RULES/SUBAGENTS.md` §7-3(사용자가 지시할 때만 — 위 표의 병합 전 리뷰 1회와 "리뷰 규모" Tier 1~3 의 체크리스트 파견만 예외)과 §3-4(`승인:`·`브랜치:` 줄을 요청 첫머리에)를 그대로 적용한다. 플러그인 에이전트 `codex:codex-rescue` 의 설명("Proactively use")은 이 프로젝트에서 따르지 않는다.
+- **Codex 호출은 서브에이전트 파견이다.** `docs/RULES/SUBAGENTS.md` §7-3(기본은 사용자가 지시할 때만. 예외 목록은 그 절이 원본이고, 그중 §7-0 "자동 파견" 에 Codex 는 들지 않는다)과 §3-4(`승인:`·`브랜치:` 줄을 요청 첫머리에)를 그대로 적용한다. 플러그인 에이전트 `codex:codex-rescue` 의 설명("Proactively use")은 이 프로젝트에서 따르지 않는다.
 - **쓰기 작업은 맡기지 않는다.** Codex 에 쓰기를 맡기는 것은 그 자체가 §3 합의 대상이다. Codex 기본 지침은 "되돌릴 수 있는 작업과 수정은 허락을 묻지 말고 진행" 쪽이라(2026-10-26 세션 기록 `base_instructions`) §3 과 방향이 반대다.
 - **합의해서 쓰기를 맡길 때는 `tools/codex-unity.ps1 -PromptFile <파일> -Write` 로만 부른다** (Unity MCP 허락이 없어도. `docs/DECISIONS.md` 2026-11-14 "Codex 샌드박스 계약"). companion 에 `--write` 를 직접 붙이지 않는다. `--write` 샌드박스는 `.git`·`.codex`·`.agents` 가 읽기 전용이고 승인 정책이 `never` 라 권한을 올릴 수 없기 때문이다.
   - **지시서·계약·판정·종료 코드별 복구** → `docs/RULES/WRAPPERS.md` "codex-unity".
