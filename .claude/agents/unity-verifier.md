@@ -2,7 +2,7 @@
 name: unity-verifier
 description: 변경이 실제로 동작하는지 Unity MCP로 검증한다. 컴파일 상태, Console 에러, 씬 배치를 확인하고, 파견문이 준 코드 전문으로 EditMode 테스트를 돌려 결과 XML 값과 실행 시각을 원문으로 돌려준다. 코드를 고치지 않는다.
 tools: Read, Grep, Glob, Bash, mcp__unity-mcp__Unity_RunCommand, mcp__unity-mcp__Unity_GetConsoleLogs, mcp__unity-mcp__Unity_SceneView_CaptureMultiAngleSceneView, mcp__unity-mcp__Unity_Camera_Capture
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 ---
 

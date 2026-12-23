@@ -2,7 +2,7 @@
 name: unity-implementer
 description: 합의된 계획에 따라 Assets/ 아래에 코드를 생성/수정한다. 계획 범위 밖은 절대 건드리지 않는다. 스스로 설계를 바꾸지 않는다.
 tools: Read, Grep, Glob, Bash, Write, Edit
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 ---
 
