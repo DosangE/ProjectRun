@@ -99,7 +99,7 @@ Antigravity(`agy`)는 세 번째 모델 계열(Gemini)이다 (`docs/DECISIONS.md
 - 하네스 파일: `CLAUDE.md`, `AGENTS.md`, `.claude/settings*.json`, `.claude/agents/`, `.codex/`, `.agents/`, `tools/hooks/`, `tools/sub-launch.ps1`, `docs/RULES/`. `tools/hooks/guard.ps1` 이 파일 편집 도구로 고치는 것을 Claude 는 ask, Codex·Antigravity 는 deny 로 잡는다. 셸로 쓰는 것은 잡지 못한다 — 셸로 돌아가지 않는다 (CLAUDE.md §3-4).
 - **Codex 소진 대체 검토** (§7-5 "Codex 가 실패하면 시끄럽게"): 혼합 구현 등으로 `구현:` 에 없는 계열이 Codex 말고 남아 있지 않으면 대체할 수 없다 — 기존대로 사용자에게 묻고 `검토: 없음 — <사용자 말>` 로 적는다. 대체 검토를 했으면 병합 메시지의 `검토:` 줄 값은 기존 형식(`claude`·`antigravity`) 그대로 쓰고(`tools/hooks/session-start.ps1` 이 이름으로 읽는다), 병합 메시지 본문·보고·`docs/DECISIONS.md` 에 `Codex 리뷰 못 함: <소진 원문>` 과 대체 사유를 함께 남긴다. 사유 줄은 `검토:` 로 시작하지 않게 쓴다 — 그 스크립트는 `검토:` 로 시작하는 줄이 정확히 하나일 때만 읽고, 둘이면 기록 없음으로 알린다.
 - codex 가 구현한 브랜치에서는 §7-5 의 병합 전 Codex 리뷰가 같은 계열이라 부르지 않고 `검토:` 로도 세지 않는다. Claude 검토는 §7-5 "리뷰 규모" 표를 따른다(사용자가 Codex 를 직접 쓰는 세션이면 relay 또는 Claude 세션 대조).
-- 혼합 구현(예: `구현: claude, codex`)의 독립 검토자는 `구현:` 에 없는 모델 계열이다. 혼합에서 `unity-reviewer`·Codex 리뷰는 체크리스트·설계 보조일 뿐 `검토:` 로 세지 않는다. 혼합 구현이 하네스 파일을 바꿨으면 사용자 한 사람이 모델 검토와 승인을 겸하지 않는다 — 구현하지 않은 모델이 없을 때(세 계열 모두 구현)만 사용자가 `검토: 없음 — <사용자 말>` 로 면제한다(CLAUDE.md §9-2).
+- 혼합 구현(예: `구현: claude, codex`)의 독립 검토자는 `구현:` 에 없는 모델 계열이다. `구현:` 에 있는 계열의 리뷰(예: `구현: claude, codex` 의 `unity-reviewer`·Codex 리뷰)는 체크리스트·설계 보조일 뿐 `검토:` 로 세지 않고, 없는 계열의 리뷰는 센다(예: `구현: claude, antigravity` 의 Codex 리뷰는 `검토: codex`). 혼합 구현이 하네스 파일을 바꿨으면 사용자 한 사람이 모델 검토와 승인을 겸하지 않는다 — 구현하지 않은 모델이 없을 때(세 계열 모두 구현)만 사용자가 `검토: 없음 — <사용자 말>` 로 면제한다(CLAUDE.md §9-2).
 - 검토자는 지적만 하고 고치지 않는다. 고치는 것은 구현한 쪽이거나 사용자가 정한다.
 
 **Orca 서브 세션과 `agy-run` 의 차이** — 병렬로 일 하나를 통째로 넘길 때는 Orca 서브 세션(`tools/sub-launch.ps1`, `docs/RULES/WORKTREE.md` §9-4 6)을 쓴다. `agy-run` 은 Claude 작업 도중의 짧은 질문·검수용이다.

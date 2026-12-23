@@ -10,6 +10,18 @@
 
 ---
 
+## 2026-12-23 · 혼합 구현의 `검토:` 문구 정리 — `구현:` 에 없는 계열의 리뷰는 센다 (`docs/mixed-review-wording`)
+
+- **결정** (사용자 2026-12-23, 이 항목을 짚어 "이 작업들 마무리"): `docs/RULES/CROSS-REVIEW.md` §7-6 의 "혼합에서 `unity-reviewer`·Codex 리뷰는 … `검토:` 로 세지 않는다" 를 `구현:` 에 있는 계열의 리뷰로 한정한다. 운용은 바뀌지 않는다.
+- **이유**: 같은 줄의 첫 문장(독립 검토자는 `구현:` 에 없는 계열)과 어긋났다. 글자대로면 `구현: claude, antigravity` 의 필수 Codex 리뷰를 셀 수 없다. 같은 날 "리뷰 Tier 판정 스크립트와 문서 면제" 의 "고치지 않음 1건" 을 이것으로 닫는다.
+- **근거**: 최근 `dev` 병합 200건 중 혼합 구현은 6건이고 모두 claude·antigravity 조합이다. `tools/review-tier.ps1` 은 이미 이 조합의 검토자를 codex 로 낸다.
+- **함께 정리**: 병합이 끝난 로컬 `docs/review-tier-threshold`, `../ProtoHarness-wt/` 의 빈 폴더 3개(`harness-followup`·`old-refs`·`rules-split`)를 지웠다.
+- **`unity-verifier` 자동 파견·재임포트 조건 실증** (같은 날, 사용자가 코드 전문을 보고 승인, `Assets/` 무변경. 확인용 파견이고 실제 작업은 아니다):
+  - 거부: `승인:` 줄에 테스트만 적고 `ImportAsset` 코드를 주자 실행하지 않고 되물었다(27초, 약 37k 토큰).
+  - 실행: `ImportAsset`(`SpeedTrailsTests.cs`)과 EditMode `SpeedTrailsTests` 를 승인 줄에 적어 파견 → `testcasecount="7" result="Passed" passed="7" failed="0"`, `start-time="2026-12-23 06:03:15Z"`(149초, 약 46k 토큰). 메인이 XML 사본과 `Assets/` 해시를 대조해 일치. 재작업 0.
+  - 관찰: 스크립트 하나의 재임포트에 빌드 27초·도메인 리로드 약 48초가 걸렸다. 그동안 옛 `bridge-*.json` 이 남아 있어 파일이 있다는 것만으로는 리로드가 끝났는지 알 수 없다 — 수정 시각이나 `isCompiling` 조회로 본다.
+- **구현·검토**: `구현: claude`, `검토: codex`.
+
 ## 2026-12-23 · 리뷰 Tier 문턱 재검토 — 현행 유지 (`docs/review-tier-threshold`)
 
 - **결정** (사용자 2026-12-23, 요청서에 "진행해"): `docs/RULES/CROSS-REVIEW.md` §7-5 Tier 표의 문턱(코어 시뮬 30줄, 에디터 빌더 100줄, 표현·흐름 100줄)과 경로를 바꾸지 않는다. 2026-11-28 에 남긴 "5~10건 적용한 뒤 재검토" 를 이것으로 닫는다.
