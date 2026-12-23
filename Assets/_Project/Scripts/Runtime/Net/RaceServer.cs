@@ -33,8 +33,6 @@ namespace ProtoHarness.Net
             public RaceWorld World;
             public ServerInputBuffer Buffer;
             public DelayedSender ToOwner;
-            // The message name of each payload waiting in ToOwner, in the same order (states and the end share its queue).
-            public readonly Queue<string> ToOwnerNames = new Queue<string>(64);
             public DelayedSender[] ToOthers;
             public ulong ClientId;
             public bool HasClient;
@@ -167,13 +165,13 @@ namespace ProtoHarness.Net
                 int index = i;
                 Slot slot = slots[i];
                 slot.Buffer = new ServerInputBuffer(slot.World.Game);
-                slot.ToOwner = new DelayedSender(bytes => SendTo(NextOwnerName(slot, index), index, bytes), delaySeconds, jitterSeconds, seed + i * 101);
+                slot.ToOwner = new DelayedSender((name, reliable, bytes) => SendTo(name, reliable, index, bytes), delaySeconds, jitterSeconds, 0d, seed + i * 101);
                 slot.ToOthers = new DelayedSender[slots.Length];
                 for (int j = 0; j < slots.Length; j++)
                 {
                     if (j == i) continue;
                     int target = j;
-                    slot.ToOthers[j] = new DelayedSender(bytes => SendTo(RaceNetwork.RemoteMessage, target, bytes), delaySeconds, jitterSeconds, seed + i * 101 + j * 7 + 1);
+                    slot.ToOthers[j] = new DelayedSender((name, reliable, bytes) => SendTo(name, reliable, target, bytes), delaySeconds, jitterSeconds, 0d, seed + i * 101 + j * 7 + 1);
                 }
                 slot.Buffer.StateReady += bytes => OnState(index, bytes);
                 slot.Buffer.RunEnded += (tick, reason, input) => OnRunEnded(index, tick, reason, input);
@@ -251,7 +249,7 @@ namespace ProtoHarness.Net
             SendToOwner(slot, RaceNetwork.StateMessage, bytes, now);
             SimSnapshot snapshot = SimSnapshotCodec.Decode(bytes);
             byte[] remote = RaceWire.EncodeRemote(snapshot.Tick, snapshot.Position);
-            for (int j = 0; j < slots.Length; j++) if (j != index) slot.ToOthers[j].Send(remote, now);
+            for (int j = 0; j < slots.Length; j++) if (j != index) slot.ToOthers[j].Send(RaceNetwork.RemoteMessage, true, remote, now);
             standings.Advance(index, snapshot.Tick);
             order.Advance(index, snapshot.Tick, snapshot.Circuit.Laps.Progress);
             SendStandingsIfChanged(now);
@@ -293,26 +291,10 @@ namespace ProtoHarness.Net
             for (int k = 0; k < slots.Length; k++) SendToOwner(slots[k], RaceNetwork.OrderMessage, bytes, now);
         }
 
-        // Every payload waiting in ToOwner has its name waiting in ToOwnerNames, in the same order; a count that disagrees
-        // would send a payload under another message's name, so it throws.
-        private static void SendToOwner(Slot slot, string name, byte[] bytes, double now)
-        {
-            slot.ToOwner.Send(bytes, now);
-            slot.ToOwnerNames.Enqueue(name);
-            if (slot.ToOwnerNames.Count != slot.ToOwner.Pending)
-                throw new InvalidOperationException($"RaceServer: {slot.ToOwner.Pending} messages wait for the owner but {slot.ToOwnerNames.Count} names do (after queuing a {name}).");
-        }
+        // Everything for the owner shares one reliable queue, so it arrives in the order it was sent.
+        private static void SendToOwner(Slot slot, string name, byte[] bytes, double now) => slot.ToOwner.Send(name, true, bytes, now);
 
-        // The name of the payload ToOwner is handing out now. DelayedSender takes the payload off its queue before it calls
-        // the sink, so at this point the names are one ahead.
-        private static string NextOwnerName(Slot slot, int index)
-        {
-            if (slot.ToOwnerNames.Count != slot.ToOwner.Pending + 1)
-                throw new InvalidOperationException($"RaceServer: racer {index}: a message for the owner is going out with {slot.ToOwner.Pending} still waiting, but {slot.ToOwnerNames.Count} names wait (expected {slot.ToOwner.Pending + 1}).");
-            return slot.ToOwnerNames.Dequeue();
-        }
-
-        private void SendTo(string name, int slotIndex, byte[] bytes)
+        private void SendTo(string name, bool reliable, int slotIndex, byte[] bytes)
         {
             Slot target = slots[slotIndex];
             if (!target.HasClient)
@@ -323,7 +305,7 @@ namespace ProtoHarness.Net
             }
             using var writer = new FastBufferWriter(bytes.Length + 8, Allocator.Temp);
             writer.WriteValueSafe(bytes);
-            manager.CustomMessagingManager.SendNamedMessage(name, target.ClientId, writer);
+            manager.CustomMessagingManager.SendNamedMessage(name, target.ClientId, writer, reliable ? NetworkDelivery.ReliableSequenced : NetworkDelivery.Unreliable);
         }
 
         private void Update()

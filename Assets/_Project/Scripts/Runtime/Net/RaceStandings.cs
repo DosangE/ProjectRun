@@ -5,11 +5,12 @@ using System.Text;
 namespace ProtoHarness.Net
 {
     // Who is where in the race, as the server sees it (DESIGN.md P3: the race's standings are the server's). Each racer is
-    // waiting, running, finished or failed. Finishers are placed by how many ticks their run took. The server starts every
-    // racer in the same frame (RaceServer, race.go), so the tick count is the race clock; it stays the fair one even for a
-    // racer started on its own (this class does not assume a joint start). Equal ticks share a place (1, 1, 3). A fall has no place. A finisher's place is provisional
+    // waiting, running, finished, failed or left (gone from the race with its run not over). Finishers are placed by how
+    // many ticks their run took. The server starts every racer in the same frame (RaceServer, race.go), so the tick count is the race clock; it stays the fair one even for a
+    // racer started on its own (this class does not assume a joint start). Equal ticks share a place (1, 1, 3).
+    // A fall has no place, nor has a racer that left. A finisher's place is provisional
     // while another racer could still finish in fewer ticks: one still waiting, or one running that has not yet got past
-    // that tick. Once every other racer has ended or run past it, the place is final. Events out of order throw.
+    // that tick. Once every other racer has ended, left or run past it, the place is final. Events out of order throw.
     public sealed class RaceStandings
     {
         // The values are the bytes on the wire (RaceWire).
@@ -19,9 +20,10 @@ namespace ProtoHarness.Net
             Running = 1,
             Finished = 2,
             Failed = 3,
+            Left = 4,
         }
 
-        // One racer's line. EndTick is -1 until the run ends; Place is 0 for a racer with no place (not finished).
+        // One racer's line. EndTick is -1 until the run ends, and for a racer that left; Place is 0 for a racer with no place (not finished).
         public readonly struct Entry
         {
             public readonly Status Status;
@@ -97,6 +99,18 @@ namespace ProtoHarness.Net
             return Recompute(true);
         }
 
+        // A racer still waiting or running left the race: its run has no end tick and no place, and it holds back nobody's
+        // place any more. Returns whether the standings changed (always).
+        public bool Leave(int racer)
+        {
+            Checked(racer);
+            Status status = entries[racer].Status;
+            if (status != Status.Waiting && status != Status.Running)
+                throw new InvalidOperationException($"RaceStandings: racer {racer} left but it is {status}.");
+            entries[racer] = new Entry(Status.Left, -1, 0, true);
+            return Recompute(true);
+        }
+
         // Places and finality from the statuses and ticks. `changed` is true when the caller already changed a line.
         private bool Recompute(bool changed)
         {
@@ -131,13 +145,14 @@ namespace ProtoHarness.Net
         // A copy of every line, by racer.
         public Entry[] ToArray() => (Entry[])entries.Clone();
 
-        // "Waiting", "Running", "Failed@657", "Finished@7924#1", or "Finished@7924#1?" while the place is provisional.
+        // "Waiting", "Running", "Left", "Failed@657", "Finished@7924#1", or "Finished@7924#1?" while the place is provisional.
         public static string Describe(Entry e)
         {
             switch (e.Status)
             {
                 case Status.Waiting:
                 case Status.Running:
+                case Status.Left:
                     return e.Status.ToString();
                 case Status.Failed:
                     return $"Failed@{e.EndTick}";

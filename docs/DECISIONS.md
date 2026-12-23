@@ -10,6 +10,21 @@
 
 ---
 
+## 2026-12-23 · M7 1단계 묶음 1 — 비신뢰 전송 전의 바탕 (`feature/m7-net-foundation`)
+
+- **승인** (사용자 2026-12-23): `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-2 에 "ㄱㄱ". 커밋·푸시는 "ㄱㄱ 통과시 커밋푸시까지".
+- **결정**: 네트워크 레이스의 동작은 그대로 두고 셋을 바꿨다.
+  - `DelayedSender` 가 이름·신뢰 여부·내용을 한 항목으로 든다. 비신뢰만 앞지르고 유실될 수 있다(시드 고정). `RaceServer` 의 이름 큐를 없앴다. 지금은 모든 전송이 신뢰이고 유실률은 0 이다.
+  - `SimSnapshotCodec` 이 배열을 만들기 전에 길이를 남은 바이트와 대조한다.
+  - `RaceStandings`·`RaceOrder` 에 이탈(`Left`)을 더했다. 등수가 없고 다른 사람의 확정을 막지 않는다. **서버는 아직 부르지 않는다**(묶음 4).
+- **버린 대안**: 큐에 `NetworkDelivery` 를 드러내기 — 테스트 asmdef 가 Netcode 를 참조하지 않아 `bool` 로 했다. 신뢰는 NGO 기본값과 같은 `ReliableSequenced` 를 명시했다(`CustomMessageManager.cs:300`).
+- **검증** (에디터 6000.3.25f1, 모두 같은 코드):
+  - 배열 길이 테스트는 검사를 뺀 코드에서 실패했다: `Expected: <System.IO.InvalidDataException> But was: <System.IO.EndOfStreamException`.
+  - PlayMode(Net 5개 클래스, `ChainRushBotRaceTests`, `ChainRushRaceFieldTests`, `Replay_BotRace*`, 서킷 지문): `testcasecount="134" result="Passed" passed="113" failed="0" skipped="21"`, `start-time="2026-12-23 07:20:47Z"`. 건너뛴 21건은 `[Explicit]` 측정용이다.
+  - EditMode 전체: `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-23 07:24:10Z"`.
+  - 플레이어 재빌드 뒤 `NetworkRaceTests`: `testcasecount="3" result="Passed" passed="3" failed="0"`, `start-time="2026-12-23 07:27:55Z"`. A·C 양쪽 1001개 비교 보정 0, B(지터) 보정 에디터 173·플레이어 81.
+- **남은 것**: 비신뢰로 보낼 때의 값(`Unreliable` 로 이어 둠, 쓰는 곳 없음)은 묶음 2·3 에서 확정한다. `N/RemoteGhost.cs:10` 주석에 이탈이 빠져 있다(범위 밖).
+
 ## 2026-12-23 · M7 0단계 기준선 — "서버가 클라를 앞지름" 의 원인은 둘이다 (`docs/m7-multiplayer-proposal`)
 
 - **승인** (사용자 2026-12-23): 0단계 요청서(서버용 플레이어 빌드 + 측정, 코드 수정 없음)에 "ㄱㄱ". 1단계 구현은 승인되지 않았다.

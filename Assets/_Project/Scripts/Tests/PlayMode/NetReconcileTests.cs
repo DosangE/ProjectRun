@@ -224,6 +224,24 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         [Test]
+        public void Codec_AnArrayLengthPastTheEndOfTheBytes_ThrowsInvalidData()
+        {
+            byte[] bytes = SimSnapshotCodec.Encode(default);
+            // The bytes end with: the lap end ticks' length (4) | the checkpoint ticks' length (4) | last s (8). Both arrays are null here (-1).
+            foreach (int at in new[] { bytes.Length - 16, bytes.Length - 12 })
+            {
+                Assert.That(BitConverter.ToInt32(bytes, at), Is.EqualTo(-1), $"Byte {at} is not the length of a null array.");
+                int fits = (bytes.Length - at - sizeof(int)) / sizeof(int);
+                foreach (int length in new[] { fits + 1, 10000000, int.MaxValue })
+                {
+                    var corrupt = (byte[])bytes.Clone();
+                    BitConverter.GetBytes(length).CopyTo(corrupt, at);
+                    Assert.Throws<InvalidDataException>(() => SimSnapshotCodec.Decode(corrupt), $"array length {length} at byte {at}");
+                }
+            }
+        }
+
+        [Test]
         public void Wire_InputsRoundTripAndCorruptOnesThrow()
         {
             var input = new TickInput(-0.375f, true, false, true, false);
@@ -290,8 +308,8 @@ namespace ProtoHarness.Tests.PlayMode
         public void DelayedSender_HoldsMessagesForTheDelayAndKeepsTheirOrder()
         {
             var got = new List<byte>();
-            var sender = new DelayedSender(p => got.Add(p[0]), 0.05d, 0.04d, 7);
-            for (byte i = 0; i < 20; i++) sender.Send(new[] { i }, i * 0.02d);
+            var sender = new DelayedSender((name, reliable, p) => got.Add(p[0]), 0.05d, 0.04d, 0d, 7);
+            for (byte i = 0; i < 20; i++) sender.Send("race.test", true, new[] { i }, i * 0.02d);
             sender.Pump(0.049d);
             Assert.That(got, Is.Empty, "Nothing is due before the delay has passed.");
             sender.Pump(100d);
@@ -310,8 +328,113 @@ namespace ProtoHarness.Tests.PlayMode
         [Test]
         public void DelayedSender_RejectsNegativeDelayOrJitter()
         {
-            Assert.Throws<ArgumentOutOfRangeException>(() => new DelayedSender(_ => { }, -0.001d, 0d, 1));
-            Assert.Throws<ArgumentOutOfRangeException>(() => new DelayedSender(_ => { }, 0d, -0.001d, 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new DelayedSender((name, reliable, p) => { }, -0.001d, 0d, 0d, 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new DelayedSender((name, reliable, p) => { }, 0d, -0.001d, 0d, 1));
+        }
+
+        [Test]
+        public void DelayedSender_RejectsALossRateOutsideZeroToOne()
+        {
+            foreach (double rate in new[] { -0.001d, 1.001d, double.NaN })
+                Assert.Throws<ArgumentOutOfRangeException>(() => new DelayedSender((name, reliable, p) => { }, 0d, 0d, rate, 1), $"loss rate {rate}");
+        }
+
+        [Test]
+        public void DelayedSender_RejectsAMessageWithoutANameOrAPayload()
+        {
+            var sender = new DelayedSender((name, reliable, p) => { }, 0d, 0d, 0d, 1);
+            Assert.Throws<ArgumentException>(() => sender.Send(null, true, new byte[1], 0d));
+            Assert.Throws<ArgumentException>(() => sender.Send("", true, new byte[1], 0d));
+            Assert.Throws<ArgumentNullException>(() => sender.Send("race.test", true, null, 0d));
+            Assert.That(sender.Pending, Is.EqualTo(0), "A refused message is not queued.");
+        }
+
+        [Test]
+        public void DelayedSender_MixedMessagesUnderLossAndJitter_KeepsEveryReliableOneInOrder_AndEachWithItsName()
+        {
+            List<(string Name, bool Reliable, int Number)> got = SendMixed(7, 0.3d, out int lost);
+            Assert.That(lost, Is.GreaterThan(0), "Nothing was lost, so this says nothing about loss.");
+            var sentReliable = new List<int>();
+            for (int i = 0; i < MixedMessages; i++) if (IsReliable(i)) sentReliable.Add(i);
+            var gotReliable = new List<int>();
+            foreach ((string name, bool reliable, int number) in got)
+            {
+                Assert.That((name, reliable), Is.EqualTo((NameOf(number), IsReliable(number))), $"message {number} came out with another's name or delivery.");
+                if (reliable) gotReliable.Add(number);
+            }
+            Assert.That(gotReliable, Is.EqualTo(sentReliable));
+        }
+
+        [Test]
+        public void DelayedSender_UnreliableMessages_OvertakeEachOtherAndAreLost()
+        {
+            List<(string Name, bool Reliable, int Number)> got = SendMixed(7, 0.3d, out int lost);
+            var numbers = new List<int>();
+            foreach ((string _, bool reliable, int number) in got) if (!reliable) numbers.Add(number);
+            int sent = 0;
+            for (int i = 0; i < MixedMessages; i++) if (!IsReliable(i)) sent++;
+            Assert.That(lost, Is.GreaterThan(0).And.LessThan(sent));
+            Assert.That(numbers.Count, Is.EqualTo(sent - lost), "Every unreliable message is either handed on or counted as lost.");
+            Assert.That(numbers, Is.Unique);
+            int overtaken = 0;
+            for (int i = 1; i < numbers.Count; i++) if (numbers[i] < numbers[i - 1]) overtaken++;
+            Assert.That(overtaken, Is.GreaterThan(0), "40 ms of jitter on messages 5 ms apart must change their order.");
+        }
+
+        [Test]
+        public void DelayedSender_AnUnreliableMessage_NeitherWaitsForAReliableOneNorHoldsItBack()
+        {
+            // No jitter: the second message is given an earlier clock instead, so it is due before the first.
+            foreach (bool firstReliable in new[] { true, false })
+            {
+                var got = new List<bool>();
+                var sender = new DelayedSender((name, reliable, p) => got.Add(reliable), 0.05d, 0d, 0d, 1);
+                sender.Send("race.first", firstReliable, new byte[1], 1d);
+                sender.Send("race.second", !firstReliable, new byte[1], 0d);
+                sender.Pump(0.5d);
+                Assert.That(got, Is.EqualTo(new[] { !firstReliable }), $"first reliable {firstReliable}");
+                sender.Pump(2d);
+                Assert.That(got, Is.EqualTo(new[] { !firstReliable, firstReliable }), $"first reliable {firstReliable}");
+            }
+        }
+
+        [Test]
+        public void DelayedSender_TheSameSeed_LosesAndReordersTheSame_AndALossRateOfOneLosesOnlyTheUnreliable()
+        {
+            List<(string Name, bool Reliable, int Number)> first = SendMixed(5, 0.3d, out int firstLost);
+            List<(string Name, bool Reliable, int Number)> second = SendMixed(5, 0.3d, out int secondLost);
+            Assert.That(second, Is.EqualTo(first));
+            Assert.That(secondLost, Is.EqualTo(firstLost));
+            Assert.That(SendMixed(6, 0.3d, out _), Is.Not.EqualTo(first), "Another seed must change what is lost or its order.");
+
+            List<(string Name, bool Reliable, int Number)> onlyReliable = SendMixed(5, 1d, out int allLost);
+            int reliableSent = 0;
+            for (int i = 0; i < MixedMessages; i++) if (IsReliable(i)) reliableSent++;
+            Assert.That(allLost, Is.EqualTo(MixedMessages - reliableSent));
+            Assert.That(onlyReliable.Count, Is.EqualTo(reliableSent));
+            Assert.That(onlyReliable.TrueForAll(m => m.Reliable), Is.True);
+        }
+
+        [Test]
+        public void DelayedSender_ASinkThatSendsMore_GetsThoseInTheirTurn()
+        {
+            var got = new List<byte>();
+            double clock = 0d;
+            DelayedSender sender = null;
+            sender = new DelayedSender((name, reliable, p) =>
+            {
+                got.Add(p[0]);
+                if (p[0] < 10) sender.Send(name, reliable, new[] { (byte)(p[0] + 10) }, clock);
+            }, 0.05d, 0d, 0d, 1);
+            for (byte i = 0; i < 4; i++) sender.Send("race.test", i % 2 == 0, new[] { i }, 0d);
+            clock = 0.06d;
+            sender.Pump(clock);
+            Assert.That(got, Is.EqualTo(new byte[] { 0, 1, 2, 3 }), "The answers wait for the delay too.");
+            Assert.That(sender.Pending, Is.EqualTo(4));
+            clock = 0.2d;
+            sender.Pump(clock);
+            Assert.That(got, Is.EqualTo(new byte[] { 0, 1, 2, 3, 10, 11, 12, 13 }));
+            Assert.That(sender.Pending, Is.EqualTo(0));
         }
 
         // ---- the server's buffer ----------------------------------------------------------------------
@@ -1636,12 +1759,36 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
+        // The delay queue's mixed traffic: message i is sent 5 ms after the one before it, every third one reliable, with its
+        // number as the payload and a name that goes with the number.
+        private const int MixedMessages = 300;
+
+        private static bool IsReliable(int number) => number % 3 == 0;
+
+        private static string NameOf(int number) => (IsReliable(number) ? "race.reliable" : "race.unreliable") + number % 4;
+
+        private static List<(string Name, bool Reliable, int Number)> SendMixed(int seed, double lossRate, out int lost)
+        {
+            var got = new List<(string Name, bool Reliable, int Number)>();
+            var sender = new DelayedSender((name, reliable, p) => got.Add((name, reliable, BitConverter.ToInt32(p, 0))), 0.05d, 0.04d, lossRate, seed);
+            for (int i = 0; i < MixedMessages; i++)
+            {
+                double now = i * 0.005d;
+                sender.Send(NameOf(i), IsReliable(i), BitConverter.GetBytes(i), now);
+                sender.Pump(now);
+            }
+            sender.Pump(100d);
+            Assert.That(sender.Pending, Is.EqualTo(0));
+            lost = sender.Lost;
+            return got;
+        }
+
         private static List<double> DueTimes(int seed)
         {
             var dues = new List<double>();
             double clock = 0d;
-            var sender = new DelayedSender(_ => dues.Add(clock), 0.05d, 0.04d, seed);
-            for (int i = 0; i < 20; i++) sender.Send(new byte[1], 0d);
+            var sender = new DelayedSender((name, reliable, p) => dues.Add(clock), 0.05d, 0.04d, 0d, seed);
+            for (int i = 0; i < 20; i++) sender.Send("race.test", true, new byte[1], 0d);
             for (clock = 0d; clock < 1d; clock += 0.001d) sender.Pump(clock);
             return dues;
         }

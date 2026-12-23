@@ -20,6 +20,7 @@ namespace ProtoHarness.ChainRush.Race
             Waiting,
             Running,
             Ended,
+            Left,
         }
 
         private readonly double margin;
@@ -85,6 +86,17 @@ namespace ProtoHarness.ChainRush.Race
             if (phases[racer] != Phase.Running)
                 throw new InvalidOperationException($"RaceOrder: racer {racer} ended but it is {phases[racer]}.");
             phases[racer] = Phase.Ended;
+            return Recompute();
+        }
+
+        // A racer still waiting or running left the race: it leaves the order, and the others are compared without it.
+        // Returns whether any place changed.
+        public bool Leave(int racer)
+        {
+            Checked(racer);
+            if (phases[racer] != Phase.Waiting && phases[racer] != Phase.Running)
+                throw new InvalidOperationException($"RaceOrder: racer {racer} left but it is {phases[racer]}.");
+            phases[racer] = Phase.Left;
             return Recompute();
         }
 

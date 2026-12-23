@@ -214,7 +214,8 @@ namespace ProtoHarness.Net
         }
 
         // What is wrong with a line RaceStandings cannot make, or null. A racer still going has no end, no place and nothing
-        // final; a fall has an end, no place and is final; a finish has an end and a place among the racers.
+        // final; a fall has an end, no place and is final; a racer that left has no end, no place and is final; a finish has an
+        // end and a place among the racers.
         private static string Problem(RaceStandings.Entry e, int count, int racer)
         {
             bool ok;
@@ -226,6 +227,9 @@ namespace ProtoHarness.Net
                     break;
                 case RaceStandings.Status.Failed:
                     ok = e.EndTick >= 1 && e.Place == 0 && e.Final;
+                    break;
+                case RaceStandings.Status.Left:
+                    ok = e.EndTick == -1 && e.Place == 0 && e.Final;
                     break;
                 case RaceStandings.Status.Finished:
                     ok = e.EndTick >= 1 && e.Place >= 1 && e.Place <= count;

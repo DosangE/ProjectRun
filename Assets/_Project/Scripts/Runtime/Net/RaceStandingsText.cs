@@ -6,7 +6,8 @@ using ProtoHarness.ChainRush;
 namespace ProtoHarness.Net
 {
     // The standings a client holds (RaceClient.Standings, You) as the lines RaceStandingsView draws, kept apart so they can be
-    // checked without a screen. Finishers come first by place, then racers still running, then waiting, then fallen; racers
+    // checked without a screen. Finishers come first by place, then racers still running, then waiting, then fallen,
+    // then those that left; racers
     // in the same group keep their order by number. A finish shows the run's time from its own start (its tick count, the
     // clock the places go by) and whether the place is still provisional. With the order of the racers still running
     // (RaceClient.Order), a running racer is placed after every finisher by that order, and running racers go by it. The
@@ -21,7 +22,7 @@ namespace ProtoHarness.Net
             public readonly string Place;
             // "YOU", or "RACER <n>".
             public readonly string Name;
-            // "대기", "주행 중", "낙하", or "02:38.5  잠정" / "02:38.5  확정".
+            // "대기", "주행 중", "낙하", "이탈", or "02:38.5  잠정" / "02:38.5  확정".
             public readonly string Status;
             public readonly int Racer;
             public readonly bool IsYou;
@@ -116,6 +117,7 @@ namespace ProtoHarness.Net
                 case RaceStandings.Status.Running: return 1;
                 case RaceStandings.Status.Waiting: return 2;
                 case RaceStandings.Status.Failed: return 3;
+                case RaceStandings.Status.Left: return 4;
                 default: throw new ArgumentOutOfRangeException(nameof(status), status, "RaceStandingsText: not a racer status.");
             }
         }
@@ -127,6 +129,7 @@ namespace ProtoHarness.Net
                 case RaceStandings.Status.Waiting: return "대기";
                 case RaceStandings.Status.Running: return "주행 중";
                 case RaceStandings.Status.Failed: return "낙하";
+                case RaceStandings.Status.Left: return "이탈";
                 case RaceStandings.Status.Finished: return FormatTime(Ticks.ToSeconds(e.EndTick)) + (e.Final ? "  확정" : "  잠정");
                 default: throw new ArgumentOutOfRangeException(nameof(e), e.Status, "RaceStandingsText: not a racer status.");
             }
