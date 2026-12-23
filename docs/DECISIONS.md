@@ -23,6 +23,7 @@
 - **검토했으나 버린 대안**: 메모리 기능 끄기(PC·세션 사이에 이어지는 기록을 잃는 데 비해 몫이 작다).
 - **검증** (`Assets/` 무변경 — 문서 검증): `sync-agents.ps1` 재생성 뒤 `-Check` 일치, `.codex` 변경은 `unity-verifier.toml` 의 같은 줄뿐.
 - **남은 것 / 확인 못 함**: 메모리 기능이 켜진 계기(같은 사이 Claude Code 2.1.354 → 2.1.357, 계정 설정은 확인 안 함), 그 전 38k → 41k 증가. 새 재임포트 조건은 실제 파견으로 시험하지 않았다.
+- **리뷰**: Codex `adversarial-review --wait --base dev`(대상 `e47f84a`) `approve`, 지적 0건.
 - **구현·검토**: `구현: claude`, `검토: codex`.
 
 ## 2026-12-23 · 조건부 자동 파견 — 넓은 탐색과 승인된 EditMode 테스트 (`feature/harness-auto-dispatch`)
