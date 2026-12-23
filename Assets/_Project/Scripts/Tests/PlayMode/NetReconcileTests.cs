@@ -40,7 +40,8 @@ namespace ProtoHarness.Tests.PlayMode
         private ClientPredictor activePredictor;
         private ServerInputBuffer activeBuffer;
 
-        // Plays a log, but gives tick `dropTick` the previous tick's input: what the server does when an input is late.
+        // Plays a log, but runs tick `dropTick` on what the previous tick held: what the server does when an input is late
+        // (ServerInputBuffer.HeldOnly).
         private sealed class DroppedInputReplay : IInputSource
         {
             private readonly InputLog log;
@@ -62,14 +63,14 @@ namespace ProtoHarness.Tests.PlayMode
                 int tick = position + 1;
                 TickInput input = position < log.Count ? log[position] : default;
                 position++;
-                if (tick == dropTick) return last;
+                if (tick == dropTick) input = ServerInputBuffer.HeldOnly(last);
                 last = input;
                 return input;
             }
         }
 
-        // Plays a log by the game's own tick, so it can go on from a restored snapshot. Tick `dropTick` gets the tick before's
-        // input, as DroppedInputReplay and the server's buffer give it.
+        // Plays a log by the game's own tick, so it can go on from a restored snapshot. Tick `dropTick` runs on what the tick
+        // before held, as DroppedInputReplay and the server's buffer give it.
         private sealed class TickReplay : IInputSource
         {
             private readonly ChainRushGame game;
@@ -91,7 +92,7 @@ namespace ProtoHarness.Tests.PlayMode
             {
                 int tick = game.Tick;
                 if (tick < 1 || tick > log.Count) throw new InvalidOperationException($"TickReplay: no input for tick {tick} in a log of {log.Count}.");
-                return tick == dropTick ? log[tick - 2] : log[tick - 1];
+                return tick == dropTick ? ServerInputBuffer.HeldOnly(log[tick - 2]) : log[tick - 1];
             }
         }
 
@@ -242,20 +243,162 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         [Test]
-        public void Wire_InputsRoundTripAndCorruptOnesThrow()
+        public void Wire_InputsRoundTripAndCorruptOnesAreRefused()
         {
             var input = new TickInput(-0.375f, true, false, true, false);
-            byte[] bytes = RaceWire.EncodeInput(1234, input);
-            TickInput back = RaceWire.DecodeInput(bytes, out int tick);
+            byte[] bytes = RaceWire.EncodeInputs(1234, new[] { input }, 1);
+            var received = new TickInput[RaceWire.MaxInputs];
+            Assert.That(RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out int tick, out int count, out string problem), Is.True, problem);
+            TickInput back = received[0];
             Assert.That(tick, Is.EqualTo(1234));
+            Assert.That(count, Is.EqualTo(1));
             Assert.That(back.Steer, Is.EqualTo(-0.375f));
             Assert.That((back.PrimaryPressed, back.ReleasePressed, back.SwingHeld, back.ChainActionPressed), Is.EqualTo((true, false, true, false)));
-            byte[] reserved = RaceWire.EncodeInput(1, default);
-            reserved[8] |= 4;
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeInput(reserved, out _), "reserved bit 2");
-            byte[] nan = RaceWire.EncodeInput(1, default);
-            BitConverter.GetBytes(float.NaN).CopyTo(nan, 4);
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.DecodeInput(nan, out _), "NaN steer");
+            // tick (4) | count (1) | steer (4) | buttons (1)
+            byte[] reserved = RaceWire.EncodeInputs(1, new TickInput[1], 1);
+            reserved[9] |= 4;
+            AssertRefused(reserved, reserved.Length, "reserved bit 2");
+            byte[] nan = RaceWire.EncodeInputs(1, new TickInput[1], 1);
+            BitConverter.GetBytes(float.NaN).CopyTo(nan, 5);
+            AssertRefused(nan, nan.Length, "NaN steer");
+        }
+
+        [Test]
+        public void Wire_AFullInputMessage_CarriesItsTicksOldestFirst()
+        {
+            var sent = new TickInput[RaceWire.MaxInputs];
+            for (int i = 0; i < sent.Length; i++) sent[i] = TickInputCodec.FromFlags(i / 8f, (byte)(1 << i & ~4));
+            byte[] bytes = RaceWire.EncodeInputs(100, sent, sent.Length);
+            Assert.That(bytes.Length, Is.EqualTo(RaceWire.MaxInputBytes));
+            Assert.That(RaceWire.MaxInputBytes, Is.EqualTo(45));
+            Assert.That(BitConverter.ToSingle(bytes, 5), Is.EqualTo(sent[0].Steer), "The oldest tick comes first.");
+            var received = new TickInput[RaceWire.MaxInputs];
+            Assert.That(RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out int newest, out int count, out string problem), Is.True, problem);
+            Assert.That((newest, count), Is.EqualTo((100, RaceWire.MaxInputs)));
+            for (int i = 0; i < count; i++) Assert.That(SameInput(received[i], sent[i]), Is.True, $"input {i}, for tick {newest - count + 1 + i}");
+            // A buffer longer than the message, as the server's is for a short one.
+            byte[] one = RaceWire.EncodeInputs(1, sent, 1);
+            Array.Resize(ref one, RaceWire.MaxInputBytes);
+            Assert.That(RaceWire.TryDecodeInputs(one, 10, received, out newest, out count, out problem), Is.True, problem);
+            Assert.That((newest, count), Is.EqualTo((1, 1)));
+        }
+
+        [Test]
+        public void Wire_EncodingInputsThatCannotBe_Throws()
+        {
+            var inputs = new TickInput[RaceWire.MaxInputs + 1];
+            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeInputs(1, null, 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(10, inputs, 0), "no inputs");
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(10, inputs, RaceWire.MaxInputs + 1), "too many");
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(10, new TickInput[2], 3), "more than there are");
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(2, inputs, 3), "a tick before 1");
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(int.MinValue, inputs, 1), "a tick before 1");
+        }
+
+        [Test]
+        public void Wire_InputMessagesOfAWrongLengthCountOrTick_AreRefusedWithAReason()
+        {
+            byte[] one = RaceWire.EncodeInputs(50, new TickInput[1], 1);
+            byte[] two = RaceWire.EncodeInputs(50, new TickInput[2], 2);
+            byte[] full = RaceWire.EncodeInputs(50, new TickInput[RaceWire.MaxInputs], RaceWire.MaxInputs);
+            AssertRefused(Array.Empty<byte>(), 0, "an empty message");
+            for (int length = 0; length < full.Length; length++) AssertRefused(full, length, $"a full message cut to {length} bytes");
+            var tooLong = new byte[full.Length + 1];
+            full.CopyTo(tooLong, 0);
+            AssertRefused(tooLong, tooLong.Length, "a byte after a full message");
+            foreach (byte said in new byte[] { 0, 2, RaceWire.MaxInputs, RaceWire.MaxInputs + 1, byte.MaxValue })
+                AssertRefused(With(one, 4, said), one.Length, $"one input that says it is {said}");
+            AssertRefused(With(two, 4, 1), two.Length, "two inputs that say they are one");
+            AssertRefused(With(full, 4, RaceWire.MaxInputs + 1), full.Length, "a full message that says it has one more");
+
+            foreach (int newest in new[] { 0, -1, int.MinValue, int.MinValue + 1 })
+            {
+                AssertRefused(WithTick(one, newest), one.Length, $"one input for tick {newest}");
+                AssertRefused(WithTick(full, newest), full.Length, $"{RaceWire.MaxInputs} inputs up to tick {newest}");
+            }
+            AssertRefused(WithTick(full, RaceWire.MaxInputs - 1), full.Length, "inputs from tick 0 on");
+            AssertRefused(WithTick(full, 1), full.Length, "inputs from before tick 0 on");
+
+            // Up to the edges it is a message. What a tick this far ahead means is the buffer's to say.
+            var received = new TickInput[RaceWire.MaxInputs];
+            foreach (int newest in new[] { RaceWire.MaxInputs, int.MaxValue })
+            {
+                Assert.That(RaceWire.TryDecodeInputs(WithTick(full, newest), full.Length, received, out int tick, out int count, out string problem), Is.True, problem);
+                Assert.That((tick, count), Is.EqualTo((newest, RaceWire.MaxInputs)));
+            }
+        }
+
+        // RaceWire looks at the buttons itself so that TickInputCodec, which throws, is never asked about bad ones. The two
+        // must agree on every byte.
+        [Test]
+        public void Wire_InputButtonsAndSteer_AreRefusedExactlyWhereTheCodecWouldThrow()
+        {
+            var received = new TickInput[RaceWire.MaxInputs];
+            foreach (int at in new[] { 0, RaceWire.MaxInputs - 1 })
+            {
+                byte[] good = RaceWire.EncodeInputs(50, new TickInput[RaceWire.MaxInputs], RaceWire.MaxInputs);
+                int steerAt = 5 + at * 5;
+                for (int flags = 0; flags <= byte.MaxValue; flags++)
+                {
+                    byte buttons = (byte)flags;
+                    byte[] bytes = With(good, steerAt + 4, buttons);
+                    // A button the codec refuses and the decoder does not would throw out of TryDecodeInputs and fail here too.
+                    if (RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out _, out _, out _))
+                    {
+                        Assert.That(TickInputCodec.ToFlags(received[at]), Is.EqualTo(buttons), $"input {at} with the buttons 0x{buttons:X2}");
+                        continue;
+                    }
+                    AssertRefused(bytes, bytes.Length, $"input {at} with the buttons 0x{buttons:X2}");
+                    Assert.Throws<InvalidDataException>(() => TickInputCodec.FromFlags(0f, buttons), $"The decoder refuses the buttons 0x{buttons:X2}, which the codec takes.");
+                }
+                foreach (float steer in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.MaxValue, 1.0000001f, -1.0000001f })
+                {
+                    byte[] bytes = (byte[])good.Clone();
+                    BitConverter.GetBytes(steer).CopyTo(bytes, steerAt);
+                    AssertRefused(bytes, bytes.Length, $"input {at} with the steer {steer:R}");
+                }
+                foreach (float steer in new[] { 1f, -1f })
+                {
+                    byte[] bytes = (byte[])good.Clone();
+                    BitConverter.GetBytes(steer).CopyTo(bytes, steerAt);
+                    Assert.That(RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out _, out _, out string problem), Is.True, problem);
+                }
+            }
+        }
+
+        // Whatever arrives, the decoder answers: a throw here fails the test. What it takes is a message, byte for byte.
+        [Test]
+        public void Wire_RandomInputBytes_NeverThrow_AndWhatIsTakenEncodesToTheSameBytes()
+        {
+            const int cases = 100000;
+            var random = new System.Random(20261223);
+            var bytes = new byte[RaceWire.MaxInputBytes + 5];
+            var received = new TickInput[RaceWire.MaxInputs];
+            int taken = 0;
+            for (int i = 0; i < cases; i++)
+            {
+                random.NextBytes(bytes);
+                int length = random.Next(0, bytes.Length + 1);
+                // Every other case has a count and a length that fit, or hardly any would get as far as the ticks and controls.
+                if (i % 2 == 0)
+                {
+                    int said = random.Next(1, RaceWire.MaxInputs + 1);
+                    bytes[4] = (byte)said;
+                    length = 5 + said * 5;
+                }
+                if (!RaceWire.TryDecodeInputs(bytes, length, received, out int newest, out int count, out string problem))
+                {
+                    if (string.IsNullOrEmpty(problem)) Assert.Fail($"case {i} was refused without a reason.");
+                    continue;
+                }
+                taken++;
+                byte[] again = RaceWire.EncodeInputs(newest, received, count);
+                bool same = again.Length == length;
+                for (int b = 0; same && b < length; b++) same = again[b] == bytes[b];
+                if (!same) Assert.Fail($"case {i} was taken as {BitConverter.ToString(again)}, but it was {BitConverter.ToString(bytes, 0, length)}.");
+            }
+            // By chance about one in fifty of the cases made to fit is a message (one input: half the ticks, steers and buttons).
+            Assert.That(taken, Is.GreaterThan(500).And.LessThan(cases / 2), "The cases must cover both answers.");
         }
 
         [Test]
@@ -457,6 +600,262 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.Throws<ArgumentOutOfRangeException>(() => buffer.Receive(0, default));
         }
 
+        [Test]
+        public void ServerBuffer_HeldOnly_KeepsWhatIsHeldAndDropsEveryPress()
+        {
+            var all = new TickInput(0.625f, true, true, true, true, true, true, true);
+            TickInput held = ServerInputBuffer.HeldOnly(all);
+            Assert.That(held.Steer, Is.EqualTo(0.625f));
+            Assert.That(held.SwingHeld, Is.True, "held: the swing key");
+            Assert.That(held.Coasting, Is.True, "held: the throttle let go");
+            Assert.That(held.Reversing, Is.True, "held: the down arrow");
+            Assert.That(held.PrimaryPressed, Is.False, "a press: primary");
+            Assert.That(held.ReleasePressed, Is.False, "a press: release");
+            Assert.That(held.ChainActionPressed, Is.False, "a press: chain action");
+            Assert.That(held.SwingPressed, Is.False, "a press: swing");
+            Assert.That(SameInput(ServerInputBuffer.HeldOnly(default), default), Is.True, "Nothing held stays nothing held.");
+            foreach (byte flag in new byte[] { 8, 64, 128 })
+                Assert.That(TickInputCodec.ToFlags(ServerInputBuffer.HeldOnly(TickInputCodec.FromFlags(-1f, flag))), Is.EqualTo(flag), $"flag {flag} alone");
+            Assert.That(typeof(TickInput).GetProperties().Length, Is.EqualTo(8), "TickInput has a new control: decide whether HeldOnly keeps it, and check it here.");
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ServerBuffer_AMissedTick_RunsOnWhatWasHeld_AndTheEndCarriesThoseControls()
+        {
+            yield return Load();
+            ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
+            var pressed = new TickInput(0.5f, true, true, true, true, true, true, true);
+            TickInput held = ServerInputBuffer.HeldOnly(pressed);
+            var ends = new List<ServerEnd>();
+            buffer.RunEnded += (tick, reason, input) => ends.Add(new ServerEnd { Tick = tick, Reason = reason, Input = input });
+            buffer.Receive(1, pressed);
+            Assert.That(SameInput(ConsumeAt(buffer, start, 1), pressed), Is.True, "The tick the input is for gets it whole.");
+            Assert.That(SameInput(ConsumeAt(buffer, start, 2), held), Is.True);
+            Assert.That(SameInput(ConsumeAt(buffer, start, 3), held), Is.True, "What is held stays held as long as nothing comes.");
+            game.FailRun();
+            buffer.AfterTick();
+            Assert.That(ends.Count, Is.EqualTo(1));
+            Assert.That((ends[0].Tick, ends[0].Reason), Is.EqualTo((3, RaceWire.EndReason.Failed)));
+            Assert.That(SameInput(ends[0].Input, held), Is.True, "The end carries what the last tick ran on, not the input before it.");
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ServerBuffer_TheSameTickAgain_KeepsTheFirstInputAndCountsNothing()
+        {
+            yield return Load();
+            ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
+            Assert.That(buffer.Receive(1, NumberedInput(1)), Is.True);
+            Assert.That(buffer.Receive(1, NumberedInput(2)), Is.True, "A repeat is no fault of the client's.");
+            Assert.That((buffer.Received, buffer.Buffered), Is.EqualTo((1, 1)));
+            Assert.That(SameInput(ConsumeAt(buffer, start, 1), NumberedInput(1)), Is.True, "The first input for a tick stays.");
+            Assert.That(buffer.Receive(1, NumberedInput(2)), Is.True);
+            Assert.That((buffer.Received, buffer.Buffered, buffer.Missed, buffer.Late), Is.EqualTo((1, 0, 0, 0)), "A repeat of an input already used is neither received nor late.");
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ServerBuffer_InputsOutOfOrder_EachRunsOnItsOwnTick()
+        {
+            yield return Load();
+            ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
+            foreach (int tick in new[] { 4, 2, 1, 3 }) buffer.Receive(tick, NumberedInput(tick));
+            Assert.That((buffer.Received, buffer.Buffered), Is.EqualTo((4, 4)));
+            for (int t = 1; t <= 4; t++) Assert.That(SameInput(ConsumeAt(buffer, start, t), NumberedInput(t)), Is.True, $"tick {t}");
+            Assert.That((buffer.Buffered, buffer.Missed, buffer.Late), Is.EqualTo((0, 0, 0)));
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ServerBuffer_TheWindow_TakesItsLastTickAndDropsTheNext()
+        {
+            yield return Load();
+            ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
+            const int window = ServerInputBuffer.Window;
+            Assert.That(buffer.Receive(window, NumberedInput(1)), Is.True);
+            Assert.That(buffer.Receive(window + 1, NumberedInput(2)), Is.False);
+            Assert.That((buffer.Received, buffer.Buffered), Is.EqualTo((1, 1)), "A dropped input is not received.");
+            Assert.That(buffer.HasBuffered(window + 1), Is.False, "nor does it let the run start.");
+
+            // A message with the last ticks an int holds is well made, and every one of its inputs is dropped here.
+            var received = new TickInput[RaceWire.MaxInputs];
+            byte[] far = RaceWire.EncodeInputs(int.MaxValue, received, received.Length);
+            Assert.That(RaceWire.TryDecodeInputs(far, far.Length, received, out int newest, out int count, out string problem), Is.True, problem);
+            for (int i = 0; i < count; i++) Assert.That(buffer.Receive(newest - count + 1 + i, received[i]), Is.False, $"tick {newest - count + 1 + i}");
+            Assert.That((buffer.Received, buffer.Buffered), Is.EqualTo((1, 1)));
+
+            // The window moves with the ticks run.
+            ConsumeAt(buffer, start, 1);
+            Assert.That(buffer.Receive(window + 2, default), Is.False);
+            Assert.That(buffer.Receive(window + 1, NumberedInput(3)), Is.True);
+            Assert.That(SameInput(ConsumeAt(buffer, start, window), NumberedInput(1)), Is.True);
+            Assert.That(SameInput(ConsumeAt(buffer, start, window + 1), NumberedInput(3)), Is.True);
+
+            // Its end past the largest int must not wrap around.
+            ConsumeAt(buffer, start, int.MaxValue - 10);
+            Assert.That(buffer.Receive(int.MaxValue, default), Is.True);
+            // Off that tick again: the game runs on for a frame after the test.
+            game.StartRun();
+        }
+
+        // Every tick that arrived is Received once, in time or not, so the ticks run are the ones missed and the ones received
+        // in time: NetworkRaceTests reads Missed = ticks - Received off a run with none late.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ServerBuffer_ReceivedMissedAndLate_CountEachTickOnce()
+        {
+            yield return Load();
+            ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
+            foreach (int tick in new[] { 1, 2, 4, 5 }) buffer.Receive(tick, NumberedInput(tick));
+            for (int t = 1; t <= 5; t++) ConsumeAt(buffer, start, t);
+            Assert.That((buffer.Received, buffer.Missed, buffer.Late), Is.EqualTo((4, 1, 0)));
+            Assert.That(buffer.Missed, Is.EqualTo(5 - buffer.Received));
+            for (int i = 0; i < 3; i++) Assert.That(buffer.Receive(3, NumberedInput(3)), Is.True);
+            Assert.That((buffer.Received, buffer.Missed, buffer.Late), Is.EqualTo((5, 1, 1)), "A missed input is late the first time it comes and a repeat after that.");
+            Assert.That(buffer.Missed, Is.EqualTo(5 - (buffer.Received - buffer.Late)));
+            foreach (int tick in new[] { 1, 2, 4, 5 }) buffer.Receive(tick, NumberedInput(tick));
+            Assert.That((buffer.Received, buffer.Missed, buffer.Late), Is.EqualTo((5, 1, 1)), "Inputs already used count nothing when they come again.");
+
+            // What is remembered of the missed ticks has a fixed size: a miss gives way to the one a window later.
+            ConsumeAt(buffer, start, 6);
+            ConsumeAt(buffer, start, 6 + ServerInputBuffer.Window);
+            Assert.That(buffer.Receive(6, NumberedInput(6)), Is.True);
+            Assert.That((buffer.Received, buffer.Missed, buffer.Late), Is.EqualTo((5, 3, 1)));
+            buffer.Receive(6 + ServerInputBuffer.Window, NumberedInput(6));
+            Assert.That((buffer.Received, buffer.Missed, buffer.Late), Is.EqualTo((6, 3, 2)));
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ServerBuffer_ManyTurnsOfTheRing_NeverGiveAnOldInputToANewTick()
+        {
+            yield return Load();
+            ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
+            const int window = ServerInputBuffer.Window;
+            const int turns = 6, ahead = 3;
+            // Now and then a tick is missing, and the whole third turn is: every place in the ring still holds the second's.
+            bool Arrives(int tick) => tick % 7 != 0 && (tick <= 2 * window || tick > 3 * window);
+            int received = 0, missed = 0;
+            TickInput expected = default;
+            for (int t = 1 - ahead; t <= turns * window; t++)
+            {
+                int arriving = t + ahead;
+                if (arriving <= turns * window && Arrives(arriving))
+                {
+                    Assert.That(buffer.Receive(arriving, NumberedInput(arriving)), Is.True, $"tick {arriving}");
+                    received++;
+                }
+                if (t < 1) continue;
+                if (!Arrives(t)) missed++;
+                expected = Arrives(t) ? NumberedInput(t) : ServerInputBuffer.HeldOnly(expected);
+                TickInput got = ConsumeAt(buffer, start, t);
+                if (!SameInput(got, expected)) Assert.Fail($"tick {t} ran on the steer {got.Steer} (tick {got.Steer * 4096f}'s), not {expected.Steer}.");
+            }
+            Assert.That((buffer.Received, buffer.Missed, buffer.Late, buffer.Buffered), Is.EqualTo((received, missed, 0, 0)));
+        }
+
+        // The channel is unreliable, so the first ticks can be lost for good: the start waits for a tick far enough, not for them.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ServerBuffer_HasBuffered_GoesByTheNewestTickEvenWithoutTheFirst()
+        {
+            yield return Load();
+            ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
+            Assert.That(buffer.HasBuffered(1), Is.False);
+            buffer.Receive(3, NumberedInput(3));
+            Assert.That(buffer.HasBuffered(3), Is.True);
+            Assert.That(buffer.HasBuffered(4), Is.False);
+            // The server asks before it starts the run, which clears the buffer: what has arrived stays.
+            game.StartRun();
+            Assert.That((buffer.Buffered, buffer.HasBuffered(3)), Is.EqualTo((1, true)));
+            Assert.That(SameInput(ConsumeAt(buffer, start, 1), default), Is.True, "Nothing was held before the first tick.");
+            ConsumeAt(buffer, start, 2);
+            Assert.That(SameInput(ConsumeAt(buffer, start, 3), NumberedInput(3)), Is.True);
+            Assert.That((buffer.Received, buffer.Missed), Is.EqualTo((1, 2)));
+        }
+
+        // ---- what the server puts up with from a client -------------------------------------------------
+
+        // 50 inputs and 4 clock messages (race.time, M7 batch 4) a second.
+        [Test]
+        public void ClientGuard_AnOrdinaryClient_ScoresNothingInAMinute()
+        {
+            var guard = new ClientGuard();
+            for (int i = 0; i < 54 * 60; i++) Assert.That(guard.TryTake(1000d + i / 54d), Is.True, $"message {i}");
+            Assert.That((guard.Violations, guard.Score(1060d), guard.ShouldDisconnect), Is.EqualTo((0, 0, false)));
+        }
+
+        [Test]
+        public void ClientGuard_TooManyMessages_AreNotTaken_AndTheRateComesBack()
+        {
+            var guard = new ClientGuard();
+            Assert.That(TakenOf(guard, 150, 5d), Is.EqualTo(ClientGuard.Burst));
+            // Half a second gives half the rate back (one less when the division rounds down).
+            Assert.That(TakenOf(guard, 150, 5.5d), Is.InRange(49, 50));
+            Assert.That(TakenOf(guard, 150, 60d), Is.EqualTo(ClientGuard.Burst), "No more than the burst piles up, however long it was quiet.");
+        }
+
+        [Test]
+        public void ClientGuard_FiftyPointsWithinTheWindow_SendTheClientAway()
+        {
+            var guard = new ClientGuard();
+            for (int i = 0; i < ClientGuard.Limit; i++)
+            {
+                Assert.That(guard.ShouldDisconnect, Is.False, $"after {i} points");
+                Assert.That(guard.DisconnectReason, Is.Null);
+                bool first = guard.Violate(20d + i * 0.125d, ClientGuard.Violation.OutsideWindow);
+                Assert.That(first, Is.EqualTo(i == 0), $"point {i}: only the first violation is the first.");
+            }
+            Assert.That(guard.ShouldDisconnect, Is.True);
+            Assert.That(guard.DisconnectReason, Does.Contain("50 violations").And.Contain("OutsideWindow"));
+            Assert.That((guard.Violations, guard.Seen(ClientGuard.Violation.OutsideWindow)), Is.EqualTo((50, 50L)));
+            Assert.That(guard.Summary(), Does.Contain("50 violations").And.Contain("outside the input window 50"));
+        }
+
+        [Test]
+        public void ClientGuard_PointsOlderThanTheWindow_NoLongerCount()
+        {
+            var guard = new ClientGuard();
+            for (int i = 0; i < ClientGuard.Limit - 1; i++) guard.Violate(i * 0.125d, ClientGuard.Violation.BeforeGo);
+            Assert.That(guard.Score(6d), Is.EqualTo(ClientGuard.Limit - 1));
+            // The point given at 0 s is exactly the window old.
+            Assert.That(guard.Score(ClientGuard.WindowSeconds), Is.EqualTo(ClientGuard.Limit - 2));
+            Assert.That(guard.Score(30d), Is.EqualTo(0));
+            // 4 a second is 40 in any 10 s: never enough, however long it goes on.
+            for (int i = 0; i < 400; i++) guard.Violate(30d + i * 0.25d, ClientGuard.Violation.BeforeGo);
+            Assert.That(guard.Score(30d + 399 * 0.25d), Is.EqualTo(40));
+            Assert.That((guard.ShouldDisconnect, guard.Violations), Is.EqualTo((false, ClientGuard.Limit - 1 + 400)));
+        }
+
+        // A server that stood still takes everything that came meanwhile in one frame, at one clock value.
+        [Test]
+        public void ClientGuard_EverythingInOneFrame_IsOnePoint()
+        {
+            var guard = new ClientGuard();
+            int refused = 0, firsts = 0;
+            for (int i = 0; i < 300; i++)
+            {
+                if (guard.TryTake(40d)) continue;
+                refused++;
+                if (guard.Violate(40d, ClientGuard.Violation.TooFast)) firsts++;
+            }
+            Assert.That((refused, firsts), Is.EqualTo((200, 1)));
+            Assert.That((guard.Violations, guard.Score(40d), guard.ShouldDisconnect), Is.EqualTo((1, 1, false)));
+            Assert.That(guard.Seen(ClientGuard.Violation.TooFast), Is.EqualTo(200L), "Every dropped message is counted for the summary.");
+            // Another kind at the same time is the same frame.
+            Assert.That(guard.Violate(40d, ClientGuard.Violation.OutsideWindow), Is.False);
+            Assert.That(guard.Violations, Is.EqualTo(1));
+            for (int i = 1; i <= 500; i++) Assert.That(guard.TryTake(40d + i * 0.02d), Is.True, $"message {i} after the pile");
+            Assert.That((guard.Violations, guard.ShouldDisconnect), Is.EqualTo((1, false)));
+        }
+
+        [Test]
+        public void ClientGuard_AMalformedMessage_SendsTheClientAwayAtOnce()
+        {
+            var guard = new ClientGuard();
+            Assert.That(guard.Malformed("3 bytes are too few for inputs"), Is.True, "It is the first violation.");
+            Assert.That((guard.ShouldDisconnect, guard.Violations), Is.EqualTo((true, 1)));
+            Assert.That(guard.DisconnectReason, Does.Contain("3 bytes are too few for inputs"));
+            string reason = guard.DisconnectReason;
+            Assert.That(guard.Malformed("something else"), Is.False);
+            Assert.That(guard.DisconnectReason, Is.EqualTo(reason), "The first cause stays.");
+            Assert.Throws<ArgumentException>(() => guard.Malformed(null));
+        }
+
         // ---- prediction and correction ----------------------------------------------------------------
 
         // The server missed one input, so its run differs from what the client predicted. The server's state for each tick
@@ -582,7 +981,8 @@ namespace ProtoHarness.Tests.PlayMode
         // the race length on the tick, so a run that crosses the line by less than one tick's controls can change stays short
         // of it on the client's controls; FindFinishReplayCase looks for such a run (a second slingshot is the lever).
         // NetEndReplay: out of the gate until multiplayer reopens (M7). Since a booster speeds a swing up, the search finds
-        // no such run (docs/DECISIONS.md 2026-10-19 "스윙 중 부스터"); it is redesigned then.
+        // no such run (docs/DECISIONS.md 2026-10-19 "스윙 중 부스터"); it is redesigned then. The server no longer repeats a
+        // press either (ServerInputBuffer.HeldOnly), which was the search's lever: the redesign needs another one.
         [UnityTest, Category("NetEndReplay"), Timeout(300000)]
         public IEnumerator ClientEnd_WhenTheServerMissedTheInputOfItsLastTick_ReplaysThatTickOnTheServersControlsAndEndsTheSame()
         {
@@ -591,7 +991,7 @@ namespace ProtoHarness.Tests.PlayMode
             InputLog clientLog = FindFinishReplayCase(log, game.Tick, out int endTick, out string found);
             RaceWire.EndReason reason = RaceWire.EndReason.Finished;
             TickInput typed = clientLog[endTick - 1];
-            TickInput repeated = clientLog[endTick - 2];
+            TickInput repeated = ServerInputBuffer.HeldOnly(clientLog[endTick - 2]);
             Assert.That(SameInput(typed, repeated), Is.False, "precondition: the client's controls for the last tick must differ from the tick before's, or the check on the end's controls could not tell them apart.");
 
             byte[][] server = RunServerToEnd(clientLog, RaceTicksLimit, endTick, out ServerEnd end);
@@ -1057,18 +1457,73 @@ namespace ProtoHarness.Tests.PlayMode
             activeBuffer = buffer;
             var states = new List<byte[]>(ticks + 1);
             buffer.StateReady += bytes => states.Add(bytes);
-            for (int t = 1; t <= ticks; t++) if (t != dropTick) buffer.Receive(t, log[t - 1]);
             Time.timeScale = 0f;
             game.SetInputSource(buffer);
             game.StartRun();
             buffer.AfterTick();
             for (int t = 1; t <= ticks; t++)
             {
+                // Each right before its tick: the buffer takes only ServerInputBuffer.Window ticks ahead.
+                if (t != dropTick) buffer.Receive(t, log[t - 1]);
                 game.StepTick(buffer);
             }
             if (dropTick > 0) buffer.Receive(dropTick, log[dropTick - 1]);
             Assert.That(states.Count, Is.EqualTo(ticks + 1));
             return states.ToArray();
+        }
+
+        // A buffer on a run that has just started. `start` is the run's state then, for ConsumeAt.
+        private ServerInputBuffer StartBuffer(out SimSnapshot start)
+        {
+            activeBuffer?.Detach();
+            var buffer = new ServerInputBuffer(game);
+            activeBuffer = buffer;
+            Time.timeScale = 0f;
+            game.SetInputSource(buffer);
+            game.StartRun();
+            start = game.CaptureSnapshot();
+            return buffer;
+        }
+
+        // What the buffer hands out for a tick. The game is only put on that tick, not run to it: its tick is all Consume reads.
+        private TickInput ConsumeAt(ServerInputBuffer buffer, in SimSnapshot start, int tick)
+        {
+            game.RestoreSnapshot(new SimSnapshot(tick, start.Racer, start.Position, start.Circuit));
+            return buffer.Consume();
+        }
+
+        // An input that tells which tick it was made for (up to 4096, exactly), with a press that a missed tick must not repeat.
+        private static TickInput NumberedInput(int tick) => new TickInput(tick / 4096f, true, false, true);
+
+        // How many of `messages` messages at one time the guard takes.
+        private static int TakenOf(ClientGuard guard, int messages, double now)
+        {
+            int taken = 0;
+            for (int i = 0; i < messages; i++) if (guard.TryTake(now)) taken++;
+            return taken;
+        }
+
+        private static void AssertRefused(byte[] bytes, int length, string what)
+        {
+            bool taken = RaceWire.TryDecodeInputs(bytes, length, new TickInput[RaceWire.MaxInputs], out int newest, out int count, out string problem);
+            Assert.That(taken, Is.False, $"{what} must be refused.");
+            Assert.That(problem, Is.Not.Null.And.Not.Empty, $"{what} must be refused with a reason.");
+            Assert.That((newest, count), Is.EqualTo((0, 0)), what);
+        }
+
+        private static byte[] With(byte[] bytes, int at, byte value)
+        {
+            var changed = (byte[])bytes.Clone();
+            changed[at] = value;
+            return changed;
+        }
+
+        // An input message with another newest tick.
+        private static byte[] WithTick(byte[] message, int newestTick)
+        {
+            var changed = (byte[])message.Clone();
+            BitConverter.GetBytes(newestTick).CopyTo(changed, 0);
+            return changed;
         }
 
         // The client's run with the server's states arriving `latency` ticks late (null: never). Returns the client's
@@ -1373,6 +1828,8 @@ namespace ProtoHarness.Tests.PlayMode
         // (SwingBotFrom), which hooks the pole wherever the runner is. With the rope tweaked on Q - 1 and Q of the last
         // swing (none first, then Q = R - 1, R - 2, .. back to the hook, for R the release), and P tried from early to
         // late, the client's own F must keep its run going while the server's repeated press finishes it on F.
+        // Since 2026-12-23 the server repeats only what was held (ServerInputBuffer.HeldOnly), so there is no repeated press
+        // and this search finds nothing until it is given another lever (NetEndReplay, M7 batch 3).
         // Deterministic: Q, then P in order; the first fit is taken. Returns the client's log; F and a description come out.
         // Fails with every case tried when none fits.
         private InputLog FindFinishReplayCase(InputLog log, int recordedFinish, out int endTick, out string found)
@@ -1430,7 +1887,7 @@ namespace ProtoHarness.Tests.PlayMode
                         tried.Append($" P{p}:F-not-ready");
                         continue;
                     }
-                    TickInput repeated = client[f - 2];
+                    TickInput repeated = ServerInputBuffer.HeldOnly(client[f - 2]);
                     TickInput own = client[f - 1];
                     bool ownEnds = EndsOnNextTick(beforeF, own, out _, out double ownPast);
                     bool serverEnds = EndsOnNextTick(beforeF, repeated, out RaceWire.EndReason serverReason, out double serverPast);
@@ -1518,7 +1975,7 @@ namespace ProtoHarness.Tests.PlayMode
                         tried.Append($" F{f}:not-ready");
                         continue;
                     }
-                    TickInput repeated = client[f - 2];
+                    TickInput repeated = ServerInputBuffer.HeldOnly(client[f - 2]);
                     TickInput own = client[f - 1];
                     if (!missFirst)
                     {
@@ -1549,7 +2006,7 @@ namespace ProtoHarness.Tests.PlayMode
                     // The server's run: D on D - 1's controls (missed), then the client's up to F - 1.
                     byte[] clientAtD = StateAfter(start, client, tick);
                     game.RestoreSnapshot(SimSnapshotCodec.Decode(StateAfter(start, client, tick - 1)));
-                    StepOn(client[tick - 2]);
+                    StepOn(ServerInputBuffer.HeldOnly(client[tick - 2]));
                     byte[] serverAtD = SimSnapshotCodec.Encode(game.CaptureSnapshot());
                     if (SimSnapshotCodec.SameState(serverAtD, clientAtD))
                     {
@@ -1632,12 +2089,17 @@ namespace ProtoHarness.Tests.PlayMode
                 ends++;
                 raised = new ServerEnd { Tick = tick, Reason = reason, Input = input };
             };
-            for (int t = 1; t <= log.Count; t++) if (Array.IndexOf(dropTicks, t) < 0) buffer.Receive(t, log[t - 1]);
             Time.timeScale = 0f;
             game.SetInputSource(buffer);
             game.StartRun();
             buffer.AfterTick();
-            while (game.IsRunning && game.Tick < maxTicks) game.StepTick(buffer);
+            while (game.IsRunning && game.Tick < maxTicks)
+            {
+                // Each right before its tick: the buffer takes only ServerInputBuffer.Window ticks ahead.
+                int t = game.Tick + 1;
+                if (t <= log.Count && Array.IndexOf(dropTicks, t) < 0) buffer.Receive(t, log[t - 1]);
+                game.StepTick(buffer);
+            }
             Assert.That(game.IsRunning, Is.False, $"The server's run was still going at tick {game.Tick}.");
             // After the end nothing more is handed out: no tick runs, and the end is not raised again.
             game.StepTick(buffer);

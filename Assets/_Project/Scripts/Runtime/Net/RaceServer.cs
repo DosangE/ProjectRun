@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Race;
-using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -14,7 +13,9 @@ namespace ProtoHarness.Net
 {
     // The authoritative side: one racer per client, each in a world of its own (RaceWorld, DESIGN.md P3 C1). Once every
     // racer has a client, each is told to go (race.go); a client counts down and then sends its inputs, which go to its
-    // racer's ServerInputBuffer. Every racer starts in the same frame, once each one with a client has enough inputs
+    // racer's ServerInputBuffer. Nothing a client sends is trusted: its ClientGuard counts messages that come too fast or
+    // make no sense, and too many of those, or one that cannot be decoded, get the client sent away (Update).
+    // Every racer starts in the same frame, once each one with a client has enough inputs
     // buffered, so the worlds step together and the same tick of two runs is the same moment. After every
     // tick its state goes back to its owner (to reconcile with) and its position to every other client (to draw it),
     // both through a DelayedSender. The tick that ends a racer's run sends its owner the end (race.end) instead of a
@@ -38,6 +39,10 @@ namespace ProtoHarness.Net
             public bool HasClient;
             public bool Running;
             public bool EndReported;
+            // What this racer's client did wrong, from when it took the racer; a new client gets a new one.
+            public ClientGuard Guard;
+            // The client has been told to leave; Netcode closes its connection later in the same frame.
+            public bool SentAway;
             // Messages for this racer's client that had nowhere to go (it was not connected, or had left).
             public int Dropped;
         }
@@ -60,6 +65,11 @@ namespace ProtoHarness.Net
         private float startedAt;
         private bool goSent;
         private bool racersStarted;
+        // Every input message is read into these, so taking one allocates nothing.
+        private readonly byte[] inputBytes = new byte[RaceWire.MaxInputBytes];
+        private readonly TickInput[] inputs = new TickInput[RaceWire.MaxInputs];
+        // Inputs from clients with no racer: the first is logged, all are counted.
+        private long strayInputs;
 
         public int SlotCount => slots == null ? 0 : slots.Length;
         public ServerInputBuffer BufferOf(int slot) => slots[slot].Buffer;
@@ -71,6 +81,7 @@ namespace ProtoHarness.Net
         {
             if (worlds == null || worlds.Count == 0) throw new ArgumentException("The server needs at least one world.", nameof(worlds));
             if (bufferTicks < 1) throw new ArgumentOutOfRangeException(nameof(bufferTicks), bufferTicks, "The server needs at least one buffered input.");
+            if (bufferTicks > ServerInputBuffer.Window) throw new ArgumentOutOfRangeException(nameof(bufferTicks), bufferTicks, $"The server takes inputs up to {ServerInputBuffer.Window} ticks ahead; it would never start.");
             slots = new Slot[worlds.Count];
             for (int i = 0; i < slots.Length; i++)
             {
@@ -207,6 +218,8 @@ namespace ProtoHarness.Net
                 if (slots[i].HasClient) continue;
                 slots[i].ClientId = id;
                 slots[i].HasClient = true;
+                slots[i].Guard = new ClientGuard();
+                slots[i].SentAway = false;
                 anyClientEver = true;
                 connectedClients++;
                 Debug.Log($"RACE-SERVER client {id} is racer {i}.");
@@ -227,17 +240,82 @@ namespace ProtoHarness.Net
             if (connectedClients == 0) Application.Quit();
         }
 
+        // Takes a client's inputs. The cheap questions come first, so a flood is dropped unread. Nothing here disconnects
+        // anyone: Netcode is in the middle of its messages, so Update does it.
         private void OnInput(ulong sender, FastBufferReader reader)
         {
-            int slot = SlotOfClient(sender);
-            if (slot < 0)
+            int index = SlotOfClient(sender);
+            if (index < 0)
             {
-                Debug.LogError($"RaceServer: input from client {sender}, who has no racer.", this);
+                strayInputs++;
+                if (strayInputs == 1) Debug.LogError($"RACE-SERVER-GUARD input from client {sender}, who has no racer; dropped. Any more like it are only counted.", this);
                 return;
             }
-            reader.ReadValueSafe(out byte[] payload);
-            TickInput input = RaceWire.DecodeInput(payload, out int tick);
-            slots[slot].Buffer.Receive(tick, input);
+            Slot slot = slots[index];
+            // It is being sent away: nothing more is taken from it.
+            if (slot.Guard.ShouldDisconnect) return;
+            // Inputs still under way when the run ended are nobody's fault.
+            ChainRushGame game = slot.World.Game;
+            if (slot.Running && (game.HasFailed || game.HasFinished)) return;
+            // The time this frame began, so that everything taken in one frame has the same (ClientGuard).
+            double now = Time.unscaledTimeAsDouble;
+            if (!slot.Guard.TryTake(now))
+            {
+                CountViolation(index, now, ClientGuard.Violation.TooFast, 0);
+                return;
+            }
+            if (!goSent)
+            {
+                CountViolation(index, now, ClientGuard.Violation.BeforeGo, 0);
+                return;
+            }
+            if (!RaceNetwork.TryRead(reader, inputBytes, out int length))
+            {
+                RefuseMalformed(index, $"{length} bytes are more than the {RaceWire.MaxInputBytes} inputs can take");
+                return;
+            }
+            if (!RaceWire.TryDecodeInputs(inputBytes, length, inputs, out int newestTick, out int count, out string problem))
+            {
+                RefuseMalformed(index, problem);
+                return;
+            }
+            bool outside = false;
+            for (int i = 0; i < count; i++) if (!slot.Buffer.Receive(newestTick - count + 1 + i, inputs[i])) outside = true;
+            // Until the runs start the window stands still while an honest client may already be running, so only then does it count.
+            if (outside && slot.Running) CountViolation(index, now, ClientGuard.Violation.OutsideWindow, newestTick);
+        }
+
+        // newestTick: the message's newest tick, or 0 when it was not read.
+        private void CountViolation(int index, double now, ClientGuard.Violation kind, int newestTick)
+        {
+            Slot slot = slots[index];
+            if (!slot.Guard.Violate(now, kind)) return;
+            string where = newestTick > 0 ? $" (inputs up to tick {newestTick}, the racer is at tick {slot.World.Game.Tick})" : "";
+            Debug.LogWarning($"RACE-SERVER-GUARD client {slot.ClientId} (racer {index}): first violation, {kind}{where}. Later ones are only counted.", this);
+        }
+
+        private void RefuseMalformed(int index, string problem)
+        {
+            Slot slot = slots[index];
+            if (slot.Guard.Malformed(problem)) Debug.LogWarning($"RACE-SERVER-GUARD client {slot.ClientId} (racer {index}): first violation, an input message that cannot be read: {problem}.", this);
+        }
+
+        // Closes the connections of the clients whose guard has had enough; true when there was one. DisconnectClient sends the
+        // client a reason first and closes the connection at the end of this frame, which raises OnClientDisconnected like
+        // any other leaving, so the racer is given up there and only there.
+        private bool SendAwayOffenders()
+        {
+            bool any = false;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                Slot slot = slots[i];
+                if (!slot.HasClient || slot.SentAway || !slot.Guard.ShouldDisconnect) continue;
+                slot.SentAway = true;
+                any = true;
+                Debug.LogWarning($"RACE-SERVER-GUARD client {slot.ClientId} (racer {i}) is sent away: {slot.Guard.DisconnectReason}. {slot.Guard.Summary()}.", this);
+                manager.DisconnectClient(slot.ClientId);
+            }
+            return any;
         }
 
         // A racer's state after a tick: to its owner whole, to the others as a position. The racer has run past that tick,
@@ -303,14 +381,13 @@ namespace ProtoHarness.Net
                 target.Dropped++;
                 return;
             }
-            using var writer = new FastBufferWriter(bytes.Length + 8, Allocator.Temp);
-            writer.WriteValueSafe(bytes);
-            manager.CustomMessagingManager.SendNamedMessage(name, target.ClientId, writer, reliable ? NetworkDelivery.ReliableSequenced : NetworkDelivery.Unreliable);
+            RaceNetwork.Send(manager, name, target.ClientId, reliable, bytes);
         }
 
         private void Update()
         {
             if (!began) return;
+            bool leaving = SendAwayOffenders();
             double now = Time.realtimeSinceStartupAsDouble;
             for (int i = 0; i < slots.Length; i++)
             {
@@ -324,8 +401,9 @@ namespace ProtoHarness.Net
                 Application.Quit(2);
                 return;
             }
-            if (!goSent && connectedClients == slots.Length) SendGo(now);
-            if (goSent && !racersStarted && EveryClientBuffered()) StartRacers(now);
+            // A client on its way out still has its racer until this frame ends; it is neither told to go nor started with.
+            if (!goSent && !leaving && connectedClients == slots.Length) SendGo(now);
+            if (goSent && !racersStarted && !leaving && EveryClientBuffered()) StartRacers(now);
             for (int i = 0; i < slots.Length; i++)
             {
                 Slot slot = slots[i];
@@ -388,11 +466,12 @@ namespace ProtoHarness.Net
         {
             Slot slot = slots[i];
             if (slot.Buffer == null) return;
-            Debug.Log($"RACE-SERVER-DONE racer={i} ticks={slot.World.Game.Tick} received={slot.Buffer.Received} missed={slot.Buffer.Missed} late={slot.Buffer.Late} buffered={slot.Buffer.Buffered} dropped={slot.Dropped}");
+            Debug.Log($"RACE-SERVER-DONE racer={i} ticks={slot.World.Game.Tick} received={slot.Buffer.Received} missed={slot.Buffer.Missed} late={slot.Buffer.Late} buffered={slot.Buffer.Buffered} dropped={slot.Dropped} violations={slot.Guard.Violations}");
         }
 
         private void OnDestroy()
         {
+            if (strayInputs > 0) Debug.LogWarning($"RACE-SERVER-GUARD {strayInputs} input messages in all came from clients with no racer.", this);
             if (slots != null)
                 for (int i = 0; i < slots.Length; i++) slots[i].Buffer?.Detach();
             RaceNetwork.Destroy(manager);

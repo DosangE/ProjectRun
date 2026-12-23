@@ -10,6 +10,24 @@
 
 ---
 
+## 2026-12-23 · M7 1단계 묶음 2 — 비신뢰 입력 묶음, 고정 입력 창, 위반 계수 (`feature/m7-net-input`)
+
+- **승인** (사용자 2026-12-23): `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-3 에 "ㄱㄱ". 커밋·푸시는 "ㄱㄱ 통과시 커밋푸시까지".
+- **결정**:
+  - 클라는 매 틱 최근 8틱의 입력을 비신뢰(`NetworkDelivery.Unreliable`)로 겹쳐 보낸다. 목표 틱의 묶음은 7틱 동안 다시 보낸다.
+  - `ServerInputBuffer` 는 256틱 고정 고리다. 놓친 틱은 누르고 있는 값만 반복한다(`HeldOnly`, G9). `Received`·`Late` 는 틱마다 한 번만 센다: `Missed = 틱 - (Received - Late)`.
+  - `ClientGuard`(새 파일)가 클라마다 빈도와 위반을 센다. 한 프레임 최대 1점, 10초 50점이면 끊고 형식 오류는 바로 끊는다. 끊기는 `RaceServer.Update` 에서 한다.
+  - `race.*` 메시지는 길이 접두 없이 `RaceWire` 바이트만 싣는다. 받는 쪽은 실제 남은 길이만 본다.
+- **설계 문서와 다르게 한 것 7건**은 8-3 의 표에 있다(창 256, 점수 단위, 판 번호는 묶음 4 등).
+- **검증** (에디터 6000.3.25f1, 모두 같은 코드):
+  - PlayMode Net 5개 클래스: `testcasecount="96" result="Passed" passed="96" failed="0" skipped="0"`, `start-time="2026-12-23 07:52:25Z"`. 새 테스트 19건 포함.
+  - EditMode 전체: `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-23 07:53:43Z"`.
+  - 플레이어 재빌드 뒤 `NetworkRaceTests`(에디터 포커스 있음): `testcasecount="4" result="Passed" passed="4" failed="0"`, `start-time="2026-12-23 07:58:57Z"`.
+  - 새 D(왕복 100 ms, 여유 3틱, 입력 유실 5 %): 입력 메시지 에디터 55·플레이어 50건 유실, 1000틱 안에서 놓친 입력 0, 보정 0, 위반 0.
+  - B(지터 0~120 ms, 여유 1틱): 보정 에디터 12·플레이어 4. 묶음 1 에서는 173·81 이었다. 각 1회 측정이다.
+- **확인 못 함**: 서버가 실제로 클라를 끊는 과정을 도는 테스트는 없다(계수만 단위 테스트). 끊긴 뒤 입력을 보내는 클라는 `CustomMessagingManager` 가 null 이라 예외가 날 것으로 읽힌다(코드로만 봤다). 3명 이상, 다른 PC, 서버 쪽 유실은 재지 않았다.
+- **남은 것**: 병합 전 검토(`unity-reviewer`·Codex). 창 64 로 줄이기·판 번호·끊긴 클라의 동작은 묶음 4. `NetEndReplay` 의 탐색은 `HeldOnly` 때문에 더는 맞지 않는다(게이트 밖, 묶음 3 에서 재작성).
+
 ## 2026-12-23 · M7 1단계 묶음 1 — 비신뢰 전송 전의 바탕 (`feature/m7-net-foundation`)
 
 - **승인** (사용자 2026-12-23): `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-2 에 "ㄱㄱ". 커밋·푸시는 "ㄱㄱ 통과시 커밋푸시까지".
