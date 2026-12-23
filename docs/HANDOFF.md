@@ -8,7 +8,7 @@
 ## 1. 지금 상태 (2026-12-23)
 
 - **마일스톤**: **v0.7 (M5)**·**v0.7.1**(`main` 태그 끝, `git log --merges -1 main`). **v1.0 = PC 싱글 + 봇전(M5 까지), 하네스 실험 공동 주목적** — UI 는 IMGUI 유지, `Runtime/Net/` 은 컴파일만, 멀티(M7)·모바일·아이템전은 v1.0 밖(2026-11-12 "방향 재설정"). 다음 태그 **v0.8 = M7 멀티 재개**(열 때 v1.0 범위 재확인, `docs/DESIGN.md` §5-1).
-- **보존 브랜치·스태시**: origin 현황은 `git fetch --prune` 뒤 git 으로 구한다. 미병합 보존: 로컬 `spike/mp1-isolated-worlds`(8인·프레임 재측정용), 로컬 `docs/m7-multiplayer-proposal`(M7 구현·보안 설계 요청서, 설계까지만 승인 — 원격에 없다). D:/PCUBE `stash@{0}` "MP2a 중복 구현"(불필요 시 삭제). 큰 작업 전 다른 PC 에 미푸시 작업이 있는지 사용자에게 묻는다.
+- **보존 브랜치·스태시**: origin 현황은 `git fetch --prune` 뒤 git 으로 구한다. 미병합 보존: 로컬 `spike/mp1-isolated-worlds`(8인·프레임 재측정용). D:/PCUBE `stash@{0}` "MP2a 중복 구현"(불필요 시 삭제). 큰 작업 전 다른 PC 에 미푸시 작업이 있는지 사용자에게 묻는다.
 - **플레이 확인 대기** (`gameplay-designer` 가 이 절을 읽는다). 2026-12-09 일괄 확인("다 확인했다. 문제 없었어")에 들지 않은 것만 남긴다:
   - **보안 2단계 5항목** (`docs/PROPOSAL_SECURITY_2.md:265-270`): 검증 트랙 내보내기→봇전 열림, JSON 손 편집→타임어택만+LogError 1건, 재내보내기→봇전 복구, 긴 지름길 타임어택 완주→기록 저장, 업데이트 전 검증 트랙→미검증+LogError.
   - **러너 Phase A 화면**: 로비·레이스의 바이저 반사와 봉 스윙 전환(2026-12-21).
@@ -64,7 +64,7 @@
      - **Look 적용 미리보기 렌더 캡처** (`docs/PROPOSAL_LOOK_CAPTURE.md`): 4절 `TrackLook` 임시 적용 + `RenderSettings` 복구를 다각도 PNG 도구로(agy 시각 검수·6번 FBX 도구 공용). Track Tour 2단계 `TrackLook` 토글(`docs/PROPOSAL_TRACK_TOUR.md`)과 함께.
      - Quick Start 미확인: 도메인 리로드를 끈 출격, 컴파일 에러 상태에서 시작 → 되돌림 경고, `EnteredPlayMode`↔첫 씬 `Awake` 순서, `LaunchDirect` 가드 테스트(선택). 클래스 이름은 `QuickLaunchWindow` 그대로(바꾸려면 `.meta` 이동 합의).
      - **공통 주의 · 보류**: 새 툴마다 `select-tests.ps1:69` 위에 전용 규칙 추가 필요, EditMode 가 Editor 어셈블리를 참조하지 않아 계산 로직은 런타임 순수 클래스에 둔다. 보류 — 주행·봇 튜닝 창(씬 값 §0 · `BotTuning` 코드 전용 규칙), TrackLook·사운드 편집기(빌더 코드가 원본이라 재빌드 시 덮임), 고스트 분석기(보안 v2 는 2026-12-18 끝 — 다시 열 수 있다), 러너 포즈 프리뷰어(2번 러너 요청서와 함께 판단).
-9. **M7 (v1.0 밖, 다시 열 때 볼 것)**: R2 예측기 고장 기록, P3 C1 마무리 측정(3인+·100 ms·유실·모바일/IL2CPP), 롤백 재실행 중 효과음(`docs/NEXT_REQUESTS.md` RF2 2-1), `NetEndReplay` 탐색 재작성(`docs/RULES/BRANCHING.md` §9-2), C1c 따라잡기 S+L 상한, 스냅샷 코덱 버전·`FindDrafts` 롤백 순서·멀티 드래프트/견인·`Runtime/Net/` 수신 경계 5건(`docs/PROPOSAL_SECURITY.md`). MP1 이 격리 월드라 서버 공유 월드 재작성 불필요.
+9. **M7 (v1.0 밖, 다시 열 때 볼 것)**: 설계 요청서 초안 `docs/PROPOSAL_M7_MULTIPLAYER.md`(구현, M1~M4·M6 확정, M5·M7 미정)·`docs/PROPOSAL_M7_SECURITY.md`(보안, B1·B2 확정·B3~B5 미정) — 0단계 기준선은 끝났다(`DECISIONS.md` 2026-12-23 "M7 0단계 기준선", 고장 원인 둘). 설계 반영도 끝. 1단계는 묶음 넷으로 나눴고(구현 요청서 8-1) 묶음 1(8-2)은 승인받았다. 묶음 2~4 는 각각 요청서부터. P3 C1 마무리 측정(3인+·100 ms·유실·모바일/IL2CPP), 롤백 재실행 중 효과음(`docs/NEXT_REQUESTS.md` RF2 2-1), `NetEndReplay` 탐색 재작성(`docs/RULES/BRANCHING.md` §9-2), C1c 따라잡기 S+L 상한, 스냅샷 코덱 버전·`FindDrafts` 롤백 순서·멀티 드래프트/견인·`Runtime/Net/` 수신 경계 5건(`docs/PROPOSAL_SECURITY.md`). MP1 이 격리 월드라 서버 공유 월드 재작성 불필요.
 
 ## 3. 사용자에게서 아직 받지 못한 것
 
