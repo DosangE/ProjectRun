@@ -1,4 +1,5 @@
 using System;
+using Unity.Collections;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using UnityEngine;
@@ -9,7 +10,8 @@ namespace ProtoHarness.Net
     // message names are the whole protocol: once every racer has a client, the server tells them all to go; the client
     // counts down, starts and sends inputs; the server sends each racer its own states, then, once that racer's run is
     // over, how and when it ended; it sends every racer the other racers' positions; and, each time they change, it sends
-    // every racer the standings and the order of the racers still running.
+    // every racer the standings and the order of the racers still running. A message is its RaceWire bytes and nothing else:
+    // Netcode already hands each one over with its own length, so no length is written in front, and none is believed.
     internal static class RaceNetwork
     {
         public const string InputMessage = "race.input";
@@ -40,6 +42,34 @@ namespace ProtoHarness.Net
             manager.RunInBackground = false;
             host.SetActive(true);
             return manager;
+        }
+
+        public static void Send(NetworkManager manager, string name, ulong clientId, bool reliable, byte[] bytes)
+        {
+            using var writer = new FastBufferWriter(bytes.Length, Allocator.Temp);
+            writer.WriteBytesSafe(bytes);
+            manager.CustomMessagingManager.SendNamedMessage(name, clientId, writer, reliable ? NetworkDelivery.ReliableSequenced : NetworkDelivery.Unreliable);
+        }
+
+        // Reads the rest of the message into `buffer`, which the caller reuses. When it does not fit nothing is read and the
+        // answer is false; `length` is how long it is either way.
+        public static bool TryRead(FastBufferReader reader, byte[] buffer, out int length)
+        {
+            length = reader.Length - reader.Position;
+            if (length > buffer.Length) return false;
+            if (length > 0) reader.ReadBytesSafe(ref buffer, length);
+            return true;
+        }
+
+        // The rest of the message as an array of its own, for a receiver that keeps it. Its size is what really arrived, never
+        // a number the message states.
+        public static byte[] Read(FastBufferReader reader)
+        {
+            int length = reader.Length - reader.Position;
+            if (length == 0) return Array.Empty<byte>();
+            var bytes = new byte[length];
+            reader.ReadBytesSafe(ref bytes, length);
+            return bytes;
         }
 
         public static void Destroy(NetworkManager manager)

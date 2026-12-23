@@ -10,6 +10,29 @@
 
 ---
 
+## 2026-12-23 · M7 1단계 묶음 2 — 비신뢰 입력 묶음, 고정 입력 창, 위반 계수 (`feature/m7-net-input`)
+
+- **승인** (사용자 2026-12-23): `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-3 에 "ㄱㄱ". 커밋·푸시는 "ㄱㄱ 통과시 커밋푸시까지".
+- **결정**:
+  - 클라는 매 틱 최근 8틱의 입력을 비신뢰(`NetworkDelivery.Unreliable`)로 겹쳐 보낸다. 목표 틱 뒤나 자기 달리기가 끝난 뒤에는 마지막 묶음을 7틱 동안 다시 보낸다.
+  - `ServerInputBuffer` 는 512틱 고정 고리다(`ClientPredictor.Window` 와 같은 값이라 정상 클라는 창 밖으로 나갈 수 없다). 놓친 틱은 누르고 있는 값만 반복한다(`HeldOnly`, G9). `Received`·`Late` 는 틱마다 한 번만 센다: `Missed = 틱 - (Received - Late)`.
+  - `ClientGuard`(새 파일)가 클라마다 빈도와 위반을 센다. 한 번에 600건·초당 100건까지 받고 넘친 메시지는 1건마다 1점, 창 밖·`go` 전 입력은 한 프레임에 최대 1점이다. 10초 50점이면 끊고 형식 오류는 바로 끊는다. 달리기가 끝난 레이서도 같은 검사를 받는다. 끊기는 `RaceServer.Update` 에서 한다.
+  - `race.*` 메시지는 길이 접두 없이 `RaceWire` 바이트만 싣는다. 받는 쪽은 실제 남은 길이만 본다.
+- **설계 문서와 다르게 한 것 7건**은 8-3 의 표에 있다(창 512, 점수 단위, 판 번호는 묶음 4 등).
+- **검증** (에디터 6000.3.25f1, 리뷰 반영 뒤 모두 같은 코드):
+  - PlayMode Net 5개 클래스: `testcasecount="99" result="Passed" passed="99" failed="0" skipped="0"`, `start-time="2026-12-23 08:20:44Z"`.
+  - EditMode 전체: `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-23 08:21:56Z"`.
+  - 플레이어 재빌드 뒤 `NetworkRaceTests`(에디터 포커스 있음): `testcasecount="4" result="Passed" passed="4" failed="0"`, `start-time="2026-12-23 08:24:10Z"`.
+  - 창 크기 테스트(`ServerBuffer_AClientAsFarAheadAsItsPredictorAllows_HasEveryInputTaken`)는 256틱에서 실패했다(`tick 257, before the start`).
+  - 새 D(왕복 100 ms, 여유 3틱, 입력 유실 5 %): 입력 메시지 에디터 55·플레이어 50건 유실, 1000틱 안에서 놓친 입력 0, 보정 0, 위반 0.
+  - B(지터 0~120 ms, 여유 1틱)의 보정(에디터·플레이어): 리뷰 반영 전 12·4(07:58:57Z), 반영 뒤 47·27(08:24:10Z), 묶음 1 은 173·81. 실행마다 차이가 크고 각 1회라 개선 폭으로 읽지 않는다.
+- **검토**:
+  - `unity-reviewer`: 치명 0, 중대 1(창 256 이면 출발이 5.12 s 넘게 늦을 때 정상 클라가 끊김), 보통 1, 제안 6.
+  - Codex 는 사용량 한도로 끝나지 못했다(같은 창 결함을 의심하는 한 줄만 남음). 사용자 지시로 Antigravity(`agy-run -Role ask`, `gemini-4-neon-high`)가 대신했다. 1차 NEEDS_FIX: 중대 3(한 프레임 1점이라 드문드문 몰아 보내면 안 끊김, 결승 뒤 검사 없음, 목표 틱 전 결승의 마지막 입력이 1회만 나감)·보통 3·제안 1. 고친 뒤 2차 PASS.
+  - 묶음 4 로 미룬 것: `ServerInputBuffer.Clear` 의 재사용, 끊는 중인 자리(`SentAway`)가 다음 프레임까지 남는 경우. 재전송 1회가 같은 프레임에 겹칠 수 있는 것은 그대로 둔다.
+- **확인 못 함**: 서버가 실제로 클라를 끊는 과정, 결승 뒤 입력의 검사, 자기 달리기가 끝난 뒤의 재전송을 도는 테스트는 없다(계수만 단위 테스트, 나머지는 코드 검토). 끊긴 뒤 입력을 보내는 클라는 `CustomMessagingManager` 가 null 이라 예외가 날 것으로 읽힌다(코드로만 봤다). 3명 이상, 다른 PC, 서버 쪽 유실은 재지 않았다.
+- **남은 것**: 창 64 와 그에 맞춘 한 번 한도(600) 줄이기·판 번호·끊긴 클라의 동작은 묶음 4. `NetEndReplay` 의 탐색은 `HeldOnly` 때문에 더는 맞지 않는다(게이트 밖, 묶음 3 에서 재작성).
+
 ## 2026-12-23 · M7 1단계 묶음 1 — 비신뢰 전송 전의 바탕 (`feature/m7-net-foundation`)
 
 - **승인** (사용자 2026-12-23): `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-2 에 "ㄱㄱ". 커밋·푸시는 "ㄱㄱ 통과시 커밋푸시까지".

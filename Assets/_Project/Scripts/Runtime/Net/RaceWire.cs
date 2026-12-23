@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using ProtoHarness.ChainRush.Control;
@@ -6,7 +7,7 @@ using UnityEngine;
 
 namespace ProtoHarness.Net
 {
-    // What goes over the wire. Input (client to server): the tick it is for and that tick's controls. State (server to
+    // What goes over the wire. Input (client to server): the controls of the client's newest ticks. State (server to
     // the racer it belongs to): an encoded SimSnapshot (SimSnapshotCodec), which carries its own tick. End (server to the
     // racer it belongs to, after its last state): the tick the run ended on, why, and the controls the server ran that tick
     // on. Remote (server to the other racer): where a racer was after a tick, for drawing it. Standings (server to every
@@ -14,7 +15,8 @@ namespace ProtoHarness.Net
     // Order (server to every racer, each time it changes): each running racer's place among those running (RaceOrder).
     // Go (server to every racer, once, when every racer has a client): the number of racers; the client counts down and starts.
     // Decoding is strict: a short or long message, an end reason or status this build does not know, or a standings line
-    // RaceStandings or an order RaceOrder cannot make, throws. Input/End delegate flags to TickInputCodec (bit 2 reserved,
+    // RaceStandings or an order RaceOrder cannot make, throws. Inputs are the one thing the server takes from clients, so
+    // they are refused with a reason instead (TryDecodeInputs): no bytes a client sends make it throw. Input/End delegate flags to TickInputCodec (bit 2 reserved,
     // incompatible with older builds that set the retired attack bit; multiplayer stays frozen until M7).
     public static class RaceWire
     {
@@ -25,27 +27,92 @@ namespace ProtoHarness.Net
             Finished = 2,
         }
 
-        public static byte[] EncodeInput(int tick, in TickInput input)
+        // The most ticks one input message carries. The channel is unreliable, so a client sends its newest ticks again with
+        // every new one, and a tick is lost only when this many messages in a row are.
+        public const int MaxInputs = 8;
+        private const int InputHeaderBytes = 5;
+        private const int InputBytes = 5;
+        public const int MaxInputBytes = InputHeaderBytes + MaxInputs * InputBytes;
+        // The flag bit TickInputCodec refuses with an exception (the retired attack button); looked at here before it is asked.
+        private const byte ReservedInputFlag = 4;
+
+        // Inputs: the newest tick (4 bytes), how many ticks there are (1 byte, 1 to MaxInputs), then each tick's steer and
+        // buttons (5 bytes). The ticks follow one another, the oldest first: inputs[i] is for newestTick - count + 1 + i.
+        public static byte[] EncodeInputs(int newestTick, TickInput[] inputs, int count)
         {
-            using var stream = new MemoryStream(16);
-            using var writer = new BinaryWriter(stream);
-            writer.Write(tick);
-            writer.Write(input.Steer);
-            writer.Write(TickInputCodec.ToFlags(input));
-            writer.Flush();
-            return stream.ToArray();
+            if (inputs == null) throw new ArgumentNullException(nameof(inputs));
+            if (count < 1 || count > MaxInputs || count > inputs.Length) throw new ArgumentOutOfRangeException(nameof(count), count, $"RaceWire: 1 to {MaxInputs} inputs, of the {inputs.Length} given.");
+            if (newestTick < count) throw new ArgumentOutOfRangeException(nameof(newestTick), newestTick, $"RaceWire: ticks count from 1, so {count} inputs cannot end on this one.");
+            var bytes = new byte[InputHeaderBytes + count * InputBytes];
+            BinaryPrimitives.WriteInt32LittleEndian(bytes, newestTick);
+            bytes[4] = (byte)count;
+            for (int i = 0; i < count; i++)
+            {
+                int at = InputHeaderBytes + i * InputBytes;
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(at), BitConverter.SingleToInt32Bits(inputs[i].Steer));
+                bytes[at + 4] = TickInputCodec.ToFlags(inputs[i]);
+            }
+            return bytes;
         }
 
-        public static TickInput DecodeInput(byte[] bytes, out int tick)
+        // Reads the first `length` bytes into `inputs`, which the caller keeps for the next message (at least MaxInputs long),
+        // so an ordinary message allocates nothing. No bytes make it throw: when they are not a message EncodeInputs could
+        // have made it returns false and says why, and `inputs` holds nothing to use. A tick far in the future is not a fault
+        // of the message; ServerInputBuffer.Receive refuses it.
+        public static bool TryDecodeInputs(byte[] bytes, int length, TickInput[] inputs, out int newestTick, out int count, out string problem)
         {
             if (bytes == null) throw new ArgumentNullException(nameof(bytes));
-            using var stream = new MemoryStream(bytes, false);
-            using var reader = new BinaryReader(stream);
-            tick = reader.ReadInt32();
-            float steer = reader.ReadSingle();
-            byte flags = reader.ReadByte();
-            if (stream.Position != stream.Length) throw new InvalidDataException("RaceWire: unread bytes after an input.");
-            return TickInputCodec.FromFlags(steer, flags);
+            if (length < 0 || length > bytes.Length) throw new ArgumentOutOfRangeException(nameof(length), length, $"RaceWire: there are {bytes.Length} bytes.");
+            if (inputs == null) throw new ArgumentNullException(nameof(inputs));
+            if (inputs.Length < MaxInputs) throw new ArgumentException($"RaceWire: room for {MaxInputs} inputs is needed, not {inputs.Length}.", nameof(inputs));
+            newestTick = 0;
+            count = 0;
+            if (length < InputHeaderBytes)
+            {
+                problem = $"{length} bytes are too few for inputs";
+                return false;
+            }
+            int tick = BinaryPrimitives.ReadInt32LittleEndian(bytes);
+            int said = bytes[4];
+            if (said < 1 || said > MaxInputs)
+            {
+                problem = $"it says it has {said} inputs, not 1 to {MaxInputs}";
+                return false;
+            }
+            if (length != InputHeaderBytes + said * InputBytes)
+            {
+                problem = $"{length} bytes are not {said} inputs";
+                return false;
+            }
+            // As long: int.MinValue must not wrap around to a large tick.
+            long oldest = (long)tick - said + 1;
+            if (oldest < 1)
+            {
+                problem = $"{said} inputs up to tick {tick} start before tick 1";
+                return false;
+            }
+            for (int i = 0; i < said; i++)
+            {
+                int at = InputHeaderBytes + i * InputBytes;
+                float steer = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(at)));
+                byte flags = bytes[at + 4];
+                if ((flags & ReservedInputFlag) != 0)
+                {
+                    problem = $"tick {oldest + i} has the unknown input flags 0x{flags:X2}";
+                    return false;
+                }
+                // NaN fails both comparisons.
+                if (!(steer >= -1f && steer <= 1f))
+                {
+                    problem = $"tick {oldest + i} has the steer {steer}, not within [-1, 1]";
+                    return false;
+                }
+                inputs[i] = TickInputCodec.FromFlags(steer, flags);
+            }
+            newestTick = tick;
+            count = said;
+            problem = null;
+            return true;
         }
 
         public static byte[] EncodeEnd(int tick, EndReason reason, in TickInput input)
