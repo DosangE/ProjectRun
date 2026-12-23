@@ -22,8 +22,10 @@
   - `unity-explorer` 1회 자동 파견: 세션 기록의 모델 `claude-opus-5-6`, 노력 `medium`. 61초, 요청 5회, 캐시 쓰기 104,104·캐시 읽기 236,768·출력 7,381 토큰. 되묻기·재작업 0.
   - 그 파견이 새 규칙과 어긋나는 문구를 찾았다: 충돌 1건(§7-0 첫 문단이 모든 파견에 `배정:` 을 요구)과 모호 4건. 충돌과 모호 중 머리말·분류 2건을 고쳤고, CLAUDE.md §3-2 `배정:` 은 §7-0 의 예외로 풀린다. 에이전트 정의·훅·도구에서 파견을 막는 것은 찾지 못했다.
 - **남은 것 / 확인 못 함**: `unity-verifier` 자동 파견은 다음 Unity 작업 때 확인한다. 메인이 직접 했을 때와의 토큰 비교는 하지 않았다. `docs/RULES/CROSS-REVIEW.md:48` 의 §7-3 요약은 옛 예외만 적고 있다(요청서 밖이라 고치지 않음).
-- **리뷰**: 아래 Codex 결과로 갱신.
-- **구현·검토**: `구현: claude`, 독립 검토 전.
+- **리뷰**: Codex `adversarial-review --wait --base dev`(대상 `13fd0b9`) `needs-attention` high 1·medium 1, 근거 줄 대조 일치. 반영분 재리뷰는 안 함.
+  - [high] EditMode 테스트 승인으로 재임포트까지 허용될 여지 → 요청서에 적힌 것만 갈음하고, 재임포트는 호출 종류·대상이 적혀 있을 때만. 에이전트 정의(`unity-verifier.md`)에도 같은 확인을 넣으라는 권고는 요청서 밖이라 HANDOFF 에 남겼다.
+  - [medium] 읽기 전용 파견마다 HANDOFF 를 고치게 함 → 횟수는 세션 기록(`harness-cost.py`)에서 센다.
+- **구현·검토**: `구현: claude`, `검토: codex`.
 
 ## 2026-12-23 · 모델 ID — Claude 서브 Opus 5.6, 규칙 문서의 모델 ID 한 곳, agy 허용 목록 (`feature/harness-model-opus-5-6`)
 
