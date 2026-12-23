@@ -167,6 +167,9 @@ namespace ProtoHarness.Net
             int count = r.ReadInt32();
             if (count < -1) throw new InvalidDataException($"SimSnapshotCodec: array length {count}.");
             if (count == -1) return null;
+            // Before the array is made, so a corrupt length cannot ask for more memory than the message has bytes.
+            long left = r.BaseStream.Length - r.BaseStream.Position;
+            if ((long)count * sizeof(int) > left) throw new InvalidDataException($"SimSnapshotCodec: array length {count}, but only {left} bytes are left.");
             var values = new int[count];
             for (int i = 0; i < count; i++) values[i] = r.ReadInt32();
             return values;

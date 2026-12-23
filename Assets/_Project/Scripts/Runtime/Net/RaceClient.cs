@@ -21,7 +21,7 @@ namespace ProtoHarness.Net
     // called on the game mid-race), leaves it Faulted: the run is then stopped for good (RACE-CLIENT-FAULT), not Finished. The standings the
     // server sends (race.standings) are kept as they come (Standings, You), and so is the order of the racers still running
     // (race.order: Order, OrderTick); they only tell, the run never reads them. With showRemote they are drawn
-    // (RaceStandingsView), and the ghost is hidden once the standings say the other racer's run has ended.
+    // (RaceStandingsView), and the ghost is hidden once the standings say the other racer's run has ended or that it left.
     public sealed class RaceClient : MonoBehaviour
     {
         private ChainRushGame game;
@@ -106,7 +106,7 @@ namespace ProtoHarness.Net
             if (game == null) throw new InvalidOperationException("RaceClient: call Configure before Begin.");
             // Controls past the target are not sent (OnInputConsumed), so a catch-up never runs past it.
             predictor = new ClientPredictor(game, live, targetTicks);
-            delayed = new DelayedSender(SendInput, delaySeconds, jitterSeconds, seed);
+            delayed = new DelayedSender(SendToServer, delaySeconds, jitterSeconds, 0d, seed);
             predictor.InputConsumed += OnInputConsumed;
             // The server starts the run (race.go); the keyboard and the HUD may not start or restart it.
             game.ManualStart = false;
@@ -170,14 +170,14 @@ namespace ProtoHarness.Net
         private void OnInputConsumed(int tick, TickInput input)
         {
             if (tick > targetTicks) return;
-            delayed.Send(RaceWire.EncodeInput(tick, input), Time.realtimeSinceStartupAsDouble);
+            delayed.Send(RaceNetwork.InputMessage, true, RaceWire.EncodeInput(tick, input), Time.realtimeSinceStartupAsDouble);
         }
 
-        private void SendInput(byte[] bytes)
+        private void SendToServer(string name, bool reliable, byte[] bytes)
         {
             using var writer = new FastBufferWriter(bytes.Length + 8, Allocator.Temp);
             writer.WriteValueSafe(bytes);
-            manager.CustomMessagingManager.SendNamedMessage(RaceNetwork.InputMessage, NetworkManager.ServerClientId, writer);
+            manager.CustomMessagingManager.SendNamedMessage(name, NetworkManager.ServerClientId, writer, reliable ? NetworkDelivery.ReliableSequenced : NetworkDelivery.Unreliable);
         }
 
         // Runs between ticks (the network update), never inside StepTick.
@@ -246,7 +246,7 @@ namespace ProtoHarness.Net
             {
                 int other = 1 - racer;
                 RaceStandings.Status status = entries[other].Status;
-                if (status == RaceStandings.Status.Finished || status == RaceStandings.Status.Failed)
+                if (status == RaceStandings.Status.Finished || status == RaceStandings.Status.Failed || status == RaceStandings.Status.Left)
                 {
                     Ghost.Hide();
                     Debug.Log($"RACE-CLIENT-GHOST hidden: racer {other} {RaceStandings.Describe(entries[other])}");

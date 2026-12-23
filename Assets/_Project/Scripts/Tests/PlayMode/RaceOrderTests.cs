@@ -141,6 +141,41 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.Throws<ArgumentNullException>(() => RaceOrder.Describe(null));
         }
 
+        [Test]
+        public void Order_ARacerThatLeaves_HasNoPlace_AndNoLongerHoldsBackTheComparison()
+        {
+            var o = new RaceOrder(4, 1d);
+            for (int i = 0; i < 3; i++) o.Start(i);
+            Run(o, 0, 0, 10, 1d);
+            Run(o, 1, 0, 10, 2d);
+            Run(o, 2, 0, 3, 3d);
+            Assert.That(o.ComparedTick, Is.EqualTo(3));
+            Assert.That(RaceOrder.Describe(o.ToArray()), Is.EqualTo("0=3 1=2 2=1 3=-"));
+            int version = o.Version;
+            Assert.That(o.Leave(3), Is.False, "Left while waiting: it had no place.");
+            Assert.That(o.Version, Is.EqualTo(version));
+            Assert.That(o.Leave(2), Is.True, "Left while running.");
+            Assert.That(RaceOrder.Describe(o.ToArray()), Is.EqualTo("0=2 1=1 2=- 3=-"));
+            Assert.That(o.ComparedTick, Is.EqualTo(10));
+            Assert.That(o.Version, Is.EqualTo(version + 1));
+        }
+
+        [Test]
+        public void Order_LeavingTwiceOrAfterTheEnd_Throws()
+        {
+            var o = new RaceOrder(2, 1d);
+            Assert.Throws<ArgumentOutOfRangeException>(() => o.Leave(2), "Racer 2 of 2.");
+            o.Start(0);
+            o.Start(1);
+            o.End(0);
+            o.Leave(1);
+            Assert.Throws<InvalidOperationException>(() => o.Leave(0), "Its run had ended.");
+            Assert.Throws<InvalidOperationException>(() => o.Leave(1), "Left twice.");
+            Assert.Throws<InvalidOperationException>(() => o.Start(1), "A racer that left does not start.");
+            Assert.Throws<InvalidOperationException>(() => o.Advance(1, 0, 0d), "A racer that left does not advance.");
+            Assert.Throws<InvalidOperationException>(() => o.End(1), "A racer that left does not end.");
+        }
+
         // ---- the order message -------------------------------------------------------------------
 
         [Test]

@@ -74,6 +74,17 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.Throws<ArgumentOutOfRangeException>(() => RaceStandingsText.Lines(s.ToArray(), 2));
         }
 
+        [Test]
+        public void Lines_ARacerThatLeft_ReadsLeft_AndComesAfterTheFallen()
+        {
+            var s = new RaceStandings(4);
+            for (int i = 0; i < 4; i++) s.Start(i);
+            s.Leave(0);
+            s.End(1, 500, Finished);
+            s.End(3, 400, Failed);
+            Assert.That(Text(s, 2), Is.EqualTo("1 RACER 1 00:10.0  잠정 | – YOU 주행 중 | – RACER 3 낙하 | – RACER 0 이탈"));
+        }
+
         // ---- with the order of the racers still running (P3 C1c-3) ----------------------------------
 
         private static string Text(RaceStandings s, int[] order, int you) => string.Join(" | ", Array.ConvertAll(RaceStandingsText.Lines(s.ToArray(), order, you), l => l.ToString()));
@@ -108,6 +119,16 @@ namespace ProtoHarness.Tests.PlayMode
             // The order still places racer 0, which the standings have finished.
             Assert.That(Text(s, new[] { 1, 2 }, 0), Is.EqualTo("1 YOU 00:10.0  잠정 | 2 RACER 1 주행 중"));
             Assert.That(Text(s, null, 0), Is.EqualTo(Text(s, 0)), "No order yet is the standings alone.");
+        }
+
+        [Test]
+        public void Lines_WhenTheOrderStillPlacesARacerThatLeft_LeaveItOut()
+        {
+            var s = new RaceStandings(2);
+            s.Start(0);
+            s.Start(1);
+            s.Leave(0);
+            Assert.That(Text(s, new[] { 1, 2 }, 1), Is.EqualTo("1 YOU 주행 중 | – RACER 0 이탈"));
         }
 
         [Test]

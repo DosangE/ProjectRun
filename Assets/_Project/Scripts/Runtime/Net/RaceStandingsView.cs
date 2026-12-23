@@ -17,7 +17,7 @@ namespace ProtoHarness.Net
     public sealed class RaceStandingsView : MonoBehaviour
     {
         // Every character RaceStandingsText writes: the header, names, places, times and status words.
-        private const string Glyphs = " /:.–0123456789RACESYOU대기주행중낙하잠정확정";
+        private const string Glyphs = " /:.–0123456789RACESYOU대기주행중낙하이탈잠정확정";
         private const int SmallSize = 15;
         private const int BodySize = 19;
 
@@ -116,7 +116,7 @@ namespace ProtoHarness.Net
             for (int i = 0; i < lines.Length; i++)
             {
                 RaceStandingsText.Line line = lines[i];
-                GUIStyle style = line.IsYou ? you : line.Of == RaceStandings.Status.Failed ? fallen : body;
+                GUIStyle style = line.IsYou ? you : line.Of == RaceStandings.Status.Failed || line.Of == RaceStandings.Status.Left ? fallen : body;
                 float y = Top + 40f + i * LineHeight;
                 GUI.Label(new Rect(Left + 21f, y, 28f, 26f), line.Place, style);
                 GUI.Label(new Rect(Left + 52f, y, 100f, 26f), line.Name, style);

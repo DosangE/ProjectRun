@@ -142,6 +142,51 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(RaceStandings.Describe(s.ToArray()), Is.EqualTo("0=Failed@11 1=Waiting"), "A refused event changes nothing.");
         }
 
+        [Test]
+        public void Standings_ARacerThatLeaves_HasNoPlace_IsFinal_AndDoesNotHoldBackAFinisher()
+        {
+            var s = new RaceStandings(3);
+            s.Start(0);
+            s.Start(1);
+            s.Advance(1, 50);
+            s.End(0, 300, Finished);
+            Assert.That(RaceStandings.Describe(s.ToArray()), Is.EqualTo("0=Finished@300#1? 1=Running 2=Waiting"));
+            int version = s.Version;
+            Assert.That(s.Leave(1), Is.True, "Left while running.");
+            Assert.That(RaceStandings.Describe(s.ToArray()), Is.EqualTo("0=Finished@300#1? 1=Left 2=Waiting"), "Racer 2 could still finish in fewer ticks.");
+            Assert.That(s.Leave(2), Is.True, "Left while waiting.");
+            Assert.That(RaceStandings.Describe(s.ToArray()), Is.EqualTo("0=Finished@300#1 1=Left 2=Left"), "Nobody is left to beat it.");
+            Assert.That(s.Version, Is.EqualTo(version + 2));
+            for (int i = 1; i < 3; i++) Assert.That((s[i].EndTick, s[i].Place, s[i].Final), Is.EqualTo((-1, 0, true)), $"racer {i}");
+
+            var t = new RaceStandings(2);
+            t.Start(0);
+            t.Start(1);
+            t.Leave(1);
+            t.End(0, 300, Finished);
+            Assert.That(RaceStandings.Describe(t.ToArray()), Is.EqualTo("0=Finished@300#1 1=Left"), "With the other gone already, the place is final at once.");
+        }
+
+        [Test]
+        public void Standings_LeavingTwiceOrAfterTheEnd_Throws()
+        {
+            var s = new RaceStandings(3);
+            Assert.Throws<ArgumentOutOfRangeException>(() => s.Leave(3), "No such racer.");
+            for (int i = 0; i < 3; i++) s.Start(i);
+            s.End(0, 300, Finished);
+            s.End(1, 200, Failed);
+            s.Leave(2);
+            int version = s.Version;
+            Assert.Throws<InvalidOperationException>(() => s.Leave(0), "Finished.");
+            Assert.Throws<InvalidOperationException>(() => s.Leave(1), "Fell.");
+            Assert.Throws<InvalidOperationException>(() => s.Leave(2), "Left twice.");
+            Assert.Throws<InvalidOperationException>(() => s.Start(2), "A racer that left does not start.");
+            Assert.Throws<InvalidOperationException>(() => s.Advance(2, 10), "A racer that left does not advance.");
+            Assert.Throws<InvalidOperationException>(() => s.End(2, 10, Finished), "A racer that left does not finish.");
+            Assert.That(RaceStandings.Describe(s.ToArray()), Is.EqualTo("0=Finished@300#1 1=Failed@200 2=Left"), "A refused event changes nothing.");
+            Assert.That(s.Version, Is.EqualTo(version));
+        }
+
         // ---- the standings message ---------------------------------------------------------------
 
         [Test]
@@ -206,6 +251,41 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeStandings(0, null));
             Assert.Throws<ArgumentException>(() => RaceWire.EncodeStandings(0, new[] { new RaceStandings.Entry(RaceStandings.Status.Running, 5, 0, false) }));
             Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeStandings(null, out _));
+        }
+
+        [Test]
+        public void Wire_ARacerThatLeft_RoundTrips()
+        {
+            var s = new RaceStandings(2);
+            s.Start(0);
+            s.Leave(0);
+            RaceStandings.Entry[] back = RaceWire.DecodeStandings(RaceWire.EncodeStandings(1, s.ToArray()), out int you);
+            Assert.That(you, Is.EqualTo(1));
+            Assert.That((back[0].Status, back[0].EndTick, back[0].Place, back[0].Final), Is.EqualTo((RaceStandings.Status.Left, -1, 0, true)));
+            Assert.That(back[1].Status, Is.EqualTo(RaceStandings.Status.Waiting));
+        }
+
+        [Test]
+        public void Wire_ARacerThatLeftWithAnEndOrAPlaceOrNotFinal_Throws()
+        {
+            var s = new RaceStandings(2);
+            s.Leave(0);
+            byte[] bytes = RaceWire.EncodeStandings(1, s.ToArray());
+            // Layout as in Wire_CorruptStandings_Throw: racer 0's line starts at 5.
+            const int racer0 = 5;
+            var withEnd = (byte[])bytes.Clone();
+            BitConverter.GetBytes(300).CopyTo(withEnd, racer0 + 1);
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(withEnd, out _), "An end tick.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 5, 1), out _), "A place.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 6, 0), out _), "Not final.");
+
+            foreach (RaceStandings.Entry wrong in new[]
+            {
+                new RaceStandings.Entry(RaceStandings.Status.Left, 300, 0, true),
+                new RaceStandings.Entry(RaceStandings.Status.Left, -1, 1, true),
+                new RaceStandings.Entry(RaceStandings.Status.Left, -1, 0, false),
+            })
+                Assert.Throws<ArgumentException>(() => RaceWire.EncodeStandings(0, new[] { wrong }), $"end {wrong.EndTick}, place {wrong.Place}, final {wrong.Final}");
         }
 
         private static byte[] With(byte[] bytes, int index, byte value)
