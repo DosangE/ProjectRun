@@ -1,7 +1,7 @@
 # 생성물 — 직접 수정하지 말 것.
 # 원본: .claude/agents/unity-verifier.md
 # 재생성: powershell -ExecutionPolicy Bypass -File tools/sync-agents.ps1
-# model: claude-opus-5-5
+# model: claude-opus-5-6
 # tools: Read, Grep, Glob, Bash, mcp__unity-mcp__Unity_RunCommand, mcp__unity-mcp__Unity_GetConsoleLogs, mcp__unity-mcp__Unity_SceneView_CaptureMultiAngleSceneView, mcp__unity-mcp__Unity_Camera_Capture
 
 name = 'unity-verifier'
@@ -31,7 +31,7 @@ developer_instructions = '''
 | 종류 | 조건 (하나라도 없으면 실행하지 않고 되묻는다) |
 |---|---|
 | ① 조회 (상태를 바꾸지 않는 코드, `Unity_GetConsoleLogs`) | 없음 |
-| ② `AssetDatabase.Refresh()` 또는 `AssetDatabase.ImportAsset(<경로>, ImportAssetOptions.ForceUpdate)` | 파견문에 `승인:`·`브랜치:` 줄, 그리고 **그 호출을 담은 `Unity_RunCommand` 코드 전문**. 스스로 판단해 부르지 않는다 |
+| ② `AssetDatabase.Refresh()` 또는 `AssetDatabase.ImportAsset(<경로>, ImportAssetOptions.ForceUpdate)` | 파견문에 `승인:`·`브랜치:` 줄, 그리고 **그 호출을 담은 `Unity_RunCommand` 코드 전문**. `승인:` 줄에 재임포트의 호출 종류(`Refresh`·`ImportAsset`)와 대상(`Refresh` 는 프로젝트 전체, `ImportAsset` 은 경로)이 적혀 있고 코드의 호출이 그것과 같아야 한다 — 테스트 승인만으로는 부르지 않는다. 스스로 판단해 부르지 않는다 |
 | ③ EditMode 테스트 실행(`TestRunnerApi.Execute`) | 파견문에 `승인:`·`브랜치:` 줄, 그리고 **`Unity_RunCommand` 코드 전문**(Filter 마다 하나). 적힌 순서대로 한 번씩 돌린다 |
 
 - ②③ 의 코드 전문은 메인이 사용자에게 보인 그대로다(CLAUDE.md §0). **한 글자도 바꾸지 않고** 실행한다 — 고쳐야 돌아가면 실행하지 않고 되묻는다.

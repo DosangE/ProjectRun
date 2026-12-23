@@ -116,7 +116,7 @@ if ([System.Threading.Mutex]::TryOpenExisting('Local\protoharness-agent-relay', 
 
 # --- 2. 에이전트·모델 ---
 switch ($Agent) {
-    'antigravity' { if ($Model -notmatch '^gemini-') { Exit-Refuse "antigravity 에는 Gemini 모델만 준다(교차 검토 계열, CROSS-REVIEW.md §7-6). 입력: '$Model'" } }
+    'antigravity' { if ($Model -cnotmatch '\Agemini-4-neon-(medium|high)\z') { Exit-Refuse "antigravity 에는 gemini-4-neon-medium·gemini-4-neon-high 만 준다(SUBAGENTS.md §7-0 `"모델 ID`"). 입력: '$Model'" } }
     'claude'      { if ($Model -notmatch '^claude-') { Exit-Refuse "claude 에는 claude-* 전체 ID 를 준다. 입력: '$Model'" } }
     'codex'       { Exit-Refuse 'Codex 서브는 Orca 로 띄우지 않는다. companion(읽기 전용)으로 부른다 (CROSS-REVIEW.md §7-5).' }
     default       { Exit-Refuse "-Agent 는 claude 또는 antigravity. 입력: '$Agent'" }

@@ -2,7 +2,7 @@
 name: blender-artist
 description: 합의된 아트 요청서대로 Blender MCP 로 모델을 만들고 art-src/ 에 .blend 원본과 FBX 후보를 내보낸다. Assets/ 는 건드리지 않는다. Unity 반영은 unity-implementer 의 일이다.
 tools: Read, Grep, Glob, Bash, mcp__blender__get_addon_status, mcp__blender__get_scene_info, mcp__blender__execute_blender_code, mcp__blender__look
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 ---
 
