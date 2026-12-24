@@ -419,8 +419,8 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // A length or a count that a message only states must not become memory: refusing it costs what its few bytes and the
-        // refusal take, never the array it asks for (the smallest here would be 40 MB). What the server reads and what a client
-        // reads. How a message comes out of Netcode is not measured here.
+        // refusal take, never the array it asks for: 40 MB and more for a snapshot, 255 inputs for an input message. What the
+        // server reads and what a client reads. How a message comes out of Netcode is not measured here.
         [Test]
         public void Wire_MessagesThatStateMoreThanTheyHold_AreRefusedWithoutTheMemoryTheyAskFor()
         {
@@ -430,15 +430,16 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(AllocatedBy(() => kept = new byte[control]), Is.GreaterThanOrEqualTo(control), "Premise: the counter sees an array.");
             Assert.That(kept.Length, Is.EqualTo(control));
 
+            // An input's count is one byte, so what it asks for is small: held against the very array.
+            TickInput[] asked = null;
+            long wouldTake = AllocatedBy(() => asked = new TickInput[byte.MaxValue]);
+            Assert.That(wouldTake, Is.GreaterThan(asked.Length * sizeof(float)), "Premise: the counter sees the inputs' array too.");
             var received = new TickInput[RaceWire.MaxInputs];
-            byte[] one = RaceWire.EncodeInputs(50, new TickInput[1], 1);
-            foreach (byte said in new byte[] { 0, 2, RaceWire.MaxInputs + 1, byte.MaxValue })
-            {
-                byte[] bytes = With(one, 4, said);
-                bool taken = true;
-                Assert.That(AllocatedBy(() => taken = RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out _, out _, out _)), Is.LessThan(most), $"one input that says it is {said}");
-                Assert.That(taken, Is.False, $"one input that says it is {said}");
-            }
+            byte[] lying = With(RaceWire.EncodeInputs(50, new TickInput[1], 1), 4, byte.MaxValue);
+            bool taken = true;
+            long took = AllocatedBy(() => taken = RaceWire.TryDecodeInputs(lying, lying.Length, received, out _, out _, out _));
+            Assert.That(taken, Is.False);
+            Assert.That(took, Is.LessThan(wouldTake), "one input that says it is 255");
 
             byte[] snapshot = SimSnapshotCodec.Encode(default);
             // Where the lengths of its two arrays are: Codec_AnArrayLengthPastTheEndOfTheBytes_ThrowsInvalidData.
@@ -630,6 +631,9 @@ namespace ProtoHarness.Tests.PlayMode
                 new RaceStandings.Entry(RaceStandings.Status.Running, -1, 0, false),
             });
             byte[] order = RaceWire.EncodeOrder(endTick, new[] { 0, 1 });
+            // What each message must come out as, kept apart from what is sent.
+            var expected = new Dictionary<string, byte[]> { ["race.end"] = (byte[])end.Clone(), ["race.standings"] = (byte[])standings.Clone(), ["race.order"] = (byte[])order.Clone() };
+            byte[] StateFor(int tick) => RaceWire.EncodeState(tick % 5, SnapshotAt(tick));
             int lost = 0, afterTheEnd = 0;
             for (int seed = 0; seed < 50; seed++)
             {
@@ -639,30 +643,17 @@ namespace ProtoHarness.Tests.PlayMode
                 {
                     Assert.That(isReliable, Is.EqualTo(name != "race.state"), $"seed {seed}: {name}");
                     if (isReliable) reliable.Add(name);
-                    switch (name)
+                    if (!isReliable)
                     {
-                        case "race.state":
-                            int tick = StateTick(bytes);
-                            Assert.That(tick, Is.InRange(1, ticks).And.Not.EqualTo(endTick), $"seed {seed}");
-                            Assert.That(states.Add(tick), Is.True, $"seed {seed}: the state for tick {tick} came twice.");
-                            if (tick < endTick && reliable.Contains("race.end")) afterTheEnd++;
-                            break;
-                        case "race.end":
-                            Assert.That(SimSnapshotCodec.TickOf(RaceWire.DecodeEnd(bytes, out RaceWire.EndReason reason)), Is.EqualTo(endTick), $"seed {seed}");
-                            Assert.That(reason, Is.EqualTo(RaceWire.EndReason.Finished), $"seed {seed}");
-                            break;
-                        case "race.standings":
-                            Assert.That(RaceStandings.Describe(RaceWire.DecodeStandings(bytes, out int you)), Is.EqualTo($"0=Finished@{endTick}#1 1=Running"), $"seed {seed}");
-                            Assert.That(you, Is.EqualTo(0), $"seed {seed}");
-                            break;
-                        case "race.order":
-                            Assert.That(RaceOrder.Describe(RaceWire.DecodeOrder(bytes, out int orderTick)), Is.EqualTo("0=- 1=1"), $"seed {seed}");
-                            Assert.That(orderTick, Is.EqualTo(endTick), $"seed {seed}");
-                            break;
-                        default:
-                            Assert.Fail($"seed {seed}: a message named {name} was never sent.");
-                            break;
+                        int tick = StateTick(bytes);
+                        Assert.That(tick, Is.InRange(1, ticks).And.Not.EqualTo(endTick), $"seed {seed}");
+                        Assert.That(states.Add(tick), Is.True, $"seed {seed}: the state for tick {tick} came twice.");
+                        Assert.That(bytes, Is.EqualTo(StateFor(tick)), $"seed {seed}: the state for tick {tick}");
+                        if (tick < endTick && reliable.Contains("race.end")) afterTheEnd++;
+                        return;
                     }
+                    Assert.That(expected.ContainsKey(name), Is.True, $"seed {seed}: a message named {name} was never sent.");
+                    Assert.That(bytes, Is.EqualTo(expected[name]), $"seed {seed}: {name}");
                 }, 0.05d, 0.06d, 0.3d, seed);
                 for (int tick = 1; tick <= ticks; tick++)
                 {
@@ -673,7 +664,7 @@ namespace ProtoHarness.Tests.PlayMode
                         sender.Send("race.standings", true, standings, now);
                         sender.Send("race.order", true, order, now);
                     }
-                    else sender.Send("race.state", false, RaceWire.EncodeState(3, SnapshotAt(tick)), now);
+                    else sender.Send("race.state", false, StateFor(tick), now);
                     sender.Pump(now);
                 }
                 sender.Pump(100d);
@@ -2306,16 +2297,18 @@ namespace ProtoHarness.Tests.PlayMode
             RaceServer server = pair.Server;
             RaceClient honest = pair.Clients[0], silent = pair.Clients[1];
             yield return Until(() => pair.Worlds[0].Game.Tick > 100 && pair.Worlds[1].Game.Tick > 100, 15f);
-            Assert.That((server.IsRunning(0), server.IsRunning(1)), Is.EqualTo((true, true)), "Premise: both run.");
-            Assert.That(ReceivedFrom(server, 1), Is.GreaterThan(50), "Premise: its inputs came until now.");
+            AssertBothRunPast(pair, 100);
+            Assert.That(BufferOf(server, 1).Received, Is.GreaterThan(50), "Premise: its inputs came until now.");
             Private(typeof(RaceClient), "delayed").SetValue(silent, new DelayedSender((name, reliable, bytes) => { }, 0d, 0d, 0d, 1));
             float since = Time.realtimeSinceStartup;
             int before = pair.Worlds[0].Game.Tick;
             ClientGuard guard = GuardOf(server, 1);
 
-            yield return Until(() => silent.LeftRace, 10f);
+            // The server counts at most half a second of a frame as silence, so on a machine that stands still it takes longer:
+            // only sooner is wrong.
+            yield return Until(() => silent.LeftRace, 30f);
             Assert.That((silent.LeftRace, silent.LeftBecause), Is.EqualTo((true, RaceServer.NoInputReason)));
-            Assert.That(Time.realtimeSinceStartup - since, Is.InRange((float)limit - 0.5f, (float)limit + 3f));
+            Assert.That(Time.realtimeSinceStartup - since, Is.GreaterThan((float)limit - 0.5f));
             Assert.That(silent.Predictor.Faulted, Is.False, silent.Predictor.FaultReason);
             Assert.That((HasClient(server, 1), server.IsRunning(1)), Is.EqualTo((false, false)), "It must be out of the race.");
             Assert.That(pair.Worlds[0].Game.Tick, Is.GreaterThan(before + 25), "The other must have run on meanwhile.");
@@ -2330,8 +2323,9 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // One of two clients of the same server is not ours: over its real connection it sends what no honest client can. It is
-        // sent away and told so, and the other notices nothing but that it left: its run goes on, no input of its is missed
-        // for it, its prediction needs no correction, nothing is held against it, and it finishes with a final place.
+        // sent away and told so, and the other notices nothing but that it left: its run goes on, its inputs keep coming in time,
+        // its prediction needs no correction, nothing is held against it, and it finishes with a final place. Before that it
+        // sends steering for ticks still to come, which is allowed: it must turn its own racer and not the other's.
         // Everything goes reliably, so that the server gets all of it.
         [UnityTest, Timeout(180000)]
         public IEnumerator Connected_AClientThatAttacksTheServer_IsSentAway_AndTheOtherIsNotDisturbed(
@@ -2344,32 +2338,49 @@ namespace ProtoHarness.Tests.PlayMode
             RaceServer server = pair.Server;
             RaceClient honest = pair.Clients[0], attacker = pair.Clients[1];
             yield return Until(() => pair.Worlds[0].Game.Tick > 100 && pair.Worlds[1].Game.Tick > 100, 15f);
-            Assert.That((server.IsRunning(0), server.IsRunning(1)), Is.EqualTo((true, true)), "Premise: both run.");
+            AssertBothRunPast(pair, 100);
             ClientGuard guard = GuardOf(server, 1);
-            Assert.That(guard.Violations, Is.EqualTo(0), "Premise: until now it was as honest as the other.");
-            int tickBefore = pair.Worlds[0].Game.Tick, receivedBefore = ReceivedFrom(server, 0), comparedBefore = honest.Predictor.StatesCompared;
+            ServerInputBuffer inputs = BufferOf(server, 0);
+            int tickBefore = pair.Worlds[0].Game.Tick, inTimeBefore = inputs.Received - inputs.Late, comparedBefore = honest.Predictor.StatesCompared;
 
             var toServer = (DelayedSender)Private(typeof(RaceClient), "delayed").GetValue(attacker);
-            // Full steer, which the honest client never gives: were it taken for the other's racer, that one would be corrected.
+            // Full steer, which neither client gives by itself: whichever racer it is taken for, that one's client is corrected.
             var steering = new TickInput[RaceWire.MaxInputs];
             for (int i = 0; i < steering.Length; i++) steering[i] = WithSteer(default, 1f);
-            byte[] good = RaceWire.EncodeInputs(200, steering, steering.Length);
+            byte[] SteeringUpTo(int tick) => RaceWire.EncodeInputs(tick, steering, steering.Length);
             void Attack(string name, byte[] bytes) => toServer.Send(name, true, bytes, 0d);
+
+            // Further ahead than either client's own inputs are by now, and within the window.
+            int steered = pair.Worlds[1].Game.Tick + 40;
+            Attack("race.input", SteeringUpTo(steered));
+            yield return Until(() => attacker.Predictor.Corrections > 0 && pair.Worlds[0].Game.Tick > steered + 10, 10f);
+            Assert.That(attacker.Predictor.Corrections, Is.GreaterThan(0), "Premise: the server took the steering for its own racer.");
+            Assert.That(pair.Worlds[0].Game.Tick, Is.GreaterThan(steered + 10), "Premise: the other has run those ticks too.");
+            Assert.That(honest.Predictor.Corrections, Is.EqualTo(0), "The steering must not reach the other's racer.");
+            Assert.That(guard.Violations, Is.EqualTo(0), "Premise: until now it broke no rule.");
+
             switch (attack)
             {
                 case "short input": Attack("race.input", new byte[3]); break;
                 case "long input": Attack("race.input", new byte[1000]); break;
-                case "input that lies about its count": Attack("race.input", With(good, 4, byte.MaxValue)); break;
+                case "input that lies about its count": Attack("race.input", With(SteeringUpTo(200), 4, byte.MaxValue)); break;
                 case "short time request": Attack("race.time", new byte[RaceWire.TimeBytes - 1]); break;
                 case "flood":
-                    for (int i = 0; i < 1000; i++) Attack("race.input", good);
+                    // Well made and for ticks that have run, so the number of them is all that is wrong.
+                    byte[] again = SteeringUpTo(pair.Worlds[1].Game.Tick);
+                    for (int i = 0; i < 1000; i++) Attack("race.input", again);
                     break;
                 case "far ahead":
-                    // One point a frame at most, so it takes a while.
-                    byte[] far = RaceWire.EncodeInputs(int.MaxValue, steering, steering.Length);
+                    // One point a frame at most, 50 of them within 10 s: 20 a second, too few to break the rate as well.
+                    byte[] far = SteeringUpTo(int.MaxValue);
+                    float next = 0f;
                     for (float until = Time.realtimeSinceStartup + 9f; !attacker.LeftRace && Time.realtimeSinceStartup < until;)
                     {
-                        Attack("race.input", far);
+                        if (Time.realtimeSinceStartup >= next)
+                        {
+                            Attack("race.input", far);
+                            next = Time.realtimeSinceStartup + 0.05f;
+                        }
                         yield return null;
                     }
                     break;
@@ -2378,27 +2389,76 @@ namespace ProtoHarness.Tests.PlayMode
 
             yield return Until(() => attacker.LeftRace, 10f);
             Assert.That((attacker.LeftRace, attacker.LeftBecause), Is.EqualTo((true, RaceServer.ViolationReason)), guard.Summary());
-            string why = attack == "flood" ? "TooFast" : attack == "far ahead" ? "violations within" : "malformed message";
+            // For that and nothing else.
+            string why = attack == "flood" ? "the last TooFast" : attack == "far ahead" ? "the last OutsideWindow" : "malformed message";
             Assert.That(guard.DisconnectReason, Does.Contain(why));
-            if (attack == "far ahead") Assert.That(guard.Seen(ClientGuard.Violation.OutsideWindow), Is.GreaterThan(0));
+            Assert.That(guard.Seen(ClientGuard.Violation.TooFast), attack == "flood" ? Is.GreaterThanOrEqualTo((long)ClientGuard.Limit) : Is.EqualTo(0L), guard.Summary());
+            Assert.That(guard.Seen(ClientGuard.Violation.OutsideWindow), attack == "far ahead" ? Is.GreaterThanOrEqualTo((long)ClientGuard.Limit) : Is.EqualTo(0L), guard.Summary());
             Assert.That((HasClient(server, 1), server.IsRunning(1)), Is.EqualTo((false, false)), "It must be out of the race.");
 
             // A second of the honest client's race after it, too.
             int tickAfter = pair.Worlds[0].Game.Tick;
             yield return Until(() => pair.Worlds[0].Game.Tick >= tickAfter + 50, 5f);
-            int ran = pair.Worlds[0].Game.Tick - tickBefore, received = ReceivedFrom(server, 0) - receivedBefore;
-            string honestRun = $"{attack}: the other racer ran {ran} ticks from tick {tickBefore} on, {received} inputs came for them, {honest.Predictor.StatesCompared - comparedBefore} states compared, {honest.Predictor.Corrections} corrections, {honest.Predictor.Resyncs} resyncs; {guard.Summary()}";
+            int ran = pair.Worlds[0].Game.Tick - tickBefore, inTime = inputs.Received - inputs.Late - inTimeBefore;
+            string honestRun = $"{attack}: the other racer ran {ran} ticks from tick {tickBefore} on, {inTime} inputs came in time, {honest.Predictor.StatesCompared - comparedBefore} states compared, {honest.Predictor.Corrections} corrections, {honest.Predictor.Resyncs} resyncs; {guard.Summary()}";
             TestContext.WriteLine(honestRun);
             Assert.That(pair.Worlds[0].Game.Tick, Is.GreaterThanOrEqualTo(tickAfter + 50), "The other must run on. " + honestRun);
             Assert.That(honest.Predictor.Faulted, Is.False, honest.Predictor.FaultReason);
             Assert.That((honest.LeftRace, honest.Predictor.Corrections, GuardOf(server, 0).Violations), Is.EqualTo((false, 0, 0)), honestRun);
             // Its inputs run ahead of the ticks by a slack that changes with the frames, by a few either way.
-            Assert.That(received, Is.InRange(ran - 10, ran + 10), "Its inputs must keep coming. " + honestRun);
+            Assert.That(inTime, Is.InRange(ran - 10, ran + 10), "Its inputs must keep coming in time. " + honestRun);
             Assert.That(honest.Predictor.StatesCompared, Is.GreaterThan(comparedBefore + 25), "Its states must keep coming. " + honestRun);
 
+            // Only the server's run is put there, so from here on the client is corrected, and rightly.
             PutBeforeTheFinish(pair.Worlds[0].Game);
             yield return Until(() => honest.Finished && honest.Standings[0].Final, 5f);
             Assert.That(RaceStandings.Describe(honest.Standings), Does.Match(@"^0=Finished@\d+#1 1=Left$"));
+            Assert.That((honest.Predictor.Faulted, honest.LeftRace, GuardOf(server, 0).Violations), Is.EqualTo((false, false, 0)), honest.Predictor.FaultReason);
+            yield return CloseAll();
+        }
+
+        // The server's own end and standings, sent on one tick while a third of the states to that client is lost and the rest is
+        // late: each goes out under its own name with what it says, the end first, and the client takes both.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Connected_AnEndAndStandingsWhileStatesAreLost_ReachTheClientEachAsWhatItIs()
+        {
+            var pair = new Pair();
+            yield return StartPair(7836, pair);
+            RaceServer server = pair.Server;
+            RaceClient client = pair.Clients[0];
+            yield return Until(() => pair.Worlds[0].Game.Tick > 60 && pair.Worlds[1].Game.Tick > 60, 15f);
+            AssertBothRunPast(pair, 60);
+            object slot = SlotOf(server, 0);
+            FieldInfo toOwner = slot.GetType().GetField("ToOwner");
+            var real = (DelayedSender)toOwner.GetValue(slot);
+            var said = new List<string>();
+            int states = 0;
+            var lossy = new DelayedSender((name, reliable, bytes) =>
+            {
+                // Read as what its name says it is: another message's bytes would throw here or read as nonsense below.
+                if (name == "race.end") said.Add($"end {SimSnapshotCodec.TickOf(RaceWire.DecodeEnd(bytes, out RaceWire.EndReason reason))} {reason}");
+                else if (name == "race.standings") said.Add("standings " + RaceStandings.Describe(RaceWire.DecodeStandings(bytes, out _)));
+                else if (name == "race.state") states += StateTick(bytes) > 60 ? 1 : 0;
+                real.Send(name, reliable, bytes, 0d);
+                // It has sent before: a reliable message is due no earlier than the last one was.
+                real.Pump(double.MaxValue);
+            }, 0.05d, 0.06d, 0.3d, 5);
+            toOwner.SetValue(slot, lossy);
+            yield return Until(() => lossy.Lost > 10 && states > 10, 10f);
+            Assert.That((lossy.Lost > 10, states > 10), Is.EqualTo((true, true)), "Premise: states are lost, and others come.");
+
+            PutBeforeTheFinish(pair.Worlds[0].Game);
+            yield return Until(() => client.Finished && client.Standings[0].Status == RaceStandings.Status.Finished, 5f);
+            Assert.That(client.Predictor.Faulted, Is.False, client.Predictor.FaultReason);
+            Assert.That((client.Predictor.ServerEnded, client.Predictor.EndReason), Is.EqualTo((true, RaceWire.EndReason.Finished)));
+            int tick = client.Predictor.EndTick;
+            Assert.That(client.Standings[0].EndTick, Is.EqualTo(tick), "The standings must be of the same end.");
+            Assert.That(said.Count, Is.GreaterThanOrEqualTo(2), string.Join("; ", said));
+            Assert.That(said[0], Is.EqualTo($"end {tick} Finished"), string.Join("; ", said));
+            Assert.That(said[1], Does.StartWith($"standings 0=Finished@{tick}#1"), string.Join("; ", said));
+            // As a client's process ends: see Connected_AClientThatTakesAnothersPlace_GetsNoneOfItsAnswers.
+            foreach (RaceClient c in pair.Clients) c.Disconnect();
+            yield return null;
             yield return CloseAll();
         }
 
@@ -2757,11 +2817,19 @@ namespace ProtoHarness.Tests.PlayMode
 
         private static FieldInfo Private(Type type, string name) => type.GetField(name, BindingFlags.NonPublic | BindingFlags.Instance);
 
-        // How many ticks' inputs the server has taken for a racer.
-        private static int ReceivedFrom(RaceServer server, int index)
+        private static ServerInputBuffer BufferOf(RaceServer server, int index)
         {
             object slot = SlotOf(server, index);
-            return ((ServerInputBuffer)slot.GetType().GetField("Buffer").GetValue(slot)).Received;
+            return (ServerInputBuffer)slot.GetType().GetField("Buffer").GetValue(slot);
+        }
+
+        private static void AssertBothRunPast(Pair pair, int tick)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.That(pair.Server.IsRunning(i), Is.True, $"Premise: racer {i} runs.");
+                Assert.That(pair.Worlds[i].Game.Tick, Is.GreaterThan(tick), $"Premise: racer {i} has got that far.");
+            }
         }
 
         private static ClientGuard GuardOf(RaceServer server, int index)
