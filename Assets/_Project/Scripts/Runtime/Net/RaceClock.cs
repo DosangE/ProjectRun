@@ -21,7 +21,7 @@ namespace ProtoHarness.Net
         public const int JitterTicks = 2;
         // The most ticks owed at once; time beyond them is thrown away (DroppedTicks).
         public const int MaxOwedTicks = 64;
-        // A median this many ticks off the target is left alone.
+        // A median this many ticks off the target is left alone, unless there is no slack at all: then every input comes late.
         public const int SlackTolerance = 1;
         // How much faster or slower the ticks come for each tick the median is off, and at most.
         public const double RatePerTick = 0.02d;
@@ -212,7 +212,8 @@ namespace ProtoHarness.Net
                 sortedSlacks[at] = value;
             }
             double error = slackCount == 0 ? 0d : slackTarget - MedianSlack;
-            Rate = Math.Abs(error) <= SlackTolerance ? 1d : 1d + Math.Max(-MaxRateChange, Math.Min(MaxRateChange, error * RatePerTick));
+            bool fine = Math.Abs(error) <= SlackTolerance && (slackCount == 0 || MedianSlack > 0d);
+            Rate = fine ? 1d : 1d + Math.Max(-MaxRateChange, Math.Min(MaxRateChange, error * RatePerTick));
         }
 
         private void RequireEstimate()

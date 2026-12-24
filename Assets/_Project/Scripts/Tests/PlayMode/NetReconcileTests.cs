@@ -24,6 +24,8 @@ namespace ProtoHarness.Tests.PlayMode
     // correction, the server's input buffer and the delay queue. One simulation plays all the roles in turn, by
     // hand (Time.timeScale = 0, ChainRushGame.StepTick), so the server's run, the truth and the client's run can be
     // held against each other tick by tick, bit for bit.
+    // The Connected_ tests are the exception: a real RaceServer and RaceClient in this one process, over the loopback, with
+    // what the server sends its client changed or dropped on the way, for what only shows between the two.
     [Category("Net")]
     public sealed class NetReconcileTests
     {
@@ -40,6 +42,8 @@ namespace ProtoHarness.Tests.PlayMode
         // The predictor and buffer of the last run: they listen to the game, so they are let go before the next run and at the end.
         private ClientPredictor activePredictor;
         private ServerInputBuffer activeBuffer;
+        // The hosts of the server and the clients of a Connected_ test.
+        private readonly List<GameObject> hosts = new List<GameObject>();
 
         // Plays a log, but runs tick `dropTick` on what the previous tick held: what the server does when an input is late
         // (ServerInputBuffer.HeldOnly).
@@ -148,7 +152,17 @@ namespace ProtoHarness.Tests.PlayMode
             if (game != null) game.SetInputSource(new InputReplay(new InputLog()));
             Time.timeScale = timeScale;
             yield return null;
-            TestLogs.AssertNoUnexpected();
+            try
+            {
+                TestLogs.AssertNoUnexpected();
+            }
+            finally
+            {
+                // Each puts back what it changed as it goes. After the check, for the server logs who leaves; an error still fails.
+                foreach (GameObject host in hosts) if (host != null) UnityEngine.Object.Destroy(host);
+                hosts.Clear();
+            }
+            yield return null;
         }
 
         // ---- the snapshot as bytes ---------------------------------------------------------------
@@ -1813,6 +1827,257 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(predictor.CaughtUpTicks, Is.EqualTo(0), "Live ticks after a stopped catch-up are not catch-up ticks.");
             Assert.That(EndedAt(), Is.EqualTo(serverEnded), "The client's run must end exactly where the server's did (tick, reason, position, progress).");
             Debug.Log($"Net catch-up limit: {found.Found}; latency {latency} ticks: the catch-up stopped at the limit {finish}; the client then finished on tick {game.Tick} with the server.");
+        }
+
+        // The client predicted a finish far ahead of the newest state taken, and the server's run was still going. The live ticks
+        // of the catch-up go no further past that state than the client may be ahead (ClientPredictor.MaxLead): the server's
+        // window for inputs is made for that.
+        [UnityTest, Timeout(300000)]
+        public IEnumerator ClientEnd_CatchingUpFromFarAhead_StopsAtTheMostTheClientMayBeAhead()
+        {
+            yield return Load();
+            InputLog log = RecordBotToFinish(RaceTicksLimit);
+            int finish = game.Tick;
+            byte[][] truth = RunTruth(log, finish - 1);
+            const int latency = 70;
+            var sent = new List<int>();
+            ClientPredictor predictor = StartClient(log, int.MaxValue, sent);
+            for (int t = 1; t <= finish; t++)
+            {
+                game.StepTick(predictor);
+                if (t >= latency) predictor.OnServerState(truth[t - latency]);
+            }
+            Assert.That((game.HasFinished, predictor.ClientEndTick), Is.EqualTo((true, finish)), "Premise: the client's own run finished.");
+            Assert.That(predictor.ClientEndLead, Is.GreaterThan(ServerInputBuffer.Window), "Premise: it was further ahead than the server takes inputs for.");
+            // Where the run was 400 ticks earlier, as if the server were only that far now.
+            const int past = 5;
+            byte[] behind = (byte[])truth[finish - 400].Clone();
+            BitConverter.GetBytes(finish + past).CopyTo(behind, 0);
+            Assert.That(SimSnapshotCodec.TickOf(behind), Is.EqualTo(finish + past));
+            predictor.OnServerState(behind);
+            Assert.That((game.IsRunning, game.Tick), Is.EqualTo((true, finish + past + ClientPredictor.MaxLead)));
+            Assert.That(predictor.CaughtUpTicks, Is.EqualTo(ClientPredictor.MaxLead));
+            Assert.That(sent[sent.Count - 1], Is.EqualTo(finish + past + ClientPredictor.MaxLead), "No input goes out for a later tick.");
+        }
+
+        // ---- a server and a client, connected ------------------------------------------------------------
+
+        // The states for the last ticks before the target are lost, more of them than the client may be ahead. The ones after
+        // the target are not compared, but they say that the server is there, so the client goes on to its last tick.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_WhenTheStatesBeforeTheLastTickAreLost_TheClientStillGetsThereAndFinishes()
+        {
+            const int ticks = 150;
+            const int lostFrom = 100;
+            RaceServer server = null;
+            RaceClient client = null;
+            yield return Connect(7801, ticks, new InputReplay(new InputLog()), (name, bytes) =>
+            {
+                if (name != "race.state") return bytes;
+                int tick = StateTick(bytes);
+                return tick >= lostFrom && tick <= ticks ? null : bytes;
+            }, (s, c) => (server, client) = (s, c));
+            yield return Until(() => client.Finished, 15f);
+            Assert.That(client.Predictor.Faulted, Is.False, client.Predictor.FaultReason);
+            Assert.That((client.Finished, game.Tick), Is.EqualTo((true, ticks)), $"newest state taken {client.Predictor.LastComparedTick}, checkpoint {client.Checkpoint}");
+        }
+
+        // A resynchronization takes time, and the server runs on meanwhile: the client owes those ticks afterwards. Its controls
+        // take 60 ms a tick here for as long as it resynchronizes.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_TheTimeAResynchronizationTakes_IsMadeUpForInTheNextFrame()
+        {
+            const int slowMs = 60;
+            var live = new SlowInput();
+            RaceClient client = null;
+            yield return Connect(7802, 2000, live, null, (s, c) => client = c);
+            yield return Until(() => client.Predictor.StatesCompared > 40, 15f);
+            Assert.That(client.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the race is on.");
+            // A paused client takes no controls, and the server gets ahead of it.
+            live.Milliseconds = slowMs;
+            live.Taken = 0;
+            game.TogglePause();
+            yield return Until(() => client.Predictor.Resyncs > 0, 5f);
+            live.Milliseconds = 0;
+            Assert.That(client.Predictor.Resyncs, Is.EqualTo(1), "Premise: the client resynchronized.");
+            Assert.That(live.Taken, Is.GreaterThanOrEqualTo(4), "Premise: on live controls.");
+            int spent = live.Taken * slowMs / 20;
+            int before = game.Tick;
+            yield return null;
+            Assert.That(game.Tick - before, Is.GreaterThanOrEqualTo(spent - 2), $"The resynchronization took {live.Taken} x {slowMs} ms, {spent} ticks.");
+        }
+
+        // The go comes once. A client that cannot read it can never start.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_AGoThatCannotBeRead_BreaksTheClient()
+        {
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("RACE-CLIENT-FAULT .*go could not be read"));
+            LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("a go is 10 bytes, not 9"));
+            RaceClient client = null;
+            yield return Connect(7803, 200, new InputReplay(new InputLog()), (name, bytes) =>
+            {
+                if (name != "race.go") return bytes;
+                var cut = new byte[bytes.Length - 1];
+                Array.Copy(bytes, cut, cut.Length);
+                return cut;
+            }, (s, c) => client = c);
+            yield return Until(() => client.Predictor.Faulted, 5f);
+            Assert.That((client.Predictor.Faulted, client.GoReceived), Is.EqualTo((true, false)));
+        }
+
+        // Without the server's clock nobody knows when the race starts, and without its states nobody knows that it has: the
+        // countdown stands, and says so once.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_WithoutTheServersClock_TheCountdownStandsAndSaysSo()
+        {
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("RACE-CLIENT .*no answer about the server's clock"));
+            RaceClient client = null;
+            yield return Connect(7804, 200, new InputReplay(new InputLog()), (name, bytes) => name == "race.time" || name == "race.state" ? null : bytes, (s, c) => client = c);
+            yield return Until(() => client.GoReceived, 5f);
+            yield return new WaitForSecondsRealtime(4f);
+            Assert.That((client.GoReceived, game.IsRunning, game.Tick), Is.EqualTo((true, false, 0)));
+            Assert.That(client.Predictor.Faulted, Is.False);
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_WhenTheServerSaysNothingForTenSeconds_TheClientBreaks()
+        {
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex(@"RACE-CLIENT-FAULT no server state came for 10 s.* dropped=\d"));
+            bool silent = false;
+            RaceClient client = null;
+            yield return Connect(7805, 2000, new InputReplay(new InputLog()), (name, bytes) => silent && name == "race.state" ? null : bytes, (s, c) => client = c);
+            yield return Until(() => client.Predictor.StatesCompared > 40, 15f);
+            Assert.That(client.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the race is on.");
+            silent = true;
+            float from = Time.realtimeSinceStartup;
+            yield return Until(() => client.Predictor.Faulted, 20f);
+            Assert.That(client.Predictor.Faulted, Is.True);
+            Assert.That(Time.realtimeSinceStartup - from, Is.InRange(9f, 15f));
+            Assert.That(game.IsRunning, Is.False, "No tick runs on a broken prediction.");
+            Assert.That(game.Tick, Is.LessThanOrEqualTo(client.Predictor.NewestServerTick + ClientPredictor.MaxLead));
+        }
+
+        // The server answers a second late. One client asks and leaves, and another takes its place before the answers are due:
+        // they are not for the new one, whose own come a second after it asked.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_AClientThatTakesAnothersPlace_GetsNoneOfItsAnswers()
+        {
+            const double delay = 1d;
+            yield return Load();
+            RaceWorld world = RaceWorld.FromScene(SceneManager.GetActiveScene());
+            Time.timeScale = 1f;
+            // Two places, so the race never starts; neither world is run.
+            RaceServer server = MakeServer(new[] { world, world }, 7806, delay, 0);
+            RaceClient first = MakeClient(7806, 200, new InputReplay(new InputLog()));
+            yield return Until(() => first.Connected, 10f);
+            Assert.That(first.Connected, Is.True, "Premise: the first client is connected.");
+            float asked = Time.realtimeSinceStartup;
+            yield return new WaitForSecondsRealtime(0.1f);
+            first.Disconnect();
+            yield return Until(() => !HasClient(server, 0), 5f);
+            Assert.That(HasClient(server, 0), Is.False, "Premise: it has left.");
+            UnityEngine.Object.Destroy(first.gameObject);
+            yield return null;
+
+            RaceClient second = MakeClient(7806, 200, new InputReplay(new InputLog()));
+            yield return Until(() => second.Connected, 10f);
+            float connected = Time.realtimeSinceStartup;
+            Assert.That(second.Connected && HasClient(server, 0), Is.True, "Premise: the second client has its place.");
+            Assert.That(connected - asked, Is.LessThan(0.9f), "Premise: before the first one's answers were due.");
+            var clock = (RaceClock)typeof(RaceClient).GetField("clock", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(second);
+            yield return Until(() => clock.HasEstimate, 5f);
+            Assert.That(clock.HasEstimate, Is.True, "Its own answers must come.");
+            Assert.That(Time.realtimeSinceStartup - connected, Is.GreaterThan(0.95f), "An answer came sooner than its own could.");
+        }
+
+        // Plays nothing, and takes `Milliseconds` for each tick.
+        private sealed class SlowInput : IInputSource
+        {
+            public int Milliseconds;
+            public int Taken;
+
+            public void Poll() { }
+            public void Clear() { }
+
+            public TickInput Consume()
+            {
+                Taken++;
+                if (Milliseconds > 0) System.Threading.Thread.Sleep(Milliseconds);
+                return default;
+            }
+        }
+
+        // Loads two worlds and connects a client in the first (`game`) to a server that runs its racer in the second. `filter`,
+        // if given, is asked about everything the server sends that client: what to send instead, or null for nothing.
+        private IEnumerator Connect(ushort port, int ticks, IInputSource live, Func<string, byte[], byte[]> filter, Action<RaceServer, RaceClient> made)
+        {
+            yield return Load();
+            Scene clientScene = SceneManager.GetActiveScene();
+            // Unity logs every frame that there are two listeners.
+            foreach (GameObject root in clientScene.GetRootGameObjects())
+                foreach (AudioListener listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
+#if UNITY_EDITOR
+            yield return EditorSceneManager.LoadSceneAsyncInPlayMode(CircuitScene, RaceWorld.IsolatedLoad);
+#endif
+            RaceWorld world = RaceWorld.FromScene(SceneManager.GetSceneAt(SceneManager.sceneCount - 1));
+            Assert.That(world.Game, Is.Not.SameAs(game));
+            Time.timeScale = 1f;
+            RaceServer server = MakeServer(new[] { world }, port, 0d, ticks);
+            if (filter != null)
+            {
+                object slot = SlotOf(server, 0);
+                FieldInfo toOwner = slot.GetType().GetField("ToOwner");
+                var real = (DelayedSender)toOwner.GetValue(slot);
+                toOwner.SetValue(slot, new DelayedSender((name, reliable, bytes) =>
+                {
+                    byte[] instead = filter(name, bytes);
+                    if (instead == null) return;
+                    real.Send(name, reliable, instead, 0d);
+                    real.Pump(0d);
+                }, 0d, 0d, 0d, 1));
+            }
+            RaceClient client = MakeClient(port, ticks, live);
+            made(server, client);
+            yield return Until(() => client.Connected, 10f);
+            Assert.That(client.Connected, Is.True, "Premise: the client is connected.");
+        }
+
+        private RaceServer MakeServer(IReadOnlyList<RaceWorld> worlds, ushort port, double delaySeconds, int checkpointTick)
+        {
+            var host = new GameObject("RaceServer");
+            hosts.Add(host);
+            RaceServer server = host.AddComponent<RaceServer>();
+            server.Configure(worlds, port, 3, delaySeconds, 0d, 1, 0f, 0d, checkpointTick);
+            server.Begin();
+            return server;
+        }
+
+        private RaceClient MakeClient(ushort port, int ticks, IInputSource live)
+        {
+            var host = new GameObject("RaceClient");
+            hosts.Add(host);
+            RaceClient client = host.AddComponent<RaceClient>();
+            client.Configure(game, live, "127.0.0.1", port, 0d, 0d, 2, ticks, showRemote: false, quitWhenDone: false);
+            client.Begin();
+            return client;
+        }
+
+        private static object SlotOf(RaceServer server, int index) =>
+            ((Array)typeof(RaceServer).GetField("slots", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(server)).GetValue(index);
+
+        private static bool HasClient(RaceServer server, int index)
+        {
+            object slot = SlotOf(server, index);
+            return (bool)slot.GetType().GetField("HasClient").GetValue(slot);
+        }
+
+        private static int StateTick(byte[] message) => SimSnapshotCodec.TickOf(RaceWire.DecodeState(message, out _));
+
+        // Waits until it is so, or that many seconds; the caller asserts which.
+        private static IEnumerator Until(Func<bool> done, float seconds)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (!done() && Time.realtimeSinceStartup < deadline) yield return null;
         }
 
         // ---- a broken prediction stays broken -------------------------------------------------------------

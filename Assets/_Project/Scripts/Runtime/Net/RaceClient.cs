@@ -83,9 +83,14 @@ namespace ProtoHarness.Net
         private double serverStartsAt;
         private bool runStarted;
         private bool earlyStateTold;
+        // When the go came, and whether the countdown has said that it cannot go on (WaitForStart).
+        private double goAt;
+        private bool noClockTold;
         private bool leadCappedTold;
         // How long no server state has come while the run was going, as far as this process was there to hear it.
         private double silentSeconds;
+        // The newest tick the server is known to have run, also past the target, where its states are not taken.
+        private int serverReached;
         private double lastFrameAt;
         // The server's end has come, also one past the target ticks: no more states will.
         private bool endHeard;
@@ -256,9 +261,23 @@ namespace ProtoHarness.Net
         private void OnGo(ulong sender, FastBufferReader reader)
         {
             byte[] payload = RaceNetwork.Read(reader);
-            int racers = RaceWire.DecodeGo(payload, out int slackTarget, out double startsAt);
+            int racers;
+            int slackTarget;
+            double startsAt;
+            try
+            {
+                racers = RaceWire.DecodeGo(payload, out slackTarget, out startsAt);
+            }
+            catch (Exception e)
+            {
+                // As in OnEnd: it comes once, and without it this client never starts. The exception goes on to Netcode.
+                predictor.Break($"the server's go could not be read: {e.GetType().Name}: {e.Message}");
+                HaltOnFault();
+                throw;
+            }
             if (goReceived) throw new InvalidDataException($"RaceClient: a second go (for {racers} racers).");
             goReceived = true;
+            goAt = Time.realtimeSinceStartupAsDouble;
             serverStartsAt = startsAt;
             clock.SlackTarget = slackTarget;
             game.SetInputSource(predictor);
@@ -269,7 +288,8 @@ namespace ProtoHarness.Net
 
         // Shows what is left of the countdown and starts the run when it is over: earlier than the server does, by the time an
         // input takes to get there and the slack it is to have (RaceClock.FirstTickAt). Without a time sample nobody knows how
-        // much is left, so the count stands until there is one, or until a server state says that the race is on (OnState).
+        // much is left, so the count stands until there is one, or until a server state says that the race is on (OnState);
+        // when it has stood for as long as it should have taken, that is told once.
         private void WaitForStart(double now)
         {
             double left = ChainRushGame.CountdownSeconds;
@@ -282,6 +302,11 @@ namespace ProtoHarness.Net
                     StartRun(firstTickAt, now);
                     return;
                 }
+            }
+            else if (!noClockTold && now - goAt >= ChainRushGame.CountdownSeconds)
+            {
+                noClockTold = true;
+                Debug.LogWarning($"RACE-CLIENT there is no answer about the server's clock {now - goAt:F1} s after the go; the countdown stands until one comes, or a server state.", this);
             }
             game.ShowCountdown((float)Math.Min(left, ChainRushGame.CountdownSeconds));
         }
@@ -395,16 +420,18 @@ namespace ProtoHarness.Net
                 throw;
             }
             silentSeconds = 0d;
+            serverReached = Math.Max(serverReached, serverTick);
             if (!runStarted) StartLate();
             clock.AddSlack(slack);
             SlackReceived?.Invoke(serverTick, slack);
             // The server's run goes on past the target without this client's controls, so those states are not compared.
             if (serverTick > targetTicks) return;
-            TakeState(payload);
+            // One the client has not reached is only held, so this is never a resynchronization.
+            TakeState(payload, Time.realtimeSinceStartupAsDouble);
         }
 
-        // Gives the predictor a state that came, or with null the one it holds.
-        private void TakeState(byte[] payload)
+        // Gives the predictor a state that came, or with null the one it holds. `now` is the time the ticks owed are counted to.
+        private void TakeState(byte[] payload, double now)
         {
             int clientTick = game.Tick;
             int resyncs = predictor.Resyncs;
@@ -420,8 +447,9 @@ namespace ProtoHarness.Net
                 if (predictor.Faulted) HaltOnFault();
             }
             if (predictor.Resyncs == resyncs) return;
-            // The run is where the clock wants it, whatever was owed before.
-            clock.Rebase(Time.realtimeSinceStartupAsDouble);
+            // The run is where the clock wants it, whatever was owed before. The state came in this frame, so what this frame
+            // has taken since it began, the resynchronization itself too, is owed from the next on.
+            clock.Rebase(now);
             Debug.Log($"RACE-CLIENT-RESYNC at tick {clientTick}: the server was at tick {predictor.LastComparedTick}; now at tick {game.Tick} ({predictor.ResyncMilliseconds - resyncMilliseconds:F3} ms).");
         }
 
@@ -436,6 +464,7 @@ namespace ProtoHarness.Net
             if (tick != targetTicks) throw new InvalidDataException($"RaceClient: a checkpoint for tick {tick}, but this client's last tick is {targetTicks}.");
             if (checkpoint != null) throw new InvalidDataException($"RaceClient: a second checkpoint for tick {tick}.");
             checkpoint = payload;
+            serverReached = Math.Max(serverReached, tick);
             CompareCheckpoint();
         }
 
@@ -468,6 +497,7 @@ namespace ProtoHarness.Net
                 throw;
             }
             endHeard = true;
+            serverReached = Math.Max(serverReached, tick);
             if (!runStarted && !predictor.Faulted) StartLate();
             // An end past the target ran on controls the client never sent; like a state there, it is not compared.
             if (tick > targetTicks) return;
@@ -569,7 +599,7 @@ namespace ProtoHarness.Net
                 if (predictor.Faulted) return;
                 RunOwedTicks(now);
                 TellTheLead();
-                if (predictor.HasHeldState) TakeState(null);
+                if (predictor.HasHeldState) TakeState(null, now);
                 // After the last tick stop the game; a correction near the end puts the run back to going, so check every frame.
                 if (game.IsRunning && game.Tick >= targetTicks)
                 {
@@ -592,7 +622,7 @@ namespace ProtoHarness.Net
             {
                 gaveUp = true;
                 ClientPredictor p = predictor;
-                Debug.LogError($"RACE-CLIENT-TIMEOUT neither the server's end nor a comparison with its checkpoint for tick {targetTicks} after {timeoutSeconds:F0} s (checkpoint {(checkpoint == null ? "not received" : "received")}, the client at tick {game.Tick}, newest server state taken {p.LastComparedTick}, resyncs {p.Resyncs}, corrections {p.Corrections}, remote {remoteSamples}).", this);
+                Debug.LogError($"RACE-CLIENT-TIMEOUT neither the server's end nor a comparison with its checkpoint for tick {targetTicks} after {timeoutSeconds:F0} s (checkpoint {(checkpoint == null ? "not received" : "received")}, the client at tick {game.Tick}, newest server state taken {p.LastComparedTick}, resyncs {p.Resyncs}, corrections {p.Corrections}, remote {remoteSamples}, dropped={DroppedTicks:F1}).", this);
                 StartCoroutine(QuitSoon());
             }
         }
@@ -611,12 +641,12 @@ namespace ProtoHarness.Net
         }
 
         // Runs the ticks the clock says are owed, one after another, as far as the client may get ahead of the newest state the
-        // server has sent (also one that waits, HasHeldState); those past that stay owed. While the run stands, at the target,
-        // over or paused, the time goes by all the same.
+        // server has sent (also one that waits, HasHeldState, or that is past the target and not taken); those past that stay
+        // owed. While the run stands, at the target, over or paused, the time goes by all the same.
         private void RunOwedTicks(double now)
         {
             clock.Advance(now);
-            int limit = Math.Max(predictor.NewestServerTick, 0) + ClientPredictor.MaxLead;
+            int limit = Math.Max(predictor.NewestServerTick, serverReached) + ClientPredictor.MaxLead;
             while (clock.TickDue)
             {
                 bool runs = game.IsRunning && game.Tick < targetTicks;
@@ -651,7 +681,7 @@ namespace ProtoHarness.Net
             if (game.IsRunning) game.TogglePause();
             if (faultReported) return;
             faultReported = true;
-            Debug.LogError($"RACE-CLIENT-FAULT {predictor.FaultReason}", this);
+            Debug.LogError($"RACE-CLIENT-FAULT {predictor.FaultReason} dropped={DroppedTicks:F1}", this);
             if (quitWhenDone) StartCoroutine(QuitSoon());
         }
 

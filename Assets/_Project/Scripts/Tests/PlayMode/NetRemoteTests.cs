@@ -278,14 +278,15 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
-        // 2 % for each tick the median slack is off the target, 10 % at most, and nothing for one tick.
+        // 2 % for each tick the median slack is off the target, 10 % at most, and nothing for one tick. No slack at all is too
+        // little for any target.
         [Test]
         public void Clock_RunsFasterWithTooLittleSlackAndSlowerWithTooMuch()
         {
             foreach ((int target, int slack, double rate) in new[]
             {
                 (10, 10, 1d), (10, 9, 1d), (10, 11, 1d), (10, 8, 1.04d), (10, 12, 0.96d), (10, 6, 1.08d),
-                (10, 5, 1.10d), (10, 0, 1.10d), (10, 15, 0.90d), (10, 64, 0.90d), (3, 0, 1.06d), (1, 0, 1d),
+                (10, 5, 1.10d), (10, 0, 1.10d), (10, 15, 0.90d), (10, 64, 0.90d), (3, 0, 1.06d), (1, 1, 1d), (1, 0, 1.02d),
             })
             {
                 var clock = new RaceClock { SlackTarget = target };

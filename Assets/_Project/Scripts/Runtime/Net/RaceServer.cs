@@ -246,6 +246,8 @@ namespace ProtoHarness.Net
                 slots[i].HasClient = true;
                 slots[i].Guard = new ClientGuard();
                 slots[i].SentAway = false;
+                // What still waits is for the client that had this racer before: answers with its clock.
+                slots[i].ToOwner.Clear();
                 anyClientEver = true;
                 connectedClients++;
                 Debug.Log($"RACE-SERVER client {id} is racer {i}.");

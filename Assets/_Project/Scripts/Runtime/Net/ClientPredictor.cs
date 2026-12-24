@@ -261,12 +261,12 @@ namespace ProtoHarness.Net
         // server's run was still going on that tick: had it ended there too it would have sent its end instead of a state.
         // That is always a correction: the game goes back to the state, the remembered controls are run again up to the
         // last tick that has them, and then live controls are run (and sent, InputConsumed) until the client is
-        // ClientEndLead ticks past the state, as far ahead as when its run ended, but never past the catch-up limit. A run
+        // ClientEndLead ticks past the state, as far ahead as when its run ended (MaxLead at most), but never past the catch-up limit. A run
         // that ends again during either stops there and is remembered again. Such a correction is not in LargestJolt (an
         // ended run has no position to measure from).
         // A state for a tick before the client's end that puts the run back to going is an ordinary correction, but the client
         // stood still while its run was over, so after the replay it catches up the same way, to ClientEndLead ticks past
-        // the state.
+        // the state, MaxLead at most.
         // A state that cannot be taken is a broken prediction, as an end that cannot be: every exception that leaves here
         // leaves the predictor Faulted first, with the cause and the tick in FaultReason, so the caller stops the run
         // (RaceClient). Broken bytes do not touch the game; a state of another kind of race (its laps), or a replay that threw,
@@ -387,7 +387,7 @@ namespace ProtoHarness.Net
             {
                 if (endLead < 0)
                     throw new InvalidOperationException($"ClientPredictor: the client's run had ended with a lead of {endLead} ticks over the server's states.");
-                CatchUp(serverTick + endLead);
+                CatchUp(serverTick, endLead);
             }
             return true;
         }
@@ -413,7 +413,7 @@ namespace ProtoHarness.Net
             ReplayedTicks += replayed;
             if (replayed > LongestReplay) LongestReplay = replayed;
             ReplayMilliseconds += (Stopwatch.GetTimestamp() - start) * 1000d / Stopwatch.Frequency;
-            CatchUp(serverTick + lead);
+            CatchUp(serverTick, lead);
             return true;
         }
 
@@ -454,9 +454,10 @@ namespace ProtoHarness.Net
         }
 
         // After a correction of a run that had ended: live ticks up to `target` (RunLive), counted.
-        private void CatchUp(int target)
+        private void CatchUp(int serverTick, int lead)
         {
-            int ran = RunLive(target);
+            // The lead was counted from the newest state taken then; a newer one may have been here, waiting.
+            int ran = RunLive(serverTick + Math.Min(lead, MaxLead));
             CaughtUpTicks += ran;
             if (ran > 0) CatchUps++;
         }
