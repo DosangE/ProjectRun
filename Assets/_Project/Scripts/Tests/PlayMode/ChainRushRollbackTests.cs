@@ -4,8 +4,10 @@ using System.Collections;
 using System.Collections.Generic;
 using NUnit.Framework;
 using ProtoHarness.ChainRush;
+using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Race;
+using ProtoHarness.Net;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -417,6 +419,96 @@ namespace ProtoHarness.Tests.PlayMode
             game.StartRun();
             Assert.Throws<NotSupportedException>(() => game.CaptureSnapshot());
             Assert.Throws<NotSupportedException>(() => game.RestoreSnapshot(default));
+            game.FailRun();
+            Assert.Throws<NotSupportedException>(() => game.CaptureEndedSnapshot());
+            Assert.Throws<NotSupportedException>(() => game.RestoreEnded(default, false));
+        }
+
+        // ---- the state a run ended in -----------------------------------------------------------------
+
+        // A server sends the state its racer's run ended in, and the client is put in it from wherever it was (race.end): the
+        // same state bit for bit, ended the same way, with the rope let go, no sound, and no tick after it.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Ended_AFinishedRunsState_IsRestoredBitForBitFromAGrapple_WithoutASoundOrAnotherTick()
+        {
+            yield return Load(CircuitScene);
+            var bot = new CircuitBot(game, player, grapple, circuit);
+            Time.timeScale = 0f;
+            game.StartRun();
+            Assert.Throws<InvalidOperationException>(() => game.CaptureEndedSnapshot(), "A run still going has no ended state.");
+            while (game.IsRunning && game.Tick < 12000) game.StepTick(bot);
+            Assert.That(game.HasFinished, Is.True, $"The bot's run did not finish: tick {game.Tick}, failed {game.HasFailed}.");
+            Assert.Throws<InvalidOperationException>(() => game.CaptureSnapshot(), "An ended run has no state to go on from.");
+            SimSnapshot ended = game.CaptureEndedSnapshot();
+            byte[] bytes = SimSnapshotCodec.Encode(ended);
+            int finishTick = game.Tick;
+            Vector3 position = player.transform.position;
+            Assert.That(ended.Tick, Is.EqualTo(finishTick));
+
+            var cues = new List<RaceCue>();
+            Action<RaceCue> hear = cue => cues.Add(cue);
+            int completed = 0;
+            Action<int> count = tick => completed++;
+            game.StartRun();
+            var second = new CircuitBot(game, player, grapple, circuit);
+            while (game.IsRunning && !grapple.IsAttached && game.Tick < BotTicks) game.StepTick(second);
+            Assert.That(grapple.IsAttached, Is.True, "Premise: the bot never hooked a grapple.");
+            SimSnapshot going = game.CaptureSnapshot();
+            byte[] goingBytes = SimSnapshotCodec.Encode(going);
+            game.CuePlayed += hear;
+            game.TickCompleted += count;
+            try
+            {
+                // A finish that is none is refused, and nothing has changed.
+                Assert.Throws<ArgumentException>(() => game.RestoreEnded(going, true));
+                Assert.That((game.IsRunning, grapple.IsAttached), Is.EqualTo((true, true)));
+                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), goingBytes), Is.True);
+
+                game.RestoreEnded(ended, true);
+                Assert.That((game.HasFinished, game.HasFailed, game.IsRunning, game.Tick), Is.EqualTo((true, false, false, finishTick)));
+                Assert.That(grapple.IsAttached, Is.False, "The rope must be let go.");
+                Assert.That(player.transform.position, Is.EqualTo(position));
+                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureEndedSnapshot()), bytes), Is.True, "The restored state must be the ended one, bit for bit.");
+                for (int i = 0; i < 5; i++) game.StepTick(second);
+                Assert.That(game.Tick, Is.EqualTo(finishTick), "No tick may run after an ended state.");
+                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureEndedSnapshot()), bytes), Is.True);
+                Assert.That((cues.Count, completed), Is.EqualTo((0, 0)), "It must make no sound and complete no tick.");
+            }
+            finally
+            {
+                game.CuePlayed -= hear;
+                game.TickCompleted -= count;
+            }
+
+            // A snapshot of a run that was going still takes it out of the ended state.
+            game.RestoreSnapshot(going);
+            Assert.That(game.IsRunning, Is.True);
+            Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), goingBytes), Is.True);
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Ended_AFailedRunsState_IsRestoredAsFailed_FromARunningAndAPausedRun()
+        {
+            yield return Load(CircuitScene);
+            var bot = new CircuitBot(game, player, grapple, circuit);
+            Time.timeScale = 0f;
+            game.StartRun();
+            while (game.Tick < 200) game.StepTick(bot);
+            game.FailRun();
+            SimSnapshot ended = game.CaptureEndedSnapshot();
+            byte[] bytes = SimSnapshotCodec.Encode(ended);
+
+            game.StartRun();
+            for (int i = 0; i < 50; i++) game.StepTick(bot);
+            foreach (bool paused in new[] { false, true })
+            {
+                if (paused) { game.StartRun(); game.TogglePause(); }
+                game.RestoreEnded(ended, false);
+                Assert.That((game.HasFailed, game.HasFinished, game.IsRunning, game.IsPaused, game.Tick), Is.EqualTo((true, false, false, false, 200)), $"paused before {paused}");
+                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureEndedSnapshot()), bytes), Is.True, $"paused before {paused}");
+                game.StepTick(bot);
+                Assert.That(game.Tick, Is.EqualTo(200), $"paused before {paused}");
+            }
         }
 
         // ---- helpers -------------------------------------------------------------------------------

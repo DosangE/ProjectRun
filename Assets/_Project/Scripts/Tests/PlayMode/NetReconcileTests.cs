@@ -6,6 +6,7 @@ using System.IO;
 using System.Reflection;
 using NUnit.Framework;
 using ProtoHarness.ChainRush;
+using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
@@ -120,12 +121,12 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
-        // What the server's buffer raised when its run ended.
+        // What the server's buffer raised when its run ended: the encoded state the last tick left, that tick, and why.
         private struct ServerEnd
         {
             public int Tick;
             public RaceWire.EndReason Reason;
-            public TickInput Input;
+            public byte[] State;
         }
 
         [UnitySetUp]
@@ -404,31 +405,31 @@ namespace ProtoHarness.Tests.PlayMode
         [Test]
         public void Wire_EndsRoundTripAndCorruptOnesThrow()
         {
-            var input = new TickInput(0.625f, false, true, true, true);
+            byte[] state = SimSnapshotCodec.Encode(new SimSnapshot(812, new RacerState().Capture(), new Vector3(1.5f, -2.25f, 300.125f),
+                new CircuitRace.Snapshot { Laps = new LapCounter.Snapshot { Completed = 1, LapEndTicks = new[] { 812 }, CheckpointTicks = new[] { 200, 500 } }, LastS = 12.5d }));
             foreach (RaceWire.EndReason reason in new[] { RaceWire.EndReason.Failed, RaceWire.EndReason.Finished })
             {
-                byte[] bytes = RaceWire.EncodeEnd(812, reason, input);
-                TickInput back = RaceWire.DecodeEnd(bytes, out int tick, out RaceWire.EndReason backReason);
-                Assert.That(tick, Is.EqualTo(812));
+                byte[] bytes = RaceWire.EncodeEnd(reason, state);
+                Assert.That(bytes.Length, Is.EqualTo(state.Length + 1));
+                byte[] back = RaceWire.DecodeEnd(bytes, out RaceWire.EndReason backReason);
                 Assert.That(backReason, Is.EqualTo(reason));
-                Assert.That(back.Steer, Is.EqualTo(0.625f));
-                Assert.That((back.PrimaryPressed, back.ReleasePressed, back.SwingHeld, back.ChainActionPressed), Is.EqualTo((false, true, true, true)));
+                Assert.That(back, Is.EqualTo(state));
+                Assert.That(SimSnapshotCodec.TickOf(back), Is.EqualTo(812), "The tick is the state's.");
             }
-            byte[] good = RaceWire.EncodeEnd(812, RaceWire.EndReason.Failed, input);
+            byte[] good = RaceWire.EncodeEnd(RaceWire.EndReason.Failed, state);
             var shortBytes = new byte[good.Length - 1];
             Array.Copy(good, shortBytes, shortBytes.Length);
-            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeEnd(shortBytes, out _, out _), "a short end");
+            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeEnd(shortBytes, out _), "a short end");
+            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeEnd(new[] { (byte)RaceWire.EndReason.Failed }, out _), "a reason alone");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeEnd(Array.Empty<byte>(), out _), "an empty end");
             var longBytes = new byte[good.Length + 1];
             Array.Copy(good, longBytes, good.Length);
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeEnd(longBytes, out _, out _), "a long end");
-            // The reason is the byte after the tick.
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeEnd(longBytes, out _), "a long end");
+            // The reason is the first byte.
             foreach (byte unknown in new byte[] { 0, 3, 0xFF })
-            {
-                var badReason = (byte[])good.Clone();
-                badReason[4] = unknown;
-                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeEnd(badReason, out _, out _), $"end reason {unknown}");
-            }
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeEnd(1, (RaceWire.EndReason)3, input), "an end reason that does not exist is not sent");
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeEnd(With(good, 0, unknown), out _), $"end reason {unknown}");
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeEnd((RaceWire.EndReason)3, state), "an end reason that does not exist is not sent");
+            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeEnd(RaceWire.EndReason.Failed, null));
         }
 
         // A saved input log is the same run: the file holds exactly what the simulation consumed (DESIGN.md P2).
@@ -620,14 +621,14 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         [UnityTest, Timeout(120000)]
-        public IEnumerator ServerBuffer_AMissedTick_RunsOnWhatWasHeld_AndTheEndCarriesThoseControls()
+        public IEnumerator ServerBuffer_AMissedTick_RunsOnWhatWasHeld_AndTheEndCarriesTheStateItLeft()
         {
             yield return Load();
             ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
             var pressed = new TickInput(0.5f, true, true, true, true, true, true, true);
             TickInput held = ServerInputBuffer.HeldOnly(pressed);
             var ends = new List<ServerEnd>();
-            buffer.RunEnded += (tick, reason, input) => ends.Add(new ServerEnd { Tick = tick, Reason = reason, Input = input });
+            buffer.RunEnded += (state, reason) => ends.Add(new ServerEnd { Tick = SimSnapshotCodec.TickOf(state), Reason = reason, State = state });
             buffer.Receive(1, pressed);
             Assert.That(SameInput(ConsumeAt(buffer, start, 1), pressed), Is.True, "The tick the input is for gets it whole.");
             Assert.That(SameInput(ConsumeAt(buffer, start, 2), held), Is.True);
@@ -636,7 +637,7 @@ namespace ProtoHarness.Tests.PlayMode
             buffer.AfterTick();
             Assert.That(ends.Count, Is.EqualTo(1));
             Assert.That((ends[0].Tick, ends[0].Reason), Is.EqualTo((3, RaceWire.EndReason.Failed)));
-            Assert.That(SameInput(ends[0].Input, held), Is.True, "The end carries what the last tick ran on, not the input before it.");
+            Assert.That(SimSnapshotCodec.SameState(ends[0].State, SimSnapshotCodec.Encode(game.CaptureEndedSnapshot())), Is.True, "The end carries the state the run ended in.");
         }
 
         [UnityTest, Timeout(120000)]
@@ -954,19 +955,323 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(FirstDifference(client, server), Is.EqualTo(dropTick), "Without corrections the client disagrees with the server from the missed input on.");
         }
 
+        // The channel may reorder, repeat and lose states, and the client may lose time: neither is a fault.
         [UnityTest, Timeout(120000)]
-        public IEnumerator Client_WithAServerStateFromTheFuture_ThrowsLoudly()
+        public IEnumerator Client_WithAServerStateFromTheFuture_GoesToIt_AndIgnoresAnOlderOne()
         {
             yield return Load();
             InputLog log = RecordBot(BotTicks);
             byte[][] truth = RunTruth(log, BotTicks);
-            // Each case on its own fresh client: a refused state breaks the prediction for good
-            // (Client_AStateThatCannotBeTaken_LeavesThePredictorFaulted).
-            Assert.Throws<InvalidOperationException>(() => PredictorAt10(log).OnServerState(truth[11]));
-            Assert.That(PredictorAt10(log).OnServerState(truth[10]), Is.False, "A state for the present tick is compared with the live one.");
             ClientPredictor predictor = PredictorAt10(log);
-            Assert.That(predictor.OnServerState(truth[10]), Is.False);
-            Assert.Throws<InvalidOperationException>(() => predictor.OnServerState(truth[9]), "A state older than the newest compared one is a bug.");
+            Assert.That(predictor.OnServerState(truth[11]), Is.True, "The client is moved to a state it has not reached.");
+            Assert.That((predictor.Resyncs, predictor.ResyncSkippedTicks, predictor.LastComparedTick), Is.EqualTo((1, 1, 11)));
+            Assert.That(game.Tick, Is.EqualTo(11 + ClientPredictor.DefaultLead), "The server was ahead from the first state on, so there is no lead to go back to.");
+            Assert.That((predictor.Corrections, predictor.CatchUps, predictor.StatesCompared, predictor.Faulted), Is.EqualTo((0, 0, 0, false)));
+
+            predictor = PredictorAt10(log);
+            Assert.That(predictor.OnServerState(truth[10]), Is.False, "A state for the present tick is compared with the live one.");
+            Assert.That(predictor.OnServerState(truth[9]), Is.False, "A state older than the newest taken says nothing new.");
+            Assert.That(predictor.OnServerState(truth[10]), Is.False, "Nor does the same one again.");
+            Assert.That((predictor.StatesCompared, predictor.StatesIgnored, predictor.LastComparedTick), Is.EqualTo((1, 2, 10)));
+            Assert.That((game.Tick, predictor.Corrections, predictor.Resyncs, predictor.Faulted), Is.EqualTo((10, 0, 0, false)));
+            Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), truth[10]), Is.True, "Ignored states leave the game as it was.");
+        }
+
+        // The client stood still while the server ran on without its controls. The first state past the client's tick puts it
+        // on the server's run, as far ahead as it was at the first state; the controls it then sends are the ones the server
+        // runs on, so from there every state agrees, bit for bit, and nothing is sent twice.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Client_WhenTheServerGetsAhead_ResynchronizesAndThenAgreesBitForBit()
+        {
+            yield return Load();
+            InputLog log = RecordBot(BotTicks);
+            byte[][] truth = RunTruth(log, BotTicks);
+            const int ticks = 900, stoodAt = 300, serverAt = 330, latency = 8;
+            const int skipped = serverAt - stoodAt;
+            // What the client sends: InputReplay plays its log in order, so after the resynchronization tick t gets the
+            // controls recorded for tick t - skipped. The ticks in between are never sent; the server runs them on what was held.
+            var clientSends = new InputLog();
+            for (int t = 1; t <= ticks; t++) clientSends.Add(t <= stoodAt ? log[t - 1] : t <= serverAt ? default : log[t - 1 - skipped]);
+            byte[][] server = RunServer(clientSends, ticks, t => t > stoodAt && t <= serverAt, out _);
+
+            var sent = new List<int>();
+            ClientPredictor predictor = StartClient(log, ticks, sent);
+            predictor.InputConsumed += (tick, input) => Assert.That(SameInput(input, clientSends[tick - 1]), Is.True, $"premise: the controls for tick {tick} are the ones the server had.");
+            for (int t = 1; t <= stoodAt; t++)
+            {
+                game.StepTick(predictor);
+                if (t >= latency) Assert.That(predictor.OnServerState(server[t - latency]), Is.False, $"tick {t - latency}");
+            }
+            Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), truth[stoodAt]), Is.True);
+
+            Assert.That(predictor.OnServerState(server[serverAt]), Is.True);
+            Assert.That((predictor.Resyncs, predictor.ResyncSkippedTicks), Is.EqualTo((1, skipped)));
+            Assert.That(game.Tick, Is.EqualTo(serverAt + latency), "The client is as far ahead again as at the first state.");
+            Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), server[game.Tick]), Is.True, "The ticks it ran from the server's state are the server's.");
+            List<int> expected = TickRange(1, stoodAt);
+            expected.AddRange(TickRange(serverAt + 1, serverAt + latency));
+            Assert.That(sent, Is.EqualTo(expected), "Every tick it ran is sent once; the ticks it never ran are not.");
+            Assert.That(predictor.OnServerState(server[serverAt - 5]), Is.False);
+            Assert.That(predictor.StatesIgnored, Is.EqualTo(1), "A state from before the one it went to.");
+
+            while (game.Tick < ticks)
+            {
+                game.StepTick(predictor);
+                predictor.OnServerState(server[game.Tick - latency]);
+                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), server[game.Tick]), Is.True, $"tick {game.Tick}");
+            }
+            Assert.That((predictor.Resyncs, predictor.Corrections, predictor.CatchUps, predictor.CaughtUpTicks, predictor.LargestJolt), Is.EqualTo((1, 0, 0, 0, 0f)), "A resynchronization is not a correction, and none was needed after it.");
+            Assert.That(predictor.StatesCompared, Is.EqualTo(ticks - latency + 1 - skipped - latency), "Every state but the one it went to and those that never came was compared.");
+            Debug.Log($"Net resync: stood at tick {stoodAt}, the server at {serverAt}; ran on to tick {serverAt + latency} in {predictor.ResyncMilliseconds:F3} ms; every state up to tick {ticks} agreed.");
+        }
+
+        // How far ahead a resynchronization goes: the lead at the first state taken, at most MaxLead, never measured again (right
+        // after a standstill it would be next to nothing), and never past the caller's last tick.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Client_AResynchronizationsLead_IsTheFirstStatesLead_CappedAndNotMeasuredAgain()
+        {
+            yield return Load();
+            const int ticks = 260;
+            InputLog log = RecordBot(ticks);
+            byte[][] truth = RunTruth(log, ticks);
+
+            ClientPredictor predictor = StartClient(log);
+            for (int i = 0; i < 10; i++) game.StepTick(predictor);
+            predictor.OnServerState(truth[7]);
+            predictor.OnServerState(truth[40]);
+            Assert.That(game.Tick, Is.EqualTo(43));
+            // The server's state for the client's own tick: it is not ahead of it at all now.
+            predictor.OnServerState(truth[43]);
+            Assert.That((game.Tick, predictor.LastComparedTick), Is.EqualTo((43, 43)));
+            predictor.OnServerState(truth[60]);
+            Assert.That(game.Tick, Is.EqualTo(63), "The lead of the first state, not the last one.");
+            Assert.That((predictor.Resyncs, predictor.ResyncSkippedTicks, predictor.Faulted), Is.EqualTo((2, 30 + 17, false)));
+
+            predictor = StartClient(log);
+            for (int i = 0; i < 200; i++) game.StepTick(predictor);
+            predictor.OnServerState(truth[0]);
+            predictor.OnServerState(truth[230]);
+            Assert.That(game.Tick, Is.EqualTo(230 + ClientPredictor.MaxLead));
+
+            foreach (int limit in new[] { 45, 40 })
+            {
+                var sent = new List<int>();
+                predictor = StartClient(log, limit, sent);
+                for (int i = 0; i < 10; i++) game.StepTick(predictor);
+                predictor.OnServerState(truth[0]);
+                predictor.OnServerState(truth[40]);
+                Assert.That((game.Tick, game.IsRunning, predictor.Resyncs), Is.EqualTo((limit, true, 1)), $"limit {limit}");
+                List<int> expected = TickRange(1, 10);
+                expected.AddRange(TickRange(41, limit));
+                Assert.That(sent, Is.EqualTo(expected), $"limit {limit}");
+            }
+        }
+
+        // The server missed one input. Its states are lost, overtake each other and come twice, with a fixed seed: the client is
+        // corrected once, by the first state that differs and gets there, and is on the server's run from then on.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Client_StatesLostReorderedAndRepeated_AreCorrectedOnceAndFollowed()
+        {
+            yield return Load();
+            InputLog log = RecordBot(BotTicks);
+            int dropTick = BiggestSteerChange(log, 600, 1000);
+            byte[][] truth = RunTruth(log, BotTicks);
+            byte[][] server = RunServer(log, BotTicks, dropTick, out _);
+
+            var random = new System.Random(20261224);
+            var arrivals = new List<int>[BotTicks + 1];
+            int lost = 0, repeated = 0;
+            void Arrive(int step, int tick)
+            {
+                if (step > BotTicks) return;
+                (arrivals[step] ??= new List<int>()).Add(tick);
+            }
+            for (int t = 0; t <= BotTicks; t++)
+            {
+                if (random.NextDouble() < 0.3d) { lost++; continue; }
+                int step = t + 5 + random.Next(0, 12);
+                Arrive(step, t);
+                if (random.NextDouble() < 0.2d) { repeated++; Arrive(step + random.Next(0, 8), t); }
+            }
+            Assert.That(lost, Is.GreaterThan(0).And.LessThan(BotTicks), "premise");
+            Assert.That(repeated, Is.GreaterThan(0), "premise");
+
+            ClientPredictor predictor = StartClient(log);
+            int delivered = 0, newest = -1, older = 0;
+            for (int step = 1; step <= BotTicks; step++)
+            {
+                game.StepTick(predictor);
+                if (arrivals[step] != null)
+                    foreach (int tick in arrivals[step])
+                    {
+                        delivered++;
+                        if (tick <= newest) older++;
+                        else newest = tick;
+                        predictor.OnServerState(server[tick]);
+                        Assert.That(predictor.LastComparedTick, Is.EqualTo(newest), "Only the newest counts.");
+                    }
+                byte[] want = newest < dropTick ? truth[step] : server[step];
+                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), want), Is.True, $"tick {step}, newest state {newest}, missed input {dropTick}");
+            }
+            Assert.That(older, Is.GreaterThan(0), "premise: some states must come late or twice.");
+            Assert.That((predictor.StatesIgnored, predictor.StatesCompared), Is.EqualTo((older, delivered - older)));
+            Assert.That((predictor.Corrections, predictor.Resyncs, predictor.Faulted), Is.EqualTo((1, 0, false)));
+            Debug.Log($"Net unreliable states: {lost} of {BotTicks + 1} lost, {repeated} repeated, {older} ignored; first mismatch at tick {predictor.FirstMismatchTick} (missed input {dropTick}).");
+        }
+
+        // The checkpoint: a state of the server's is held against the history, and nothing else happens.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Client_ACheckpoint_MatchesOrDiffersOrHasNoRecord_AndChangesNothing()
+        {
+            yield return Load();
+            const int ticks = 80;
+            InputLog log = RecordBot(ticks);
+            byte[][] truth = RunTruth(log, ticks);
+            ClientPredictor predictor = PredictorAt20(log, truth);
+            byte[] before = SimSnapshotCodec.Encode(game.CaptureSnapshot());
+            SimSnapshot other = SimSnapshotCodec.Decode(truth[15]);
+            byte[] different = SimSnapshotCodec.Encode(new SimSnapshot(15, other.Racer, other.Position + new Vector3(0f, 0.001f, 0f), other.Circuit));
+            Assert.That(predictor.CheckHistory(truth[15]), Is.EqualTo(ClientPredictor.HistoryCheck.Match));
+            Assert.That(predictor.CheckHistory(truth[20]), Is.EqualTo(ClientPredictor.HistoryCheck.Match), "the present tick");
+            Assert.That(predictor.CheckHistory(different), Is.EqualTo(ClientPredictor.HistoryCheck.Mismatch));
+            Assert.That(predictor.CheckHistory(truth[21]), Is.EqualTo(ClientPredictor.HistoryCheck.NoRecord), "It came before the client ran that tick.");
+            Assert.That((game.Tick, predictor.StatesCompared, predictor.LastComparedTick, predictor.Corrections, predictor.FirstMismatchTick), Is.EqualTo((20, 10, 9, 0, -1)), "It only looks.");
+            Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), before), Is.True);
+            game.StepTick(predictor);
+            Assert.That(predictor.CheckHistory(truth[21]), Is.EqualTo(ClientPredictor.HistoryCheck.Match), "Now it has.");
+
+            // A resynchronization jumps over ticks: they have no record, which is no match.
+            predictor.OnServerState(truth[40]);
+            Assert.That(predictor.Resyncs, Is.EqualTo(1));
+            Assert.That(predictor.CheckHistory(truth[30]), Is.EqualTo(ClientPredictor.HistoryCheck.NoRecord));
+            Assert.That(predictor.CheckHistory(truth[40]), Is.EqualTo(ClientPredictor.HistoryCheck.NoRecord), "The state it went to is the server's own, not a prediction.");
+            Assert.That(predictor.CheckHistory(truth[41]), Is.EqualTo(ClientPredictor.HistoryCheck.Match), "From there it predicts again.");
+
+            // Nor is a state a correction put in place of the prediction: that tick was predicted wrong, whichever of the state
+            // and the checkpoint comes first.
+            predictor = PredictorAt20(log, truth);
+            predictor.OnServerState(different);
+            Assert.That(predictor.Corrections, Is.EqualTo(1));
+            Assert.That(predictor.CheckHistory(different), Is.EqualTo(ClientPredictor.HistoryCheck.Mismatch), "The correction hides nothing.");
+
+            // The client's run is over on a tick the server's run was still going: predicted wrong, on that tick and after it.
+            predictor = PredictorAt20(log, truth);
+            game.FailRun();
+            Assert.That(predictor.CheckHistory(truth[20]), Is.EqualTo(ClientPredictor.HistoryCheck.Mismatch));
+            Assert.That(predictor.CheckHistory(truth[30]), Is.EqualTo(ClientPredictor.HistoryCheck.Mismatch));
+            Assert.That(predictor.CheckHistory(truth[19]), Is.EqualTo(ClientPredictor.HistoryCheck.Match));
+        }
+
+        // When a checkpoint is settled: not before the client gets to its tick, at once when the client's own run ended before it
+        // (no tick will ever run, and the states that would put it back can be lost), and never as a pass when the tick was not
+        // predicted.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Client_ACheckpointThatCameEarly_WaitsForItsTick_AndNeitherHangsNorPassesWithoutAPrediction()
+        {
+            yield return Load();
+            const int ticks = 80;
+            InputLog log = RecordBot(ticks);
+            byte[][] truth = RunTruth(log, ticks);
+
+            ClientPredictor predictor = PredictorAt20(log, truth);
+            Assert.That(predictor.TryCheckpoint(truth[21], out _), Is.False, "It came before its tick.");
+            Assert.That(predictor.Faulted, Is.False);
+            game.StepTick(predictor);
+            Assert.That(predictor.TryCheckpoint(truth[21], out ClientPredictor.HistoryCheck result), Is.True);
+            Assert.That(result, Is.EqualTo(ClientPredictor.HistoryCheck.Match));
+
+            predictor = PredictorAt20(log, truth);
+            game.FailRun();
+            Assert.That(predictor.TryCheckpoint(truth[25], out result), Is.True, "The client's run is over; it never gets to tick 25.");
+            Assert.That((result, predictor.Faulted), Is.EqualTo((ClientPredictor.HistoryCheck.Mismatch, false)));
+
+            predictor = PredictorAt20(log, truth);
+            Assert.That(predictor.ReceiveServerState(truth[40]), Is.False);
+            Assert.That(predictor.TryCheckpoint(truth[40], out _), Is.False, "The state held is to be gone to first.");
+            Assert.That(predictor.Faulted, Is.False);
+            Assert.That(predictor.ApplyHeldState(), Is.True);
+            Assert.That(predictor.TryCheckpoint(truth[40], out _), Is.False);
+            Assert.That(predictor.Faulted, Is.True, "A tick the client never predicted is not a pass.");
+            Assert.That(predictor.FaultReason, Does.Contain("checkpoint").And.Contain("tick 40"));
+        }
+
+        // After a standstill the states the server sent meanwhile come all at once. The client goes to the newest, once, and is
+        // then as far ahead of it as it was at the first state; also when it stood still because its run was paused.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Client_StatesOfAStandstillInOneBunch_AreOneResynchronizationToTheNewest()
+        {
+            yield return Load();
+            const int ticks = 120;
+            InputLog log = RecordBot(ticks);
+            byte[][] truth = RunTruth(log, ticks);
+            foreach (bool paused in new[] { false, true })
+            {
+                // Tick 20, the first state (tick 0) taken there: 20 ahead.
+                ClientPredictor predictor = PredictorAt20(log, truth);
+                var sent = new List<int>();
+                predictor.InputConsumed += (tick, _) => sent.Add(tick);
+                if (paused) game.TogglePause();
+                for (int t = 10; t <= 60; t++) if (t != 58) Assert.That(predictor.ReceiveServerState(truth[t]), Is.False, $"tick {t}");
+                // Overtaken by the newer ones.
+                predictor.ReceiveServerState(truth[58]);
+                Assert.That((game.Tick, predictor.LastComparedTick, predictor.HasHeldState), Is.EqualTo((20, 20, true)), $"paused {paused}: nothing is gone to yet.");
+                Assert.That(predictor.ApplyHeldState(), Is.True);
+                Assert.That((predictor.Resyncs, predictor.ResyncSkippedTicks, predictor.LastComparedTick, predictor.HasHeldState), Is.EqualTo((1, 40, 60, false)), $"paused {paused}");
+                Assert.That((game.Tick, game.IsRunning, predictor.Corrections, predictor.Faulted), Is.EqualTo((80, true, 0, false)), $"paused {paused}: 20 ahead again.");
+                Assert.That(predictor.StatesIgnored, Is.EqualTo(39), $"paused {paused}: ticks 21 to 59.");
+                Assert.That(sent, Is.EqualTo(TickRange(61, 80)), $"paused {paused}");
+                Assert.That(predictor.ApplyHeldState(), Is.False, "It is taken once.");
+            }
+
+            // An end that comes with them is the last word.
+            ClientPredictor ended = PredictorAt20(log, truth);
+            ended.ReceiveServerState(truth[30]);
+            Assert.That(ended.OnServerEnd(truth[40], RaceWire.EndReason.Failed), Is.True);
+            Assert.That((ended.HasHeldState, ended.ApplyHeldState(), game.Tick, game.HasFailed, ended.Resyncs), Is.EqualTo((false, false, 40, true, 0)));
+        }
+
+        // What the caller could not read, but cannot do without, breaks the prediction as anything else does.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Client_BrokenFromOutside_IsFaultedWithTheFirstCause()
+        {
+            yield return Load();
+            InputLog log = RecordBot(80);
+            ClientPredictor predictor = PredictorAt20(log, RunTruth(log, 80));
+            predictor.Break("the first cause");
+            predictor.Break("another");
+            Assert.That((predictor.Faulted, predictor.FaultReason), Is.EqualTo((true, "the first cause")));
+            Assert.Throws<InvalidOperationException>(() => game.StepTick(predictor));
+        }
+
+        // Without a state from the server the client runs on until its history would be overwritten. That breaks the prediction,
+        // once and for good, instead of throwing anew on every tick.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Client_AWindowOfTicksWithoutAServerState_IsFaultedWithTheCause()
+        {
+            yield return Load();
+            InputLog log = RecordBot(BotTicks);
+            byte[][] truth = RunTruth(log, 100);
+            foreach (int newest in new[] { -1, 100 })
+            {
+                var sent = new List<int>();
+                ClientPredictor predictor = StartClient(log, int.MaxValue, sent);
+                int last = Math.Max(newest, 0) + ClientPredictor.Window - 1;
+                while (game.Tick < last)
+                {
+                    game.StepTick(predictor);
+                    if (game.Tick == newest) predictor.OnServerState(truth[newest]);
+                }
+                Assert.That(predictor.Faulted, Is.False, $"newest state {newest}");
+                var thrown = Assert.Throws<InvalidOperationException>(() => game.StepTick(predictor), $"newest state {newest}");
+                Assert.That((predictor.Faulted, predictor.LastInputTick), Is.EqualTo((true, last)), $"newest state {newest}");
+                string cause = predictor.FaultReason;
+                Assert.That(cause, Does.Contain($"{ClientPredictor.Window} ticks").And.Contain($"tick {last + 1}"));
+                Assert.That(thrown.Message, Does.Contain(cause));
+                Assert.Throws<InvalidOperationException>(() => game.StepTick(predictor), "It stays broken.");
+                Assert.Throws<InvalidOperationException>(() => predictor.OnServerState(truth[100]), "A state that comes after all does not mend it.");
+                Assert.That(predictor.FaultReason, Is.EqualTo(cause), "The first cause stays.");
+                Assert.That(sent, Is.EqualTo(TickRange(1, last)), "No controls were sent for the refused ticks.");
+            }
         }
 
         // ---- the end of the server's run ----------------------------------------------------------------
@@ -1006,51 +1311,94 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
-        // The server missed the input of the very tick its run ended on, and ran that tick on the tick before's controls,
-        // while the client's own controls for it keep the client's run going. Every state the server sent agrees with the
-        // prediction (the inputs before were all the same), so it is the end that corrects: the client goes back to the
-        // state before that tick, runs it on the controls the end carries, and ends on the same tick for the same reason
-        // (OnServerEnd returns true). The end must carry the repeated controls, not the ones the client typed.
-        // The finish: in a circuit race a fall puts the runner back on the track and does not end the run
-        // (RunnerMotor.RespawnOnTrack), so the finish is the only end. A finish is the lap counter's progress reaching
-        // the race length on the tick, so a run that crosses the line by less than one tick's controls can change stays short
-        // of it on the client's controls; FindFinishReplayCase looks for such a run (a second slingshot is the lever).
-        // NetEndReplay: out of the gate until multiplayer reopens (M7). Since a booster speeds a swing up, the search finds
-        // no such run (docs/DECISIONS.md 2026-10-19 "스윙 중 부스터"); it is redesigned then. The server no longer repeats a
-        // press either (ServerInputBuffer.HeldOnly), which was the search's lever: the redesign needs another one.
-        [UnityTest, Category("NetEndReplay"), Timeout(300000)]
-        public IEnumerator ClientEnd_WhenTheServerMissedTheInputOfItsLastTick_ReplaysThatTickOnTheServersControlsAndEndsTheSame()
+        // The server missed an input shortly before its finish, and every state from that tick on was lost: the client hears only
+        // the end. No state differed, so it is the end that corrects: the client is put in the state the server's run ended in,
+        // on the server's tick, without having run it. With these latencies the client's own run has finished before that, in
+        // another state, so its finish has been heard and is not heard again.
+        [UnityTest, Timeout(300000)]
+        public IEnumerator ClientEnd_WhenTheServerMissedAnInputBeforeItsFinishAndTheStatesAfterItAreLost_TakesTheServersEndedState()
         {
             yield return Load();
-            InputLog log = RecordSwingBotToFinish(RaceTicksLimit, ShortRelease);
-            InputLog clientLog = FindFinishReplayCase(log, game.Tick, out int endTick, out string found);
-            RaceWire.EndReason reason = RaceWire.EndReason.Finished;
-            TickInput typed = clientLog[endTick - 1];
-            TickInput repeated = ServerInputBuffer.HeldOnly(clientLog[endTick - 2]);
-            Assert.That(SameInput(typed, repeated), Is.False, "precondition: the client's controls for the last tick must differ from the tick before's, or the check on the end's controls could not tell them apart.");
-
-            byte[][] server = RunServerToEnd(clientLog, RaceTicksLimit, endTick, out ServerEnd end);
-            Assert.That((end.Tick, end.Reason), Is.EqualTo((endTick, reason)), "The buffer's run must end where repeating the input by hand did.");
-            Assert.That(end.Input.Steer, Is.EqualTo(repeated.Steer), "The end carries the controls the server ran its last tick on: the tick before's, repeated.");
-            Assert.That(TickInputCodec.ToFlags(end.Input), Is.EqualTo(TickInputCodec.ToFlags(repeated)), "The end carries the repeated controls, not the ones the client typed.");
-            Assert.That(server.Length, Is.EqualTo(endTick), "One state for every tick before the end.");
+            InputLog bot = RecordBotToFinish(RaceTicksLimit);
+            // The bot holds one steer all the way to the line, so there is nothing to miss there: it is let go for one tick, and
+            // the client's own run is the bot's with that. The server, which misses it, goes on holding.
+            int dropTick = game.Tick - 30;
+            Assert.That(bot[dropTick - 2].Steer, Is.Not.EqualTo(0f), "premise: the bot must be steering, or letting go is no change.");
+            InputLog log = bot.CopyWith(dropTick - 1, WithSteer(bot[dropTick - 1], 0f));
+            RunServerToEnd(log, RaceTicksLimit, 0, out ServerEnd own);
+            Assert.That(own.Reason, Is.EqualTo(RaceWire.EndReason.Finished), "premise: the client's own run must finish.");
+            int ownFinish = own.Tick;
+            byte[] ownEnd = own.State;
+            byte[][] server = RunServerToEnd(log, RaceTicksLimit, dropTick, out ServerEnd end);
+            var serverEnded = EndedAt();
+            Assert.That(end.Reason, Is.EqualTo(RaceWire.EndReason.Finished));
+            Assert.That(end.Tick, Is.GreaterThan(dropTick), "premise: the server's run must go on past the missed input.");
+            Assert.That(SimSnapshotCodec.SameState(end.State, ownEnd), Is.False, "premise: the missed input must change the state the run ends in.");
 
             foreach (int latency in new[] { 5, 15, 40 })
             {
-                bool corrected = RunClientToEnd(clientLog, server, end, latency, out ClientPredictor predictor);
-                Assert.That(corrected, Is.True, $"latency {latency}: the client's run did not end on tick {endTick}, so the end must correct it.");
-                Assert.That(predictor.Corrections, Is.EqualTo(1), $"latency {latency}: the states all agreed; the end is the one correction.");
-                Assert.That(predictor.FirstMismatchTick, Is.EqualTo(endTick), $"latency {latency}: the first disagreement is the end's tick.");
-                Assert.That(predictor.ReplayedTicks, Is.EqualTo(1), $"latency {latency}: the end replays its own tick only.");
-                Assert.That(predictor.LongestReplay, Is.EqualTo(1), $"latency {latency}");
-                Assert.That(predictor.StatesCompared, Is.EqualTo(endTick), $"latency {latency}: every state the server sent (ticks 0..{endTick - 1}) is compared.");
-                Assert.That(predictor.Faulted, Is.False, $"latency {latency}");
-                Assert.That(predictor.ServerEnded, Is.True, $"latency {latency}");
-                Assert.That((predictor.EndTick, predictor.EndReason), Is.EqualTo((endTick, reason)), $"latency {latency}");
-                Assert.That(game.Tick, Is.EqualTo(endTick), $"latency {latency}: the client's run must end on the server's tick.");
-                Assert.That(game.IsRunning, Is.False, $"latency {latency}");
-                Assert.That(game.HasFinished, Is.True, $"latency {latency}: the client's run must end for the server's reason ({reason}).");
-                Debug.Log($"Net end replay: {found}; the server missed tick {endTick} and ended there ({reason}) on the repeated controls (steer {repeated.Steer:F3}, flags {TickInputCodec.ToFlags(repeated)}), where the client's (steer {typed.Steer:F3}, flags {TickInputCodec.ToFlags(typed)}) kept it going; latency {latency} ticks: the end corrected the client to {reason} at tick {game.Tick}.");
+                ClientPredictor predictor = StartClient(log);
+                int finishes = 0;
+                Action<RaceCue> hear = cue => { if (cue == RaceCue.Finish) finishes++; };
+                game.CuePlayed += hear;
+                bool corrected;
+                try
+                {
+                    corrected = StepClientToEnd(predictor, server, end, latency, null, lostFrom: dropTick);
+                }
+                finally
+                {
+                    game.CuePlayed -= hear;
+                }
+                Assert.That(corrected, Is.True, $"latency {latency}: the client's own finish is not the server's, so the end must correct it.");
+                Assert.That(predictor.Corrections, Is.EqualTo(1), $"latency {latency}: every state that came agreed; the end is the one correction.");
+                Assert.That(predictor.FirstMismatchTick, Is.EqualTo(end.Tick), $"latency {latency}: the first disagreement is the end's.");
+                Assert.That((predictor.ReplayedTicks, predictor.Resyncs, predictor.LargestJolt), Is.EqualTo((0, 0, 0f)), $"latency {latency}: nothing is run again.");
+                Assert.That(predictor.StatesCompared, Is.EqualTo(dropTick), $"latency {latency}: the states before the missed input (ticks 0..{dropTick - 1}) are compared.");
+                Assert.That((predictor.Faulted, predictor.ServerEnded, predictor.EndTick, predictor.EndReason), Is.EqualTo((false, true, end.Tick, end.Reason)), $"latency {latency}");
+                Assert.That(EndedAt(), Is.EqualTo(serverEnded), $"latency {latency}: the client's run must end exactly where the server's did (tick, reason, position, progress).");
+                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureEndedSnapshot()), end.State), Is.True, $"latency {latency}: the ended state is the server's, bit for bit.");
+                Assert.That(finishes, Is.EqualTo(1), $"latency {latency}: the finish is heard once.");
+            }
+            Debug.Log($"Net end after a loss: the server missed tick {dropTick} and finished on tick {end.Tick} (the client's own run on tick {ownFinish}); the client took its ended state.");
+        }
+
+        // The reliable end can overtake the unreliable states and reach a client that is nowhere near it. The client then ends
+        // there without having finished itself, so the finish is heard now, once; the states still under way are ignored, and
+        // no tick runs any more. A second end is a bug.
+        [UnityTest, Timeout(600000)]
+        public IEnumerator ClientEnd_BeforeTheLastStatesAndTheClientsOwnFinish_IsTakenAtOnce_AndLaterStatesAreIgnored()
+        {
+            yield return Load();
+            InputLog log = RecordBotToFinish(RaceTicksLimit);
+            byte[][] server = RunServerToEnd(log, RaceTicksLimit, 0, out ServerEnd end);
+            var serverEnded = EndedAt();
+            ClientPredictor predictor = PredictorAt20(log, server);
+            int finishes = 0;
+            Action<RaceCue> hear = cue => { if (cue == RaceCue.Finish) finishes++; };
+            game.CuePlayed += hear;
+            try
+            {
+                Assert.That(predictor.OnServerEnd(end.State, end.Reason), Is.True);
+                Assert.That(finishes, Is.EqualTo(1), "The client never finished itself, so the end must be heard.");
+                Assert.That((predictor.ServerEnded, predictor.EndTick, predictor.EndReason, predictor.Corrections, predictor.Faulted), Is.EqualTo((true, end.Tick, end.Reason, 1, false)));
+                Assert.That(EndedAt(), Is.EqualTo(serverEnded));
+
+                Assert.That(predictor.OnServerState(server[end.Tick - 1]), Is.False, "A state that comes after the end says nothing new.");
+                Assert.That(predictor.OnServerState(server[12]), Is.False);
+                Assert.That((predictor.StatesIgnored, predictor.StatesCompared, predictor.Faulted), Is.EqualTo((2, 10, false)));
+                game.StepTick(predictor);
+                Assert.That(EndedAt(), Is.EqualTo(serverEnded), "Nothing runs or changes after the end.");
+                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureEndedSnapshot()), end.State), Is.True);
+
+                Assert.Throws<InvalidOperationException>(() => predictor.OnServerEnd(end.State, end.Reason), "A second end is a bug.");
+                Assert.That(predictor.Faulted, Is.True);
+                Assert.That(predictor.FaultReason, Does.Contain($"tick {end.Tick}").And.Contain("already ended"));
+                Assert.That(finishes, Is.EqualTo(1));
+            }
+            finally
+            {
+                game.CuePlayed -= hear;
             }
         }
 
@@ -1076,74 +1424,80 @@ namespace ProtoHarness.Tests.PlayMode
             Debug.Log($"Net end: the race finished at tick {finishTick} on the server and on the client, with no correction.");
         }
 
-        // The end must come after the server's state for the tick before it; anything else is a bug, and so is an end the
-        // client cannot play the same way. Either way the end cannot be taken, so the predictor is Faulted (with the cause)
-        // and refuses everything after; a refused end leaves the game as it was. Each case starts from its own fresh client.
+        // An end needs no state before it: the client takes it past ticks whose states it never got, behind its own tick or ahead
+        // of it. An end that cannot be taken is a bug: the predictor is Faulted (with the cause) and refuses everything after;
+        // a refused end leaves the game as it was. Each case starts from its own fresh client.
         [UnityTest, Timeout(120000)]
-        public IEnumerator ClientEnd_BeforeTheStateForTheTickBeforeIt_ThrowsLoudly()
+        public IEnumerator ClientEnd_WithoutTheStateForTheTickBeforeIt_IsTaken_AndABrokenOneThrowsLoudly()
         {
             yield return Load();
             const int ticks = 60;
             InputLog log = RecordBot(ticks);
             byte[][] truth = RunTruth(log, ticks);
 
-            // Out of order: an end whose tick before has no compared state yet, and an end older than the newest compared state.
-            foreach ((int endTick, string cause, string why) in new[]
+            foreach ((int endTick, string why) in new[]
             {
-                (12, "not 11", "The state for tick 11 has not been compared."),
-                (9, "not 8", "An end older than the newest compared state."),
+                (12, "The client is past it; the state for tick 11 was never compared."),
+                (20, "The client is on it, still running."),
+                (35, "The client has not got to it."),
+            })
+            {
+                byte[] state = FailedStateAt(log, endTick);
+                ClientPredictor taken = PredictorAt20(log, truth);
+                int cues = 0;
+                Action<RaceCue> hear = cue => cues++;
+                game.CuePlayed += hear;
+                Assert.That(taken.OnServerEnd(state, RaceWire.EndReason.Failed), Is.True, why);
+                game.CuePlayed -= hear;
+                Assert.That((taken.ServerEnded, taken.EndTick, taken.EndReason, taken.Faulted), Is.EqualTo((true, endTick, RaceWire.EndReason.Failed, false)), why);
+                Assert.That((taken.Corrections, taken.FirstMismatchTick, taken.ReplayedTicks, taken.Resyncs), Is.EqualTo((1, endTick, 0, 0)), why);
+                Assert.That((game.Tick, game.HasFailed), Is.EqualTo((endTick, true)), why);
+                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureEndedSnapshot()), state), Is.True, why);
+                Assert.That(cues, Is.EqualTo(0), why + " A fall that ends a run has no sound of its own.");
+                game.StepTick(taken);
+                Assert.That((game.Tick, taken.LastInputTick), Is.EqualTo((endTick, 20)), why + " No tick runs after it.");
+            }
+
+            byte[] good = FailedStateAt(log, 35);
+            var cut = new byte[good.Length - 1];
+            Array.Copy(good, cut, cut.Length);
+            var padded = new byte[good.Length + 1];
+            Array.Copy(good, padded, good.Length);
+            foreach ((byte[] state, RaceWire.EndReason reason, int endTick, string what) in new[]
+            {
+                (cut, RaceWire.EndReason.Failed, 35, "a byte short"),
+                (padded, RaceWire.EndReason.Failed, 35, "a byte long"),
+                (good, (RaceWire.EndReason)3, 35, "an unknown reason"),
+                (good, RaceWire.EndReason.Finished, 35, "a finish with laps to go"),
+                (FailedStateAt(log, 9), RaceWire.EndReason.Failed, 9, "a tick whose state said the run was going"),
             })
             {
                 ClientPredictor refused = PredictorAt20(log, truth);
                 byte[] stateBefore = SimSnapshotCodec.Encode(game.CaptureSnapshot());
-                Assert.Throws<InvalidOperationException>(() => refused.OnServerEnd(endTick, RaceWire.EndReason.Failed, log[endTick - 1]), why);
-                Assert.That(refused.ServerEnded, Is.False, $"end {endTick}");
-                Assert.That(refused.Corrections, Is.EqualTo(0), $"end {endTick}");
-                Assert.That(game.Tick, Is.EqualTo(20), $"end {endTick}: a refused end must not touch the game.");
-                Assert.That(game.IsRunning, Is.True, $"end {endTick}");
-                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), stateBefore), Is.True, $"end {endTick}: a refused end must leave the game's state as it was.");
+                Assert.That(() => refused.OnServerEnd(state, reason), Throws.Exception, what);
+                Assert.That((refused.ServerEnded, refused.Corrections, refused.FirstMismatchTick), Is.EqualTo((false, 0, -1)), what);
+                Assert.That((game.Tick, game.IsRunning), Is.EqualTo((20, true)), $"{what}: a refused end must not touch the game.");
+                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), stateBefore), Is.True, $"{what}: a refused end must leave the game's state as it was.");
                 // The refusal still breaks the prediction: the client cannot end its run as the server's did.
-                Assert.That(refused.Faulted, Is.True, $"end {endTick}: a refused end must leave the predictor faulted.");
+                Assert.That(refused.Faulted, Is.True, $"{what}: a refused end must leave the predictor faulted.");
                 string firstCause = refused.FaultReason;
-                Assert.That(firstCause, Does.Contain($"tick {endTick}").And.Contain(cause), $"end {endTick}: the fault keeps its cause and tick.");
-                var refusedConsume = Assert.Throws<InvalidOperationException>(() => refused.Consume(), $"end {endTick}: a faulted predictor gives no controls.");
-                Assert.That(refusedConsume.Message, Does.Contain(firstCause), $"end {endTick}: the refusal carries the cause.");
-                Assert.Throws<InvalidOperationException>(() => refused.OnServerState(truth[10]), $"end {endTick}: a faulted predictor compares no more states.");
-                Assert.Throws<InvalidOperationException>(() => refused.OnServerEnd(10, RaceWire.EndReason.Failed, log[9]), $"end {endTick}: a faulted predictor takes no other end, not even one in order.");
-                Assert.That(refused.FaultReason, Is.EqualTo(firstCause), $"end {endTick}: later refusals keep the first cause.");
-                Assert.That(refused.Corrections, Is.EqualTo(0), $"end {endTick}: the end in order after the fault was not replayed.");
-                Assert.That(game.Tick, Is.EqualTo(20), $"end {endTick}");
+                Assert.That(firstCause, Does.Contain($"tick {endTick}"), $"{what}: the fault keeps its cause and tick.");
+                var refusedConsume = Assert.Throws<InvalidOperationException>(() => refused.Consume(), $"{what}: a faulted predictor gives no controls.");
+                Assert.That(refusedConsume.Message, Does.Contain(firstCause), $"{what}: the refusal carries the cause.");
+                Assert.Throws<InvalidOperationException>(() => game.StepTick(refused), $"{what}: a tick on a faulted predictor must not run quietly.");
+                Assert.Throws<InvalidOperationException>(() => refused.OnServerState(truth[10]), $"{what}: a faulted predictor compares no more states.");
+                Assert.Throws<InvalidOperationException>(() => refused.OnServerEnd(good, RaceWire.EndReason.Failed), $"{what}: a faulted predictor takes no other end, not even a good one.");
+                Assert.That((refused.ServerEnded, refused.Corrections), Is.EqualTo((false, 0)), what);
+                // A new race needs a new predictor: Clear is a restart, which a network race does not have
+                // (Client_RestartedDuringARace_IsFaultedAndStaysFaulted).
+                refused.Clear();
+                Assert.That((refused.Faulted, refused.FaultReason), Is.EqualTo((true, firstCause)), $"{what}: nothing lifts the fault, and the first cause stays.");
             }
-
-            // In order, but the run does not fall on tick 10 on these controls: the replay cannot play the server's ending.
-            ClientPredictor predictor = PredictorAt20(log, truth);
-            Assert.Throws<InvalidOperationException>(() => predictor.OnServerEnd(10, RaceWire.EndReason.Failed, log[9]), "An end the client's simulation does not reproduce.");
-            Assert.That(predictor.ServerEnded, Is.False);
-
-            // That leaves the game on a replayed tick 10 that is neither run: the predictor is broken for good, and says so on
-            // everything that would go on from there (a tick, a state, another end), not just once.
-            Assert.That(predictor.Faulted, Is.True, "An end that could not be played must leave the predictor faulted.");
-            Assert.That(predictor.FaultReason, Does.Contain("tick 10"), "The fault keeps its cause.");
-            var onConsume = Assert.Throws<InvalidOperationException>(() => predictor.Consume(), "A faulted predictor gives no controls.");
-            Assert.That(onConsume.Message, Does.Contain(predictor.FaultReason), "The refusal carries the cause.");
-            Assert.That(game.IsRunning, Is.True, "precondition: the replayed tick 10 left the run going, so a step would ask for controls.");
-            Assert.Throws<InvalidOperationException>(() => game.StepTick(predictor), "A tick on a faulted predictor must not run quietly.");
-            Assert.Throws<InvalidOperationException>(() => predictor.OnServerState(truth[10]), "A faulted predictor compares no more states.");
-            Assert.Throws<InvalidOperationException>(() => predictor.OnServerEnd(11, RaceWire.EndReason.Failed, log[10]), "A faulted predictor takes no other end.");
-            Assert.That(predictor.Faulted, Is.True, "Nothing lifts the fault.");
-            Assert.That(predictor.ServerEnded, Is.False);
-
-            // A new race needs a new predictor: Clear is a restart, which a network race does not have
-            // (Client_RestartedDuringARace_IsFaultedAndStaysFaulted).
-            string replayFault = predictor.FaultReason;
-            predictor.Clear();
-            Assert.That(predictor.Faulted, Is.True, "Clear does not lift the fault.");
-            Assert.That(predictor.FaultReason, Is.EqualTo(replayFault), "The first cause stays.");
         }
 
         // ---- the client's run ended first ---------------------------------------------------------------
 
-        // The mirror of the replay test above: the client fired the slingshot on the tick F its run finishes (FindClientOnlyFinish),
+        // The client fired the slingshot on the tick F its run finishes (FindClientOnlyFinish),
         // the server missed F's controls, ran F on the tick before's (no press) and stayed short of the line. The
         // server's state for F reaches the client after its own run has finished there: the server's run was still going, so
         // the state is a correction. The client goes back to it, catches up on live controls (sent like any other), and ends
@@ -1323,9 +1677,9 @@ namespace ProtoHarness.Tests.PlayMode
 
         // ---- a broken prediction stays broken -------------------------------------------------------------
 
-        // A state the predictor refuses (from the future, or older than one already compared) is a broken stream, like an end
-        // out of order: the predictor is Faulted with the cause and the tick, refuses everything after, and the refused state
-        // leaves the game as it was. Each case starts from its own fresh client.
+        // A state the predictor cannot take (broken bytes, or a race with other laps than this one) is a broken stream, like an
+        // end that cannot be taken: the predictor is Faulted with the cause and the tick, and refuses everything after. Bytes
+        // that cannot be read leave the game and the counts as they were. Each case starts from its own fresh client.
         [UnityTest, Timeout(120000)]
         public IEnumerator Client_AStateThatCannotBeTaken_LeavesThePredictorFaulted()
         {
@@ -1334,26 +1688,34 @@ namespace ProtoHarness.Tests.PlayMode
             InputLog log = RecordBot(ticks);
             byte[][] truth = RunTruth(log, ticks);
 
-            foreach ((int stateTick, string why) in new[]
+            foreach ((int stateTick, bool broken, string why) in new[]
             {
-                (21, "A state for a tick the client has not run yet."),
-                (8, "A state older than the newest compared one."),
+                (15, true, "A state cut short, for a tick the client has run."),
+                (40, true, "A state cut short, for a tick the client has not reached."),
+                (15, false, "A state of a race with one more lap."),
+                (40, false, "A state of a race with one more lap, for a tick the client has not reached."),
             })
             {
+                byte[] state = broken ? CutShort(truth[stateTick]) : WithOneMoreLap(truth[stateTick]);
                 ClientPredictor refused = PredictorAt20(log, truth);
                 byte[] stateBefore = SimSnapshotCodec.Encode(game.CaptureSnapshot());
-                Assert.Throws<InvalidOperationException>(() => refused.OnServerState(truth[stateTick]), why);
-                Assert.That(game.Tick, Is.EqualTo(20), $"state {stateTick}: a refused state must not touch the game.");
-                Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), stateBefore), Is.True, $"state {stateTick}: a refused state must leave the game's state as it was.");
-                Assert.That(refused.Faulted, Is.True, $"state {stateTick}: a refused state must leave the predictor faulted.");
+                Assert.That(() => refused.OnServerState(state), Throws.Exception, why);
+                Assert.That(game.Tick, Is.EqualTo(20), why);
+                if (broken)
+                {
+                    Assert.That(SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureSnapshot()), stateBefore), Is.True, $"{why} Bytes that cannot be read must leave the game's state as it was.");
+                    Assert.That((refused.StatesCompared, refused.LastComparedTick, refused.Corrections, refused.Resyncs), Is.EqualTo((10, 9, 0, 0)), $"{why} Nothing is counted.");
+                }
+                Assert.That(refused.Faulted, Is.True, $"{why} It must leave the predictor faulted.");
                 string firstCause = refused.FaultReason;
-                Assert.That(firstCause, Does.Contain($"tick {stateTick}"), $"state {stateTick}: the fault keeps its cause and tick.");
-                var refusedConsume = Assert.Throws<InvalidOperationException>(() => refused.Consume(), $"state {stateTick}: a faulted predictor gives no controls.");
-                Assert.That(refusedConsume.Message, Does.Contain(firstCause), $"state {stateTick}: the refusal carries the cause.");
-                Assert.Throws<InvalidOperationException>(() => refused.OnServerState(truth[10]), $"state {stateTick}: a faulted predictor compares no more states, not even one in order.");
-                Assert.Throws<InvalidOperationException>(() => refused.OnServerEnd(11, RaceWire.EndReason.Failed, log[10]), $"state {stateTick}: a faulted predictor takes no end.");
-                Assert.That(refused.FaultReason, Is.EqualTo(firstCause), $"state {stateTick}: later refusals keep the first cause.");
-                Assert.That((refused.StatesCompared, refused.LastComparedTick), Is.EqualTo((10, 9)), $"state {stateTick}: nothing after the fault was compared.");
+                Assert.That(firstCause, Does.Contain($"tick {stateTick}"), $"{why} The fault keeps its cause and tick.");
+                int compared = refused.StatesCompared, newest = refused.LastComparedTick;
+                var refusedConsume = Assert.Throws<InvalidOperationException>(() => refused.Consume(), $"{why} A faulted predictor gives no controls.");
+                Assert.That(refusedConsume.Message, Does.Contain(firstCause), $"{why} The refusal carries the cause.");
+                Assert.Throws<InvalidOperationException>(() => refused.OnServerState(truth[10]), $"{why} A faulted predictor compares no more states, not even one in order.");
+                Assert.Throws<InvalidOperationException>(() => refused.OnServerEnd(truth[11], RaceWire.EndReason.Failed), $"{why} A faulted predictor takes no end.");
+                Assert.That(refused.FaultReason, Is.EqualTo(firstCause), $"{why} Later refusals keep the first cause.");
+                Assert.That((refused.StatesCompared, refused.LastComparedTick), Is.EqualTo((compared, newest)), $"{why} Nothing after the fault was compared.");
             }
         }
 
@@ -1505,6 +1867,57 @@ namespace ProtoHarness.Tests.PlayMode
             if (dropTick > 0) buffer.Receive(dropTick, log[dropTick - 1]);
             Assert.That(states.Count, Is.EqualTo(ticks + 1));
             return states.ToArray();
+        }
+
+        // The same, with every input but those of the ticks `missed` says arriving in time, and those never.
+        private byte[][] RunServer(InputLog log, int ticks, Predicate<int> missed, out ServerInputBuffer buffer)
+        {
+            activeBuffer?.Detach();
+            buffer = new ServerInputBuffer(game);
+            activeBuffer = buffer;
+            var states = new List<byte[]>(ticks + 1);
+            buffer.StateReady += bytes => states.Add(bytes);
+            Time.timeScale = 0f;
+            game.SetInputSource(buffer);
+            game.StartRun();
+            buffer.AfterTick();
+            for (int t = 1; t <= ticks; t++)
+            {
+                if (!missed(t)) buffer.Receive(t, log[t - 1]);
+                game.StepTick(buffer);
+            }
+            Assert.That(states.Count, Is.EqualTo(ticks + 1));
+            // The client's run comes next on the same game; the buffer must not hear its ticks.
+            buffer.Detach();
+            activeBuffer = null;
+            return states.ToArray();
+        }
+
+        // The state a run on `log` is left in when it fails on tick `tick`. No circuit run fails by itself (a fall puts the
+        // runner back on the track), so it is told to.
+        private byte[] FailedStateAt(InputLog log, int tick)
+        {
+            activePredictor?.Detach();
+            activePredictor = null;
+            RunTruth(log, tick);
+            game.FailRun();
+            return SimSnapshotCodec.Encode(game.CaptureEndedSnapshot());
+        }
+
+        private static byte[] CutShort(byte[] state)
+        {
+            var cut = new byte[state.Length - 1];
+            Array.Copy(state, cut, cut.Length);
+            return cut;
+        }
+
+        // The state as a race with one more lap would have it: well made, but not one of this race.
+        private static byte[] WithOneMoreLap(byte[] state)
+        {
+            SimSnapshot s = SimSnapshotCodec.Decode(state);
+            CircuitRace.Snapshot circuitState = s.Circuit;
+            circuitState.Laps.LapEndTicks = new int[circuitState.Laps.LapEndTicks.Length + 1];
+            return SimSnapshotCodec.Encode(new SimSnapshot(s.Tick, s.Racer, s.Position, circuitState));
         }
 
         // A buffer on a run that has just started. `start` is the run's state then, for ConsumeAt.
@@ -1681,18 +2094,10 @@ namespace ProtoHarness.Tests.PlayMode
         private const float ShortRelease = 4f;
         // The rope tweak's places: its second tick on each of the last TuneTicks swing ticks before the release.
         private const int TuneTicks = 240;
-        // ChainRushCircuit.unity's runner (2026-10-19): slingPullTime 0.4 s + slingCarryTime 2.6 s. A press while a
-        // slingshot runs does nothing, so a press on the slingshot's last tick does nothing and the same press one tick later
-        // fires a new one.
-        private const int SlingTicks = 150;
         // The farthest a missed tick may be before the finish in FindClientOnlyFinish(missFirst): the client's predictor keeps
         // ClientPredictor.Window ticks, and the test delivers the state for the missed tick after the client has run past
         // the finish (a latency a little over this).
         private const int MaxMissLead = 250;
-        // How hard SwingBotFrom's rope tweak steers. Since a slingshot speeds a swing up (2026-10-19 "C"), a full tweak in the
-        // slingshot-shortened last swing moved the finish about 11 mm per tick of its place, more than the lever (the second
-        // slingshot's first tick, 3 to 6 mm), so the search stepped over every fit; a gentler tweak steps finer.
-        private const float SwingTweakSteer = 0.15f;
 
         // The circuit bot, plus the swing key: in an arc with more than releaseMargin of it ahead, a corner pole in reach is
         // hooked and held, with no steering while swinging (steering works the rope, so it keeps its length); with
@@ -1816,132 +2221,12 @@ namespace ProtoHarness.Tests.PlayMode
             return game.IsRunning && game.Tick == tick ? SimSnapshotCodec.Encode(game.CaptureSnapshot()) : null;
         }
 
-        // Whether a chain press in `state` fires the slingshot: a whole slot, no slingshot running, and, unless swinging is
-        // allowed, not swinging (a slingshot on a swing speeds the swing up instead, 2026-10-19 "C").
-        private static bool SlingReady(byte[] state, bool swingAllowed = false)
+        // Whether a chain press in `state` fires the slingshot: a whole slot, no slingshot running, and not swinging (a
+        // slingshot on a swing speeds the swing up instead, 2026-10-19 "C").
+        private static bool SlingReady(byte[] state)
         {
             RacerState.Snapshot racer = SimSnapshotCodec.Decode(state).Racer;
-            return racer.SlingTicks == 0 && racer.Gauge >= 1f && (swingAllowed || racer.SwingTicks == 0);
-        }
-
-        // The client's controls for FindFinishReplayCase: `tuned` up to P - 1, then PoleSwingBot (ShortRelease) run on from
-        // `state` (the state before P) so that it hooks the last pole wherever the slingshot has taken the runner, with the
-        // chain pressed on P and on F - 1 and the rope tweak (toward the pole, SwingTweakSteer) on the swing's ticks tweakIndex - 1 and
-        // tweakIndex (counted from its hook, RacerState.SwingTicks; 0: none); recorded until 64 ticks past F. beforeF is the
-        // state F starts from, or null when the run ended first.
-        // The tweak goes by the swing's own ticks, not the recording's tick numbers: since a slingshot speeds a swing up
-        // (2026-10-19 "C"), the slingshot fired on P shortens the last swing, and ticks taken from the recorded swing could
-        // land after this one ended, where the tweak does nothing (gate 2026-10-19: every Q gave the same results).
-        private InputLog SwingBotFrom(byte[] state, InputLog tuned, int p, int f, int tweakIndex, out byte[] beforeF)
-        {
-            var client = new InputLog();
-            for (int t = 1; t < p; t++) client.Add(tuned[t - 1]);
-            var bot = new PoleSwingBot(game, player, grapple, circuit, ShortRelease);
-            game.RestoreSnapshot(SimSnapshotCodec.Decode(state));
-            beforeF = null;
-            while (game.IsRunning && game.Tick < f + 64)
-            {
-                int t = game.Tick + 1;
-                if (t == f) beforeF = SimSnapshotCodec.Encode(game.CaptureSnapshot());
-                TickInput x = bot.Consume();
-                int swingTick = game.Racer.SwingTicks;
-                if (tweakIndex > 0 && swingTick > 0 && (swingTick == tweakIndex - 1 || swingTick == tweakIndex))
-                    x = WithSteer(x, SwingTweakSteer * PoleSide(SimSnapshotCodec.Encode(game.CaptureSnapshot())));
-                if (t == p || t == f - 1) x = WithChainPress(x);
-                client.Add(x);
-                StepOn(x);
-            }
-            return client;
-        }
-
-        // A finish the client has to be corrected to: the server finishes on tick F on the controls of the tick before (it
-        // missed F's), the client's own controls for F keep its run going. The lever: the client pressed the chain action on
-        // P = F - SlingTicks, which fired a slingshot ending on F - 1, and again on F - 1, which did nothing (the slingshot was
-        // still running); the server repeats that press on F, where it fires a second slingshot. A slingshot (SlingTicks)
-        // lasts longer than the last swing (an R22 quarter turn), so P comes before the last corner and the slingshot moves
-        // where the runner gets there: from P on, the client's controls are PoleSwingBot's run on from that state
-        // (SwingBotFrom), which hooks the pole wherever the runner is. With the rope tweaked on Q - 1 and Q of the last
-        // swing (none first, then Q = R - 1, R - 2, .. back to the hook, for R the release), and P tried from early to
-        // late, the client's own F must keep its run going while the server's repeated press finishes it on F.
-        // Since 2026-12-23 the server repeats only what was held (ServerInputBuffer.HeldOnly), so there is no repeated press
-        // and this search finds nothing until it is given another lever (NetEndReplay, M7 batch 3).
-        // Deterministic: Q, then P in order; the first fit is taken. Returns the client's log; F and a description come out.
-        // Fails with every case tried when none fits.
-        private InputLog FindFinishReplayCase(InputLog log, int recordedFinish, out int endTick, out string found)
-        {
-            Time.timeScale = 0f;
-            // Measured for the log line only; never part of the judgement.
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            var tried = new System.Text.StringBuilder();
-            int from = recordedFinish - TuneTicks - 600;
-            byte[][] states = StatesBefore(log, recordedFinish, from);
-            int release = LastSwingTick(states, from, recordedFinish);
-            int hooked = release;
-            while (hooked > from && SimSnapshotCodec.Decode(states[hooked - 1]).Racer.SwingTicks > 0) hooked--;
-            int length = recordedFinish + 64;
-            for (int q = 0; q <= TuneTicks && (q == 0 || release - q - 2 >= hooked); q++)
-            {
-                int tweak = q == 0 ? 0 : release - q;
-                int startTick = q == 0 ? release : tweak - 2;
-                byte[] tunedStart = states[startTick];
-                InputLog tuned = q == 0 ? log : Tweaked(log, length, tweak, PoleSide(tunedStart), false);
-                int tunedFinish = FinishFrom(tunedStart, tuned, RaceTicksLimit);
-                if (tunedFinish < 0)
-                {
-                    tried.Append($" Q{tweak}:ran");
-                    continue;
-                }
-                tried.Append($" Q{tweak}:fin@{tunedFinish}[");
-                // The first slingshot gains the runner up to some 60 ticks when it fires before the last corner, nothing when it
-                // runs out inside the last swing.
-                int firstP = tunedFinish - SlingTicks - 60, lastP = tunedFinish - SlingTicks + 2;
-                // The tuned run's state before each P in turn, one tick on from the last. Before the tweak it is the recording's.
-                byte[] beforeP = firstP - 1 <= startTick ? states[firstP - 1] : StateAfter(tunedStart, tuned, firstP - 1);
-                for (int p = firstP; p <= lastP && beforeP != null; p++)
-                {
-                    int f = p + SlingTicks;
-                    int press = p;
-                    byte[] here = beforeP;
-                    game.RestoreSnapshot(SimSnapshotCodec.Decode(here));
-                    StepOn(tuned[p - 1]);
-                    beforeP = game.IsRunning ? SimSnapshotCodec.Encode(game.CaptureSnapshot()) : null;
-                    if (!SlingReady(here, true))
-                    {
-                        tried.Append($" P{p}:not-ready");
-                        continue;
-                    }
-                    // The tweak's place within the swing: as far from the hook as it is in the recorded swing.
-                    InputLog client = SwingBotFrom(here, tuned, press, f, q == 0 ? 0 : tweak - hooked + 1, out byte[] beforeF);
-                    if (beforeF == null)
-                    {
-                        tried.Append($" P{p}:ends<{f}");
-                        continue;
-                    }
-                    if (!SlingReady(beforeF))
-                    {
-                        tried.Append($" P{p}:F-not-ready");
-                        continue;
-                    }
-                    TickInput repeated = ServerInputBuffer.HeldOnly(client[f - 2]);
-                    TickInput own = client[f - 1];
-                    bool ownEnds = EndsOnNextTick(beforeF, own, out _, out double ownPast);
-                    bool serverEnds = EndsOnNextTick(beforeF, repeated, out RaceWire.EndReason serverReason, out double serverPast);
-                    if (ownEnds || !serverEnds || serverReason != RaceWire.EndReason.Finished)
-                    {
-                        tried.Append($" P{p}:C{ownPast:+0.000;-0.000},A{serverPast:+0.000;-0.000}");
-                        continue;
-                    }
-                    endTick = f;
-                    found = $"rope tweak {(q == 0 ? "none" : $"on the last swing's ticks {tweak - hooked}-{tweak - hooked + 1}")}, chain presses on ticks {p} and {f - 1}: on tick {f} the server's repeated press fires a second slingshot and finishes {serverPast:F5} m past the line, the client's own controls leave it {-ownPast:F5} m short (search {watch.Elapsed.TotalSeconds:F1} s)";
-                    return client;
-                }
-                tried.Append(" ]");
-            }
-            Assert.Fail($"No case fits: with the rope tweak on none of the swing ticks from the hook on tick {hooked} to the release on tick {release}, and the chain presses tried, does the server's repeated press finish the race on a tick the client's own controls do not (recorded finish {recordedFinish}).\n" +
-                        $"Cases (Q tick:finish[P tick: C/A = the client's own / the server's repeated controls on F, +/- metres past the line]; search {watch.Elapsed.TotalSeconds:F1} s):{tried}");
-            endTick = -1;
-            found = null;
-            return null;
+            return racer.SlingTicks == 0 && racer.Gauge >= 1f && racer.SwingTicks == 0;
         }
 
         // A run whose finish only the client sees, found by FindClientOnlyFinish.
@@ -1958,7 +2243,7 @@ namespace ProtoHarness.Tests.PlayMode
             public string Found;
         }
 
-        // A finish only the client sees: the mirror of FindFinishReplayCase. The client pressed the chain action on F and the
+        // A finish only the client sees. The client pressed the chain action on F and the
         // slingshot carried it over the line on F; the server missed F's controls, ran F on the tick before's (no press) and
         // stays short of the line. Tuned by the rope tweak on two ticks of the last swing (none first, then ending on R - 1,
         // R - 2, ..): F is the tick before the one the tuned run finishes on, and the press must carry it over.
@@ -2119,10 +2404,10 @@ namespace ProtoHarness.Tests.PlayMode
             int ends = 0;
             ServerEnd raised = default;
             buffer.StateReady += bytes => states.Add(bytes);
-            buffer.RunEnded += (tick, reason, input) =>
+            buffer.RunEnded += (state, reason) =>
             {
                 ends++;
-                raised = new ServerEnd { Tick = tick, Reason = reason, Input = input };
+                raised = new ServerEnd { Tick = SimSnapshotCodec.TickOf(state), Reason = reason, State = state };
             };
             Time.timeScale = 0f;
             game.SetInputSource(buffer);
@@ -2149,8 +2434,8 @@ namespace ProtoHarness.Tests.PlayMode
             return states.ToArray();
         }
 
-        // The client's run with the server's states arriving `latency` ticks late, and the server's end right after the state
-        // for the tick before it, as on the ordered channel. Steps until the end has been taken; once the client's own run has
+        // The client's run with the server's states arriving `latency` ticks late, and the server's end as late, a tick after the
+        // state for the tick before it. Steps until the end has been taken; once the client's own run has
         // ended a step runs no tick. Returns what OnServerEnd returned.
         private bool RunClientToEnd(InputLog log, byte[][] server, ServerEnd end, int latency, out ClientPredictor predictor)
         {
@@ -2174,8 +2459,9 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // The rest of RunClientToEnd: one step is one live tick (none once the client's run has ended), then whatever arrives.
-        // `onState`, if given, is called after each server state has been taken, with its tick.
-        private bool StepClientToEnd(ClientPredictor predictor, byte[][] server, ServerEnd end, int latency, Action<int> onState)
+        // `onState`, if given, is called after each server state has been taken, with its tick. The states for ticks from
+        // `lostFrom` on never arrive.
+        private bool StepClientToEnd(ClientPredictor predictor, byte[][] server, ServerEnd end, int latency, Action<int> onState, int lostFrom = int.MaxValue)
         {
             bool corrected = false;
             for (int step = 1; !predictor.ServerEnded; step++)
@@ -2185,10 +2471,11 @@ namespace ProtoHarness.Tests.PlayMode
                 int arrived = step - latency;
                 if (arrived >= 0 && arrived < end.Tick)
                 {
+                    if (arrived >= lostFrom) continue;
                     predictor.OnServerState(server[arrived]);
                     onState?.Invoke(arrived);
                 }
-                else if (arrived == end.Tick) corrected = predictor.OnServerEnd(end.Tick, end.Reason, end.Input);
+                else if (arrived == end.Tick) corrected = predictor.OnServerEnd(end.State, end.Reason);
             }
             return corrected;
         }

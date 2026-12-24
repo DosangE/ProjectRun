@@ -6,11 +6,13 @@ using UnityEngine;
 
 namespace ProtoHarness.Net
 {
-    // Builds the one NetworkManager a process uses, from code: no prefabs, no scene objects, no scene changes. The seven
+    // Builds the one NetworkManager a process uses, from code: no prefabs, no scene objects, no scene changes. The eight
     // message names are the whole protocol: once every racer has a client, the server tells them all to go; the client
     // counts down, starts and sends inputs; the server sends each racer its own states, then, once that racer's run is
-    // over, how and when it ended; it sends every racer the other racers' positions; and, each time they change, it sends
-    // every racer the standings and the order of the racers still running. A message is its RaceWire bytes and nothing else:
+    // over, how it ended and in what state; it sends every racer the other racers' positions; and, each time they change, it
+    // sends every racer the standings and the order of the racers still running. Inputs, states and positions go
+    // unreliably (a newer one makes a lost one good), the rest reliably and in order. For tests a server can be told to send
+    // each racer its state for one tick reliably as well (the checkpoint). A message is its RaceWire bytes and nothing else:
     // Netcode already hands each one over with its own length, so no length is written in front, and none is believed.
     internal static class RaceNetwork
     {
@@ -21,6 +23,7 @@ namespace ProtoHarness.Net
         public const string StandingsMessage = "race.standings";
         public const string OrderMessage = "race.order";
         public const string GoMessage = "race.go";
+        public const string CheckpointMessage = "race.checkpoint";
 
         // The manager lives on its own root object (NetworkManager refuses to be nested), created inactive so its
         // settings are in place before its Awake and OnEnable run. It is kept across scene loads, so whoever calls

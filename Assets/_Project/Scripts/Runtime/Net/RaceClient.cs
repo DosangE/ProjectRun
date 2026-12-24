@@ -14,11 +14,13 @@ namespace ProtoHarness.Net
     // controls (the keyboard cannot start or restart it: ManualStart off), sends every tick's controls to the server through a
     // DelayedSender (unreliably, with those of the ticks before them, so a lost message costs nothing), and hands the
     // server's states for this racer to ClientPredictor, which corrects the game when they
-    // disagree (DESIGN.md P3). The other racers' positions go to a RemoteInterpolator and are drawn by a RemoteGhost. After
-    // `targetTicks` ticks it stops sending and, once the server's state for the last of them has been compared, it is
-    // Finished. It is Finished too once the server has said that this racer's run ended within those ticks (race.end).
-    // A state or an end the predictor cannot take (any exception from OnServerState or OnServerEnd), or a restart (StartRun
-    // called on the game mid-race), leaves it Faulted: the run is then stopped for good (RACE-CLIENT-FAULT), not Finished. The standings the
+    // disagree, or puts it on the server's tick when it has fallen behind (DESIGN.md P3). The other racers' positions go to a
+    // RemoteInterpolator and are drawn by a RemoteGhost. States and positions come unreliably: what is lost or late is done
+    // without. After `targetTicks` ticks it stops sending. It is Finished once the server has said that this racer's run
+    // ended within those ticks (race.end), or once the server's checkpoint, its state for the last of them, sent reliably
+    // (race.checkpoint), has been held against what was predicted; a server run without a checkpoint gives only the end.
+    // A state or an end the predictor cannot take (any exception from OnServerState or OnServerEnd), a restart (StartRun
+    // called on the game mid-race), or a server silent for too long leaves it Faulted: the run is then stopped for good (RACE-CLIENT-FAULT), not Finished. The standings the
     // server sends (race.standings) are kept as they come (Standings, You), and so is the order of the racers still running
     // (race.order: Order, OrderTick); they only tell, the run never reads them. With showRemote they are drawn
     // (RaceStandingsView), and the ghost is hidden once the standings say the other racer's run has ended or that it left.
@@ -54,6 +56,10 @@ namespace ProtoHarness.Net
         private int orderTick = -1;
         private int orderReceived;
         private bool goReceived;
+        // The server's checkpoint as it came (null before), kept until this client has run its tick, and what the comparison said.
+        private byte[] checkpoint;
+        private bool checkpointCompared;
+        private ClientPredictor.HistoryCheck checkpointResult;
         // The controls of the newest ticks, oldest first and without a gap: what an input message carries.
         private readonly TickInput[] recentInputs = new TickInput[RaceWire.MaxInputs];
         private int recentCount;
@@ -84,18 +90,35 @@ namespace ProtoHarness.Net
         // The standings panel, or null when the client was made without one (as the ghost).
         public RaceStandingsView StandingsView { get; private set; }
         public bool Connected => started;
+        // How many positions of the other racer were taken (not those that came late or twice).
         public int RemoteSamples => remoteSamples;
         // How many input messages were lost on purpose (Configure's lossRate).
         public int InputsLost => delayed == null ? 0 : delayed.Lost;
-        // True once the server's state for the last tick has been compared, or the server's end has been taken.
-        public bool Finished => predictor != null && (predictor.ServerEnded || predictor.LastComparedTick >= targetTicks);
+        // True once the server's end has been taken, or its checkpoint has been held against the prediction.
+        public bool Finished => predictor != null && (predictor.ServerEnded || checkpointCompared);
+        // What the checkpoint said about the prediction for the last tick: "match" or "mismatch" (an input the server missed just
+        // before can do that to an honest client). "end" when the server's run ended first; "waiting" before either, and for
+        // good when the prediction broke, as it does when this client never predicted that tick.
+        public string Checkpoint
+        {
+            get
+            {
+                if (!checkpointCompared) return predictor != null && predictor.ServerEnded ? "end" : "waiting";
+                switch (checkpointResult)
+                {
+                    case ClientPredictor.HistoryCheck.Match: return "match";
+                    case ClientPredictor.HistoryCheck.Mismatch: return "mismatch";
+                    default: throw new InvalidOperationException($"RaceClient: unknown checkpoint result {checkpointResult}.");
+                }
+            }
+        }
 
-        // Raised for every position of another racer that arrives, with its tick (before it is drawn).
+        // Raised for every position of another racer that is taken, with its tick (before it is drawn).
         public event Action<int, Vector3> RemoteReceived;
 
-        // timeoutSeconds: with quitWhenDone, how long after connecting the client waits for the server's last state or its end
-        // before it gives up and ends the process (0 = forever). The server says when this racer's run ends, so a timeout means
-        // something did not arrive.
+        // timeoutSeconds: with quitWhenDone, how long after connecting the client waits for the server's end or its checkpoint
+        // before it gives up and ends the process (0 = forever). Both are sent reliably, so a timeout means something did not
+        // arrive, or that the server was not told to send a checkpoint for tick `targetTicks`.
         // lossRate: for tests, the share of the input messages that is lost (0 to 1).
         public void Configure(ChainRushGame game, IInputSource live, string address, ushort port, double delaySeconds, double jitterSeconds, int seed, int targetTicks, bool showRemote, bool quitWhenDone, float timeoutSeconds = 0f, double lossRate = 0d)
         {
@@ -119,7 +142,7 @@ namespace ProtoHarness.Net
         public void Begin()
         {
             if (game == null) throw new InvalidOperationException("RaceClient: call Configure before Begin.");
-            // Controls past the target are not sent (OnInputConsumed), so a catch-up never runs past it.
+            // Controls past the target are not sent (OnInputConsumed), so neither a catch-up nor a resynchronization runs past it.
             predictor = new ClientPredictor(game, live, targetTicks);
             delayed = new DelayedSender(SendToServer, delaySeconds, jitterSeconds, lossRate, seed);
             predictor.InputConsumed += OnInputConsumed;
@@ -145,6 +168,7 @@ namespace ProtoHarness.Net
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.StandingsMessage, OnStandings);
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.OrderMessage, OnOrder);
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.GoMessage, OnGo);
+            manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.CheckpointMessage, OnCheckpoint);
         }
 
         // Closes the connection (the server notices when its client leaves).
@@ -183,8 +207,8 @@ namespace ProtoHarness.Net
         }
 
         // Sends the tick's controls with those of the ticks right before it, as many as there are (up to RaceWire.MaxInputs).
-        // A correction past the end of this client's own run can jump over ticks that never had controls here
-        // (ClientPredictor); the message then starts over after the gap, since its ticks must follow one another.
+        // A resynchronization, or a correction past the end of this client's own run, jumps over ticks that never had controls
+        // here (ClientPredictor); the message then starts over after the gap, since its ticks must follow one another.
         private void OnInputConsumed(int tick, TickInput input)
         {
             if (tick > targetTicks) return;
@@ -224,34 +248,87 @@ namespace ProtoHarness.Net
         private void SendToServer(string name, bool reliable, byte[] bytes) =>
             RaceNetwork.Send(manager, name, NetworkManager.ServerClientId, reliable, bytes);
 
-        // Runs between ticks (the network update), never inside StepTick.
+        // Runs between ticks (the network update), never inside StepTick. A state for a tick this client has not reached waits for
+        // the rest of what came with it (TakeState, from FixedUpdate or Update).
         private void OnState(ulong sender, FastBufferReader reader)
         {
             byte[] payload = RaceNetwork.Read(reader);
+            // Told once already (HaltOnFault); the server's states keep coming until this client leaves.
+            if (predictor.Faulted) return;
             // The run goes on past the target with idle controls; the server never saw those, so they are not compared.
-            if (SimSnapshotCodec.TickOf(payload) > targetTicks) return;
+            int serverTick = SimSnapshotCodec.TickOf(payload);
+            if (serverTick > targetTicks) return;
+            TakeState(payload);
+        }
+
+        // Gives the predictor a state that came, or with null the one it holds.
+        private void TakeState(byte[] payload)
+        {
+            int clientTick = game.Tick;
+            int resyncs = predictor.Resyncs;
+            double resyncMilliseconds = predictor.ResyncMilliseconds;
             try
             {
-                predictor.OnServerState(payload);
+                if (payload != null) predictor.ReceiveServerState(payload);
+                else predictor.ApplyHeldState();
             }
             finally
             {
-                // As in OnEnd: the exception goes on to Netcode, and the game is stopped before the next tick.
+                // As in OnEnd: the exception goes on to whoever called, and the game is stopped before the next tick.
                 if (predictor.Faulted) HaltOnFault();
             }
+            if (predictor.Resyncs != resyncs)
+                Debug.Log($"RACE-CLIENT-RESYNC at tick {clientTick}: the server was at tick {predictor.LastComparedTick}; now at tick {game.Tick} ({predictor.ResyncMilliseconds - resyncMilliseconds:F3} ms).");
         }
 
-        // Runs between ticks (the network update), never inside StepTick. Arrives after the state for the tick before it.
+        // The server's state for the last tick, sent once and reliably, so that finishing does not hang on one unreliable
+        // message. It is compared and never restored; it can come before this client has run that tick, so it is kept until
+        // then (CompareCheckpoint). One for another tick means the server was started for another number of ticks, and a second
+        // one is a bug; both throw (Netcode logs it).
+        private void OnCheckpoint(ulong sender, FastBufferReader reader)
+        {
+            byte[] payload = RaceNetwork.Read(reader);
+            int tick = SimSnapshotCodec.TickOf(payload);
+            if (tick != targetTicks) throw new InvalidDataException($"RaceClient: a checkpoint for tick {tick}, but this client's last tick is {targetTicks}.");
+            if (checkpoint != null) throw new InvalidDataException($"RaceClient: a second checkpoint for tick {tick}.");
+            checkpoint = payload;
+            CompareCheckpoint();
+        }
+
+        // Runs between ticks. Compared once, as soon as this client has got to the checkpoint's tick or its run is over; a tick it
+        // never predicted fails the run (ClientPredictor.TryCheckpoint).
+        private void CompareCheckpoint()
+        {
+            if (checkpoint == null || checkpointCompared || predictor.Faulted || predictor.ServerEnded) return;
+            checkpointCompared = predictor.TryCheckpoint(checkpoint, out checkpointResult);
+            if (predictor.Faulted) HaltOnFault();
+        }
+
+        // Runs between ticks (the network update), never inside StepTick. It can overtake the last states, which come unreliably.
         private void OnEnd(ulong sender, FastBufferReader reader)
         {
             byte[] payload = RaceNetwork.Read(reader);
-            TickInput input = RaceWire.DecodeEnd(payload, out int tick, out RaceWire.EndReason reason);
+            byte[] endedState;
+            RaceWire.EndReason reason;
+            int tick;
+            try
+            {
+                endedState = RaceWire.DecodeEnd(payload, out reason);
+                tick = SimSnapshotCodec.TickOf(endedState);
+            }
+            catch (Exception e)
+            {
+                // It comes once: without it this client would run on after the server's run is over. The exception goes on to Netcode.
+                predictor.Break($"the server's end could not be read (the client at tick {game.Tick}): {e.GetType().Name}: {e.Message}");
+                HaltOnFault();
+                throw;
+            }
             // An end past the target ran on controls the client never sent; like a state there, it is not compared.
             if (tick > targetTicks) return;
             bool corrected;
             try
             {
-                corrected = predictor.OnServerEnd(tick, reason, input);
+                corrected = predictor.OnServerEnd(endedState, reason);
             }
             finally
             {
@@ -317,8 +394,9 @@ namespace ProtoHarness.Net
         {
             byte[] payload = RaceNetwork.Read(reader);
             Vector3 position = RaceWire.DecodeRemote(payload, out int tick);
+            // Late or repeated: the unreliable channel does that.
+            if (!remote.Add(tick, position)) return;
             remoteSamples++;
-            remote.Add(tick, position);
             RemoteReceived?.Invoke(tick, position);
         }
 
@@ -330,20 +408,23 @@ namespace ProtoHarness.Net
                 HaltOnFault();
                 return;
             }
+            // When no FixedUpdate came between the network update and here.
+            if (predictor != null && predictor.HasHeldState) TakeState(null);
+            CompareCheckpoint();
             if (Finished && !reported)
             {
                 reported = true;
                 ClientPredictor p = predictor;
                 // Always present, so a log without it is from a build that predates race.end.
                 string ended = p.ServerEnded ? $"{p.EndReason}@{p.EndTick}" : "none";
-                Debug.Log($"RACE-CLIENT-DONE compared={p.StatesCompared} corrections={p.Corrections} firstMismatch={p.FirstMismatchTick} replayed={p.ReplayedTicks} longest={p.LongestReplay} ms={p.ReplayMilliseconds:F3} jolt={p.LargestJolt:F4} remote={remoteSamples} ended={ended} catchUps={p.CatchUps} caughtUp={p.CaughtUpTicks} inputsLost={InputsLost}");
+                Debug.Log($"RACE-CLIENT-DONE compared={p.StatesCompared} corrections={p.Corrections} firstMismatch={p.FirstMismatchTick} replayed={p.ReplayedTicks} longest={p.LongestReplay} ms={p.ReplayMilliseconds:F3} jolt={p.LargestJolt:F4} remote={remoteSamples} ended={ended} catchUps={p.CatchUps} caughtUp={p.CaughtUpTicks} inputsLost={InputsLost} resyncs={p.Resyncs} skipped={p.ResyncSkippedTicks} resyncMs={p.ResyncMilliseconds:F3} statesIgnored={p.StatesIgnored} checkpoint={Checkpoint}");
                 if (quitWhenDone) StartCoroutine(QuitSoon());
             }
             else if (started && quitWhenDone && timeoutSeconds > 0f && !Finished && !gaveUp && Time.realtimeSinceStartup - connectedAt > timeoutSeconds)
             {
                 gaveUp = true;
                 ClientPredictor p = predictor;
-                Debug.LogError($"RACE-CLIENT-TIMEOUT neither the state for tick {targetTicks} nor the server's end arrived after {timeoutSeconds:F0} s (last compared tick {p.LastComparedTick}, corrections {p.Corrections}, remote {remoteSamples}).", this);
+                Debug.LogError($"RACE-CLIENT-TIMEOUT neither the server's end nor a comparison with its checkpoint for tick {targetTicks} after {timeoutSeconds:F0} s (checkpoint {(checkpoint == null ? "not received" : "received")}, the client at tick {game.Tick}, newest server state taken {p.LastComparedTick}, resyncs {p.Resyncs}, corrections {p.Corrections}, remote {remoteSamples}).", this);
                 StartCoroutine(QuitSoon());
             }
         }
@@ -378,6 +459,8 @@ namespace ProtoHarness.Net
                 HaltOnFault();
                 return;
             }
+            // The network has been read, and the ticks of a long frame come now. The game's own FixedUpdate may have run one first.
+            if (predictor.HasHeldState) TakeState(null);
             ResendLastInputs();
             // After the last tick stop the game; a correction near the end puts the run back to going, so check every tick.
             if (predictor.LastInputTick >= targetTicks && game.IsRunning)

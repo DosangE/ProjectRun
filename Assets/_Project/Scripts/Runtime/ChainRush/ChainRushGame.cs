@@ -271,6 +271,35 @@ namespace ProtoHarness.ChainRush
             phase = Phase.Running;
         }
 
+        // The state the tick that ended the run left behind (a fall or a finish), which CaptureSnapshot refuses: what a server
+        // sends as a racer's last state. Call it between ticks.
+        public SimSnapshot CaptureEndedSnapshot()
+        {
+            RequireSnapshotSupport();
+            RequireTickStage(TickStage.Input);
+            if (!HasFailed && !HasFinished) throw new System.InvalidOperationException("ChainRushGame: take an ended snapshot once the run has ended.");
+            return new SimSnapshot(tick, racer.Capture(), player.transform.position, circuit.Capture());
+        }
+
+        // Puts the simulation in the state an ended run was left in (CaptureEndedSnapshot), whatever it was doing, and leaves
+        // it ended: finished or failed, no tick runs from here. It makes no sound; whoever calls it knows whether the end was
+        // already heard. Call it between ticks. A finish whose laps are not done is refused before anything changes.
+        public void RestoreEnded(in SimSnapshot snapshot, bool finished)
+        {
+            RequireSnapshotSupport();
+            RequireTickStage(TickStage.Input);
+            // CircuitRace.IsFinished, as it will be once restored.
+            if (finished && snapshot.Circuit.Laps.Completed < circuit.LapCount)
+                throw new System.ArgumentException($"ChainRushGame: a run that finished has all {circuit.LapCount} laps done, not {snapshot.Circuit.Laps.Completed}.", nameof(snapshot));
+            // The rope first: letting go also changes the racer (RacerState.Detach), which must end up as the snapshot has it.
+            grapple.Release(false);
+            player.SetPosition(snapshot.Position);
+            racer.Restore(snapshot.Racer);
+            circuit.Restore(snapshot.Circuit);
+            tick = snapshot.Tick;
+            phase = finished ? Phase.Complete : Phase.Failed;
+        }
+
         private void RequireSnapshotSupport()
         {
             if (circuit == null)

@@ -9,7 +9,7 @@ namespace ProtoHarness.Net
     // Missed), and the input is thrown away when it does arrive (Late). The server's word is final, so the client
     // finds out through the state the server sends. After each tick the caller calls AfterTick, which hands
     // out the state that tick left behind (StateReady): what the clients compare their predictions with. The
-    // tick that ends the run (a fall or a finish) leaves no state; AfterTick raises RunEnded for it instead, once.
+    // state after the tick that ends the run (a fall or a finish) goes out as RunEnded instead, with the reason, once.
     // Inputs come over an unreliable channel, every one of them in several messages, so the same tick arriving again is
     // ordinary and changes nothing. What a client can make this class remember is fixed: Window ticks ahead, no more.
     public sealed class ServerInputBuffer : IInputSource
@@ -48,9 +48,9 @@ namespace ProtoHarness.Net
         // The encoded state after the tick that just ran (tick 0 is the state right after StartRun).
         public event Action<byte[]> StateReady;
 
-        // Raised once, after the tick that ended the run, with that tick, why it ended, and the controls the tick ran on
-        // (the made-up ones when its own input was missed): what a client needs to play the same ending.
-        public event Action<int, RaceWire.EndReason, TickInput> RunEnded;
+        // Raised once, after the tick that ended the run, with the encoded state that tick left and why the run ended: all a
+        // client needs to end where this run did.
+        public event Action<byte[], RaceWire.EndReason> RunEnded;
 
         // The ticks whose input arrived, each counted once: those in time and those that came Late.
         public int Received { get; private set; }
@@ -109,8 +109,8 @@ namespace ProtoHarness.Net
         }
 
         // Hands out the state the game is in after the tick that just ran. TickCompleted calls it after every tick; call it
-        // once yourself after StartRun, for tick 0. A run that has just ended has no state to hand out: the first call after
-        // a fall or a finish raises RunEnded instead, and later calls do nothing.
+        // once yourself after StartRun, for tick 0. For a run that has just ended the first call after the fall or the finish
+        // raises RunEnded instead, and later calls do nothing.
         public void AfterTick()
         {
             if (game.IsRunning)
@@ -122,7 +122,7 @@ namespace ProtoHarness.Net
             if (consumedTick != game.Tick)
                 throw new InvalidOperationException($"ServerInputBuffer: the run ended at tick {game.Tick}, but the last input this buffer handed out was for tick {consumedTick}.");
             endRaised = true;
-            RunEnded?.Invoke(game.Tick, game.HasFailed ? RaceWire.EndReason.Failed : RaceWire.EndReason.Finished, last);
+            RunEnded?.Invoke(SimSnapshotCodec.Encode(game.CaptureEndedSnapshot()), game.HasFailed ? RaceWire.EndReason.Failed : RaceWire.EndReason.Finished);
         }
 
         public TickInput Consume()

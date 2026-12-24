@@ -8,15 +8,16 @@ using UnityEngine;
 namespace ProtoHarness.Net
 {
     // What goes over the wire. Input (client to server): the controls of the client's newest ticks. State (server to
-    // the racer it belongs to): an encoded SimSnapshot (SimSnapshotCodec), which carries its own tick. End (server to the
-    // racer it belongs to, after its last state): the tick the run ended on, why, and the controls the server ran that tick
-    // on. Remote (server to the other racer): where a racer was after a tick, for drawing it. Standings (server to every
+    // the racer it belongs to): an encoded SimSnapshot (SimSnapshotCodec), which carries its own tick. A checkpoint (tests
+    // only) is one of those states sent once more, reliably. End (server to the racer it belongs to): why the run ended and
+    // the state its last tick left, an encoded SimSnapshot too, so that a client needs nothing else to end where the server
+    // did. Remote (server to the other racer): where a racer was after a tick, for drawing it. Standings (server to every
     // racer, each time they change): every racer's line in the race (RaceStandings) and which of them the message is for.
     // Order (server to every racer, each time it changes): each running racer's place among those running (RaceOrder).
     // Go (server to every racer, once, when every racer has a client): the number of racers; the client counts down and starts.
     // Decoding is strict: a short or long message, an end reason or status this build does not know, or a standings line
     // RaceStandings or an order RaceOrder cannot make, throws. Inputs are the one thing the server takes from clients, so
-    // they are refused with a reason instead (TryDecodeInputs): no bytes a client sends make it throw. Input/End delegate flags to TickInputCodec (bit 2 reserved,
+    // they are refused with a reason instead (TryDecodeInputs): no bytes a client sends make it throw. Inputs delegate flags to TickInputCodec (bit 2 reserved,
     // incompatible with older builds that set the retired attack bit; multiplayer stays frozen until M7).
     public static class RaceWire
     {
@@ -26,6 +27,11 @@ namespace ProtoHarness.Net
             Failed = 1,
             Finished = 2,
         }
+
+        // The most bytes a state may have. It goes out unreliably, which is one packet: Netcode takes about 1260 bytes there and
+        // checks that in debug builds only (CustomMessageManager), so RaceServer checks this at the start of every race. A
+        // state is 181 + 4 x laps x (1 + checkpoints) bytes and does not grow during a run.
+        public const int MaxStateBytes = 1200;
 
         // The most ticks one input message carries. The channel is unreliable, so a client sends its newest ticks again with
         // every new one, and a tick is lost only when this many messages in a row are.
@@ -115,32 +121,27 @@ namespace ProtoHarness.Net
             return true;
         }
 
-        public static byte[] EncodeEnd(int tick, EndReason reason, in TickInput input)
+        // End: the reason (1 byte), then the encoded state the run's last tick left (SimSnapshotCodec), which has the tick.
+        public static byte[] EncodeEnd(EndReason reason, byte[] endedState)
         {
             if (!IsKnown(reason)) throw new ArgumentOutOfRangeException(nameof(reason), reason, "RaceWire: not an end reason.");
-            using var stream = new MemoryStream(16);
-            using var writer = new BinaryWriter(stream);
-            writer.Write(tick);
-            writer.Write((byte)reason);
-            writer.Write(input.Steer);
-            writer.Write(TickInputCodec.ToFlags(input));
-            writer.Flush();
-            return stream.ToArray();
+            if (endedState == null) throw new ArgumentNullException(nameof(endedState));
+            var bytes = new byte[1 + endedState.Length];
+            bytes[0] = (byte)reason;
+            endedState.CopyTo(bytes, 1);
+            return bytes;
         }
 
-        public static TickInput DecodeEnd(byte[] bytes, out int tick, out EndReason reason)
+        // Returns the encoded state. It is decoded here too, so that a short or long end throws here and not later.
+        public static byte[] DecodeEnd(byte[] bytes, out EndReason reason)
         {
             if (bytes == null) throw new ArgumentNullException(nameof(bytes));
-            using var stream = new MemoryStream(bytes, false);
-            using var reader = new BinaryReader(stream);
-            tick = reader.ReadInt32();
-            byte reasonByte = reader.ReadByte();
-            float steer = reader.ReadSingle();
-            byte flags = reader.ReadByte();
-            if (stream.Position != stream.Length) throw new InvalidDataException("RaceWire: unread bytes after an end.");
-            reason = (EndReason)reasonByte;
-            if (!IsKnown(reason)) throw new InvalidDataException($"RaceWire: unknown end reason {reasonByte} (tick {tick}).");
-            return TickInputCodec.FromFlags(steer, flags);
+            if (bytes.Length < 1) throw new InvalidDataException("RaceWire: an empty end.");
+            reason = (EndReason)bytes[0];
+            if (!IsKnown(reason)) throw new InvalidDataException($"RaceWire: unknown end reason {bytes[0]}.");
+            byte[] state = bytes.AsSpan(1).ToArray();
+            SimSnapshotCodec.Decode(state);
+            return state;
         }
 
         // Whether this build knows the end reason (ClientPredictor checks with it too).
