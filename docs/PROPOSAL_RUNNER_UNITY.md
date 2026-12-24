@@ -41,7 +41,7 @@
 | [tools/select-tests.ps1:54](../tools/select-tests.ps1#L54) | 러너 FBX·Controller·프리팹·재질·텍스처가 표현 검증 후보를 고르도록 판정을 추가한다. 현재 머티리얼·텍스처의 포괄 규칙만으로 끝내지 않는다. |
 | [docs/HANDOFF.md:27](HANDOFF.md#L27), [docs/DECISIONS.md:113](DECISIONS.md#L113) | 구현 승인 후 별도 작업에서 결정·검증 결과·남은 미검증 항목을 기록한다. 기존 확정 이력은 덮어쓰지 않는다. |
 
-`Runtime/Net/RemoteGhost.cs`의 동작 확장은 범위에서 제외한다. 복제 지점은 [RemoteGhost.cs:33](../Assets/_Project/Scripts/Runtime/Net/RemoteGhost.cs#L33)이며, 네트워크 코드는 컴파일 유지 대상으로만 둔다.
+`Runtime/Net/RemoteGhost.cs`의 동작 확장은 범위에서 제외한다. 복제 지점은 [RemoteGhost.cs:33](../Assets/_Project/Scripts/Runtime/Net/Client/RemoteGhost.cs#L33)이며, 네트워크 코드는 컴파일 유지 대상으로만 둔다.
 
 ### RunnerLook의 새 공개 계약 — 제안
 

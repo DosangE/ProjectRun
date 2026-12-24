@@ -3,7 +3,7 @@
 > **A모드 진입점.** 구조·시스템·진입점을 묻는 질문은 코드를 뒤지기 전에 이 문서부터 읽는다.
 > 이 문서가 코드와 다르면 **문서가 틀린 것**이다. 발견 즉시 고치고 §5대로 알린다.
 
-**최종 갱신**: 2026-11-12 · 문서 다이어트(`docs/doc-diet`). 숫자는 그날 `dev` 의 파일 수와 v0.6 마일스톤 실행 XML 이다. 2026-10-01 판의 옛 무한 모드·2026-09 검증 기록은 `docs/archive/ARCHITECTURE-2026-09.md` 로 옮겼다.
+**최종 갱신**: 2026-11-12 · 문서 다이어트(`docs/doc-diet`). 숫자는 그날 `dev` 의 파일 수와 v0.6 마일스톤 실행 XML 이다(스크립트·테스트 파일 수는 2026-12-24 에 다시 셌다). 2026-10-01 판의 옛 무한 모드·2026-09 검증 기록은 `docs/archive/ARCHITECTURE-2026-09.md` 로 옮겼다.
 
 ---
 
@@ -17,8 +17,8 @@ Unity 6 URP 3D 레이싱. 체인을 코너의 봉에 걸어 돌고, 스윙으로
 |---|---|
 | 런타임 스크립트 | **124** — `Runtime/ChainRush/` 108(아래 시스템 지도), `Runtime/Net/` 16(네트워크 레이스: `Protocol/` 5·`Server/` 3·`Client/` 7, 공통 시작점 `RaceBootstrap` 1). 어셈블리 `ProtoHarness.Runtime`, `ProtoHarness.Net`(NGO 참조, Runtime 은 Net 을 참조하지 않는다) |
 | ScriptableObject | 3종 — `TrackDefinition`(트랙 5개 `Data/Circuit_*.asset`), `TrackLook`(`Data/TrackLook_*.asset`), `RunnerProfile`(5명 `Data/RunnerProfile_Alpha~Omega.asset`) |
-| 에디터 스크립트 | **11** (`Editor/ChainRush/`): 씬·트랙 빌더 `ChainRushSceneBuilder`·`ChainRushCircuitSceneBuilder`, 장식 빌더 5개 `<트랙>EnvironmentBuilder` + 공통 `ExteriorKit`·`ExteriorAssets`·`RoadCorridor`, 트랙 소리 `TrackSoundBuilder` |
-| 테스트 | EditMode 24파일, PlayMode 30파일(공용 헬퍼 `CircuitBot`·`ShortcutBot`·`TrackFollower`·`StateTrace`·`TestRoad` 포함). v0.6 마일스톤 실행(2026-11-09, `DECISIONS.md` "main v0.6"): EditMode 394, PlayMode 게이트 299(`Device`·`Enemy`·`NetEndReplay` 제외), Device 3. 그 뒤 2026-11-12 `ChainRushRaceFieldTests` 5건 |
+| 에디터 스크립트 | **20** (`Editor/ChainRush/`, 아래는 2026-11-12 까지의 것): 씬·트랙 빌더 `ChainRushSceneBuilder`·`ChainRushCircuitSceneBuilder`, 장식 빌더 5개 `<트랙>EnvironmentBuilder` + 공통 `ExteriorKit`·`ExteriorAssets`·`RoadCorridor`, 트랙 소리 `TrackSoundBuilder` |
+| 테스트 | EditMode 38파일, PlayMode 37파일(공용 헬퍼 `ShortcutBot`·`StateTrace`·`TestLogs`·`TestRoad` 포함). v0.6 마일스톤 실행(2026-11-09, `DECISIONS.md` "main v0.6"): EditMode 394, PlayMode 게이트 299(`Device`·`Enemy`·`NetEndReplay` 제외), Device 3. 그 뒤 2026-11-12 `ChainRushRaceFieldTests` 5건 |
 | 씬 (`Assets/_Project/Scenes/`) | 흐름: `ChainRushTitle` → `ChainRushLobby` → `ChainRushCircuit`(달리는 씬, 트랙은 데이터로 바꿔 끼운다). 트랙 장식(충돌체 없음, Additive): `ChainRushTrackStadium`·`Skyway`·`FingerLanes`·`PalmCoast`·`SummitDrop` — 각자 `Prefabs/<트랙>Exterior.prefab` 하나. 테스트 작업대: `ChainRushTestBench`(시험 도로를 코드로 까는 PlayMode 테스트의 그릇, 플레이용 아님). 러너 모형은 `Prefabs/ArmoredRunner.prefab` 에 러너별 look(`Art/Models/Runner*.prefab`)을 입힌다 |
 | 아트 원본 | `art-src/<Kit>/`(Blender `.blend` + FBX, Unity 밖). Unity 쪽 FBX 는 `Art/Models/`(`RockKit`·`TreeKit`·`RoadsideKit`·`ShortcutSign`) |
 | 템플릿 잔재 | `Assets/TutorialInfo/Scripts/` 2개, `Assets/Scenes/SampleScene.unity` (건드리지 않음) |
@@ -33,7 +33,7 @@ Unity 6 URP 3D 레이싱. 체인을 코너의 봉에 걸어 돌고, 스윙으로
 | 렌더 | URP 17.3.0 | 설정은 `Assets/Settings/` — Unity 템플릿 소유 |
 | 입력 | Input System 1.20.0 | **신 입력 시스템.** `Input.GetKey` 금지 |
 | 테스트 | Test Framework 1.6.0 | PlayMode / Editor TestRunnerApi |
-| 네트워크 | Netcode for GameObjects 2.13.3 | `Runtime/Net/` 만 쓴다. M7 까지 동결(`DECISIONS.md` 2026-11-12 "방향 재설정") |
+| 네트워크 | Netcode for GameObjects 2.13.3 | `Runtime/Net/` 만 쓴다. M7 에서 다시 열었다(1단계 끝, `DECISIONS.md` 2026-12-24 "M7 1단계 닫음") |
 | 직렬화 | Newtonsoft Json 3.2.1 | 패키지 의존으로 이미 존재 |
 | UI | IMGUI (`OnGUI`) | uGUI·UI Toolkit 은 쓰지 않는다. v1.0 까지 유지 |
 
@@ -77,7 +77,7 @@ Unity 6 URP 3D 레이싱. 체인을 코너의 봉에 걸어 돌고, 스윙으로
 | 기록·고스트 (M4, 2026-10-29): 트랙 × 속도 단계마다 최고 기록 하나(`BestRecords`, `PlayerPrefs`)와 그 런의 고스트(`GhostTrace` = 틱마다 위치·방향, `GhostFiles` = 파일, `Application.persistentDataPath/Ghosts`). `GhostRunner` 가 러너 모형의 반투명 복제를 틱에 맞춰 세운다(콜라이더 없음, 입력 재생이 아니다). 결과 화면 비교는 `FinishComparison`. 상대 월드·튜토리얼은 기록이 없다 | `Runtime/ChainRush/Flow/BestRecords.cs`, `GhostFiles.cs`, `GhostTrace.cs`, `FinishComparison.cs`, `Visuals/GhostRunner.cs` | `RaceAssembler`(결승 때 `KeepFinish`) |
 | 조작 피드백·이펙트 (M4·M6, 표현 전용): 걸 수 있는 봉·앵커 표시, 부스터·걸림·빗나감 고리(`ControlFeedback`, HUD 가 붙인다), 봉 스윙 불꽃·줄 끊김(`SwingEffects`), 속도 꼬리·바람 선(`SpeedTrails`), 복귀 연출(`RespawnLook`), 상태 가장자리(`StateEdge`), 수치(`FeedbackLook`) | `Runtime/ChainRush/Visuals/` | Game, Motor, Grapple (읽기만) |
 | 트랙 장식 (에디터 전용, 2026-10-21~): 트랙마다 `<트랙>EnvironmentBuilder` 가 도형·킷 FBX(`ExteriorKit.KitMesh`)로 장식 프리팹 `Prefabs/<트랙>Exterior.prefab` 을 짓고, 공통 머티리얼·`TrackLook`·장식 전용 검사·저장은 `ExteriorAssets`, 도로 침범 검사는 `RoadCorridor`. 장식에는 콜라이더·런타임 스크립트가 없어 시뮬에 닿지 않는다. 킷 계획은 `docs/ART_REQUEST_PROPS.md` | `Editor/ChainRush/*EnvironmentBuilder.cs`, `ExteriorKit.cs`, `ExteriorAssets.cs`, `RoadCorridor.cs` | `TrackDefinition`, `Centerline` |
-| 네트워크 레이스 (P3 C1, 2026-10-10~13, **M7 까지 동결**): NGO 서버 권위. 서버(`RaceServer`)가 레이서마다 격리 월드·입력 버퍼(`ServerInputBuffer`)·지연 큐(`DelayedSender`)를 들고, 클라(`RaceClient`)는 `ClientPredictor` 로 자기만 예측·보정(`SimSnapshotCodec`)하고 상대는 `RemoteInterpolator`·`RemoteGhost` 로 그린다. 클라의 틱은 `RaceClock` 이 벽시계로 정해 `RaceClient.Update` 가 돌린다(2026-12-24 "묶음 4-a"). 순위는 `RaceStandings`(결승)·`RaceOrder`(주행 중). 같은 플레이어 빌드가 `-raceServer`/`-raceClient` 로 둘 다 된다(`RaceBootstrap`). 결정 이력은 `docs/archive/DECISIONS-2026-10.md` 의 "P3" 항목들 | `Runtime/Net/` (asmdef `ProtoHarness.Net`) | Game, `RaceWorld`, `InputLogFile`, NGO |
+| 네트워크 레이스 (P3 C1 2026-10-10~13, M7 1단계 2026-12-24): NGO 서버 권위. 서버(`RaceServer`)가 레이서마다 격리 월드·입력 버퍼(`ServerInputBuffer`)·지연 큐(`DelayedSender`)를 들고, 클라(`RaceClient`)는 `ClientPredictor` 로 자기만 예측·보정(`SimSnapshotCodec`)하고 상대는 `RemoteInterpolator`·`RemoteGhost` 로 그린다. 클라의 틱은 `RaceClock` 이 벽시계로 정해 `RaceClient.Update` 가 돌린다(2026-12-24 "묶음 4-a"). 순위는 `RaceStandings`(결승)·`RaceOrder`(주행 중). 같은 플레이어 빌드가 `-raceServer`/`-raceClient` 로 둘 다 된다(`RaceBootstrap`). 결정 이력은 `docs/archive/DECISIONS-2026-10.md` 의 "P3" 항목들 | `Runtime/Net/` (asmdef `ProtoHarness.Net`) | Game, `RaceWorld`, `InputLogFile`, NGO |
 | 러너 프로필 (M2-b, 2026-10-19): 이름 + 씬의 `RunnerMotor` 값에 곱하는 배율(최고 속도·부스터, 가속, 게이지 충전, 무게 — 무게는 MP2 의 러너끼리 접촉 전까지 효과 없음). ALPHA 가 모두 1 이라 씬 값 그대로. `RunnerMotor.Configure` 가 런 밖에서만 받는다 | `Runtime/ChainRush/RunnerProfile.cs` (SO, `Data/RunnerProfile_Alpha~Omega.asset`) | 없음 (`RaceAssembler` 가 로비의 선택을 `RunnerMotor` 에 넘김) |
 | 신스 음악·14종 효과음·바람·음소거. 봉 걸림·그래플·스윙 루프는 CC0 녹음(`Audio/Chain_*.mp3`)을 읽어 다듬고 나머지는 합성한다 | `Runtime/ChainRush/Audio/ChainRushAudio.cs` | Game, Motor, AudioSource 3개, 녹음 AudioClip 3개 |
 | 달리기·점프·착지·그래플·공격 관절 자세 | `Runtime/ChainRush/Visuals/RunnerAnimation.cs` | Game, Motor, Grapple, Audio, 직렬화 관절 Transform |
