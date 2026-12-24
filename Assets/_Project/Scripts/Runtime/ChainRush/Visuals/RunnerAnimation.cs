@@ -20,14 +20,14 @@ namespace ProtoHarness.ChainRush.Visuals
         private const float RunCycleSeconds = 16f / 24f;
         private const float BoostCycleSeconds = 12f / 24f;
         // The one-shot clips' lengths: how long the runner stays in them (Runner_Land 5 frames, Runner_Bump 7).
-        private const float LandSeconds = 5f / 24f;
-        private const float BumpSeconds = 7f / 24f;
+        public const float LandSeconds = 5f / 24f;
+        public const float BumpSeconds = 7f / 24f;
         // Gait phase runs this many radians per metre; a footstep is every pi (the old walk cycle, kept for the sounds).
         private const float RadiansPerMetre = 1.65f;
         // Forward speed under which a grounded runner stands rather than runs.
         private const float MinRunSpeed = 0.1f;
-        private static readonly int StateParameter = Animator.StringToHash("State");
-        private static readonly int SpeedParameter = Animator.StringToHash("Speed");
+        public static readonly int StateParameter = Animator.StringToHash("State");
+        public static readonly int SpeedParameter = Animator.StringToHash("Speed");
 
         [SerializeField] private ChainRushGame game;
         [SerializeField] private RunnerMotor player;
@@ -144,21 +144,32 @@ namespace ProtoHarness.ChainRush.Visuals
             if (bumpPending) { bumpUntil = clock + BumpSeconds; bumpPending = false; }
             bool booster = game.Racer.SlingTicks > 0 || game.Racer.GrappleEmpowered;
             bool boosting = booster || FeedbackLook.PadShare(game.Racer.BoostZoneCarrySpeed, player.RunSpeed, player.BoostZoneSpeed) > 0f;
-            // The first that applies. A swing stays PoleSwing under a booster (the art contract), and the pose of a hit
-            // is held for its clip whatever else is going on.
-            Pose next;
-            if (player.IsRespawning) next = Pose.Idle;
-            else if (clock < bumpUntil) next = Pose.Bump;
-            else if (player.IsSwinging) next = Pose.PoleSwing;
-            else if (grapple.IsAttached) next = Pose.GrappleHang;
-            else if (!ground) next = Pose.Air;
-            else if (clock < landUntil) next = Pose.Land;
-            else if (boosting) next = Pose.Boost;
-            else if (speed > MinRunSpeed) next = Pose.Run;
-            else next = Pose.Idle;
-            // A step lasts as long as the ground takes to pass under it, so the feet keep up with the road.
-            float cycle = next == Pose.Boost ? BoostCycleSeconds : RunCycleSeconds;
-            Set(next, next == Pose.Run || next == Pose.Boost ? speed * RadiansPerMetre / (2f * Mathf.PI) * cycle : 1f);
+            Pose next = SelectPose(player.IsRespawning, clock < bumpUntil, player.IsSwinging, grapple.IsAttached, ground, clock < landUntil, boosting, speed);
+            Set(next, PlaybackSpeed(next, speed));
+        }
+
+        // The first that applies. A swing stays PoleSwing under a booster (the art contract), and the pose of a hit
+        // is held for its clip whatever else is going on. Shared by the local runner and RemoteGhost.
+        public static Pose SelectPose(bool respawning, bool bumping, bool swinging, bool grappling, bool grounded, bool landing, bool boosting, float forwardSpeed)
+        {
+            if (respawning) return Pose.Idle;
+            if (bumping) return Pose.Bump;
+            if (swinging) return Pose.PoleSwing;
+            if (grappling) return Pose.GrappleHang;
+            if (!grounded) return Pose.Air;
+            if (landing) return Pose.Land;
+            if (boosting) return Pose.Boost;
+            if (forwardSpeed > MinRunSpeed) return Pose.Run;
+            return Pose.Idle;
+        }
+
+        // A step lasts as long as the ground takes to pass under it, so the feet keep up with the road.
+        public static float PlaybackSpeed(Pose pose, float forwardSpeed)
+        {
+            if (pose != Pose.Run && pose != Pose.Boost) return 1f;
+            float speed = Mathf.Max(0f, forwardSpeed);
+            float cycle = pose == Pose.Boost ? BoostCycleSeconds : RunCycleSeconds;
+            return speed * RadiansPerMetre / (2f * Mathf.PI) * cycle;
         }
 
         private void Set(Pose pose, float playbackSpeed)

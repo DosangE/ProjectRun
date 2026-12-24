@@ -3542,7 +3542,7 @@ namespace ProtoHarness.Tests.PlayMode
             yield return CloseAll();
         }
 
-        // The ghost shows one other racer, so a race for one cannot be set up for a client that is to draw it.
+        // Without RunnerTilt the client has no model to copy for remote ghosts, so setup fails and it leaves with load-failed.
         [UnityTest, Timeout(120000)]
         public IEnumerator Connected_WhenTheRaceCannotBeSetUp_TheClientLeavesWithLoadFailed()
         {
@@ -3679,6 +3679,79 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Until(() => taken.Count > expected.Count, 5f);
             Assert.That(taken.Count, Is.EqualTo(expected.Count + 1));
             Assert.That(taken[taken.Count - 1], Is.EqualTo((1, 21, 121f)));
+            yield return CloseAll();
+        }
+
+        // Before the first remote messages arrive, each ghost stands Idle on its own grid slot; once messages arrive, each
+        // moves to follow its racer with its own pose.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_ThreeOthersGhosts_StandOnTheirGridSlotsBeforeMessages_AndFollowOnceTheyArrive()
+        {
+            RaceServer server = null;
+            RaceClient client = null;
+            yield return Connect(7870, 5000, new InputReplay(new InputLog()), AsOneOfFour(15), (s, c) => (server, client) = (s, c), showRemote: true);
+            yield return Until(() => client.GoReceived, 10f);
+            Assert.That((client.GoReceived, client.RunningMask), Is.EqualTo((true, 15)), "Premise: it races as one of four.");
+            Assert.That(client.GhostOf(0), Is.Null, "Its own place has no ghost.");
+
+            int[] slots = StartGrid.Assign(4, 1);
+            var gridPositions = new Vector3[4];
+            gridPositions[0] = game.Circuit.StartPose(4, slots[0]).position;
+            for (int racer = 1; racer < 4; racer++)
+            {
+                RemoteGhost ghost = client.GhostOf(racer);
+                Assert.That(ghost, Is.Not.Null, $"racer {racer} must have a ghost.");
+                Assert.That((ghost.Visible, ghost.HasPosition, ghost.CurrentPose),
+                    Is.EqualTo((true, false, ProtoHarness.ChainRush.Visuals.RunnerAnimation.Pose.Idle)), $"racer {racer} stands Idle before messages.");
+                Pose expected = game.Circuit.StartPose(4, slots[racer]);
+                gridPositions[racer] = expected.position;
+                Assert.That((ghost.Position.x, ghost.Position.z), Is.EqualTo((expected.position.x, expected.position.z)), $"racer {racer} grid position.");
+                // The grid of this circuit is level: it stands on the road as this runner does, not where a runner is dropped from.
+                Assert.That(game.Player.transform.position.y, Is.LessThan(expected.position.y - 0.05f), "Premise: a runner settles below its slot.");
+                Assert.That(ghost.Position.y, Is.EqualTo(game.Player.transform.position.y).Within(1e-3f), $"racer {racer} stands on the road.");
+                Assert.That(Quaternion.Angle(ghost.Model.rotation, expected.rotation), Is.LessThan(0.01f), $"racer {racer} grid heading.");
+            }
+            for (int a = 0; a < 4; a++)
+                for (int b = a + 1; b < 4; b++)
+                    Assert.That(Vector3.Distance(gridPositions[a], gridPositions[b]), Is.GreaterThan(1f), $"slots for racers {a} and {b} must differ.");
+
+            object slot = SlotOf(server, 0);
+            var toOwner = (DelayedSender)slot.GetType().GetField("ToOwner").GetValue(slot);
+            var targets = new Vector3[]
+            {
+                default,
+                new Vector3(110f, 2f, 10f),
+                new Vector3(220f, 4f, 20f),
+                new Vector3(330f, 3f, 30f),
+            };
+            var states = new RemoteState[]
+            {
+                default,
+                new RemoteState(targets[1], 45f, 20f, 0f, 0f, RemoteState.Flags.Grounded, 0),
+                new RemoteState(targets[2], 135f, 15f, 0f, 3f, RemoteState.Flags.None, 0),
+                new RemoteState(targets[3], 225f, 18f, 0f, 0f, RemoteState.Flags.Grounded | RemoteState.Flags.Swinging | RemoteState.Flags.InsideRight, 0),
+            };
+            for (int racer = 1; racer < 4; racer++)
+                for (int tick = 1; tick <= 6; tick++)
+                    SendNow(toOwner, "race.remote", RaceWire.EncodeRemote(1, racer, tick, states[racer]));
+
+            yield return Until(() => client.GhostOf(1).HasPosition && client.GhostOf(2).HasPosition && client.GhostOf(3).HasPosition, 5f);
+            var expectedPoses = new ProtoHarness.ChainRush.Visuals.RunnerAnimation.Pose[]
+            {
+                default,
+                ProtoHarness.ChainRush.Visuals.RunnerAnimation.Pose.Run,
+                ProtoHarness.ChainRush.Visuals.RunnerAnimation.Pose.Air,
+                ProtoHarness.ChainRush.Visuals.RunnerAnimation.Pose.PoleSwing,
+            };
+            for (int racer = 1; racer < 4; racer++)
+            {
+                RemoteGhost ghost = client.GhostOf(racer);
+                Assert.That(ghost.HasPosition, Is.True, $"racer {racer} received its position.");
+                Assert.That(Vector3.Distance(ghost.Position, targets[racer]), Is.LessThan(1e-3f), $"racer {racer} followed its first position.");
+                Assert.That(ghost.CurrentPose, Is.EqualTo(expectedPoses[racer]), $"racer {racer} pose.");
+            }
+            client.Disconnect();
+            yield return null;
             yield return CloseAll();
         }
 
@@ -4089,7 +4162,7 @@ namespace ProtoHarness.Tests.PlayMode
         // if given, is asked about everything the server sends that client: what to send instead, or null for nothing.
         // input, longest: the server's time limits (inputTimeoutSeconds, maxRaceSeconds); clientLoss: the client's lossRate.
         private IEnumerator Connect(ushort port, int ticks, IInputSource live, Func<string, byte[], byte[]> filter, Action<RaceServer, RaceClient> made,
-            double input = 10d, double longest = 900d, double clientLoss = 0d)
+            double input = 10d, double longest = 900d, double clientLoss = 0d, bool showRemote = false)
         {
             yield return Load();
             Scene clientScene = SceneManager.GetActiveScene();
@@ -4116,7 +4189,7 @@ namespace ProtoHarness.Tests.PlayMode
                     real.Pump(0d);
                 }, 0d, 0d, 0d, 1));
             }
-            RaceClient client = MakeClient(port, ticks, live, lossRate: clientLoss);
+            RaceClient client = MakeClient(port, ticks, live, lossRate: clientLoss, showRemote: showRemote);
             made(server, client);
             yield return Until(() => client.Connected, 10f);
             Assert.That(client.Connected, Is.True, "Premise: the client is connected.");
