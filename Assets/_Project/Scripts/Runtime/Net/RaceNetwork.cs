@@ -6,17 +6,18 @@ using UnityEngine;
 
 namespace ProtoHarness.Net
 {
-    // Builds the one NetworkManager a process uses, from code: no prefabs, no scene objects, no scene changes. The eight
-    // message names are the whole protocol: once every racer has a client, the server tells them all to go; the client
-    // counts down, starts and sends inputs; the server sends each racer its own states, then, once that racer's run is
+    // Builds the one NetworkManager a process uses, from code: no prefabs, no scene objects, no scene changes. The nine
+    // message names are the whole protocol: a client asks the server for its clock all along, and is answered; once every
+    // racer has a client, the server tells them all to go, and when; the client counts down, starts and sends inputs; the server sends each racer its own states, then, once that racer's run is
     // over, how it ended and in what state; it sends every racer the other racers' positions; and, each time they change, it
-    // sends every racer the standings and the order of the racers still running. Inputs, states and positions go
+    // sends every racer the standings and the order of the racers still running. Inputs, states, positions and the clock go
     // unreliably (a newer one makes a lost one good), the rest reliably and in order. For tests a server can be told to send
     // each racer its state for one tick reliably as well (the checkpoint). A message is its RaceWire bytes and nothing else:
     // Netcode already hands each one over with its own length, so no length is written in front, and none is believed.
     internal static class RaceNetwork
     {
         public const string InputMessage = "race.input";
+        public const string TimeMessage = "race.time";
         public const string StateMessage = "race.state";
         public const string EndMessage = "race.end";
         public const string RemoteMessage = "race.remote";
@@ -41,7 +42,8 @@ namespace ProtoHarness.Net
                 EnableSceneManagement = false,
                 ConnectionApproval = false,
             };
-            // Application.runInBackground is a project-wide setting; the race leaves it as it found it.
+            // Application.runInBackground is a project-wide setting. RaceClient and RaceServer turn it on for the race and put
+            // it back as they found it; Netcode would only turn it on.
             manager.RunInBackground = false;
             host.SetActive(true);
             return manager;

@@ -28,6 +28,8 @@ namespace ProtoHarness.ChainRush
         private IInputSource inputSource;
         private AudioClip[] cues;
         private float countdownLeft;
+        // The countdown showing is ShowCountdown's: its caller moves it and starts the run.
+        private bool countdownShown;
         private enum TickStage { Input, Movement, Judgment }
         private TickStage tickStage;
         private TickInput pendingInput;
@@ -44,7 +46,8 @@ namespace ProtoHarness.ChainRush
         // so the keyboard cannot restart a run the server is simulating.
         public bool ManualStart { get; set; } = true;
         // Whether FixedUpdate advances the simulation. A race of several worlds (Race/RaceField) turns this off in every
-        // one of them and steps them itself, all on the same tick; a tick is the same tick either way.
+        // one of them and steps them itself, all on the same tick, and the client of a network race (Net/RaceClient) steps its
+        // game by a clock of its own; a tick is the same tick either way.
         public bool SelfStepping { get; set; } = true;
         public bool HasFailed => phase == Phase.Failed;
         public bool HasFinished => phase == Phase.Complete;
@@ -154,7 +157,7 @@ namespace ProtoHarness.ChainRush
                 if (ManualStart && keyboard.enterKey.wasPressedThisFrame && !IsRunning && !IsPaused && !IsCountingDown) StartCountdown();
                 if (keyboard.escapeKey.wasPressedThisFrame) TogglePause();
             }
-            if (IsCountingDown)
+            if (IsCountingDown && !countdownShown)
             {
                 countdownLeft -= Time.deltaTime;
                 if (countdownLeft > 0f) return;
@@ -326,13 +329,32 @@ namespace ProtoHarness.ChainRush
             phase = Phase.Countdown;
         }
 
-        // Raised right after a countdown has started the run, before its first tick.
+        // Puts the runner on the start line and shows a countdown with this many seconds left, for a caller that starts the run
+        // by a clock of its own (a network race starts on the server's): the count does not move by itself, starts nothing and
+        // raises no CountdownFinished. The first call resets the run; the next ones only change what is left. StartRun,
+        // StartCountdown or ReturnToStart ends it.
+        public void ShowCountdown(float secondsLeft)
+        {
+            // NaN fails the comparison.
+            if (!(secondsLeft > 0f) || float.IsInfinity(secondsLeft))
+                throw new System.ArgumentOutOfRangeException(nameof(secondsLeft), secondsLeft, "ChainRushGame: a countdown shows a finite number of seconds, more than zero.");
+            if (!countdownShown || !IsCountingDown)
+            {
+                ResetRun();
+                countdownShown = true;
+                phase = Phase.Countdown;
+            }
+            countdownLeft = secondsLeft;
+        }
+
+        // Raised right after a countdown (StartCountdown) has started the run, before its first tick.
         public event System.Action CountdownFinished;
 
         private void ResetRun()
         {
             tickStage = TickStage.Input;
             phase = Phase.Ready;
+            countdownShown = false;
             if (circuit != null) circuit.ResetRace();
             if (enhancedPresentation) { presentationAudio.ResetAudio(); presentationAnimation.ResetPose(); }
             player.ResetAtSpawn();

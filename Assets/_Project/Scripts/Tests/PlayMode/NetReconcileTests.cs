@@ -402,6 +402,44 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(taken, Is.GreaterThan(500).And.LessThan(cases / 2), "The cases must cover both answers.");
         }
 
+        // The slack goes in front of the snapshot, which comes back as it was; one message carries both within MaxStateBytes.
+        [Test]
+        public void Wire_StatesRoundTripWithTheirSlack_AndCorruptOnesThrow()
+        {
+            byte[] state = SimSnapshotCodec.Encode(new SimSnapshot(812, new RacerState().Capture(), new Vector3(1.5f, -2.25f, 300.125f),
+                new CircuitRace.Snapshot { Laps = new LapCounter.Snapshot { Completed = 1, LapEndTicks = new[] { 812 }, CheckpointTicks = new[] { 200, 500 } }, LastS = 12.5d }));
+            foreach ((int slack, int carried) in new[] { (0, 0), (3, 3), (255, 255), (256, 255), (int.MaxValue, 255) })
+            {
+                byte[] bytes = RaceWire.EncodeState(slack, state);
+                Assert.That(bytes.Length, Is.EqualTo(state.Length + 1));
+                byte[] back = RaceWire.DecodeState(bytes, out int backSlack);
+                Assert.That(backSlack, Is.EqualTo(carried), $"slack {slack}");
+                Assert.That(back, Is.EqualTo(state));
+            }
+
+            byte[] good = RaceWire.EncodeState(3, state);
+            var shortBytes = new byte[good.Length - 1];
+            Array.Copy(good, shortBytes, shortBytes.Length);
+            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeState(shortBytes, out _), "a short state");
+            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeState(new byte[] { 3 }, out _), "a slack alone");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeState(Array.Empty<byte>(), out _), "an empty state");
+            var longBytes = new byte[good.Length + 1];
+            Array.Copy(good, longBytes, good.Length);
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeState(longBytes, out _), "a long state");
+            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeState(null, out _));
+            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeState(3, null));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeState(-1, state));
+
+            // A snapshot is 181 + 4 x laps x (1 + checkpoints) bytes. The biggest that fits has 254 of the numbers: 1197 bytes and
+            // the slack. With one more the message is over the limit.
+            byte[] Sized(int numbers) => SimSnapshotCodec.Encode(new SimSnapshot(1, new RacerState().Capture(), default,
+                new CircuitRace.Snapshot { Laps = new LapCounter.Snapshot { LapEndTicks = new int[1], CheckpointTicks = new int[numbers - 1] } }));
+            byte[] biggest = RaceWire.EncodeState(255, Sized(254));
+            Assert.That(biggest.Length, Is.EqualTo(1198).And.LessThanOrEqualTo(RaceWire.MaxStateBytes));
+            Assert.That(RaceWire.DecodeState(biggest, out _), Is.EqualTo(Sized(254)));
+            Assert.That(RaceWire.EncodeState(255, Sized(255)).Length, Is.GreaterThan(RaceWire.MaxStateBytes));
+        }
+
         [Test]
         public void Wire_EndsRoundTripAndCorruptOnesThrow()
         {
@@ -673,7 +711,6 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(buffer.Receive(window, NumberedInput(1)), Is.True);
             Assert.That(buffer.Receive(window + 1, NumberedInput(2)), Is.False);
             Assert.That((buffer.Received, buffer.Buffered), Is.EqualTo((1, 1)), "A dropped input is not received.");
-            Assert.That(buffer.HasBuffered(window + 1), Is.False, "nor does it let the run start.");
 
             // A message with the last ticks an int holds is well made, and every one of its inputs is dropped here.
             var received = new TickInput[RaceWire.MaxInputs];
@@ -696,14 +733,14 @@ namespace ProtoHarness.Tests.PlayMode
             game.StartRun();
         }
 
-        // The server waits for every client before it starts, so an honest one can be as far ahead as its predictor lets it go
-        // (ClientPredictor.Window without a server state), and it stays that far ahead for the whole run.
+        // An honest client can be as far ahead as it lets itself go (ClientPredictor.MaxLead past the newest server state, or past 0
+        // before the first), before the start and for the whole run.
         [UnityTest, Timeout(120000)]
         public IEnumerator ServerBuffer_AClientAsFarAheadAsItsPredictorAllows_HasEveryInputTaken()
         {
             yield return Load();
             ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
-            const int lead = ClientPredictor.Window - 1;
+            const int lead = ClientPredictor.MaxLead;
             for (int t = 1; t <= lead; t++) Assert.That(buffer.Receive(t, NumberedInput(t)), Is.True, $"tick {t}, before the start");
             game.StartRun();
             for (int t = 1; t <= 2 * lead; t++)
@@ -768,23 +805,65 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That((buffer.Received, buffer.Missed, buffer.Late, buffer.Buffered), Is.EqualTo((received, missed, 0, 0)));
         }
 
-        // The channel is unreliable, so the first ticks can be lost for good: the start waits for a tick far enough, not for them.
+        // The race starts by the clock, whatever has arrived, and the channel is unreliable, so the first ticks can be lost for
+        // good, as many as one message carries: the run goes through them on nothing held and takes up the controls after them.
         [UnityTest, Timeout(120000)]
-        public IEnumerator ServerBuffer_HasBuffered_GoesByTheNewestTickEvenWithoutTheFirst()
+        public IEnumerator ServerBuffer_WithTheFirstEightTicksLost_RunsThemOnNothingAndGoesOn()
+        {
+            yield return Load();
+            const int ticks = 200, lost = RaceWire.MaxInputs;
+            InputLog log = RecordBot(ticks);
+            var withoutTheFirst = new InputLog();
+            for (int t = 1; t <= ticks; t++) withoutTheFirst.Add(t <= lost ? default : log[t - 1]);
+            byte[][] expected = RunTruth(withoutTheFirst, ticks);
+            byte[][] server = RunServer(log, ticks, t => t <= lost, out ServerInputBuffer ran);
+            Assert.That((ran.Missed, ran.Received, ran.Late), Is.EqualTo((lost, ticks - lost, 0)));
+            Assert.That(FirstDifference(expected, server), Is.EqualTo(-1), "The run must be the one without those controls.");
+
+            // What came before the start stays when the run starts.
+            ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
+            for (int t = lost + 1; t <= lost + 3; t++) buffer.Receive(t, NumberedInput(t));
+            game.StartRun();
+            Assert.That((buffer.Buffered, buffer.Slack), Is.EqualTo((3, 0)));
+            for (int t = 1; t <= lost; t++) Assert.That(SameInput(ConsumeAt(buffer, start, t), default), Is.True, $"tick {t}: nothing was held before the first input.");
+            Assert.That(buffer.Slack, Is.EqualTo(3));
+            for (int t = lost + 1; t <= lost + 3; t++) Assert.That(SameInput(ConsumeAt(buffer, start, t), NumberedInput(t)), Is.True, $"tick {t}");
+            Assert.That((buffer.Received, buffer.Missed, buffer.Slack), Is.EqualTo((3, lost, 0)));
+        }
+
+        // The slack is what the run could go on with if nothing more came: it ends at the first gap.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ServerBuffer_Slack_CountsFromTheNextTickToTheFirstGap()
         {
             yield return Load();
             ServerInputBuffer buffer = StartBuffer(out SimSnapshot start);
-            Assert.That(buffer.HasBuffered(1), Is.False);
-            buffer.Receive(3, NumberedInput(3));
-            Assert.That(buffer.HasBuffered(3), Is.True);
-            Assert.That(buffer.HasBuffered(4), Is.False);
-            // The server asks before it starts the run, which clears the buffer: what has arrived stays.
+            const int window = ServerInputBuffer.Window;
+            Assert.That(buffer.Slack, Is.Zero);
+            foreach (int tick in new[] { 1, 2, 3, 5, 6 }) buffer.Receive(tick, NumberedInput(tick));
+            Assert.That((buffer.Slack, buffer.Buffered), Is.EqualTo((3, 5)), "Tick 4 is missing.");
+            ConsumeAt(buffer, start, 1);
+            Assert.That(buffer.Slack, Is.EqualTo(2));
+            buffer.Receive(4, NumberedInput(4));
+            Assert.That(buffer.Slack, Is.EqualTo(5), "The gap is closed.");
+            for (int t = 2; t <= 6; t++) ConsumeAt(buffer, start, t);
+            Assert.That(buffer.Slack, Is.Zero);
+            ConsumeAt(buffer, start, 7);
+            buffer.Receive(7, NumberedInput(7));
+            Assert.That((buffer.Slack, buffer.Late), Is.EqualTo((0, 1)), "An input that came too late is no slack.");
+
+            for (int t = 8; t <= 7 + window; t++) Assert.That(buffer.Receive(t, NumberedInput(t)), Is.True, $"tick {t}");
+            Assert.That(buffer.Receive(8 + window, NumberedInput(1)), Is.False);
+            Assert.That(buffer.Slack, Is.EqualTo(window), "No more than the window holds.");
+            ConsumeAt(buffer, start, 8);
+            Assert.That(buffer.Slack, Is.EqualTo(window - 1));
+
+            // The last ticks an int can hold must not wrap around.
+            ConsumeAt(buffer, start, int.MaxValue - 1);
+            Assert.That(buffer.Slack, Is.Zero);
+            buffer.Receive(int.MaxValue, default);
+            Assert.That(buffer.Slack, Is.EqualTo(1));
+            // Off that tick again: the game runs on for a frame after the test.
             game.StartRun();
-            Assert.That((buffer.Buffered, buffer.HasBuffered(3)), Is.EqualTo((1, true)));
-            Assert.That(SameInput(ConsumeAt(buffer, start, 1), default), Is.True, "Nothing was held before the first tick.");
-            ConsumeAt(buffer, start, 2);
-            Assert.That(SameInput(ConsumeAt(buffer, start, 3), NumberedInput(3)), Is.True);
-            Assert.That((buffer.Received, buffer.Missed), Is.EqualTo((1, 2)));
         }
 
         // ---- what the server puts up with from a client -------------------------------------------------
@@ -841,11 +920,13 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // A server that stood still takes everything that came meanwhile in one frame, at one clock value. The most an honest
-        // client can have under way is what its predictor lets it run without a server state, and the resends of the last message.
+        // client can have under way: the ticks it owes after a standstill of its own, those of a resynchronization, the resends
+        // of the last message, and 4 time requests a second for the 10 s after which it gives the server up. 143 in all.
         [Test]
         public void ClientGuard_AllAnHonestClientCanHaveUnderWay_IsTakenInOneFrame()
         {
-            const int most = ClientPredictor.Window - 1 + RaceWire.MaxInputs - 1;
+            const int most = RaceClock.MaxOwedTicks + ClientPredictor.MaxLead + RaceWire.MaxInputs - 1 + 4 * 10;
+            Assert.That(most, Is.EqualTo(143));
             var guard = new ClientGuard();
             Assert.That(TakenOf(guard, most, 40d), Is.EqualTo(most));
             for (int i = 1; i <= 500; i++) Assert.That(guard.TryTake(40d + i * 0.02d), Is.True, $"message {i} after the pile");
@@ -1065,6 +1146,65 @@ namespace ProtoHarness.Tests.PlayMode
                 expected.AddRange(TickRange(41, limit));
                 Assert.That(sent, Is.EqualTo(expected), $"limit {limit}");
             }
+        }
+
+        // A caller that knows how long messages take says how far ahead a resynchronization goes; that comes before the lead of the
+        // first state, with the same limits. Until it does, the rule above holds.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Client_AResynchronizationsLead_IsTheCallersOnceItSaysOne()
+        {
+            yield return Load();
+            const int ticks = 160;
+            InputLog log = RecordBot(ticks);
+            byte[][] truth = RunTruth(log, ticks);
+
+            ClientPredictor predictor = StartClient(log);
+            for (int i = 0; i < 10; i++) game.StepTick(predictor);
+            predictor.OnServerState(truth[7]);
+            predictor.SetResyncLead(12);
+            predictor.OnServerState(truth[40]);
+            Assert.That((game.Tick, predictor.Resyncs), Is.EqualTo((52, 1)), "The caller's lead, not the first state's 3.");
+            predictor.SetResyncLead(5);
+            predictor.OnServerState(truth[60]);
+            Assert.That(game.Tick, Is.EqualTo(65), "It may say another one at any time.");
+            predictor.SetResyncLead(ClientPredictor.MaxLead + 100);
+            predictor.OnServerState(truth[80]);
+            Assert.That((game.Tick, predictor.Resyncs, predictor.Faulted), Is.EqualTo((80 + ClientPredictor.MaxLead, 3, false)));
+            Assert.Throws<ArgumentOutOfRangeException>(() => predictor.SetResyncLead(0));
+
+            // Said before the run starts, which clears the predictor; and never past the caller's last tick.
+            activePredictor.Detach();
+            predictor = new ClientPredictor(game, new InputReplay(log), 45);
+            activePredictor = predictor;
+            predictor.SetResyncLead(12);
+            game.SetInputSource(predictor);
+            game.StartRun();
+            predictor.AfterTick();
+            predictor.OnServerState(truth[20]);
+            Assert.That(game.Tick, Is.EqualTo(32), "The server was ahead from the first state on: the caller's lead, not DefaultLead.");
+            predictor.OnServerState(truth[40]);
+            Assert.That(game.Tick, Is.EqualTo(45));
+        }
+
+        // The newest tick the server is known to have run: also that of a state held until the ticks owed have been run.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Client_TheNewestServerTick_IsTheOneTakenOrHeld()
+        {
+            yield return Load();
+            const int ticks = 80;
+            InputLog log = RecordBot(ticks);
+            byte[][] truth = RunTruth(log, ticks);
+            ClientPredictor predictor = PredictorAt10(log);
+            Assert.That(predictor.NewestServerTick, Is.EqualTo(-1));
+            predictor.ReceiveServerState(truth[4]);
+            Assert.That((predictor.NewestServerTick, predictor.LastComparedTick), Is.EqualTo((4, 4)));
+            predictor.ReceiveServerState(truth[30]);
+            predictor.ReceiveServerState(truth[25]);
+            Assert.That((predictor.NewestServerTick, predictor.LastComparedTick, predictor.HasHeldState), Is.EqualTo((30, 4, true)));
+            // The ticks that were owed are run first; then the state is behind the client, and nothing is resynchronized.
+            for (int i = 0; i < 25; i++) game.StepTick(predictor);
+            Assert.That(predictor.ApplyHeldState(), Is.False);
+            Assert.That((predictor.NewestServerTick, predictor.LastComparedTick, predictor.Resyncs, predictor.Corrections, game.Tick), Is.EqualTo((30, 30, 0, 0, 35)));
         }
 
         // The server missed one input. Its states are lost, overtake each other and come twice, with a fixed seed: the client is

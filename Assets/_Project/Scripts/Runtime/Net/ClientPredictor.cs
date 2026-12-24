@@ -18,7 +18,7 @@ namespace ProtoHarness.Net
     // the controls typed since are not lost. States come over an unreliable channel: one that is not newer than the
     // newest taken is ignored, and a lost one costs nothing. A state for a tick the client has not reached means the client
     // lost time the server did not: the game goes to that state and runs on live controls until it is as far ahead of the
-    // server as it was at the first state (a resynchronization). When the server's run ends (OnServerEnd), the client takes
+    // server as the caller says (SetResyncLead), or as it was at the first state (a resynchronization). When the server's run ends (OnServerEnd), the client takes
     // the state it ended in, whatever states came before it, and predicts nothing after it. When the client's own run ends
     // first and the server's state for that tick or a later one arrives, the server's run was still going there: the game goes
     // back to that state, runs the remembered controls again, and then runs on live controls until it is as far ahead of the
@@ -29,8 +29,10 @@ namespace ProtoHarness.Net
     {
         // How many ticks the client may run ahead of the newest server state it has taken.
         public const int Window = 512;
-        // A resynchronization goes no further ahead of the server than this, however far ahead the client was at the first state.
-        public const int MaxLead = 128;
+        // How far ahead of the newest server state the client may be: a resynchronization goes no further, however far ahead the
+        // client was at the first state or the caller wants it, and the caller runs no live tick past it (RaceClient).
+        // The server's window for inputs (ServerInputBuffer.Window) is wider.
+        public const int MaxLead = 32;
         // How far ahead it goes when the server was ahead from the first state on, so there is no lead to go back to.
         public const int DefaultLead = 10;
 
@@ -59,8 +61,11 @@ namespace ProtoHarness.Net
         private int lastInputTick;
         // The tick of the newest server state taken; -1 before the first, so that the one for tick 0 is newer.
         private int ackedTick;
-        // How far ahead of the server a resynchronization goes: set by the first state taken, never again (-1 until then).
+        // How far ahead of the server a resynchronization goes when the caller has not said: set by the first state taken,
+        // never again (-1 until then).
         private int leadTarget;
+        // What the caller said (SetResyncLead), or -1. Clear leaves it: it is about the connection, not the run.
+        private int resyncLead = -1;
         // The client's own run has finished, so its finish has been heard (ChainRushGame.CompleteRun), even if it was undone.
         private bool finishHeard;
         // True once the predictor has given the controls of a live tick: from then on a Clear is a restart, not a start. Not
@@ -102,6 +107,8 @@ namespace ProtoHarness.Net
         public int FirstMismatchTick { get; private set; }
         // The tick of the newest server state taken, -1 before the first.
         public int LastComparedTick => ackedTick;
+        // The tick of the newest server state that is here, taken or held (ReceiveServerState), -1 before the first.
+        public int NewestServerTick => heldState == null ? ackedTick : Math.Max(ackedTick, SimSnapshotCodec.TickOf(heldState));
         public int LastInputTick => lastInputTick;
         // True once the server's end has been taken: the client's run ended on EndTick for EndReason, as the server's did,
         // and nothing is predicted after it. EndTick is -1 and EndReason meaningless until then.
@@ -129,6 +136,14 @@ namespace ProtoHarness.Net
         public int Resyncs { get; private set; }
         public int ResyncSkippedTicks { get; private set; }
         public double ResyncMilliseconds { get; private set; }
+
+        // How far ahead of the server the next resynchronizations go (MaxLead at most), from a caller that knows how long
+        // messages take (RaceClock). Until it is called they go as far as the client was ahead at the first state.
+        public void SetResyncLead(int ticks)
+        {
+            if (ticks < 1) throw new ArgumentOutOfRangeException(nameof(ticks), ticks, "ClientPredictor: a lead is 1 tick or more.");
+            resyncLead = Math.Min(ticks, MaxLead);
+        }
 
         public void Poll() => live.Poll();
 
@@ -239,9 +254,9 @@ namespace ProtoHarness.Net
         // A state not newer than the newest taken, or one that comes after the server's end, is ignored (StatesIgnored): the
         // channel loses, repeats and reorders them.
         // A state for a tick the client's run, still going, has not reached is no fault: the client stood still, or lost time
-        // for good. The game goes to that state and runs live controls (sent, InputConsumed) until it is as far past it as it
-        // was past the first state taken (MaxLead at most; DefaultLead when the server was ahead from the start), but never
-        // past the catch-up limit. The ticks in between never had controls and are not sent.
+        // for good. The game goes to that state and runs live controls (sent, InputConsumed) until it is as far past it as
+        // SetResyncLead said, or, when that was never called, as it was past the first state taken (MaxLead at most;
+        // DefaultLead when the server was ahead from the start), but never past the catch-up limit. The ticks in between never had controls and are not sent.
         // If the client's run has ended on tick E and the state is for E or later (even past the client's tick), the
         // server's run was still going on that tick: had it ended there too it would have sent its end instead of a state.
         // That is always a correction: the game goes back to the state, the remembered controls are run again up to the
@@ -413,7 +428,7 @@ namespace ProtoHarness.Net
             Store(serverTick, encoded, HistoryCheck.NoRecord);
             Resyncs++;
             ResyncSkippedTicks += skipped;
-            RunLive(serverTick + leadTarget);
+            RunLive(serverTick + (resyncLead >= 0 ? resyncLead : leadTarget));
             ResyncMilliseconds += (Stopwatch.GetTimestamp() - start) * 1000d / Stopwatch.Frequency;
             return true;
         }

@@ -7,17 +7,21 @@ using UnityEngine;
 
 namespace ProtoHarness.Net
 {
-    // What goes over the wire. Input (client to server): the controls of the client's newest ticks. State (server to
-    // the racer it belongs to): an encoded SimSnapshot (SimSnapshotCodec), which carries its own tick. A checkpoint (tests
-    // only) is one of those states sent once more, reliably. End (server to the racer it belongs to): why the run ended and
+    // What goes over the wire. Input (client to server): the controls of the client's newest ticks. Time (client to server
+    // and back): what the client's clock said, and in the answer what the server's says (RaceClock). State (server to
+    // the racer it belongs to): how many inputs the server had waiting for that racer (ServerInputBuffer.Slack), and an
+    // encoded SimSnapshot (SimSnapshotCodec), which carries its own tick. A checkpoint (tests
+    // only) is one of those snapshots sent once more, reliably and by itself. End (server to the racer it belongs to): why the run ended and
     // the state its last tick left, an encoded SimSnapshot too, so that a client needs nothing else to end where the server
     // did. Remote (server to the other racer): where a racer was after a tick, for drawing it. Standings (server to every
     // racer, each time they change): every racer's line in the race (RaceStandings) and which of them the message is for.
     // Order (server to every racer, each time it changes): each running racer's place among those running (RaceOrder).
-    // Go (server to every racer, once, when every racer has a client): the number of racers; the client counts down and starts.
+    // Go (server to every racer, once, when every racer has a client): the number of racers, the input slack the clients are
+    // to keep, and when the race starts by the server's clock; the client counts down to that and starts.
     // Decoding is strict: a short or long message, an end reason or status this build does not know, or a standings line
-    // RaceStandings or an order RaceOrder cannot make, throws. Inputs are the one thing the server takes from clients, so
-    // they are refused with a reason instead (TryDecodeInputs): no bytes a client sends make it throw. Inputs delegate flags to TickInputCodec (bit 2 reserved,
+    // RaceStandings or an order RaceOrder cannot make, throws. Inputs and time requests are all the server takes from
+    // clients, so they are refused with a reason instead (TryDecodeInputs, TryDecodeTimeRequest): no bytes a client sends
+    // make it throw. Inputs delegate flags to TickInputCodec (bit 2 reserved,
     // incompatible with older builds that set the retired attack bit; multiplayer stays frozen until M7).
     public static class RaceWire
     {
@@ -28,10 +32,17 @@ namespace ProtoHarness.Net
             Finished = 2,
         }
 
-        // The most bytes a state may have. It goes out unreliably, which is one packet: Netcode takes about 1260 bytes there and
+        // The most bytes a state message may have, the slack in front of the snapshot included. It goes out unreliably, which is one packet: Netcode takes about 1260 bytes there and
         // checks that in debug builds only (CustomMessageManager), so RaceServer checks this at the start of every race. A
-        // state is 181 + 4 x laps x (1 + checkpoints) bytes and does not grow during a run.
+        // snapshot is 181 + 4 x laps x (1 + checkpoints) bytes and does not grow during a run.
         public const int MaxStateBytes = 1200;
+        private const int StateHeaderBytes = 1;
+
+        // A time message, either way. The request is as long as the answer, so that nobody gets more out of the server than
+        // it was sent.
+        public const int TimeBytes = 16;
+
+        private const int GoBytes = 10;
 
         // The most ticks one input message carries. The channel is unreliable, so a client sends its newest ticks again with
         // every new one, and a tick is lost only when this many messages in a row are.
@@ -119,6 +130,74 @@ namespace ProtoHarness.Net
             count = said;
             problem = null;
             return true;
+        }
+
+        // Time request: the client's clock (8 bytes), then zeros up to the answer's length.
+        public static byte[] EncodeTimeRequest(double clientTime)
+        {
+            if (!IsFinite(clientTime)) throw new ArgumentOutOfRangeException(nameof(clientTime), clientTime, "RaceWire: a clock reads a finite number of seconds.");
+            var bytes = new byte[TimeBytes];
+            BinaryPrimitives.WriteInt64LittleEndian(bytes, BitConverter.DoubleToInt64Bits(clientTime));
+            return bytes;
+        }
+
+        // The server's side: the first `length` bytes are a request when there are exactly TimeBytes of them. `echo` is what
+        // goes back in the answer, bit for bit; what it means is the client's business, so nothing in it can be wrong. No
+        // bytes make it throw: anything else returns false and says why.
+        public static bool TryDecodeTimeRequest(byte[] bytes, int length, out long echo, out string problem)
+        {
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if (length < 0 || length > bytes.Length) throw new ArgumentOutOfRangeException(nameof(length), length, $"RaceWire: there are {bytes.Length} bytes.");
+            if (length != TimeBytes)
+            {
+                echo = 0L;
+                problem = $"{length} bytes are not a time request of {TimeBytes}";
+                return false;
+            }
+            echo = BinaryPrimitives.ReadInt64LittleEndian(bytes);
+            problem = null;
+            return true;
+        }
+
+        // Time answer: the request's first 8 bytes as they came, then the server's clock (8 bytes).
+        public static byte[] EncodeTimeAnswer(long echo, double serverTime)
+        {
+            if (!IsFinite(serverTime)) throw new ArgumentOutOfRangeException(nameof(serverTime), serverTime, "RaceWire: a clock reads a finite number of seconds.");
+            var bytes = new byte[TimeBytes];
+            BinaryPrimitives.WriteInt64LittleEndian(bytes, echo);
+            BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(8), BitConverter.DoubleToInt64Bits(serverTime));
+            return bytes;
+        }
+
+        public static void DecodeTimeAnswer(byte[] bytes, out double clientTime, out double serverTime)
+        {
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if (bytes.Length != TimeBytes) throw new InvalidDataException($"RaceWire: a time answer is {TimeBytes} bytes, not {bytes.Length}.");
+            clientTime = BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(bytes));
+            serverTime = BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(8)));
+            if (!IsFinite(clientTime) || !IsFinite(serverTime)) throw new InvalidDataException($"RaceWire: a time answer with the clocks {clientTime} and {serverTime}.");
+        }
+
+        // State: the slack (1 byte; 255 stands for that many or more), then the encoded snapshot.
+        public static byte[] EncodeState(int slack, byte[] snapshot)
+        {
+            if (slack < 0) throw new ArgumentOutOfRangeException(nameof(slack), slack, "RaceWire: a slack is a number of inputs.");
+            if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+            var bytes = new byte[StateHeaderBytes + snapshot.Length];
+            bytes[0] = (byte)Math.Min(slack, byte.MaxValue);
+            snapshot.CopyTo(bytes, StateHeaderBytes);
+            return bytes;
+        }
+
+        // Returns the encoded snapshot. It is decoded here too, so that a short or long state throws here and not later.
+        public static byte[] DecodeState(byte[] bytes, out int slack)
+        {
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if (bytes.Length < StateHeaderBytes) throw new InvalidDataException("RaceWire: an empty state.");
+            slack = bytes[0];
+            byte[] snapshot = bytes.AsSpan(StateHeaderBytes).ToArray();
+            SimSnapshotCodec.Decode(snapshot);
+            return snapshot;
         }
 
         // End: the reason (1 byte), then the encoded state the run's last tick left (SimSnapshotCodec), which has the tick.
@@ -253,20 +332,34 @@ namespace ProtoHarness.Net
             return places;
         }
 
-        // Go: the number of racers in the race (1 byte).
-        public static byte[] EncodeGo(int racers)
+        // Go: the number of racers in the race (1 byte), the input slack to keep in ticks (1 byte, 1 to ClientPredictor.MaxLead),
+        // and when the race starts, by the server's clock (8 bytes).
+        public static byte[] EncodeGo(int racers, int slackTarget, double startsAt)
         {
             if (racers < 1 || racers > byte.MaxValue) throw new ArgumentOutOfRangeException(nameof(racers), racers, "RaceWire: 1 to 255 racers.");
-            return new[] { (byte)racers };
+            if (slackTarget < 1 || slackTarget > ClientPredictor.MaxLead) throw new ArgumentOutOfRangeException(nameof(slackTarget), slackTarget, $"RaceWire: an input slack of 1 to {ClientPredictor.MaxLead} ticks.");
+            if (!IsFinite(startsAt)) throw new ArgumentOutOfRangeException(nameof(startsAt), startsAt, "RaceWire: a race starts at a finite time.");
+            var bytes = new byte[GoBytes];
+            bytes[0] = (byte)racers;
+            bytes[1] = (byte)slackTarget;
+            BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(2), BitConverter.DoubleToInt64Bits(startsAt));
+            return bytes;
         }
 
-        public static int DecodeGo(byte[] bytes)
+        // Returns the number of racers.
+        public static int DecodeGo(byte[] bytes, out int slackTarget, out double startsAt)
         {
             if (bytes == null) throw new ArgumentNullException(nameof(bytes));
-            if (bytes.Length != 1) throw new InvalidDataException($"RaceWire: a go is 1 byte, not {bytes.Length}.");
+            if (bytes.Length != GoBytes) throw new InvalidDataException($"RaceWire: a go is {GoBytes} bytes, not {bytes.Length}.");
             if (bytes[0] < 1) throw new InvalidDataException("RaceWire: a go for no racers.");
+            slackTarget = bytes[1];
+            if (slackTarget < 1 || slackTarget > ClientPredictor.MaxLead) throw new InvalidDataException($"RaceWire: a go with an input slack of {slackTarget} ticks, not 1 to {ClientPredictor.MaxLead}.");
+            startsAt = BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(2)));
+            if (!IsFinite(startsAt)) throw new InvalidDataException($"RaceWire: a go for the time {startsAt}.");
             return bytes[0];
         }
+
+        private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
         // What is wrong with an order RaceOrder cannot make, or null: places run 0 to the number of racers, and racers are
         // placed only once they have been compared on a tick.

@@ -8,11 +8,11 @@ namespace ProtoHarness.Net
 {
     // Turns a standalone player into a race server (-raceServer) or a scripted client (-raceClient) from the command line;
     // the editor and every other player ignore this.
-    //   server: -racePort, -raceRacers, -raceBuffer (ticks), -raceDelayMs, -raceJitterMs, -raceSeed, -raceConnectTimeout (s, 0 = wait forever),
-    //           -raceLossPct (whole percent of the states and positions lost, for tests; 0 = none),
+    //   server: -racePort, -raceRacers, -raceBuffer (the input slack the clients are to keep, in ticks), -raceDelayMs, -raceJitterMs, -raceSeed, -raceConnectTimeout (s, 0 = wait forever),
+    //           -raceLossPct (whole percent of the states, positions and time answers lost, for tests; 0 = none),
     //           -raceCheckpointTick (for tests: the state after this tick also goes out reliably, 0 = none; give it the clients' -raceTicks, a client ends on it)
     //   client: -racePort, -raceInputLog (a file written by InputLogFile), -raceTicks, -raceDelayMs, -raceJitterMs, -raceSeed, -raceTimeout (s, 0 = forever),
-    //           -raceLossPct (whole percent of the input messages lost, for tests; 0 = none)
+    //           -raceLossPct (whole percent of the input messages and time requests lost, for tests; 0 = none)
     // Both start from the circuit scene the player opened with.
     public static class RaceBootstrap
     {

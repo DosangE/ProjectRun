@@ -618,6 +618,56 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
+        // The countdown a network race shows: its caller says what is left. By itself it neither moves nor starts the run, and
+        // whatever starts a run afterwards works as it always does.
+        [UnityTest]
+        public IEnumerator ShowCountdown_ShowsWhatItIsTold_AndStartsNothingByItself()
+        {
+            int finished = 0;
+            System.Action onFinished = () => finished++;
+            game.CountdownFinished += onFinished;
+            try
+            {
+                game.StartRun();
+                yield return new WaitForSeconds(0.2f);
+                Assert.That(game.Tick, Is.GreaterThan(0), "precondition: a run is going.");
+
+                game.ShowCountdown(2.5f);
+                Assert.That((game.IsCountingDown, game.IsRunning, game.Tick), Is.EqualTo((true, false, 0)), "The first call puts the runner on the start line.");
+                Assert.That(game.CountdownNumber, Is.EqualTo(3));
+                Assert.That(game.CountdownNumberAge, Is.EqualTo(0.5f).Within(1e-5f));
+                Vector3 moved = player.transform.position + Vector3.up;
+                player.transform.position = moved;
+                game.ShowCountdown(1.25f);
+                Assert.That(game.CountdownNumber, Is.EqualTo(2));
+                Assert.That(player.transform.position, Is.EqualTo(moved), "Only the first call resets the run.");
+                game.ShowCountdown(0.05f);
+                yield return new WaitForSeconds(0.3f);
+                Assert.That((game.IsCountingDown, game.CountdownNumber, game.Tick, finished), Is.EqualTo((true, 1, 0, 0)), "The time is up, but the caller has not started the run.");
+
+                foreach (float wrong in new[] { 0f, -1f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+                    Assert.Throws<System.ArgumentOutOfRangeException>(() => game.ShowCountdown(wrong), $"{wrong} s");
+                Assert.That((game.IsCountingDown, game.CountdownNumber), Is.EqualTo((true, 1)), "A refused call changes nothing.");
+
+                game.StartRun();
+                Assert.That((game.IsRunning, game.Tick, game.CountdownNumber), Is.EqualTo((true, 0, 0)));
+                yield return new WaitForSeconds(0.2f);
+                Assert.That(game.Tick, Is.GreaterThan(0), "The run goes on by itself.");
+                Assert.That(finished, Is.Zero, "CountdownFinished is StartCountdown's.");
+
+                // The countdown that runs by itself is not held by one that was shown before it.
+                game.ShowCountdown(3f);
+                game.StartCountdown();
+                float deadline = Time.realtimeSinceStartup + ChainRushGame.CountdownSeconds + 2f;
+                while (game.IsCountingDown && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.That((game.IsRunning, finished), Is.EqualTo((true, 1)));
+            }
+            finally
+            {
+                game.CountdownFinished -= onFinished;
+            }
+        }
+
         // Each cue comes in large, shrinks to its resting size and goes by shrinking away when its time is up.
         [UnityTest]
         public IEnumerator ChainRushHud_Cue_ShrinksToItsSizeThenAway()

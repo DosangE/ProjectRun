@@ -14,11 +14,10 @@ namespace ProtoHarness.Net
     // ordinary and changes nothing. What a client can make this class remember is fixed: Window ticks ahead, no more.
     public sealed class ServerInputBuffer : IInputSource
     {
-        // How many ticks past the last one run an input may be for. Until the race starts by the clock (M7 batch 4) the
-        // server waits for every client, and one that runs ahead meanwhile stays that far ahead for the whole run. Its
-        // predictor stops it short of ClientPredictor.Window ticks past the newest server state, so with the same window
-        // here no input of an honest client is ever outside.
-        public const int Window = ClientPredictor.Window;
+        // How many ticks past the last one run an input may be for. An honest client runs no further than
+        // ClientPredictor.MaxLead ticks past the newest server state it has got, and this server is never behind that state,
+        // so with twice that no input of its is ever outside, before the start or after.
+        public const int Window = 64;
 
         private readonly ChainRushGame game;
         // Tick t's input sits at t % Window, and pendingTicks says which tick that is (0: none).
@@ -30,7 +29,6 @@ namespace ProtoHarness.Net
         // The input Consume handed out last (for consumedTick), whether it arrived or was made up (HeldOnly).
         private TickInput last;
         private int consumedTick;
-        private int newestTick;
         private bool endRaised;
 
         public ServerInputBuffer(ChainRushGame game)
@@ -61,6 +59,19 @@ namespace ProtoHarness.Net
         // The inputs waiting for their tick.
         public int Buffered { get; private set; }
 
+        // How many ticks from the next one on have their input here, up to the first that has not: how long the run could go
+        // on if nothing more came. The clients hear it with every state and keep it at their target (RaceClock).
+        public int Slack
+        {
+            get
+            {
+                int slack = 0;
+                // As long: the last ticks an int can hold must not wrap around.
+                for (long tick = (long)consumedTick + 1; slack < Window && pendingTicks[(int)(tick % Window)] == tick; tick++) slack++;
+                return slack;
+            }
+        }
+
         // What a missed tick runs on: what was held the tick before goes on being held, but a press happened once and is not
         // pressed again.
         public static TickInput HeldOnly(in TickInput input) =>
@@ -87,13 +98,8 @@ namespace ProtoHarness.Net
             pendingTicks[at] = tick;
             pending[at] = input;
             Received++;
-            if (tick > newestTick) newestTick = tick;
             return true;
         }
-
-        // True once the input for tick `ticks` or a later one is here: the run can start with that much slack against late
-        // inputs. The ones before it may be lost for good (the channel is unreliable), so they are not waited for.
-        public bool HasBuffered(int ticks) => newestTick >= ticks;
 
         public void Poll() { }
 
