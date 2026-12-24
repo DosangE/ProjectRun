@@ -10,6 +10,19 @@
 
 ---
 
+## 2026-12-24 · M7 1단계 완료 조건 대조와 빈 시험 5개 (`test/m7-stage1-gaps`)
+
+- **승인** (사용자 2026-12-24): "1단계 완료 조건 대조 ㄱㄱ", 빈 시험 5개 추가 제안에 "ㄱㄱ". 런타임 코드는 고치지 않았다.
+- **대조 결과**: 구현 문서 5절 1단계 조건은 "유실 중 종료·순위 동시 송신" 하나가 일부였고 나머지는 시험이 있었다(입력 여유는 승인된 대로 중앙값). 보안 문서 8절 S-1 은 네 곳이 비어 있었다.
+- **채운 시험**:
+  - 실제 연결에서 한쪽만 공격자: `Connected_AClientThatAttacksTheServer_…` 6가지(짧은·긴 입력, 개수 거짓, 짧은 시각 요청, 폭주, 먼 미래 틱). 공격자는 `race.violation` 을 듣고 끊기고, 정상 쪽은 보정 0·위반 0 으로 결승까지 간다.
+  - 달리다가 입력이 끊긴 클라: `Connected_ARacerThatFallsSilentWhileRunning_…`
+  - 유실 중 종료·순위·순서를 같은 시각에 보냄: `DelayedSender_AnEndAndStandingsSentAtOnce…`(시드 50개)
+  - 해독 할당량: `Wire_MessagesThatStateMoreThanTheyHold_…`(거절마다 64 KB 미만, 4 MB 배열로 계측기를 먼저 확인)
+  - 지터 120 ms + 양쪽 유실 5 %: `NetworkRaceTests` L.
+- **검증** (에디터 6000.3.25f1, UTC): 새 Net 시험 `testcasecount="9" result="Passed" passed="9"`, `start-time="2026-12-24 10:12:40Z"`. L `testcasecount="1" result="Passed" passed="1"`, `start-time="2026-12-24 10:14:21Z"`(플레이어 빌드 09:30:06Z, 그 뒤 런타임 변경 없음): 고장 0, 위반 0, 보정 에디터 1·플레이어 0, 늦은 입력 레이서마다 1. Net 5개 클래스 `testcasecount="155" result="Passed" passed="155" failed="0"`, `start-time="2026-12-24 10:16:13Z"`(L 뒤에는 L 의 주석 한 곳만 고쳤다). A~K 는 바뀌지 않아 다시 돌리지 않았다.
+- **시험이 보지 않는 것**: NGO 가 메시지를 꺼내는 과정의 할당, NGO 내부 메시지, 전송 계층으로 쏟아지는 패킷(S-3). 공격 시험의 두 클라와 서버는 한 프로세스 안에 있다.
+
 ## 2026-12-24 · M7 1단계 묶음 4-b — 이탈 처리, 제한 시간, 방 재사용 (`feature/m7-net-room`)
 
 - **승인** (사용자 2026-12-24): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-7 에 "4-b ㄱㄱ". 커밋·리뷰는 "ㄱㄱ", 리뷰 지적 반영은 "지적 반영하고 테스트까지 ㄱㄱ", 병합은 "커밋하고 문서 갱신해서 dev에 병합까지 ㄱㄱ".
