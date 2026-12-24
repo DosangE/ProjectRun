@@ -201,9 +201,9 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(RaceStandings.Describe(entries), Is.EqualTo("0=Finished@7924#1? 1=Failed@657 2=Running 3=Waiting"));
             for (int you = 0; you < 4; you++)
             {
-                byte[] bytes = RaceWire.EncodeStandings(you, entries);
-                Assert.That(bytes.Length, Is.EqualTo(5 + 4 * 7));
-                RaceStandings.Entry[] back = RaceWire.DecodeStandings(bytes, out int decodedYou);
+                byte[] bytes = RaceWire.EncodeStandings(1, you, entries);
+                Assert.That(bytes.Length, Is.EqualTo(9 + 4 * 7));
+                RaceStandings.Entry[] back = RaceWire.DecodeStandings(bytes, out _, out int decodedYou);
                 Assert.That(decodedYou, Is.EqualTo(you));
                 Assert.That(RaceStandings.Describe(back), Is.EqualTo(RaceStandings.Describe(entries)));
                 for (int i = 0; i < 4; i++)
@@ -223,34 +223,34 @@ namespace ProtoHarness.Tests.PlayMode
             s.Start(0);
             s.Start(1);
             s.End(0, 900, Finished);
-            byte[] bytes = RaceWire.EncodeStandings(1, s.ToArray());
+            byte[] bytes = RaceWire.EncodeStandings(1, 1, s.ToArray());
             // Layout: you (4) | count (1) | per racer: status (1), end tick (4), place (1), final (1).
-            const int racer0 = 5;
-            const int racer1 = 5 + 7;
+            const int racer0 = 9;
+            const int racer1 = 9 + 7;
 
             var shortBytes = new byte[bytes.Length - 1];
             Array.Copy(bytes, shortBytes, shortBytes.Length);
-            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeStandings(shortBytes, out _));
+            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeStandings(shortBytes, out _, out _));
             var longBytes = new byte[bytes.Length + 1];
             Array.Copy(bytes, longBytes, bytes.Length);
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(longBytes, out _));
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(longBytes, out _, out _));
 
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, 0, 2), out _), "Racer 2 of 2.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, 4, 0), out _), "No racers.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer1, 9), out _), "Unknown status.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 6, 2), out _), "A final flag of 2.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 5, 0), out _), "A finish with no place.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 5, 3), out _), "Third of two.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer1 + 5, 1), out _), "A racer still going with a place.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer1 + 6, 1), out _), "A racer still going cannot be final.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer1 + 1, 5), out _), "A racer still going has no end tick.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0, 3), out _), "A fall has no place.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, 4, 2), out _, out _), "Racer 2 of 2.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, 8, 0), out _, out _), "No racers.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer1, 9), out _, out _), "Unknown status.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 6, 2), out _, out _), "A final flag of 2.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 5, 0), out _, out _), "A finish with no place.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 5, 3), out _, out _), "Third of two.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer1 + 5, 1), out _, out _), "A racer still going with a place.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer1 + 6, 1), out _, out _), "A racer still going cannot be final.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer1 + 1, 5), out _, out _), "A racer still going has no end tick.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0, 3), out _, out _), "A fall has no place.");
 
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeStandings(2, s.ToArray()), "Racer 2 of 2.");
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeStandings(0, new RaceStandings.Entry[0]));
-            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeStandings(0, null));
-            Assert.Throws<ArgumentException>(() => RaceWire.EncodeStandings(0, new[] { new RaceStandings.Entry(RaceStandings.Status.Running, 5, 0, false) }));
-            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeStandings(null, out _));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeStandings(1, 2, s.ToArray()), "Racer 2 of 2.");
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeStandings(1, 0, new RaceStandings.Entry[0]));
+            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeStandings(1, 0, null));
+            Assert.Throws<ArgumentException>(() => RaceWire.EncodeStandings(1, 0, new[] { new RaceStandings.Entry(RaceStandings.Status.Running, 5, 0, false) }));
+            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeStandings(null, out _, out _));
         }
 
         [Test]
@@ -259,7 +259,7 @@ namespace ProtoHarness.Tests.PlayMode
             var s = new RaceStandings(2);
             s.Start(0);
             s.Leave(0);
-            RaceStandings.Entry[] back = RaceWire.DecodeStandings(RaceWire.EncodeStandings(1, s.ToArray()), out int you);
+            RaceStandings.Entry[] back = RaceWire.DecodeStandings(RaceWire.EncodeStandings(1, 1, s.ToArray()), out _, out int you);
             Assert.That(you, Is.EqualTo(1));
             Assert.That((back[0].Status, back[0].EndTick, back[0].Place, back[0].Final), Is.EqualTo((RaceStandings.Status.Left, -1, 0, true)));
             Assert.That(back[1].Status, Is.EqualTo(RaceStandings.Status.Waiting));
@@ -270,14 +270,14 @@ namespace ProtoHarness.Tests.PlayMode
         {
             var s = new RaceStandings(2);
             s.Leave(0);
-            byte[] bytes = RaceWire.EncodeStandings(1, s.ToArray());
+            byte[] bytes = RaceWire.EncodeStandings(1, 1, s.ToArray());
             // Layout as in Wire_CorruptStandings_Throw: racer 0's line starts at 5.
-            const int racer0 = 5;
+            const int racer0 = 9;
             var withEnd = (byte[])bytes.Clone();
             BitConverter.GetBytes(300).CopyTo(withEnd, racer0 + 1);
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(withEnd, out _), "An end tick.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 5, 1), out _), "A place.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 6, 0), out _), "Not final.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(withEnd, out _, out _), "An end tick.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 5, 1), out _, out _), "A place.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeStandings(With(bytes, racer0 + 6, 0), out _, out _), "Not final.");
 
             foreach (RaceStandings.Entry wrong in new[]
             {
@@ -285,7 +285,7 @@ namespace ProtoHarness.Tests.PlayMode
                 new RaceStandings.Entry(RaceStandings.Status.Left, -1, 1, true),
                 new RaceStandings.Entry(RaceStandings.Status.Left, -1, 0, false),
             })
-                Assert.Throws<ArgumentException>(() => RaceWire.EncodeStandings(0, new[] { wrong }), $"end {wrong.EndTick}, place {wrong.Place}, final {wrong.Final}");
+                Assert.Throws<ArgumentException>(() => RaceWire.EncodeStandings(1, 0, new[] { wrong }), $"end {wrong.EndTick}, place {wrong.Place}, final {wrong.Final}");
         }
 
         private static byte[] With(byte[] bytes, int index, byte value)

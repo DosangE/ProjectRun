@@ -3,6 +3,8 @@ using System.Collections;
 using System.Collections.Generic;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
+using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Track;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.Net.Client;
 using ProtoHarness.Net.Protocol;
@@ -15,7 +17,7 @@ namespace ProtoHarness.Net.Server
 {
     // The authoritative side: one racer per client, each in a world of its own (RaceWorld, DESIGN.md P3 C1). A connection
     // first waits for race.hello. Only a client that passes the password check can take a free racer. Once every
-    // racer has a client, each is told to go (race.go) and when the race starts, StartDelaySeconds later by the clock here; a
+    // racer has a client, setup locks the roster. Ready racers receive a go with their start time. Each
     // client counts down to that and sends its inputs, which go to its racer's ServerInputBuffer. For that it asks for this
     // clock (race.time), and is answered from the moment it has a racer. Nothing a client sends is trusted: its ClientGuard
     // counts messages that come too fast or make no sense, and too many of those, or one that cannot be decoded, get the
@@ -32,10 +34,9 @@ namespace ProtoHarness.Net.Server
     // the racers still running (RaceOrder: progress on the same tick of each run) and sends it the same way, behind the
     // standings, each time it changes. For tests, the state after one tick (checkpointTick) also goes to its owner reliably
     // (race.checkpoint), so that a client whose last states were lost still knows where it stood. Racers do not touch each other, so each world simply runs on its own.
-    // Nobody can hold up the others by staying away or falling silent either. Before the go a client that leaves only gives
-    // its place up; from the go on its racer has Left (RaceStandings, RaceOrder), is not started or not run any further, and
-    // the rest race on; one whose run is over changes nothing by leaving. Three time limits (Configure) send clients away:
-    // a race that does not fill, a running racer whose client sends no new input, and the length of a whole race. Whoever
+    // Before setup a client gives up its place. After setup its number stays vacant and counts as Left
+    // at go or on departure. Finished racers keep their places. Limits cover filling, readiness, silence
+    // and race duration. A client that
     // is sent away is told why with one of the codes below (NetworkManager.DisconnectReason). When the last racer's client has
     // left, the process ends (quitWhenEmpty) or the room is made new for the next ones: nothing of the race before is left.
     public sealed class RaceServer : MonoBehaviour
@@ -53,6 +54,7 @@ namespace ProtoHarness.Net.Server
 
         // Why a client is sent away: the only texts that go to it, compared as they are (IsDisconnectReason). What exactly its
         // guard held against it stays in the log here.
+        public const string NotReadyReason = "race.not-ready";
         public const string NotFilledReason = "race.not-filled";
         public const string NoInputReason = "race.no-input";
         public const string TimeLimitReason = "race.time-limit";
@@ -70,6 +72,7 @@ namespace ProtoHarness.Net.Server
             public DelayedSender[] ToOthers;
             public ulong ClientId;
             public bool HasClient;
+            public bool Ready;
             public bool Running;
             public bool EndReported;
             // What this racer's client did wrong, from when it took the racer; a new client gets a new one.
@@ -119,6 +122,14 @@ namespace ProtoHarness.Net.Server
         private double firstClientAt;
         private double lastFrameAt;
         private float startedAt;
+        private uint lastRound;
+        public uint Round { get; private set; }
+        private int baseGridSeed;
+        private SpeedClass speed;
+        private double readyTimeoutSeconds;
+        private double setupAt;
+        private double readyElapsed;
+        private RaceWorldLoader loader;
         private bool goSent;
         // When the race starts (Time.realtimeSinceStartupAsDouble), from the go on.
         private double startsAt;
@@ -149,12 +160,14 @@ namespace ProtoHarness.Net.Server
         // maxRaceSeconds: how long after the start everyone still there is sent away; no run is ended for it.
         // quitWhenEmpty: the process ends when the last client has left, instead of waiting for the next ones.
         public void Configure(IReadOnlyList<RaceWorld> worlds, ushort port, int bufferTicks, double delaySeconds, double jitterSeconds, int seed, float connectTimeoutSeconds, double lossRate = 0d, int checkpointTick = 0,
-            double fillTimeoutSeconds = 120d, double inputTimeoutSeconds = 10d, double maxRaceSeconds = 900d, bool quitWhenEmpty = false, string password = null)
+            double fillTimeoutSeconds = 120d, double inputTimeoutSeconds = 10d, double maxRaceSeconds = 900d, bool quitWhenEmpty = false, string password = null,
+            int? gridSeed = null, double readyTimeoutSeconds = 30d)
         {
-            if (worlds == null || worlds.Count == 0) throw new ArgumentException("The server needs at least one world.", nameof(worlds));
+            if (worlds == null || worlds.Count == 0 || worlds.Count > RoundSetup.MaxRacers) throw new ArgumentException("The server needs one to eight worlds.", nameof(worlds));
             if (bufferTicks < 1) throw new ArgumentOutOfRangeException(nameof(bufferTicks), bufferTicks, "The clients have to keep at least one input of slack.");
             if (bufferTicks > ClientPredictor.MaxLead) throw new ArgumentOutOfRangeException(nameof(bufferTicks), bufferTicks, $"A client runs at most {ClientPredictor.MaxLead} ticks ahead of the server; it could never keep that slack.");
             if (checkpointTick < 0) throw new ArgumentOutOfRangeException(nameof(checkpointTick), checkpointTick, "The checkpoint is a tick, or 0 for none.");
+            RequireLimit(readyTimeoutSeconds, nameof(readyTimeoutSeconds));
             RequireLimit(fillTimeoutSeconds, nameof(fillTimeoutSeconds));
             RequireLimit(inputTimeoutSeconds, nameof(inputTimeoutSeconds));
             RequireLimit(maxRaceSeconds, nameof(maxRaceSeconds));
@@ -166,6 +179,12 @@ namespace ProtoHarness.Net.Server
                 if (worlds[i] == null) throw new ArgumentException($"World {i} is missing.", nameof(worlds));
                 slots[i] = new Slot { World = worlds[i] };
             }
+            this.readyTimeoutSeconds = readyTimeoutSeconds;
+            baseGridSeed = gridSeed ?? new System.Random().Next();
+            Debug.Log($"RACE-SERVER-GRID seed={baseGridSeed}");
+            float scale = worlds[0].Player.SpeedClassScale;
+            speed = scale == SpeedScale.Fast ? SpeedClass.Fast : scale == SpeedScale.Normal ? SpeedClass.Normal
+                : scale == SpeedScale.VeryFast ? SpeedClass.VeryFast : throw new ArgumentException("Unknown world speed.", nameof(worlds));
             this.port = port;
             this.bufferTicks = bufferTicks;
             this.delaySeconds = delaySeconds;
@@ -190,68 +209,78 @@ namespace ProtoHarness.Net.Server
         public static bool IsDisconnectReason(string reason) =>
             reason == NotFilledReason || reason == NoInputReason || reason == TimeLimitReason
             || reason == ViolationReason || reason == AlreadyStartedReason || reason == FullReason
-            || reason == NoHelloReason || reason == WrongPasswordReason;
+            || reason == NotReadyReason || reason == NoHelloReason || reason == WrongPasswordReason;
 
-        // For a player started on one circuit scene: loads the other racers' worlds as isolated copies of it, then begins.
-        // A failure here is logged and ends the process, so a half-set-up server never sits waiting.
+        // Validate all selections before loading any world. The opening scene supplies only the catalog.
         public void Launch(int racers, ushort port, int bufferTicks, double delaySeconds, double jitterSeconds, int seed, float connectTimeoutSeconds, double lossRate = 0d, int checkpointTick = 0,
-            double fillTimeoutSeconds = 120d, double inputTimeoutSeconds = 10d, double maxRaceSeconds = 900d, bool quitWhenEmpty = false, string password = null)
+            double fillTimeoutSeconds = 120d, double inputTimeoutSeconds = 10d, double maxRaceSeconds = 900d, bool quitWhenEmpty = false, string password = null,
+            string trackId = "Circuit_Stadium", SpeedClass speed = SpeedClass.Fast, string[] runnerIds = null,
+            int? gridSeed = null, double readyTimeoutSeconds = 30d)
         {
-            if (racers < 1) throw new ArgumentOutOfRangeException(nameof(racers), racers, "At least one racer.");
-            StartCoroutine(LaunchRoutine(racers, port, bufferTicks, delaySeconds, jitterSeconds, seed, connectTimeoutSeconds, lossRate, checkpointTick,
-                fillTimeoutSeconds, inputTimeoutSeconds, maxRaceSeconds, quitWhenEmpty, password));
-        }
-
-        private IEnumerator LaunchRoutine(int racers, ushort port, int bufferTicks, double delaySeconds, double jitterSeconds, int seed, float connectTimeoutSeconds, double lossRate, int checkpointTick,
-            double fillTimeoutSeconds, double inputTimeoutSeconds, double maxRaceSeconds, bool quitWhenEmpty, string password)
-        {
+            if (racers < 1 || racers > RoundSetup.MaxRacers) throw new ArgumentOutOfRangeException(nameof(racers));
+            if (runnerIds != null && runnerIds.Length != racers) throw new ArgumentException("One runner per racer is required.");
+            RequireLimit(readyTimeoutSeconds, nameof(readyTimeoutSeconds));
             Scene firstScene = SceneManager.GetActiveScene();
-            var worlds = new List<RaceWorld>(racers);
-            bool ok = TryAdd(worlds, firstScene);
-            // Each copy brings its own camera and AudioListener, and Unity logs every frame that there are two. A server has no use for either.
-            if (ok) SwitchOffViews(firstScene);
-            for (int i = 1; i < racers && ok; i++)
+            RaceCatalog catalog = RaceBootstrap.CatalogOf(firstScene);
+            if (!catalog.TryFindTrack(trackId, out var track, out string title)) throw new ArgumentException("Unknown track.");
+            var setups = new RaceSetup[racers];
+            for (int i = 0; i < racers; i++)
             {
-                AsyncOperation load = SceneManager.LoadSceneAsync(firstScene.name, RaceWorld.IsolatedLoad);
-                if (load == null)
-                {
-                    Debug.LogError($"RaceServer: could not load a copy of scene '{firstScene.name}' (is it in the build?).", this);
-                    ok = false;
-                    break;
-                }
-                yield return load;
-                Scene copy = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
-                ok = TryAdd(worlds, copy);
-                if (ok) SwitchOffViews(copy);
+                if (!catalog.TryFindRunner(runnerIds == null ? "RunnerProfile_Alpha" : runnerIds[i], out var runner))
+                    throw new ArgumentException($"Unknown runner for racer {i}.");
+                setups[i] = new RaceSetup(track, title, "", RaceMode.Multi, speed, runner, keepRecord: false);
             }
-            if (ok)
-            {
-                try
-                {
-                    Configure(worlds, port, bufferTicks, delaySeconds, jitterSeconds, seed, connectTimeoutSeconds, lossRate, checkpointTick,
-                        fillTimeoutSeconds, inputTimeoutSeconds, maxRaceSeconds, quitWhenEmpty, password);
-                    Begin();
-                }
-                catch (Exception e)
-                {
-                    Debug.LogException(e, this);
-                    ok = false;
-                }
-            }
-            if (!ok) Application.Quit(1);
+            DontDestroyOnLoad(gameObject);
+            StartCoroutine(LaunchRoutine(firstScene, setups, port, bufferTicks, delaySeconds, jitterSeconds, seed,
+                connectTimeoutSeconds, lossRate, checkpointTick, fillTimeoutSeconds, inputTimeoutSeconds, maxRaceSeconds,
+                quitWhenEmpty, password, gridSeed, readyTimeoutSeconds));
         }
 
-        private bool TryAdd(List<RaceWorld> worlds, Scene scene)
+        private IEnumerator LaunchRoutine(Scene firstScene, RaceSetup[] setups, ushort port, int bufferTicks, double delaySeconds,
+            double jitterSeconds, int seed, float connectTimeoutSeconds, double lossRate, int checkpointTick,
+            double fillTimeoutSeconds, double inputTimeoutSeconds, double maxRaceSeconds, bool quitWhenEmpty, string password,
+            int? gridSeed, double readyTimeoutSeconds)
         {
+            SwitchOffViews(firstScene);
+            var worlds = new List<RaceWorld>(setups.Length);
+            foreach (RaceSetup setup in setups)
+            {
+                loader = new RaceWorldLoader();
+                RaceWorld world = null;
+                yield return RaceBootstrap.Assemble(loader, setup, RaceWorld.IsolatedLoad, this, assembled => world = assembled);
+                loader = null;
+                if (world == null)
+                {
+                    Application.Quit(1);
+                    yield break;
+                }
+                SwitchOffViews(world.Scene);
+                worlds.Add(world);
+            }
+            if (!SceneManager.SetActiveScene(worlds[0].Scene))
+            {
+                Debug.LogError("RaceServer: cannot activate the first race world.", this);
+                Application.Quit(1);
+                yield break;
+            }
+            AsyncOperation unload = SceneManager.UnloadSceneAsync(firstScene);
+            if (unload == null)
+            {
+                Debug.LogError("RaceServer: cannot unload the opening scene.", this);
+                Application.Quit(1);
+                yield break;
+            }
+            yield return unload;
             try
             {
-                worlds.Add(RaceWorld.FromScene(scene));
-                return true;
+                Configure(worlds, port, bufferTicks, delaySeconds, jitterSeconds, seed, connectTimeoutSeconds, lossRate, checkpointTick,
+                    fillTimeoutSeconds, inputTimeoutSeconds, maxRaceSeconds, quitWhenEmpty, password, gridSeed, readyTimeoutSeconds);
+                Begin();
             }
             catch (Exception e)
             {
                 Debug.LogException(e, this);
-                return false;
+                Application.Quit(1);
             }
         }
 
@@ -267,6 +296,18 @@ namespace ProtoHarness.Net.Server
         public void Begin()
         {
             if (slots == null) throw new InvalidOperationException("RaceServer: call Configure before Begin.");
+            for (int i = 0; i < slots.Length; i++)
+            {
+                RaceWorld world = slots[i].World;
+                if (world.Player.Profile == null) throw new InvalidOperationException($"RaceServer: missing profile for racer {i}.");
+                var track = world.Circuit.Definition;
+                var first = slots[0].World.Circuit.Definition;
+                if (world.Player.SpeedClassScale != SpeedScale.Of(speed) || (track != first &&
+                    (track.name != first.name || TrackHash.Compute(track) != TrackHash.Compute(first))))
+                    throw new InvalidOperationException("RaceServer: all worlds must share a track and speed.");
+                for (int j = 0; j < i; j++)
+                    if (world.Game == slots[j].World.Game) throw new InvalidOperationException("RaceServer: each racer needs a separate world.");
+            }
             PrepareRoom();
             // Only this server starts a run (StartRacers): in a window, Enter would start any world that stands.
             for (int i = 0; i < slots.Length; i++) slots[i].World.Game.ManualStart = false;
@@ -276,6 +317,8 @@ namespace ProtoHarness.Net.Server
             if (!manager.StartServer()) throw new InvalidOperationException($"RaceServer: could not listen on port {port}.");
             var messages = manager.CustomMessagingManager;
             messages.RegisterNamedMessageHandler(RaceNetwork.HelloMessage, OnHello);
+            messages.RegisterNamedMessageHandler(RaceNetwork.SetupMessage, OnServerMessage);
+            messages.RegisterNamedMessageHandler(RaceNetwork.ReadyMessage, OnReady);
             messages.RegisterNamedMessageHandler(RaceNetwork.StateMessage, OnServerMessage);
             messages.RegisterNamedMessageHandler(RaceNetwork.EndMessage, OnServerMessage);
             messages.RegisterNamedMessageHandler(RaceNetwork.RemoteMessage, OnServerMessage);
@@ -324,6 +367,7 @@ namespace ProtoHarness.Net.Server
             }
             connectedClients = 0;
             firstClientAt = 0d;
+            Round = 0;
             goSent = false;
             startsAt = 0d;
             racersStarted = false;
@@ -408,10 +452,9 @@ namespace ProtoHarness.Net.Server
         // Gives a client that has connected a racer, or sends it away.
         private void Admit(ulong id)
         {
-            if (goSent)
+            if (Round != 0)
             {
-                // The go has gone out; a client taking a place now would never hear it, and its racer may have run already.
-                Refuse(id, AlreadyStartedReason, "connected after the race was told to go");
+                Refuse(id, AlreadyStartedReason, goSent ? "connected after the race was told to go" : "connected after setup");
                 return;
             }
             for (int i = 0; i < slots.Length; i++)
@@ -448,7 +491,7 @@ namespace ProtoHarness.Net.Server
             // Before the world goes back to the start line, which puts its tick back to 0.
             Report(slot);
             if (closing) return;
-            if (goSent) LeaveRace(slot);
+            if (goSent && Round != 0) LeaveRace(slot);
             if (connectedClients > 0) return;
             if (quitWhenEmpty) Application.Quit();
             else roomEmptied = true;
@@ -488,7 +531,10 @@ namespace ProtoHarness.Net.Server
         // A client has no reason to send a server message. Before admission it counts just like an early input.
         private void OnServerMessage(ulong sender, FastBufferReader reader)
         {
-            if (SlotOfClient(sender) < 0) BeforeAdmission(sender, "unexpected message", reader);
+            int index = SlotOfClient(sender);
+            if (index < 0) BeforeAdmission(sender, "unexpected message", reader);
+            else if (!slots[index].SentAway && !slots[index].Guard.ShouldDisconnect)
+                RefuseMalformed(index, "an unexpected message", "server-only or unnamed message");
         }
 
         private void BeforeAdmission(ulong sender, string name, FastBufferReader reader)
@@ -563,24 +609,52 @@ namespace ProtoHarness.Net.Server
             slots[index].ToOwner.Send(RaceNetwork.TimeMessage, false, RaceWire.EncodeTimeAnswer(echo, clock), clock);
         }
 
+        // Before setup, a packet from a completed round is still stale. A premature packet for
+        // a round we have not announced is a state violation. Always validate the payload first.
+        private bool Stale(uint round) => Round == 0 ? round <= lastRound : round != Round;
+
+        private void OnReady(ulong sender, FastBufferReader reader)
+        {
+            if (!TryTakeMessage(sender, RaceNetwork.ReadyMessage, reader, out int index, out double now)) return;
+            if (!RaceNetwork.TryRead(reader, inputBytes, out int length))
+            {
+                RefuseMalformed(index, "a ready", "oversized ready");
+                return;
+            }
+            if (!RaceWire.TryDecodeReady(inputBytes, length, out uint round, out string problem))
+            {
+                RefuseMalformed(index, "a ready", problem);
+                return;
+            }
+            if (Stale(round)) return;
+            if (Round == 0 || slots[index].Ready || goSent)
+            {
+                CountViolation(index, now, ClientGuard.Violation.UnexpectedReady, 0);
+                return;
+            }
+            slots[index].Ready = true;
+            Debug.Log(FormattableString.Invariant($"RACE-SERVER-READY racer={index} after={Time.realtimeSinceStartupAsDouble - setupAt:F3}"));
+        }
+
         // Takes a client's inputs.
         private void OnInput(ulong sender, FastBufferReader reader)
         {
             if (!TryTakeMessage(sender, RaceNetwork.InputMessage, reader, out int index, out double now)) return;
             Slot slot = slots[index];
-            if (!goSent)
-            {
-                CountViolation(index, now, ClientGuard.Violation.BeforeGo, 0);
-                return;
-            }
             if (!RaceNetwork.TryRead(reader, inputBytes, out int length))
             {
                 RefuseMalformed(index, "an input message", $"{length} bytes are more than the {RaceWire.MaxInputBytes} inputs can take");
                 return;
             }
-            if (!RaceWire.TryDecodeInputs(inputBytes, length, inputs, out int newestTick, out int count, out string problem))
+            if (!RaceWire.TryDecodeInputs(inputBytes, length, inputs, out uint round, out int newestTick, out int count, out string problem))
             {
                 RefuseMalformed(index, "an input message", problem);
+                return;
+            }
+            if (Stale(round)) return;
+            if (!goSent)
+            {
+                CountViolation(index, now, ClientGuard.Violation.BeforeGo, 0);
                 return;
             }
             // Inputs still under way when the run ended are nobody's fault. Only here: a client whose run is over may no more
@@ -694,14 +768,14 @@ namespace ProtoHarness.Net.Server
         {
             double now = Time.realtimeSinceStartupAsDouble;
             Slot slot = slots[index];
-            slot.ToOwner.Send(RaceNetwork.StateMessage, false, RaceWire.EncodeState(slot.Buffer.Slack, bytes), now);
+            slot.ToOwner.Send(RaceNetwork.StateMessage, false, RaceWire.EncodeState(Round, slot.Buffer.Slack, bytes), now);
             SimSnapshot snapshot = SimSnapshotCodec.Decode(bytes);
             if (checkpointTick > 0)
             {
-                if (snapshot.Tick == checkpointTick) SendToOwner(slot, RaceNetwork.CheckpointMessage, bytes, now);
+                if (snapshot.Tick == checkpointTick) SendToOwner(slot, RaceNetwork.CheckpointMessage, RaceWire.EncodeCheckpoint(Round, bytes), now);
                 if (snapshot.Tick > 0 && snapshot.Tick % MissedLogTicks == 0) Debug.Log($"RACE-SERVER-MISSED racer={index} tick={snapshot.Tick} missed={slot.Buffer.Missed}");
             }
-            byte[] remote = RaceWire.EncodeRemote(snapshot.Tick, snapshot.Position);
+            byte[] remote = RaceWire.EncodeRemote(Round, snapshot.Tick, snapshot.Position);
             for (int j = 0; j < slots.Length; j++) if (j != index) slot.ToOthers[j].Send(RaceNetwork.RemoteMessage, false, remote, now);
             standings.Advance(index, snapshot.Tick);
             order.Advance(index, snapshot.Tick, snapshot.Circuit.Laps.Progress);
@@ -716,7 +790,7 @@ namespace ProtoHarness.Net.Server
             int tick = SimSnapshotCodec.TickOf(endedState);
             Debug.Log($"RACE-SERVER-END racer={index} reason={reason} tick={tick}");
             double now = Time.realtimeSinceStartupAsDouble;
-            SendToOwner(slots[index], RaceNetwork.EndMessage, RaceWire.EncodeEnd(reason, endedState), now);
+            SendToOwner(slots[index], RaceNetwork.EndMessage, RaceWire.EncodeEnd(Round, reason, endedState), now);
             standings.End(index, tick, reason);
             order.End(index);
             SendStandingsIfChanged(now);
@@ -731,7 +805,7 @@ namespace ProtoHarness.Net.Server
             sentStandings = standings.Version;
             RaceStandings.Entry[] entries = standings.ToArray();
             Debug.Log($"RACE-SERVER-STANDINGS v={standings.Version} {RaceStandings.Describe(entries)}");
-            for (int k = 0; k < slots.Length; k++) SendToOwner(slots[k], RaceNetwork.StandingsMessage, RaceWire.EncodeStandings(k, entries), now);
+            for (int k = 0; k < slots.Length; k++) SendToOwner(slots[k], RaceNetwork.StandingsMessage, RaceWire.EncodeStandings(Round, k, entries), now);
         }
 
         // Every racer gets the order of the racers still running, the same way, after any standings sent for the same event.
@@ -741,7 +815,7 @@ namespace ProtoHarness.Net.Server
             sentOrder = order.Version;
             int[] places = order.ToArray();
             Debug.Log($"RACE-SERVER-ORDER v={order.Version} tick={order.ComparedTick} {RaceOrder.Describe(places)}");
-            byte[] bytes = RaceWire.EncodeOrder(order.ComparedTick, places);
+            byte[] bytes = RaceWire.EncodeOrder(Round, order.ComparedTick, places);
             for (int k = 0; k < slots.Length; k++) SendToOwner(slots[k], RaceNetwork.OrderMessage, bytes, now);
         }
 
@@ -784,15 +858,15 @@ namespace ProtoHarness.Net.Server
             }
             // A client on its way out still has its racer until this frame ends; it is neither told to go nor started with.
             bool leaving = ClientsStaying() < connectedClients;
-            if (!goSent)
+            if (Round == 0)
             {
-                // A race that fills in the very frame its time to fill is over does start: nobody is waiting any more.
-                if (!leaving && connectedClients == slots.Length) SendGo(now);
+                if (!leaving && connectedClients == slots.Length) SendSetup(now);
                 else SendAwayTheWaiting(now);
             }
+            else if (!goSent) CheckReady(now, passed);
             else if (!racersStarted)
             {
-                if (!leaving && now >= startsAt) StartRacers(now);
+                if (now >= startsAt) StartRacers(now);
             }
             else
             {
@@ -811,14 +885,61 @@ namespace ProtoHarness.Net.Server
             }
         }
 
-        // Every racer has a client: each is told to go (race.go) and when, behind whatever its sender already holds.
-        private void SendGo(double now)
+        private void SendSetup(double now)
         {
+            Round = lastRound = checked(lastRound + 1);
+            setupAt = now;
+            readyElapsed = 0d;
+            int gridSeed = unchecked(baseGridSeed + (int)Round);
+            int[] grid = StartGrid.Assign(slots.Length, gridSeed);
+            var track = slots[0].World.Circuit.Definition;
+            ulong hash = TrackHash.Compute(track);
+            var runners = new (string, ulong)[slots.Length];
+            for (int i = 0; i < slots.Length; i++)
+            {
+                RaceWorld world = slots[i].World;
+                RunnerProfile runner = world.Player.Profile;
+                runners[i] = (runner.name, runner.StatsHash());
+                world.Circuit.UseStartSlot(slots.Length, grid[i]);
+                world.Game.ReturnToStart();
+            }
+            Debug.Log($"RACE-SERVER-SETUP round={Round} track={track.name} speed={speed} seed={gridSeed} slots={string.Join(",", grid)}");
+            for (int i = 0; i < slots.Length; i++)
+            {
+                var setup = new RoundSetup(Round, track.name, hash, speed, gridSeed, runners, i);
+                SendToOwner(slots[i], RaceNetwork.SetupMessage, setup.Encode(), now);
+            }
+        }
+
+        private void CheckReady(double now, double passed)
+        {
+            readyElapsed += passed;
+            bool expired = readyTimeoutSeconds > 0d && readyElapsed >= readyTimeoutSeconds;
+            int mask = 0;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                Slot slot = slots[i];
+                if (!slot.HasClient || slot.SentAway) continue;
+                if (slot.Ready) mask |= 1 << i;
+                else if (!expired) return;
+                else SendAway(slot, NotReadyReason);
+            }
+            if (mask == 0) return;
             goSent = true;
             startsAt = now + StartDelaySeconds;
-            Debug.Log($"RACE-SERVER-GO {slots.Length} racers have clients; the race starts in {StartDelaySeconds:F0} s.");
-            byte[] bytes = RaceWire.EncodeGo(slots.Length, bufferTicks, startsAt);
-            for (int k = 0; k < slots.Length; k++) SendToOwner(slots[k], RaceNetwork.GoMessage, bytes, now);
+            Debug.Log($"RACE-SERVER-GO mask={mask} starts in {StartDelaySeconds:F0} s.");
+            byte[] bytes = RaceWire.EncodeGo(Round, slots.Length, mask, bufferTicks, startsAt);
+            for (int i = 0; i < slots.Length; i++)
+            {
+                if ((mask & (1 << i)) != 0) SendToOwner(slots[i], RaceNetwork.GoMessage, bytes, now);
+                else
+                {
+                    standings.Leave(i);
+                    order.Leave(i);
+                }
+            }
+            SendStandingsIfChanged(now);
+            SendOrderIfChanged(now);
         }
 
         // Starts every racer that has a client in this one frame, so the worlds step together from here and a tick of one
@@ -829,12 +950,12 @@ namespace ProtoHarness.Net.Server
             for (int i = 0; i < slots.Length; i++)
             {
                 Slot slot = slots[i];
-                if (!slot.HasClient) continue;
+                if (!slot.HasClient || slot.SentAway || !slot.Ready) continue;
                 ChainRushGame game = slot.World.Game;
                 game.SetInputSource(slot.Buffer);
                 game.StartRun();
                 // Netcode would only refuse it in a debug build (RaceWire.MaxStateBytes). Its size does not change during a run.
-                int stateBytes = RaceWire.EncodeState(slot.Buffer.Slack, SimSnapshotCodec.Encode(game.CaptureSnapshot())).Length;
+                int stateBytes = RaceWire.EncodeState(Round, slot.Buffer.Slack, SimSnapshotCodec.Encode(game.CaptureSnapshot())).Length;
                 if (stateBytes <= RaceWire.MaxStateBytes) continue;
                 for (int j = 0; j <= i; j++) if (slots[j].HasClient) slots[j].World.Game.ReturnToStart();
                 throw new InvalidOperationException($"RaceServer: racer {i}'s state is {stateBytes} bytes, more than the {RaceWire.MaxStateBytes} one unreliable message may have; the race does not start.");
@@ -842,7 +963,7 @@ namespace ProtoHarness.Net.Server
             for (int i = 0; i < slots.Length; i++)
             {
                 Slot slot = slots[i];
-                if (!slot.HasClient) continue;
+                if (!slot.HasClient || slot.SentAway || !slot.Ready) continue;
                 slot.Running = true;
                 slot.ReceivedSeen = slot.Buffer.Received;
                 slot.SilentSeconds = 0d;
@@ -870,6 +991,7 @@ namespace ProtoHarness.Net.Server
         private void OnDestroy()
         {
             // Netcode still tells of every client that leaves with the server.
+            loader?.Cancel();
             closing = true;
             ReportRefusals();
             if (began) Application.runInBackground = ranInBackground;

@@ -8,6 +8,7 @@ using NUnit.Framework;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Control;
+using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using ProtoHarness.Net.Client;
@@ -316,13 +317,13 @@ namespace ProtoHarness.Tests.PlayMode
                     $"{name} changed. Check that ProtocolVersion was raised.");
 
             Check("race.hello", RaceWire.EncodeHello("A가"), "010441EAB080");
-            Check("race.input", RaceWire.EncodeInputs(258, new[] { new TickInput(-0.5f, true, false, true) }, 1), "0201000001000000BF09");
-            Check("race.order", RaceWire.EncodeOrder(258, new[] { 2, 1 }), "02010000020201");
-            Check("race.standings", RaceWire.EncodeStandings(1, new[]
+            Check("race.input", RaceWire.EncodeInputs(1, 258, new[] { new TickInput(-0.5f, true, false, true) }, 1), "010000000201000001000000BF09");
+            Check("race.order", RaceWire.EncodeOrder(1, 258, new[] { 2, 1 }), "0100000002010000020201");
+            Check("race.standings", RaceWire.EncodeStandings(1, 1, new[]
             {
                 new RaceStandings.Entry(RaceStandings.Status.Finished, 258, 1, true),
                 new RaceStandings.Entry(RaceStandings.Status.Left, -1, 0, true),
-            }), "01000000020202010000010104FFFFFFFF0001");
+            }), "0100000001000000020202010000010104FFFFFFFF0001");
 
             // Tick, 120 bytes of racer, position, 29 bytes of laps, two null arrays and last s.
             const string snapshot = "02010000"
@@ -334,29 +335,87 @@ namespace ProtoHarness.Tests.PlayMode
                 + "FFFFFFFFFFFFFFFF0000000000000040";
             byte[] state = SimSnapshotCodec.Encode(new SimSnapshot(258, default, new Vector3(1f, -2f, 0.5f),
                 new CircuitRace.Snapshot { LastS = 2d }));
-            Check("race.checkpoint", state, snapshot);
-            Check("race.state", RaceWire.EncodeState(3, state), "03" + snapshot);
-            Check("race.end", RaceWire.EncodeEnd(RaceWire.EndReason.Finished, state), "02" + snapshot);
+            Check("race.checkpoint", RaceWire.EncodeCheckpoint(1, state), "01000000" + snapshot);
+            Assert.That(RaceWire.DecodeCheckpoint(RaceWire.EncodeCheckpoint(1, state), out uint round), Is.EqualTo(state));
+            Assert.That(round, Is.EqualTo(1u));
+            Check("race.state", RaceWire.EncodeState(1, 3, state), "0100000003" + snapshot);
+            Check("race.end", RaceWire.EncodeEnd(1, RaceWire.EndReason.Finished, state), "0100000002" + snapshot);
+        }
+
+        [Test]
+        public void Wire_SetupOwnsItsLineup_AndRejectsInvalidFields()
+        {
+            var runners = new[] { ("R", 3UL) };
+            var setup = new RoundSetup(1, "T", 2, SpeedClass.Fast, -1, runners, 0);
+            runners[0] = ("X", 4UL);
+            byte[] bytes = setup.Encode();
+            Assert.That(BitConverter.ToString(bytes).Replace("-", ""),
+                Is.EqualTo("010000000154020000000000000001FFFFFFFF010152030000000000000000"));
+            var back = RoundSetup.Decode(bytes);
+            Assert.That((back.Round, back.TrackId, back.TrackHash, back.Speed, back.GridSeed, back.Count, back.You),
+                Is.EqualTo((1u, "T", 2UL, SpeedClass.Fast, -1, 1, 0)));
+            Assert.That(back.Runner(0), Is.EqualTo(("R", 3UL)));
+            for (int length = 0; length < bytes.Length; length++)
+            {
+                var cut = new byte[length];
+                Array.Copy(bytes, cut, length);
+                if (length == 5 || length >= 20)
+                    Assert.Throws<InvalidDataException>(() => RoundSetup.Decode(cut), $"cut to {length}");
+                else Assert.Throws<EndOfStreamException>(() => RoundSetup.Decode(cut), $"cut to {length}");
+            }
+            foreach (var change in new[] { (0, 0), (4, 0), (4, 41), (14, 3), (19, 0), (19, 9), (20, 0), (20, 41), (30, 1) })
+                Assert.Throws<InvalidDataException>(() => RoundSetup.Decode(With(bytes, change.Item1, (byte)change.Item2)), change.ToString());
+            foreach (int at in new[] { 5, 21 })
+                Assert.Throws<System.Text.DecoderFallbackException>(() => RoundSetup.Decode(With(bytes, at, 255)));
+            Array.Resize(ref bytes, bytes.Length + 1);
+            Assert.Throws<InvalidDataException>(() => RoundSetup.Decode(bytes));
+            string key = new string('가', 13) + "A";
+            var full = new (string, ulong)[8];
+            for (int i = 0; i < full.Length; i++) full[i] = (key, (ulong)i);
+            byte[] largest = new RoundSetup(uint.MaxValue, key, 1, SpeedClass.VeryFast, int.MaxValue, full, 7).Encode();
+            Assert.That(largest.Length, Is.EqualTo(RoundSetup.MaxBytes));
+            Assert.That(RoundSetup.Decode(largest).Encode(), Is.EqualTo(largest));
+        }
+
+        [Test]
+        public void Wire_ReadyRequiresExactlyOneNonzeroRound()
+        {
+            Assert.That(RaceWire.ProtocolVersion, Is.EqualTo(2));
+            Assert.That(RaceWire.EncodeReady(258), Is.EqualTo(new byte[] { 2, 1, 0, 0 }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeReady(0));
+            Assert.That(RaceWire.TryDecodeReady(new byte[4], 4, out _, out _), Is.False);
+            byte[] bytes = new byte[64];
+            var random = new System.Random(20261224);
+            for (int i = 0; i < 100000; i++)
+            {
+                random.NextBytes(bytes);
+                int length = i % (bytes.Length + 1);
+                bool ok = RaceWire.TryDecodeReady(bytes, length, out uint round, out string problem);
+                uint expected = length == 4 ? BitConverter.ToUInt32(bytes, 0) : 0;
+                if (ok != (expected != 0) || round != expected || ok != (problem == null)) Assert.Fail($"case {i}");
+            }
+            byte[] input = RaceWire.EncodeInputs(1, 1, new TickInput[1], 1);
+            AssertRefused(With(input, 0, 0), input.Length, "zero round");
         }
 
         [Test]
         public void Wire_InputsRoundTripAndCorruptOnesAreRefused()
         {
             var input = new TickInput(-0.375f, true, false, true, false);
-            byte[] bytes = RaceWire.EncodeInputs(1234, new[] { input }, 1);
+            byte[] bytes = RaceWire.EncodeInputs(1, 1234, new[] { input }, 1);
             var received = new TickInput[RaceWire.MaxInputs];
-            Assert.That(RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out int tick, out int count, out string problem), Is.True, problem);
+            Assert.That(RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out _, out int tick, out int count, out string problem), Is.True, problem);
             TickInput back = received[0];
             Assert.That(tick, Is.EqualTo(1234));
             Assert.That(count, Is.EqualTo(1));
             Assert.That(back.Steer, Is.EqualTo(-0.375f));
             Assert.That((back.PrimaryPressed, back.ReleasePressed, back.SwingHeld, back.ChainActionPressed), Is.EqualTo((true, false, true, false)));
-            // tick (4) | count (1) | steer (4) | buttons (1)
-            byte[] reserved = RaceWire.EncodeInputs(1, new TickInput[1], 1);
-            reserved[9] |= 4;
+            // round (4) | tick (4) | count (1) | steer (4) | buttons (1)
+            byte[] reserved = RaceWire.EncodeInputs(1, 1, new TickInput[1], 1);
+            reserved[13] |= 4;
             AssertRefused(reserved, reserved.Length, "reserved bit 2");
-            byte[] nan = RaceWire.EncodeInputs(1, new TickInput[1], 1);
-            BitConverter.GetBytes(float.NaN).CopyTo(nan, 5);
+            byte[] nan = RaceWire.EncodeInputs(1, 1, new TickInput[1], 1);
+            BitConverter.GetBytes(float.NaN).CopyTo(nan, 9);
             AssertRefused(nan, nan.Length, "NaN steer");
         }
 
@@ -365,48 +424,66 @@ namespace ProtoHarness.Tests.PlayMode
         {
             var sent = new TickInput[RaceWire.MaxInputs];
             for (int i = 0; i < sent.Length; i++) sent[i] = TickInputCodec.FromFlags(i / 8f, (byte)(1 << i & ~4));
-            byte[] bytes = RaceWire.EncodeInputs(100, sent, sent.Length);
+            byte[] bytes = RaceWire.EncodeInputs(1, 100, sent, sent.Length);
             Assert.That(bytes.Length, Is.EqualTo(RaceWire.MaxInputBytes));
-            Assert.That(RaceWire.MaxInputBytes, Is.EqualTo(45));
-            Assert.That(BitConverter.ToSingle(bytes, 5), Is.EqualTo(sent[0].Steer), "The oldest tick comes first.");
+            Assert.That(RaceWire.MaxInputBytes, Is.EqualTo(49));
+            Assert.That(BitConverter.ToSingle(bytes, 9), Is.EqualTo(sent[0].Steer), "The oldest tick comes first.");
             var received = new TickInput[RaceWire.MaxInputs];
-            Assert.That(RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out int newest, out int count, out string problem), Is.True, problem);
+            Assert.That(RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out _, out int newest, out int count, out string problem), Is.True, problem);
             Assert.That((newest, count), Is.EqualTo((100, RaceWire.MaxInputs)));
             for (int i = 0; i < count; i++) Assert.That(SameInput(received[i], sent[i]), Is.True, $"input {i}, for tick {newest - count + 1 + i}");
             // A buffer longer than the message, as the server's is for a short one.
-            byte[] one = RaceWire.EncodeInputs(1, sent, 1);
+            byte[] one = RaceWire.EncodeInputs(1, 1, sent, 1);
             Array.Resize(ref one, RaceWire.MaxInputBytes);
-            Assert.That(RaceWire.TryDecodeInputs(one, 10, received, out newest, out count, out problem), Is.True, problem);
+            Assert.That(RaceWire.TryDecodeInputs(one, 14, received, out _, out newest, out count, out problem), Is.True, problem);
             Assert.That((newest, count), Is.EqualTo((1, 1)));
+        }
+
+        // Bytes from outside never make the server's decoders throw; a caller that hands them wrong storage does, so that a
+        // mistake of the server's own is not held against a client.
+        [Test]
+        public void Wire_ServerDecodersWithWrongStorage_Throw()
+        {
+            var bytes = new byte[RaceWire.MaxInputBytes];
+            var inputs = new TickInput[RaceWire.MaxInputs];
+            Assert.Throws<ArgumentNullException>(() => RaceWire.TryDecodeInputs(null, 0, inputs, out _, out _, out _, out _));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.TryDecodeInputs(bytes, bytes.Length + 1, inputs, out _, out _, out _, out _));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.TryDecodeInputs(bytes, -1, inputs, out _, out _, out _, out _));
+            Assert.Throws<ArgumentNullException>(() => RaceWire.TryDecodeInputs(bytes, bytes.Length, null, out _, out _, out _, out _));
+            Assert.Throws<ArgumentException>(() => RaceWire.TryDecodeInputs(bytes, bytes.Length, new TickInput[RaceWire.MaxInputs - 1], out _, out _, out _, out _));
+            Assert.Throws<ArgumentNullException>(() => RaceWire.TryDecodeReady(null, 0, out _, out _));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.TryDecodeReady(bytes, bytes.Length + 1, out _, out _));
+            Assert.Throws<ArgumentNullException>(() => RaceWire.TryDecodeTimeRequest(null, 0, out _, out _));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.TryDecodeTimeRequest(bytes, bytes.Length + 1, out _, out _));
         }
 
         [Test]
         public void Wire_EncodingInputsThatCannotBe_Throws()
         {
             var inputs = new TickInput[RaceWire.MaxInputs + 1];
-            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeInputs(1, null, 1));
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(10, inputs, 0), "no inputs");
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(10, inputs, RaceWire.MaxInputs + 1), "too many");
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(10, new TickInput[2], 3), "more than there are");
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(2, inputs, 3), "a tick before 1");
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(int.MinValue, inputs, 1), "a tick before 1");
+            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeInputs(1, 1, null, 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(1, 10, inputs, 0), "no inputs");
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(1, 10, inputs, RaceWire.MaxInputs + 1), "too many");
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(1, 10, new TickInput[2], 3), "more than there are");
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(1, 2, inputs, 3), "a tick before 1");
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeInputs(1, int.MinValue, inputs, 1), "a tick before 1");
         }
 
         [Test]
         public void Wire_InputMessagesOfAWrongLengthCountOrTick_AreRefusedWithAReason()
         {
-            byte[] one = RaceWire.EncodeInputs(50, new TickInput[1], 1);
-            byte[] two = RaceWire.EncodeInputs(50, new TickInput[2], 2);
-            byte[] full = RaceWire.EncodeInputs(50, new TickInput[RaceWire.MaxInputs], RaceWire.MaxInputs);
+            byte[] one = RaceWire.EncodeInputs(1, 50, new TickInput[1], 1);
+            byte[] two = RaceWire.EncodeInputs(1, 50, new TickInput[2], 2);
+            byte[] full = RaceWire.EncodeInputs(1, 50, new TickInput[RaceWire.MaxInputs], RaceWire.MaxInputs);
             AssertRefused(Array.Empty<byte>(), 0, "an empty message");
             for (int length = 0; length < full.Length; length++) AssertRefused(full, length, $"a full message cut to {length} bytes");
             var tooLong = new byte[full.Length + 1];
             full.CopyTo(tooLong, 0);
             AssertRefused(tooLong, tooLong.Length, "a byte after a full message");
             foreach (byte said in new byte[] { 0, 2, RaceWire.MaxInputs, RaceWire.MaxInputs + 1, byte.MaxValue })
-                AssertRefused(With(one, 4, said), one.Length, $"one input that says it is {said}");
-            AssertRefused(With(two, 4, 1), two.Length, "two inputs that say they are one");
-            AssertRefused(With(full, 4, RaceWire.MaxInputs + 1), full.Length, "a full message that says it has one more");
+                AssertRefused(With(one, 8, said), one.Length, $"one input that says it is {said}");
+            AssertRefused(With(two, 8, 1), two.Length, "two inputs that say they are one");
+            AssertRefused(With(full, 8, RaceWire.MaxInputs + 1), full.Length, "a full message that says it has one more");
 
             foreach (int newest in new[] { 0, -1, int.MinValue, int.MinValue + 1 })
             {
@@ -420,7 +497,7 @@ namespace ProtoHarness.Tests.PlayMode
             var received = new TickInput[RaceWire.MaxInputs];
             foreach (int newest in new[] { RaceWire.MaxInputs, int.MaxValue })
             {
-                Assert.That(RaceWire.TryDecodeInputs(WithTick(full, newest), full.Length, received, out int tick, out int count, out string problem), Is.True, problem);
+                Assert.That(RaceWire.TryDecodeInputs(WithTick(full, newest), full.Length, received, out _, out int tick, out int count, out string problem), Is.True, problem);
                 Assert.That((tick, count), Is.EqualTo((newest, RaceWire.MaxInputs)));
             }
         }
@@ -433,14 +510,14 @@ namespace ProtoHarness.Tests.PlayMode
             var received = new TickInput[RaceWire.MaxInputs];
             foreach (int at in new[] { 0, RaceWire.MaxInputs - 1 })
             {
-                byte[] good = RaceWire.EncodeInputs(50, new TickInput[RaceWire.MaxInputs], RaceWire.MaxInputs);
-                int steerAt = 5 + at * 5;
+                byte[] good = RaceWire.EncodeInputs(1, 50, new TickInput[RaceWire.MaxInputs], RaceWire.MaxInputs);
+                int steerAt = 9 + at * 5;
                 for (int flags = 0; flags <= byte.MaxValue; flags++)
                 {
                     byte buttons = (byte)flags;
                     byte[] bytes = With(good, steerAt + 4, buttons);
                     // A button the codec refuses and the decoder does not would throw out of TryDecodeInputs and fail here too.
-                    if (RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out _, out _, out _))
+                    if (RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out _, out _, out _, out _))
                     {
                         Assert.That(TickInputCodec.ToFlags(received[at]), Is.EqualTo(buttons), $"input {at} with the buttons 0x{buttons:X2}");
                         continue;
@@ -458,7 +535,7 @@ namespace ProtoHarness.Tests.PlayMode
                 {
                     byte[] bytes = (byte[])good.Clone();
                     BitConverter.GetBytes(steer).CopyTo(bytes, steerAt);
-                    Assert.That(RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out _, out _, out string problem), Is.True, problem);
+                    Assert.That(RaceWire.TryDecodeInputs(bytes, bytes.Length, received, out _, out _, out _, out string problem), Is.True, problem);
                 }
             }
         }
@@ -480,16 +557,16 @@ namespace ProtoHarness.Tests.PlayMode
                 if (i % 2 == 0)
                 {
                     int said = random.Next(1, RaceWire.MaxInputs + 1);
-                    bytes[4] = (byte)said;
-                    length = 5 + said * 5;
+                    bytes[8] = (byte)said;
+                    length = 9 + said * 5;
                 }
-                if (!RaceWire.TryDecodeInputs(bytes, length, received, out int newest, out int count, out string problem))
+                if (!RaceWire.TryDecodeInputs(bytes, length, received, out uint round, out int newest, out int count, out string problem))
                 {
                     if (string.IsNullOrEmpty(problem)) Assert.Fail($"case {i} was refused without a reason.");
                     continue;
                 }
                 taken++;
-                byte[] again = RaceWire.EncodeInputs(newest, received, count);
+                byte[] again = RaceWire.EncodeInputs(round, newest, received, count);
                 bool same = again.Length == length;
                 for (int b = 0; same && b < length; b++) same = again[b] == bytes[b];
                 if (!same) Assert.Fail($"case {i} was taken as {BitConverter.ToString(again)}, but it was {BitConverter.ToString(bytes, 0, length)}.");
@@ -515,9 +592,9 @@ namespace ProtoHarness.Tests.PlayMode
             long wouldTake = AllocatedBy(() => asked = new TickInput[byte.MaxValue]);
             Assert.That(wouldTake, Is.GreaterThan(asked.Length * sizeof(float)), "Premise: the counter sees the inputs' array too.");
             var received = new TickInput[RaceWire.MaxInputs];
-            byte[] lying = With(RaceWire.EncodeInputs(50, new TickInput[1], 1), 4, byte.MaxValue);
+            byte[] lying = With(RaceWire.EncodeInputs(1, 50, new TickInput[1], 1), 8, byte.MaxValue);
             bool taken = true;
-            long took = AllocatedBy(() => taken = RaceWire.TryDecodeInputs(lying, lying.Length, received, out _, out _, out _));
+            long took = AllocatedBy(() => taken = RaceWire.TryDecodeInputs(lying, lying.Length, received, out _, out _, out _, out _));
             Assert.That(taken, Is.False);
             Assert.That(took, Is.LessThan(wouldTake), "one input that says it is 255");
 
@@ -529,14 +606,13 @@ namespace ProtoHarness.Tests.PlayMode
                 {
                     var corrupt = (byte[])snapshot.Clone();
                     BitConverter.GetBytes(length).CopyTo(corrupt, at);
-                    var state = new byte[corrupt.Length + 1];
-                    corrupt.CopyTo(state, 1);
+                    byte[] state = RaceWire.EncodeState(1, 0, corrupt);
                     byte[] end = (byte[])state.Clone();
-                    end[0] = (byte)RaceWire.EndReason.Finished;
+                    end[4] = (byte)RaceWire.EndReason.Finished;
                     foreach ((string what, Action decode) in new (string, Action)[]
                     {
-                        ("a state", () => RaceWire.DecodeState(state, out _)),
-                        ("an end", () => RaceWire.DecodeEnd(end, out _)),
+                        ("a state", () => RaceWire.DecodeState(state, out _, out _)),
+                        ("an end", () => RaceWire.DecodeEnd(end, out _, out _)),
                     })
                     {
                         Exception refusal = null;
@@ -560,34 +636,33 @@ namespace ProtoHarness.Tests.PlayMode
                 new CircuitRace.Snapshot { Laps = new LapCounter.Snapshot { Completed = 1, LapEndTicks = new[] { 812 }, CheckpointTicks = new[] { 200, 500 } }, LastS = 12.5d }));
             foreach ((int slack, int carried) in new[] { (0, 0), (3, 3), (255, 255), (256, 255), (int.MaxValue, 255) })
             {
-                byte[] bytes = RaceWire.EncodeState(slack, state);
-                Assert.That(bytes.Length, Is.EqualTo(state.Length + 1));
-                byte[] back = RaceWire.DecodeState(bytes, out int backSlack);
+                byte[] bytes = RaceWire.EncodeState(1, slack, state);
+                Assert.That(bytes.Length, Is.EqualTo(state.Length + 5));
+                byte[] back = RaceWire.DecodeState(bytes, out _, out int backSlack);
                 Assert.That(backSlack, Is.EqualTo(carried), $"slack {slack}");
                 Assert.That(back, Is.EqualTo(state));
             }
 
-            byte[] good = RaceWire.EncodeState(3, state);
+            byte[] good = RaceWire.EncodeState(1, 3, state);
             var shortBytes = new byte[good.Length - 1];
             Array.Copy(good, shortBytes, shortBytes.Length);
-            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeState(shortBytes, out _), "a short state");
-            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeState(new byte[] { 3 }, out _), "a slack alone");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeState(Array.Empty<byte>(), out _), "an empty state");
+            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeState(shortBytes, out _, out _), "a short state");
+            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeState(new byte[] { 1, 0, 0, 0, 3 }, out _, out _), "a slack alone");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeState(Array.Empty<byte>(), out _, out _), "an empty state");
             var longBytes = new byte[good.Length + 1];
             Array.Copy(good, longBytes, good.Length);
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeState(longBytes, out _), "a long state");
-            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeState(null, out _));
-            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeState(3, null));
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeState(-1, state));
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeState(longBytes, out _, out _), "a long state");
+            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeState(null, out _, out _));
+            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeState(1, 3, null));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeState(1, -1, state));
 
-            // A snapshot is 181 + 4 x laps x (1 + checkpoints) bytes. The biggest that fits has 254 of the numbers: 1197 bytes and
-            // the slack. With one more the message is over the limit.
+            // 181 + 4 x 253 snapshot bytes and the five-byte header fit. One more number exceeds the MTU.
             byte[] Sized(int numbers) => SimSnapshotCodec.Encode(new SimSnapshot(1, new RacerState().Capture(), default,
                 new CircuitRace.Snapshot { Laps = new LapCounter.Snapshot { LapEndTicks = new int[1], CheckpointTicks = new int[numbers - 1] } }));
-            byte[] biggest = RaceWire.EncodeState(255, Sized(254));
+            byte[] biggest = RaceWire.EncodeState(1, 255, Sized(253));
             Assert.That(biggest.Length, Is.EqualTo(1198).And.LessThanOrEqualTo(RaceWire.MaxStateBytes));
-            Assert.That(RaceWire.DecodeState(biggest, out _), Is.EqualTo(Sized(254)));
-            Assert.That(RaceWire.EncodeState(255, Sized(255)).Length, Is.GreaterThan(RaceWire.MaxStateBytes));
+            Assert.That(RaceWire.DecodeState(biggest, out _, out _), Is.EqualTo(Sized(253)));
+            Assert.That(RaceWire.EncodeState(1, 255, Sized(254)).Length, Is.GreaterThan(RaceWire.MaxStateBytes));
         }
 
         [Test]
@@ -597,27 +672,27 @@ namespace ProtoHarness.Tests.PlayMode
                 new CircuitRace.Snapshot { Laps = new LapCounter.Snapshot { Completed = 1, LapEndTicks = new[] { 812 }, CheckpointTicks = new[] { 200, 500 } }, LastS = 12.5d }));
             foreach (RaceWire.EndReason reason in new[] { RaceWire.EndReason.Failed, RaceWire.EndReason.Finished })
             {
-                byte[] bytes = RaceWire.EncodeEnd(reason, state);
-                Assert.That(bytes.Length, Is.EqualTo(state.Length + 1));
-                byte[] back = RaceWire.DecodeEnd(bytes, out RaceWire.EndReason backReason);
+                byte[] bytes = RaceWire.EncodeEnd(1, reason, state);
+                Assert.That(bytes.Length, Is.EqualTo(state.Length + 5));
+                byte[] back = RaceWire.DecodeEnd(bytes, out _, out RaceWire.EndReason backReason);
                 Assert.That(backReason, Is.EqualTo(reason));
                 Assert.That(back, Is.EqualTo(state));
                 Assert.That(SimSnapshotCodec.TickOf(back), Is.EqualTo(812), "The tick is the state's.");
             }
-            byte[] good = RaceWire.EncodeEnd(RaceWire.EndReason.Failed, state);
+            byte[] good = RaceWire.EncodeEnd(1, RaceWire.EndReason.Failed, state);
             var shortBytes = new byte[good.Length - 1];
             Array.Copy(good, shortBytes, shortBytes.Length);
-            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeEnd(shortBytes, out _), "a short end");
-            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeEnd(new[] { (byte)RaceWire.EndReason.Failed }, out _), "a reason alone");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeEnd(Array.Empty<byte>(), out _), "an empty end");
+            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeEnd(shortBytes, out _, out _), "a short end");
+            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeEnd(new byte[] { 1, 0, 0, 0, (byte)RaceWire.EndReason.Failed }, out _, out _), "a reason alone");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeEnd(Array.Empty<byte>(), out _, out _), "an empty end");
             var longBytes = new byte[good.Length + 1];
             Array.Copy(good, longBytes, good.Length);
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeEnd(longBytes, out _), "a long end");
-            // The reason is the first byte.
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeEnd(longBytes, out _, out _), "a long end");
+            // The reason is the byte after the round.
             foreach (byte unknown in new byte[] { 0, 3, 0xFF })
-                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeEnd(With(good, 0, unknown), out _), $"end reason {unknown}");
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeEnd((RaceWire.EndReason)3, state), "an end reason that does not exist is not sent");
-            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeEnd(RaceWire.EndReason.Failed, null));
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeEnd(With(good, 4, unknown), out _, out _), $"end reason {unknown}");
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeEnd(1, (RaceWire.EndReason)3, state), "an end reason that does not exist is not sent");
+            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeEnd(1, RaceWire.EndReason.Failed, null));
         }
 
         // A saved input log is the same run: the file holds exactly what the simulation consumed (DESIGN.md P2).
@@ -704,16 +779,16 @@ namespace ProtoHarness.Tests.PlayMode
         public void DelayedSender_AnEndAndStandingsSentAtOnceWhileStatesAreLost_ComeOutEachWithItsNameAndInOrder()
         {
             const int endTick = 20, ticks = 40;
-            byte[] end = RaceWire.EncodeEnd(RaceWire.EndReason.Finished, SnapshotAt(endTick));
-            byte[] standings = RaceWire.EncodeStandings(0, new[]
+            byte[] end = RaceWire.EncodeEnd(1, RaceWire.EndReason.Finished, SnapshotAt(endTick));
+            byte[] standings = RaceWire.EncodeStandings(1, 0, new[]
             {
                 new RaceStandings.Entry(RaceStandings.Status.Finished, endTick, 1, true),
                 new RaceStandings.Entry(RaceStandings.Status.Running, -1, 0, false),
             });
-            byte[] order = RaceWire.EncodeOrder(endTick, new[] { 0, 1 });
+            byte[] order = RaceWire.EncodeOrder(1, endTick, new[] { 0, 1 });
             // What each message must come out as, kept apart from what is sent.
             var expected = new Dictionary<string, byte[]> { ["race.end"] = (byte[])end.Clone(), ["race.standings"] = (byte[])standings.Clone(), ["race.order"] = (byte[])order.Clone() };
-            byte[] StateFor(int tick) => RaceWire.EncodeState(tick % 5, SnapshotAt(tick));
+            byte[] StateFor(int tick) => RaceWire.EncodeState(1, tick % 5, SnapshotAt(tick));
             int lost = 0, afterTheEnd = 0;
             for (int seed = 0; seed < 50; seed++)
             {
@@ -923,8 +998,8 @@ namespace ProtoHarness.Tests.PlayMode
 
             // A message with the last ticks an int holds is well made, and every one of its inputs is dropped here.
             var received = new TickInput[RaceWire.MaxInputs];
-            byte[] far = RaceWire.EncodeInputs(int.MaxValue, received, received.Length);
-            Assert.That(RaceWire.TryDecodeInputs(far, far.Length, received, out int newest, out int count, out string problem), Is.True, problem);
+            byte[] far = RaceWire.EncodeInputs(1, int.MaxValue, received, received.Length);
+            Assert.That(RaceWire.TryDecodeInputs(far, far.Length, received, out _, out int newest, out int count, out string problem), Is.True, problem);
             for (int i = 0; i < count; i++) Assert.That(buffer.Receive(newest - count + 1 + i, received[i]), Is.False, $"tick {newest - count + 1 + i}");
             Assert.That((buffer.Received, buffer.Buffered), Is.EqualTo((1, 1)));
 
@@ -2097,13 +2172,15 @@ namespace ProtoHarness.Tests.PlayMode
             (PendingClients)Private(typeof(RaceServer), "pending").GetValue(server);
 
         // Replace the sender before the transport connects. The real sender still goes through Netcode.
-        private static DelayedSender HoldHello(RaceClient client)
+        private static DelayedSender HoldHello(RaceClient client) => HoldMessage(client, "race.hello");
+
+        private static DelayedSender HoldMessage(RaceClient client, string held)
         {
             FieldInfo field = Private(typeof(RaceClient), "delayed");
             var real = (DelayedSender)field.GetValue(client);
             field.SetValue(client, new DelayedSender((name, reliable, bytes) =>
             {
-                if (name == "race.hello") return;
+                if (name == held) return;
                 real.Send(name, reliable, bytes, 0d);
                 real.Pump(double.MaxValue);
             }, 0d, 0d, 0d, 1));
@@ -2140,7 +2217,10 @@ namespace ProtoHarness.Tests.PlayMode
             RaceWorld world = RaceWorld.FromScene(SceneManager.GetActiveScene());
             Time.timeScale = 1f;
             const string password = "room가";
-            RaceServer server = MakeServer(new[] { world, world }, 7840, 0d, 0, password: password);
+            var worlds = new RaceWorld[2];
+            worlds[0] = world;
+            yield return FillWorlds(worlds);
+            RaceServer server = MakeServer(worlds, 7840, 0d, 0, password: password);
             RaceStandings room = server.Standings;
             foreach (string wrong in new[] { "room나", null })
             {
@@ -2160,7 +2240,7 @@ namespace ProtoHarness.Tests.PlayMode
             yield return null;
             yield return CloseAll();
 
-            server = MakeServer(new[] { world, world }, 7841, 0d, 0);
+            server = MakeServer(worlds, 7841, 0d, 0);
             RaceClient extra = MakeClient(7841, 200, new InputReplay(new InputLog()), password: password);
             yield return Until(() => HasClient(server, 0), 10f);
             Assert.That(extra.Connected && HasClient(server, 0), Is.True);
@@ -2249,7 +2329,10 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Load();
             RaceWorld world = RaceWorld.FromScene(SceneManager.GetActiveScene());
             Time.timeScale = 1f;
-            RaceServer server = MakeServer(new[] { world, world }, 7843, 0d, 0, password: "\uFFFD");
+            var worlds = new RaceWorld[2];
+            worlds[0] = world;
+            yield return FillWorlds(worlds);
+            RaceServer server = MakeServer(worlds, 7843, 0d, 0, password: "\uFFFD");
             string reason = first == "time only" ? RaceServer.NoHelloReason :
                 first == "bad UTF-8" ? RaceServer.WrongPasswordReason : RaceServer.ViolationReason;
             ExpectWarning("sending it away .*" + System.Text.RegularExpressions.Regex.Escape(reason));
@@ -2261,11 +2344,11 @@ namespace ProtoHarness.Tests.PlayMode
             switch (first)
             {
                 case "time only": break; // RaceClient keeps asking.
-                case "input": SendNow(sender, "race.input", RaceWire.EncodeInputs(1, new TickInput[1], 1)); break;
+                case "input": SendNow(sender, "race.input", RaceWire.EncodeInputs(1, 1, new TickInput[1], 1)); break;
                 case "short": SendNow(sender, "race.hello", new byte[] { 1 }); break;
                 case "long": SendNow(sender, "race.hello", new byte[1000]); break;
                 case "bad UTF-8": SendNow(sender, "race.hello", new byte[] { 1, 1, 255 }); break;
-                case "server message": SendNow(sender, "race.go", RaceWire.EncodeGo(2, 3, 1d)); break;
+                case "server message": SendNow(sender, "race.go", RaceWire.EncodeGo(1, 2, 3, 3, 1d)); break;
                 default: throw new ArgumentException("Unknown first message.", nameof(first));
             }
             yield return Until(() => client.LeftRace, 15f);
@@ -2280,7 +2363,10 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Load();
             RaceWorld world = RaceWorld.FromScene(SceneManager.GetActiveScene());
             Time.timeScale = 1f;
-            RaceServer server = MakeServer(new[] { world, world }, 7844, 0d, 0);
+            var worlds = new RaceWorld[2];
+            worlds[0] = world;
+            yield return FillWorlds(worlds);
+            RaceServer server = MakeServer(worlds, 7844, 0d, 0);
             RaceClient client = MakeClient(7844, 200, new InputReplay(new InputLog()));
             DelayedSender sender = HoldHello(client);
             yield return Until(() => client.Connected, 10f);
@@ -2434,17 +2520,22 @@ namespace ProtoHarness.Tests.PlayMode
         public IEnumerator Connected_AGoThatCannotBeRead_BreaksTheClient()
         {
             LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("RACE-CLIENT-FAULT .*go could not be read"));
-            LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("a go is 10 bytes, not 9"));
+            LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("a go is 15 bytes, not 14"));
             RaceClient client = null;
+            RaceServer server = null;
             yield return Connect(7803, 200, new InputReplay(new InputLog()), (name, bytes) =>
             {
                 if (name != "race.go") return bytes;
                 var cut = new byte[bytes.Length - 1];
                 Array.Copy(bytes, cut, cut.Length);
                 return cut;
-            }, (s, c) => client = c);
+            }, (s, c) => (server, client) = (s, c));
             yield return Until(() => client.Predictor.Faulted, 5f);
             Assert.That((client.Predictor.Faulted, client.GoReceived), Is.EqualTo((true, false)));
+            // It closes the connection too, so that its racer does not hold up the others.
+            yield return Until(() => !HasClient(server, 0), 5f);
+            Assert.That(HasClient(server, 0), Is.False);
+            yield return CloseAll();
         }
 
         // Without the server's clock nobody knows when the race starts, and without its states nobody knows that it has: the
@@ -2491,7 +2582,10 @@ namespace ProtoHarness.Tests.PlayMode
             Time.timeScale = 1f;
             ushort port = (ushort)(anotherStays ? 7828 : 7806);
             // One place more than there are clients, so the race never starts; no world is run.
-            RaceServer server = MakeServer(anotherStays ? new[] { world, world, world } : new[] { world, world }, port, delay, 0);
+            var worlds = new RaceWorld[anotherStays ? 3 : 2];
+            worlds[0] = world;
+            yield return FillWorlds(worlds);
+            RaceServer server = MakeServer(worlds, port, delay, 0);
             int place = 0;
             RaceClient stays = null;
             if (anotherStays)
@@ -2548,7 +2642,10 @@ namespace ProtoHarness.Tests.PlayMode
             RaceWorld world = RaceWorld.FromScene(SceneManager.GetActiveScene());
             Time.timeScale = 1f;
             // Two places, so the race never starts; neither world is run.
-            RaceServer server = MakeServer(new[] { world, world }, 7807, 0d, 0, fill: fill);
+            var worlds = new RaceWorld[2];
+            worlds[0] = world;
+            yield return FillWorlds(worlds);
+            RaceServer server = MakeServer(worlds, 7807, 0d, 0, fill: fill);
             RaceClient first = MakeClient(7807, 200, new InputReplay(new InputLog()));
             yield return Until(() => first.Connected, 10f);
             Assert.That(first.Connected, Is.True, "Premise: the first client is connected.");
@@ -2760,7 +2857,7 @@ namespace ProtoHarness.Tests.PlayMode
             // Full steer, which neither client gives by itself: whichever racer it is taken for, that one's client is corrected.
             var steering = new TickInput[RaceWire.MaxInputs];
             for (int i = 0; i < steering.Length; i++) steering[i] = WithSteer(default, 1f);
-            byte[] SteeringUpTo(int tick) => RaceWire.EncodeInputs(tick, steering, steering.Length);
+            byte[] SteeringUpTo(int tick) => RaceWire.EncodeInputs(1, tick, steering, steering.Length);
             void Attack(string name, byte[] bytes) => toServer.Send(name, true, bytes, 0d);
 
             // Further ahead than either client's own inputs are by now, and within the window.
@@ -2776,7 +2873,7 @@ namespace ProtoHarness.Tests.PlayMode
             {
                 case "short input": Attack("race.input", new byte[3]); break;
                 case "long input": Attack("race.input", new byte[1000]); break;
-                case "input that lies about its count": Attack("race.input", With(SteeringUpTo(200), 4, byte.MaxValue)); break;
+                case "input that lies about its count": Attack("race.input", With(SteeringUpTo(200), 8, byte.MaxValue)); break;
                 case "short time request": Attack("race.time", new byte[RaceWire.TimeBytes - 1]); break;
                 case "flood":
                     // Well made and for ticks that have run, so the number of them is all that is wrong.
@@ -2849,8 +2946,8 @@ namespace ProtoHarness.Tests.PlayMode
             var lossy = new DelayedSender((name, reliable, bytes) =>
             {
                 // Read as what its name says it is: another message's bytes would throw here or read as nonsense below.
-                if (name == "race.end") said.Add($"end {SimSnapshotCodec.TickOf(RaceWire.DecodeEnd(bytes, out RaceWire.EndReason reason))} {reason}");
-                else if (name == "race.standings") said.Add("standings " + RaceStandings.Describe(RaceWire.DecodeStandings(bytes, out _)));
+                if (name == "race.end") said.Add($"end {SimSnapshotCodec.TickOf(RaceWire.DecodeEnd(bytes, out _, out RaceWire.EndReason reason))} {reason}");
+                else if (name == "race.standings") said.Add("standings " + RaceStandings.Describe(RaceWire.DecodeStandings(bytes, out _, out _)));
                 else if (name == "race.state") states += StateTick(bytes) > 60 ? 1 : 0;
                 real.Send(name, reliable, bytes, 0d);
                 // It has sent before: a reliable message is due no earlier than the last one was.
@@ -3088,7 +3185,10 @@ namespace ProtoHarness.Tests.PlayMode
             RaceWorld world = RaceWorld.FromScene(SceneManager.GetActiveScene());
             Time.timeScale = 1f;
             // Two places, so the room is never full and nothing is sent to those clients.
-            RaceServer server = MakeServer(new[] { world, world }, (ushort)(comesFirst ? 7825 : 7826), 0d, 0);
+            var worlds = new RaceWorld[2];
+            worlds[0] = world;
+            yield return FillWorlds(worlds);
+            RaceServer server = MakeServer(worlds, (ushort)(comesFirst ? 7825 : 7826), 0d, 0);
             MethodInfo connected = typeof(RaceServer).GetMethod("OnClientConnected", BindingFlags.NonPublic | BindingFlags.Instance);
             MethodInfo disconnected = typeof(RaceServer).GetMethod("OnClientDisconnected", BindingFlags.NonPublic | BindingFlags.Instance);
             FieldInfo goSent = Private(typeof(RaceServer), "goSent");
@@ -3107,6 +3207,7 @@ namespace ProtoHarness.Tests.PlayMode
             yield return null;
             Assert.That(HasClient(server, 0), Is.True, "Premise: the first has a place.");
             // As if its race were on.
+            typeof(RaceServer).GetProperty("Round").SetValue(server, 1u);
             goSent.SetValue(server, true);
             if (comesFirst) Arrive(102ul);
             disconnected.Invoke(server, new object[] { 101ul });
@@ -3132,7 +3233,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(client.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the race is on.");
             object slot = SlotOf(server, 0);
             var toOwner = (DelayedSender)slot.GetType().GetField("ToOwner").GetValue(slot);
-            toOwner.Send("race.standings", true, RaceWire.EncodeStandings(0, new[] { new RaceStandings.Entry(RaceStandings.Status.Left, -1, 0, true) }), 0d);
+            toOwner.Send("race.standings", true, RaceWire.EncodeStandings(1, 0, new[] { new RaceStandings.Entry(RaceStandings.Status.Left, -1, 0, true) }), 0d);
             yield return Until(() => client.LeftRace, 5f);
             Assert.That((client.LeftRace, client.LeftBecause), Is.EqualTo((true, RaceClient.LeftReason)));
             Assert.That(RaceStandings.Describe(client.Standings), Is.EqualTo("0=Left"));
@@ -3153,11 +3254,365 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.Throws<ArgumentOutOfRangeException>(() => server.Configure(worlds, 7827, 3, 0d, 0d, 1, 0f, fillTimeoutSeconds: bad), $"fill {bad}");
                 Assert.Throws<ArgumentOutOfRangeException>(() => server.Configure(worlds, 7827, 3, 0d, 0d, 1, 0f, inputTimeoutSeconds: bad), $"input {bad}");
                 Assert.Throws<ArgumentOutOfRangeException>(() => server.Configure(worlds, 7827, 3, 0d, 0d, 1, 0f, maxRaceSeconds: bad), $"race {bad}");
+                Assert.Throws<ArgumentOutOfRangeException>(() => server.Configure(worlds, 7827, 3, 0d, 0d, 1, 0f, readyTimeoutSeconds: bad));
             }
-            Assert.DoesNotThrow(() => server.Configure(worlds, 7827, 3, 0d, 0d, 1, 0f, fillTimeoutSeconds: 0d, inputTimeoutSeconds: 0d, maxRaceSeconds: 0d), "0 is no limit.");
+            Assert.DoesNotThrow(() => server.Configure(worlds, 7827, 3, 0d, 0d, 1, 0f, fillTimeoutSeconds: 0d, inputTimeoutSeconds: 0d, maxRaceSeconds: 0d, readyTimeoutSeconds: 0d), "0 is no limit.");
             RaceClient client = host.AddComponent<RaceClient>();
             foreach (float bad in new[] { -1f, float.NaN })
                 Assert.Throws<ArgumentOutOfRangeException>(() => client.Configure(game, new InputReplay(new InputLog()), "127.0.0.1", 7827, 0d, 0d, 2, 200, showRemote: false, quitWhenDone: false, staySeconds: bad), $"stay {bad}");
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_CatalogClientBeforeAssembly_KeepsTimeAndBreaksOnMalformedSetup()
+        {
+            yield return Load();
+            var worlds = new RaceWorld[2];
+            worlds[0] = RaceWorld.FromScene(SceneManager.GetActiveScene());
+            yield return FillWorlds(worlds);
+            Time.timeScale = 1f;
+            RaceServer server = MakeServer(worlds, 7855, 0d, 0);
+            var host = new GameObject("RaceClient");
+            hosts.Add(host);
+            var client = host.AddComponent<RaceClient>();
+            client.Configure(Catalog(game), new InputReplay(new InputLog()), "127.0.0.1", 7855, 0d, 0d, 2, 500, true, false);
+            client.Begin();
+            var clock = (RaceClock)Private(typeof(RaceClient), "clock").GetValue(client);
+            yield return Until(() => clock.HasEstimate, 10f);
+            Assert.That(clock.HasEstimate, Is.True);
+            Assert.That(client.Predictor, Is.Null);
+            Assert.That(client.Ghost, Is.Null);
+            Assert.That(client.StandingsView, Is.Null);
+            Assert.That((client.Round, client.GoReceived, client.Finished, client.Checkpoint), Is.EqualTo((0u, false, false, "waiting")));
+            object slot = SlotOf(server, 0);
+            var owner = (DelayedSender)slot.GetType().GetField("ToOwner").GetValue(slot);
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("RACE-CLIENT-FAULT .*setup could not be read"));
+            LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("Missing round[.]"));
+            SendNow(owner, "race.setup", new byte[4]);
+            yield return Until(() => !HasClient(server, 0), 5f);
+            Assert.That(HasClient(server, 0), Is.False);
+            Assert.That((client.GoReceived, client.LeftRace), Is.EqualTo((false, false)));
+            yield return CloseAll();
+        }
+
+        private static DelayedSender Sender(RaceClient client) =>
+            (DelayedSender)Private(typeof(RaceClient), "delayed").GetValue(client);
+
+        private static bool Prepared(RaceServer server, int racer)
+        {
+            object slot = SlotOf(server, racer);
+            return (bool)slot.GetType().GetField("Ready").GetValue(slot);
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_OneNotReady_OnlyTheOtherRunsAndHearsLeft([Values(false, true)] bool leaves)
+        {
+            var pair = new Pair();
+            yield return StartPair(7850, pair, withhold: 2, readyTimeout: leaves ? 0d : 2d);
+            RaceClient racing = pair.Clients[0], absent = pair.Clients[1];
+            yield return Until(() => Prepared(pair.Server, 0) && absent.Round != 0, 5f);
+            Assert.That((racing.GoReceived, Prepared(pair.Server, 0), Prepared(pair.Server, 1)), Is.EqualTo((false, true, false)));
+            if (leaves)
+            {
+                ExpectWarning("connected after setup");
+                RaceClient late = MakeClient(7850, 200, new InputReplay(new InputLog()));
+                yield return Until(() => late.LeftRace, 5f);
+                Assert.That(late.LeftBecause, Is.EqualTo(RaceServer.AlreadyStartedReason));
+                absent.Disconnect();
+            }
+            yield return Until(() => racing.GoReceived && racing.Standings != null && !HasClient(pair.Server, 1), 6f);
+            Assert.That((racing.GoReceived, racing.RunningMask, absent.GoReceived), Is.EqualTo((true, 1, false)));
+            if (!leaves) Assert.That(absent.LeftBecause, Is.EqualTo(RaceServer.NotReadyReason));
+            Assert.That(racing.Standings[1].Status, Is.EqualTo(RaceStandings.Status.Left));
+            yield return Until(() => pair.Worlds[0].Game.Tick > 10, 8f);
+            Assert.That(pair.Worlds[0].Game.Tick, Is.GreaterThan(10));
+            Assert.That((pair.Server.IsRunning(1), pair.Worlds[1].Game.Tick, pair.Server.Order[1]), Is.EqualTo((false, 0, 0)));
+            racing.Disconnect();
+            yield return null;
+            yield return CloseAll();
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_NobodyReady_TheRoomIsRenewed([Values(false, true)] bool leave)
+        {
+            var pair = new Pair();
+            yield return StartPair(7851, pair, withhold: 3, readyTimeout: leave ? 0d : 2d);
+            yield return Until(() => pair.Clients[0].Round == 1 && pair.Clients[1].Round == 1, 5f);
+            Assert.That(pair.Server.Round, Is.EqualTo(1u));
+            RaceStandings before = pair.Server.Standings;
+            if (leave) foreach (var client in pair.Clients) client.Disconnect();
+            yield return Until(() => pair.Server.Standings != before, 8f);
+            Assert.That(pair.Server.Standings, Is.Not.SameAs(before));
+            Assert.That(pair.Server.Round, Is.Zero);
+            foreach (var client in pair.Clients)
+            {
+                Assert.That(client.GoReceived, Is.False);
+                if (!leave) Assert.That(client.LeftBecause, Is.EqualTo(RaceServer.NotReadyReason));
+            }
+            yield return CloseAll();
+        }
+
+        private static (int, int, int) PositionBits(Vector3 p) =>
+            (BitConverter.SingleToInt32Bits(p.x), BitConverter.SingleToInt32Bits(p.y), BitConverter.SingleToInt32Bits(p.z));
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_NextRound_ChangesGridAndIgnoresOldInputsAndReady()
+        {
+            var pair = new Pair();
+            yield return StartPair(7852, pair, withhold: 3, readyTimeout: 0d);
+            var server = pair.Server;
+            yield return Until(() => pair.Clients[0].Round == 1 && pair.Clients[1].Round == 1, 5f);
+            Assert.That(server.Round, Is.EqualTo(1u));
+            var first = PositionBits(game.Player.transform.position);
+            foreach (var c in pair.Clients) c.Disconnect();
+            yield return Until(() => server.Round == 0, 5f);
+            foreach (var c in pair.Clients) UnityEngine.Object.Destroy(c.gameObject);
+            yield return null;
+            int[] grid = StartGrid.Assign(2, 2);
+            game.Circuit.UseStartSlot(2, grid[0]);
+            game.StartRun();
+            var expected = PositionBits(game.CaptureSnapshot().Position);
+            game.ReturnToStart();
+            Assert.That(expected, Is.Not.EqualTo(first));
+            RaceClient one = MakeClient(7852, 500, new InputReplay(new InputLog()));
+            var firstSender = HoldMessage(one, "race.ready");
+            yield return Until(() => HasClient(server, 0), 5f);
+            ExpectWarning("first violation, UnexpectedReady");
+            SendNow(firstSender, "race.ready", RaceWire.EncodeReady(2));
+            yield return Until(() => GuardOf(server, 0).Violations == 1, 5f);
+            Assert.That(GuardOf(server, 0).Violations, Is.EqualTo(1));
+            RaceClient two = MakeClient(7852, 500, new InputReplay(new InputLog()), pair.Games[1]);
+            var sender = HoldMessage(two, "race.ready");
+            yield return Until(() => one.Round == 2 && two.Round == 2, 5f);
+            Assert.That((server.Round, one.Round, two.Round), Is.EqualTo((2u, 2u, 2u)));
+            Assert.That(PositionBits(game.Player.transform.position), Is.EqualTo(expected));
+            Assert.That(PositionBits(pair.Worlds[0].Player.transform.position), Is.EqualTo(expected));
+            // A valid ready on the ordered channel fences both stale messages.
+            SendNow(sender, "race.input", RaceWire.EncodeInputs(1, 1, new TickInput[1], 1));
+            SendNow(sender, "race.ready", RaceWire.EncodeReady(1));
+            SendNow(sender, "race.ready", RaceWire.EncodeReady(2));
+            yield return Until(() => Prepared(server, 1), 5f);
+            Assert.That(Prepared(server, 1), Is.True);
+            Assert.That((GuardOf(server, 1).Violations, server.BufferOf(1).Received), Is.EqualTo((0, 0)));
+            ExpectWarning("first violation, UnexpectedReady");
+            SendNow(sender, "race.ready", RaceWire.EncodeReady(2));
+            yield return Until(() => GuardOf(server, 1).Violations > 0, 5f);
+            Assert.That(GuardOf(server, 1).Violations, Is.EqualTo(1));
+            SendNow(sender, "race.input", RaceWire.EncodeInputs(2, 1, new TickInput[1], 1));
+            yield return Until(() => GuardOf(server, 1).Violations > 1, 5f);
+            Assert.That((GuardOf(server, 1).Violations, server.BufferOf(1).Received), Is.EqualTo((2, 0)));
+            Vector3? start = null;
+            server.BufferOf(0).StateReady += bytes =>
+            {
+                if (SimSnapshotCodec.TickOf(bytes) == 0) start = SimSnapshotCodec.Decode(bytes).Position;
+            };
+            SendNow(firstSender, "race.ready", RaceWire.EncodeReady(2));
+            yield return Until(() => start.HasValue && one.Predictor.StatesCompared > 0, 10f);
+            Assert.That((one.GoReceived, two.GoReceived, start.HasValue), Is.EqualTo((true, true, true)));
+            Assert.That(PositionBits(start.Value), Is.EqualTo(expected));
+            Assert.That(one.Predictor.Corrections, Is.Zero);
+            SendNow(sender, "race.input", RaceWire.EncodeInputs(1, int.MaxValue, new TickInput[1], 1));
+            SendNow(sender, "race.ready", RaceWire.EncodeReady(1));
+            SendNow(sender, "race.ready", RaceWire.EncodeReady(2));
+            yield return Until(() => GuardOf(server, 1).Seen(ClientGuard.Violation.UnexpectedReady) >= 2, 5f);
+            Assert.That(GuardOf(server, 1).Seen(ClientGuard.Violation.UnexpectedReady), Is.EqualTo(2));
+            Assert.That(GuardOf(server, 1).Seen(ClientGuard.Violation.OutsideWindow), Is.Zero);
+            Assert.That(GuardOf(server, 1).Violations, Is.EqualTo(3));
+            // Netcode leaves an exception behind when a connected client is destroyed (DECISIONS "M7 1단계 묶음 4-b").
+            one.Disconnect();
+            two.Disconnect();
+            yield return null;
+            yield return CloseAll();
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_ContentDisagrees_LeavesBeforeReady([Values("track", "runner", "unknown")] string change)
+        {
+            RaceClient client = null;
+            yield return Connect(7853, 200, new InputReplay(new InputLog()), (name, bytes) =>
+            {
+                if (name != "race.setup") return bytes;
+                var setup = RoundSetup.Decode(bytes);
+                var runner = setup.Runner(0);
+                if (change == "runner") runner.StatsHash ^= 1UL;
+                return new RoundSetup(setup.Round, change == "unknown" ? "?" : setup.TrackId,
+                    change == "track" ? setup.TrackHash ^ 1UL : setup.TrackHash, setup.Speed, setup.GridSeed,
+                    new[] { runner }, 0).Encode();
+            }, (s, c) => client = c);
+            yield return Until(() => client.LeftRace, 5f);
+            Assert.That(client.LeftBecause, Is.EqualTo(change == "unknown" ? RaceClient.UnknownContentReason : RaceClient.ContentMismatchReason));
+            Assert.That(client.GoReceived, Is.False);
+            yield return CloseAll();
+        }
+
+        // The client a player runs: it looks the race up in its catalog and has no game before it is assembled. Whatever it
+        // cannot find or finds different, it leaves for, and loads nothing.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_CatalogDisagrees_LeavesBeforeLoading([Values("track id", "track hash", "runner id", "runner hash")] string change)
+        {
+            RaceServer server = null;
+            RaceClient client = null;
+            yield return ConnectCatalogClient(7857, bytes =>
+            {
+                var setup = RoundSetup.Decode(bytes);
+                var runner = setup.Runner(0);
+                if (change == "runner id") runner.Id = "?";
+                if (change == "runner hash") runner.StatsHash ^= 1UL;
+                return new RoundSetup(setup.Round, change == "track id" ? "?" : setup.TrackId,
+                    change == "track hash" ? setup.TrackHash ^ 1UL : setup.TrackHash, setup.Speed, setup.GridSeed,
+                    new[] { runner }, 0).Encode();
+            }, (s, c) => (server, client) = (s, c));
+            yield return Until(() => client.LeftRace, 5f);
+            Assert.That(client.LeftBecause, Is.EqualTo(change.EndsWith("id") ? RaceClient.UnknownContentReason : RaceClient.ContentMismatchReason));
+            Assert.That((client.GoReceived, client.Predictor), Is.EqualTo((false, (ClientPredictor)null)));
+            Assert.That(Private(typeof(RaceClient), "loader").GetValue(client), Is.Null, "It must not load a race it will not run.");
+            yield return Until(() => !HasClient(server, 0), 5f);
+            Assert.That(HasClient(server, 0), Is.False);
+            yield return CloseAll();
+        }
+
+        // An end that cannot be read while the race is still being assembled: there is no prediction to break yet, and what was
+        // wrong with the message must still be told.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_AnUnreadableEndBeforeAssembly_IsAFaultThatSaysWhy()
+        {
+            RaceServer server = null;
+            RaceClient client = null;
+            RoundSetup setup = default;
+            yield return ConnectCatalogClient(7858, bytes =>
+            {
+                setup = RoundSetup.Decode(bytes);
+                return null;
+            }, (s, c) => (server, client) = (s, c));
+            yield return Until(() => setup.Round == 1, 5f);
+            Assert.That(setup.Round, Is.EqualTo(1u));
+            // As it is while the scene loads; loading it here would take this test's own scene away.
+            Private(typeof(RaceClient), "setup").SetValue(client, setup);
+            Assert.That((client.Round, client.Predictor), Is.EqualTo((1u, (ClientPredictor)null)));
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("RACE-CLIENT-FAULT the server's end could not be read.*InvalidDataException"));
+            LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("InvalidDataException: Missing round number"));
+            object slot = SlotOf(server, 0);
+            SendNow((DelayedSender)slot.GetType().GetField("ToOwner").GetValue(slot), "race.end", new byte[1]);
+            yield return Until(() => !HasClient(server, 0), 5f);
+            Assert.That((HasClient(server, 0), client.LeftRace), Is.EqualTo((false, false)), "It closes the connection, for a fault and not as one who leaves.");
+            yield return CloseAll();
+        }
+
+        // One client on the scene's catalog, and a server for one racer. onSetup: the setup's bytes to send instead, or null for none.
+        private IEnumerator ConnectCatalogClient(ushort port, Func<byte[], byte[]> onSetup, Action<RaceServer, RaceClient> made)
+        {
+            yield return Load();
+            var worlds = new RaceWorld[2];
+            yield return FillWorlds(worlds);
+            Time.timeScale = 1f;
+            RaceServer server = MakeServer(new[] { worlds[1] }, port, 0d, 0);
+            object slot = SlotOf(server, 0);
+            FieldInfo toOwner = slot.GetType().GetField("ToOwner");
+            var real = (DelayedSender)toOwner.GetValue(slot);
+            toOwner.SetValue(slot, new DelayedSender((name, reliable, bytes) =>
+            {
+                byte[] instead = name == "race.setup" ? onSetup(bytes) : bytes;
+                if (instead == null) return;
+                real.Send(name, reliable, instead, 0d);
+                real.Pump(0d);
+            }, 0d, 0d, 0d, 1));
+            var host = new GameObject("RaceClient");
+            hosts.Add(host);
+            RaceClient client = host.AddComponent<RaceClient>();
+            client.Configure(Catalog(game), new InputReplay(new InputLog()), "127.0.0.1", port, 0d, 0d, 2, 500, true, false);
+            client.Begin();
+            made(server, client);
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_ServerOnlyOrUnnamedMessage_IsMalformed([Values("race.setup", "race.go", "")] string name)
+        {
+            var pair = new Pair();
+            yield return StartPair(7854, pair, withhold: 3);
+            RaceClient client = pair.Clients[0];
+            yield return Until(() => client.Round == 1, 5f);
+            Assert.That(client.Round, Is.EqualTo(1u));
+            ExpectWarning("first violation, an unexpected message");
+            ExpectWarning("is sent away: malformed message");
+            if (name.Length == 0) SendUnnamed(client);
+            else SendNow(Sender(client), name, new byte[] { 1 });
+            yield return Until(() => client.LeftRace, 5f);
+            Assert.That(client.LeftBecause, Is.EqualTo(RaceServer.ViolationReason));
+            pair.Clients[1].Disconnect();
+            yield return null;
+            yield return CloseAll();
+        }
+
+        // The ghost shows one other racer, so a race for one cannot be set up for a client that is to draw it.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_WhenTheRaceCannotBeSetUp_TheClientLeavesWithLoadFailed()
+        {
+            yield return Load();
+            var worlds = new RaceWorld[2];
+            yield return FillWorlds(worlds);
+            Time.timeScale = 1f;
+            RaceServer server = MakeServer(new[] { worlds[1] }, 7856, 0d, 0);
+            LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("The ghost requires two racers"));
+            RaceClient client = MakeClient(7856, 200, new InputReplay(new InputLog()), showRemote: true);
+            yield return Until(() => client.LeftRace, 10f);
+            Assert.That((client.LeftBecause, client.GoReceived), Is.EqualTo((RaceClient.LoadFailedReason, false)));
+            yield return Until(() => server.Round == 0, 5f);
+            Assert.That((HasClient(server, 0), server.Round), Is.EqualTo((false, 0u)), "Its racer is free again.");
+            yield return CloseAll();
+        }
+
+        private static void SendUnnamed(RaceClient client)
+        {
+            object manager = Private(typeof(RaceClient), "manager").GetValue(client);
+            object messages = manager.GetType().GetProperty("CustomMessagingManager").GetValue(manager);
+            foreach (MethodInfo method in messages.GetType().GetMethods())
+            {
+                if (method.Name != "SendUnnamedMessage") continue;
+                var parameters = method.GetParameters();
+                if (parameters[0].ParameterType != typeof(ulong)) continue;
+                Type writerType = parameters[1].ParameterType;
+                Type allocator = writerType.GetConstructors()[0].GetParameters()[1].ParameterType;
+                using var writer = (IDisposable)Activator.CreateInstance(writerType, 1, Enum.Parse(allocator, "Temp"), -1);
+                writerType.GetMethod("WriteByteSafe", new[] { typeof(byte) }).Invoke(writer, new object[] { (byte)1 });
+                method.Invoke(messages, new object[] { 0UL, writer, parameters[2].DefaultValue });
+                return;
+            }
+            Assert.Fail("Missing NGO single-recipient unnamed message overload.");
+        }
+
+        private static IEnumerator FillWorlds(RaceWorld[] worlds)
+        {
+            for (int i = 1; i < worlds.Length; i++)
+            {
+#if UNITY_EDITOR
+                yield return EditorSceneManager.LoadSceneAsyncInPlayMode(CircuitScene, RaceWorld.IsolatedLoad);
+#else
+                yield break;
+#endif
+                Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+                foreach (GameObject root in scene.GetRootGameObjects())
+                {
+                    foreach (AudioListener listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
+                    foreach (Camera camera in root.GetComponentsInChildren<Camera>(true)) camera.enabled = false;
+                }
+                worlds[i] = RaceWorld.FromScene(scene);
+            }
+        }
+
+        private static RaceCatalog Catalog(ChainRushGame run)
+        {
+            foreach (GameObject root in run.gameObject.scene.GetRootGameObjects())
+            {
+                var assembler = root.GetComponentInChildren<RaceAssembler>(true);
+                if (assembler != null) return assembler.Catalog;
+            }
+            throw new InvalidOperationException("Missing race assembler.");
+        }
+
+        private static void GiveAlpha(ChainRushGame run)
+        {
+            if (run.Player.Profile != null) return;
+            Assert.That(Catalog(run).TryFindRunner("RunnerProfile_Alpha", out var alpha), Is.True);
+            run.Player.Configure(alpha);
         }
 
         // A race of two in this one process: racer i's client plays Games[i], and the server runs that racer in Worlds[i].
@@ -3171,7 +3626,7 @@ namespace ProtoHarness.Tests.PlayMode
 
         // The first client's game is the scene itself (`game`); the second's and the server's two are copies of it.
         // input: the server's inputTimeoutSeconds.
-        private IEnumerator StartPair(ushort port, Pair pair, double input = 10d)
+        private IEnumerator StartPair(ushort port, Pair pair, double input = 10d, int withhold = 0, double readyTimeout = 30d)
         {
             yield return Load();
             pair.Games[0] = game;
@@ -3193,11 +3648,11 @@ namespace ProtoHarness.Tests.PlayMode
                 else pair.Games[1] = world.Game;
             }
             Time.timeScale = 1f;
-            pair.Server = MakeServer(pair.Worlds, port, 0d, 0, input: input);
+            pair.Server = MakeServer(pair.Worlds, port, 0d, 0, input: input, readyTimeout: readyTimeout);
             for (int i = 0; i < 2; i++)
             {
                 int racer = i;
-                RaceClient client = MakeClient(port, 5000, new InputReplay(new InputLog()), pair.Games[i]);
+                RaceClient client = MakeClient(port, 5000, new InputReplay(new InputLog()), pair.Games[i], neverReady: (withhold & (1 << i)) != 0);
                 pair.Clients[i] = client;
                 yield return Until(() => client.Connected && HasClient(pair.Server, racer), 10f);
                 Assert.That(client.Connected && HasClient(pair.Server, racer), Is.True, $"Premise: client {i} is connected and is racer {i}.");
@@ -3316,23 +3771,26 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // fill, input, longest: the time limits, which are RaceServer.Configure's own when not given.
-        private RaceServer MakeServer(IReadOnlyList<RaceWorld> worlds, ushort port, double delaySeconds, int checkpointTick, double fill = 120d, double input = 10d, double longest = 900d, string password = null)
+        private RaceServer MakeServer(IReadOnlyList<RaceWorld> worlds, ushort port, double delaySeconds, int checkpointTick, double fill = 120d, double input = 10d, double longest = 900d, string password = null, double readyTimeout = 30d)
         {
             var host = new GameObject("RaceServer");
             hosts.Add(host);
             RaceServer server = host.AddComponent<RaceServer>();
-            server.Configure(worlds, port, 3, delaySeconds, 0d, 1, 0f, 0d, checkpointTick, fill, input, longest, password: password);
+            foreach (RaceWorld world in worlds) GiveAlpha(world.Game);
+            server.Configure(worlds, port, 3, delaySeconds, 0d, 1, 0f, 0d, checkpointTick, fill, input, longest, password: password, gridSeed: 0, readyTimeoutSeconds: readyTimeout);
             server.Begin();
             return server;
         }
 
         // on: the game it plays, `game` when not given.
-        private RaceClient MakeClient(ushort port, int ticks, IInputSource live, ChainRushGame on = null, double lossRate = 0d, string password = null)
+        private RaceClient MakeClient(ushort port, int ticks, IInputSource live, ChainRushGame on = null, double lossRate = 0d, string password = null, bool neverReady = false, bool showRemote = false)
         {
             var host = new GameObject("RaceClient");
             hosts.Add(host);
             RaceClient client = host.AddComponent<RaceClient>();
-            client.Configure(on != null ? on : game, live, "127.0.0.1", port, 0d, 0d, 2, ticks, showRemote: false, quitWhenDone: false, lossRate: lossRate, password: password);
+            GiveAlpha(on != null ? on : game);
+            if (neverReady) typeof(RaceClient).GetProperty("NeverReady", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(client, true);
+            client.Configure(on != null ? on : game, live, "127.0.0.1", port, 0d, 0d, 2, ticks, showRemote: showRemote, quitWhenDone: false, lossRate: lossRate, password: password);
             client.Begin();
             return client;
         }
@@ -3346,7 +3804,7 @@ namespace ProtoHarness.Tests.PlayMode
             return (bool)slot.GetType().GetField("HasClient").GetValue(slot);
         }
 
-        private static int StateTick(byte[] message) => SimSnapshotCodec.TickOf(RaceWire.DecodeState(message, out _));
+        private static int StateTick(byte[] message) => SimSnapshotCodec.TickOf(RaceWire.DecodeState(message, out _, out _));
 
         // Waits until it is so, or that many seconds; the caller asserts which.
         private static IEnumerator Until(Func<bool> done, float seconds)
@@ -3633,7 +4091,7 @@ namespace ProtoHarness.Tests.PlayMode
 
         private static void AssertRefused(byte[] bytes, int length, string what)
         {
-            bool taken = RaceWire.TryDecodeInputs(bytes, length, new TickInput[RaceWire.MaxInputs], out int newest, out int count, out string problem);
+            bool taken = RaceWire.TryDecodeInputs(bytes, length, new TickInput[RaceWire.MaxInputs], out _, out int newest, out int count, out string problem);
             Assert.That(taken, Is.False, $"{what} must be refused.");
             Assert.That(problem, Is.Not.Null.And.Not.Empty, $"{what} must be refused with a reason.");
             Assert.That((newest, count), Is.EqualTo((0, 0)), what);
@@ -3650,7 +4108,7 @@ namespace ProtoHarness.Tests.PlayMode
         private static byte[] WithTick(byte[] message, int newestTick)
         {
             var changed = (byte[])message.Clone();
-            BitConverter.GetBytes(newestTick).CopyTo(changed, 0);
+            BitConverter.GetBytes(newestTick).CopyTo(changed, 4);
             return changed;
         }
 

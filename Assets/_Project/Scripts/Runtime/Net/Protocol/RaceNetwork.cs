@@ -6,10 +6,12 @@ using UnityEngine;
 
 namespace ProtoHarness.Net.Protocol
 {
-    // Builds the one NetworkManager a process uses, from code: no prefabs, no scene objects, no scene changes. The ten
+    // Builds the one NetworkManager a process uses, from code: no prefabs, no scene objects, no scene changes. The twelve
     // message names are the whole protocol: a client first sends a reliable hello for a place, then asks for the clock
-    // throughout the race. The server answers once the client has a place; once every
-    // racer has a client, the server tells them all to go, and when; the client counts down, starts and sends inputs; the server sends each racer its own states, then, once that racer's run is
+    // throughout the race. The server answers once the client has a place; once every racer has a client it sends each the
+    // race's setup, and each says it is ready when it has assembled that; once all are, or their time is up, the server tells
+    // those that run to go, and when; the client counts down, starts and sends inputs; the server sends each racer its own
+    // states, then, once that racer's run is
     // over, how it ended and in what state; it sends every racer the other racers' positions; and, each time they change, it
     // sends every racer the standings and the order of the racers still running. Inputs, states, positions and the clock go
     // unreliably (a newer one makes a lost one good), the rest reliably and in order. For tests a server can be told to send
@@ -18,6 +20,8 @@ namespace ProtoHarness.Net.Protocol
     internal static class RaceNetwork
     {
         public const string HelloMessage = "race.hello";
+        public const string SetupMessage = "race.setup";
+        public const string ReadyMessage = "race.ready";
         public const string InputMessage = "race.input";
         public const string TimeMessage = "race.time";
         public const string StateMessage = "race.state";
@@ -50,6 +54,7 @@ namespace ProtoHarness.Net.Protocol
             // it back as they found it; Netcode would only turn it on.
             manager.RunInBackground = false;
             host.SetActive(true);
+            UnityEngine.Object.DontDestroyOnLoad(host);
             return manager;
         }
 

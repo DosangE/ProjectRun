@@ -392,8 +392,8 @@ namespace ProtoHarness.Tests.PlayMode
 
             Check("race.time request", RaceWire.EncodeTimeRequest(1d), "000000000000F03F0000000000000000");
             Check("race.time answer", RaceWire.EncodeTimeAnswer(BitConverter.DoubleToInt64Bits(1d), 2d), "000000000000F03F0000000000000040");
-            Check("race.remote", RaceWire.EncodeRemote(258, new Vector3(1f, -2f, 0.5f)), "020100000000803F000000C00000003F");
-            Check("race.go", RaceWire.EncodeGo(2, 3, 2d), "02030000000000000040");
+            Check("race.remote", RaceWire.EncodeRemote(1, 258, new Vector3(1f, -2f, 0.5f)), "01000000020100000000803F000000C00000003F");
+            Check("race.go", RaceWire.EncodeGo(1, 2, 3, 3, 2d), "010000000203030000000000000040");
         }
 
         [Test]
@@ -443,58 +443,67 @@ namespace ProtoHarness.Tests.PlayMode
         [Test]
         public void Wire_RemotePositionRoundTripsAndABadLengthThrows()
         {
-            byte[] bytes = RaceWire.EncodeRemote(321, new Vector3(1.5f, -2.25f, 3000.125f));
-            Vector3 back = RaceWire.DecodeRemote(bytes, out int tick);
+            byte[] bytes = RaceWire.EncodeRemote(1, 321, new Vector3(1.5f, -2.25f, 3000.125f));
+            Vector3 back = RaceWire.DecodeRemote(bytes, out _, out int tick);
             Assert.That(tick, Is.EqualTo(321));
             Assert.That(back, Is.EqualTo(new Vector3(1.5f, -2.25f, 3000.125f)));
             var shortBytes = new byte[bytes.Length - 1];
             Array.Copy(bytes, shortBytes, shortBytes.Length);
-            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeRemote(shortBytes, out _));
+            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeRemote(shortBytes, out _, out _));
             var longBytes = new byte[bytes.Length + 1];
             Array.Copy(bytes, longBytes, bytes.Length);
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeRemote(longBytes, out _));
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeRemote(longBytes, out _, out _));
         }
 
         [Test]
         public void Wire_GoRoundTrips_AndAnythingElseThrows()
         {
-            foreach ((int racers, int slackTarget, double startsAt) in new[] { (2, 3, 1234.5678d), (255, ClientPredictor.MaxLead, 0d), (1, 1, -5.25d) })
+            foreach ((int racers, int slackTarget, double startsAt) in new[] { (2, 3, 1234.5678d), (8, ClientPredictor.MaxLead, 0d), (1, 1, -5.25d) })
             {
-                byte[] bytes = RaceWire.EncodeGo(racers, slackTarget, startsAt);
-                Assert.That(bytes.Length, Is.EqualTo(10));
-                Assert.That((bytes[0], bytes[1]), Is.EqualTo(((byte)racers, (byte)slackTarget)));
-                Assert.That(RaceWire.DecodeGo(bytes, out int backSlack, out double backStart), Is.EqualTo(racers));
+                byte[] bytes = RaceWire.EncodeGo(1, racers, (1 << racers) - 1, slackTarget, startsAt);
+                Assert.That(bytes.Length, Is.EqualTo(15));
+                Assert.That((bytes[4], bytes[6]), Is.EqualTo(((byte)racers, (byte)slackTarget)));
+                Assert.That(RaceWire.DecodeGo(bytes, out uint round, out int mask, out int backSlack, out double backStart), Is.EqualTo(racers));
+                Assert.That((round, mask), Is.EqualTo((1u, (1 << racers) - 1)));
                 Assert.That((backSlack, backStart), Is.EqualTo((slackTarget, startsAt)));
             }
-            byte[] good = RaceWire.EncodeGo(2, 3, 100d);
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(new byte[0], out _, out _), "Empty.");
+            byte[] good = RaceWire.EncodeGo(1, 2, 3, 3, 100d);
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(new byte[0], out _, out _, out _, out _), "Empty.");
             var shortBytes = new byte[good.Length - 1];
             Array.Copy(good, shortBytes, shortBytes.Length);
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(shortBytes, out _, out _), "Too short.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(shortBytes, out _, out _, out _, out _), "Too short.");
             var longBytes = new byte[good.Length + 1];
             Array.Copy(good, longBytes, good.Length);
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(longBytes, out _, out _), "Too long.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(longBytes, out _, out _, out _, out _), "Too long.");
             byte[] nobody = (byte[])good.Clone();
-            nobody[0] = 0;
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(nobody, out _, out _), "No racers.");
+            nobody[4] = 0;
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(nobody, out _, out _, out _, out _), "No racers.");
+            foreach (var change in new[] { (0, 0), (4, 9), (5, 0), (5, 4), (5, 5) })
+            {
+                byte[] bad = (byte[])good.Clone();
+                bad[change.Item1] = (byte)change.Item2;
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(bad, out _, out _, out _, out _), change.ToString());
+            }
+            foreach (int mask in new[] { -1, 0, 4, 5 })
+                Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(1, 2, mask, 3, 100d));
             foreach (byte wrong in new byte[] { 0, ClientPredictor.MaxLead + 1, 255 })
             {
                 byte[] slack = (byte[])good.Clone();
-                slack[1] = wrong;
-                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(slack, out _, out _), $"An input slack of {wrong}.");
+                slack[6] = wrong;
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(slack, out _, out _, out _, out _), $"An input slack of {wrong}.");
             }
             foreach (double wrong in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })
             {
                 byte[] start = (byte[])good.Clone();
-                BitConverter.GetBytes(wrong).CopyTo(start, 2);
-                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(start, out _, out _), $"A start at {wrong}.");
-                Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(2, 3, wrong), $"A start at {wrong}.");
+                BitConverter.GetBytes(wrong).CopyTo(start, 7);
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(start, out _, out _, out _, out _), $"A start at {wrong}.");
+                Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(1, 2, 3, 3, wrong), $"A start at {wrong}.");
             }
-            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeGo(null, out _, out _));
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(0, 3, 100d));
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(256, 3, 100d));
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(2, 0, 100d));
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(2, ClientPredictor.MaxLead + 1, 100d));
+            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeGo(null, out _, out _, out _, out _));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(1, 0, 3, 3, 100d));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(1, 256, 3, 3, 100d));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(1, 2, 3, 0, 100d));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(1, 2, 3, ClientPredictor.MaxLead + 1, 100d));
         }
 
         // ---- the input codec and the input log file -------------------------------------------

@@ -10,6 +10,28 @@
 
 ---
 
+## 2026-12-25 · M7 2단계 묶음 2-c — 설정·준비·판 번호·출발 격자 (`feature/m7-net-setup`)
+
+- **승인** (사용자 2026-12-24 "ㄱㄱ"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-11.
+- **결정**: 자리가 다 차면 서버가 `race.setup`(판 번호, 트랙 id·해시, 속도 단계, 격자 시드, 러너 id·해시, 받는 사람 번호)을 보낸다. 클라는 목록에서 찾아 해시를 비교하고 씬을 조립해 격자에 선 뒤 `race.ready` 로 답한다. 전원이 준비하거나 제한 시간(기본 30초)이 지나면 준비한 사람만으로 `race.go` 를 보낸다.
+  - 트랙·러너 목록은 `RaceCatalog` 에셋 하나를 서킷 씬의 `RaceAssembler` 가 참조한다. 로비 씬의 목록과 같은지는 시험이 본다.
+  - 월드 한 벌을 읽고 조립을 확인하는 일을 `RaceWorldLoader` 로 떼어 봇전·서버·클라가 함께 쓴다.
+  - `race.go` 뒤의 메시지는 모두 판 번호로 시작하고, 다른 판의 메시지는 세지 않고 버린다. `RaceWire.ProtocolVersion` 은 2.
+  - 자리를 받은 클라가 서버 전용·이름 없는 메시지를 보내면 형식 위반으로 끊는다(2-b 에서 넘어온 것).
+  - 새 이유 코드: 서버 `race.not-ready`, 클라 `race.load-failed` 등(8-11 의 표).
+- **구현**: Codex `gpt-6.3-astra` / medium 2회(`tools/codex-unity.ps1 -Write`, Unity MCP 없음), 메인(claude)이 에셋·씬 참조 한 줄(코드 전문을 보이고 승인받아 Unity MCP 로), 시험 수정, 리뷰 반영을 했다.
+- **요청서와 다른 점**: 로비 목록 대조는 EditMode 가 아니라 PlayMode 시험이다(두 씬을 연다). 레이스 A 의 순위 검사는 고정값 대신 녹화에서 따로 계산한 순서와 대조한다.
+- **검증** (에디터 6000.3.25f1, UTC, 24일 실행):
+  - ① 조립·봇전·서킷 시험 159건 중 통과 138·실패 0·건너뜀 21(Explicit), 서킷 지문 `0x1E5504DE6FBF58B6` 그대로(14:26Z). 에셋·씬 반영 뒤 39/39(14:38Z).
+  - Net 5개 클래스: 첫 실행 173 통과·5 실패(15:02:59Z). 실패는 시험이 연결된 클라를 끊지 않고 파괴한 뒷정리 탓이어서 시험을 고쳤다. 리뷰 반영 뒤 `testcasecount="197" result="Passed" passed="197" failed="0"`, `start-time="2026-12-24 15:50:29Z"`.
+  - 나머지 PlayMode(Profile·Replay·Tutorial·제작기·줄 부스터) 49/49(15:38:58Z), EditMode 전체 651/651(15:42:57Z). 그 뒤 바뀐 것은 `Runtime/Net/` 의 `RaceClient`·`RaceWire`·`RaceNetwork`(주석)와 Net 시험뿐이고, EditMode 는 다시 돌리지 않았다. `ChainRushLapTests` 는 돌리지 않았다(`RunnerProfile.cs` 는 해시만 더했고 씬은 참조 한 줄이다).
+  - 네트워크 레이스: 첫 실행에서 A·C·O 가 실패했고 K 는 빈 입력으로 통과했다(15:15:05Z). 시험의 녹화 도우미가 앞 녹화를 지운 탓이라 시험을 고치고 녹화 길이 단언을 더했다. 고친 뒤 A~O 15개가 모두 통과했다.
+  - 조립부터 준비까지 걸린 시간은 이 PC 에서 모두 1초 미만이었다(가장 긴 것 0.973초).
+- **리뷰** (Tier 1, 커밋 전 작업 트리의 패치): `unity-reviewer` PASS — 치명 0, 중대 0, 보통 4, 제안 3. 고친 것: 조립 전에 온 깨진 `race.end` 가 `NullReferenceException` 만 남기던 것, `RaceWire` 가 서버 쪽의 잘못된 버퍼를 클라의 형식 위반으로 돌려주던 것(둘 다 고치기 전 코드에서 실패하는 시험을 먼저 확인했다), 목록 거절 경로의 시험, 낡은 주석. 나머지는 `docs/HANDOFF.md` 2절 9번에 있다.
+- **독립 검토** (혼합 구현 `codex, claude` 라 Antigravity `gemini-4-neon-high`, 읽기 전용, 리뷰 반영 뒤의 패치): `VERDICT: PASS`, 막을 지적 0건, 제안 4건. 코드는 고치지 않았다. `RACE-SERVER-LIMITS` 로그에 준비 제한 시간이 없는 것, `RaceServer.Stale` 주석이 출발 전만 설명하는 것, 시험이 닿지 않는 방어 분기 둘(`RaceClient.OnGo` 의 달리는 번호에 내가 없는 경우, `RaceCatalog.TryValidate` 의 빈 제목)은 2-d 때 함께 본다.
+- **최종 검증**: 위 리뷰를 반영한 코드로 플레이어 재빌드 `result=Succeeded errors=0`(16:07:53Z). 빌드가 바꾼 설정 파일 5개는 빌드 전 내용으로 되돌렸다. 네트워크 레이스 A~O `testcasecount="15" result="Passed" passed="15" failed="0"`, `start-time="2026-12-24 16:09:26Z"`. 레이스 B(버퍼 1틱에 큰 지터)의 에디터 클라는 체크포인트가 `mismatch` 였다. 이 시험은 그것을 실패로 보지 않고, 전의 실행들에도 있었다. 레이스 H(2초 멈춤)는 다시 맞추기가 2회(17틱)였다. 앞 실행은 1회(17틱)였다.
+- **미확인**: 다른 PC·느린 PC 의 조립 시간, 유실이 있는 회선에서의 입장, 씬 읽기 자체가 실패하는 클라.
+
 ## 2026-12-24 · M7 2단계 묶음 2-b — 입장 확인 `race.hello` (`feature/m7-net-entry`)
 
 - **승인** (사용자 2026-12-24 "2-b 진행"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-10. 보안 B3 (a)(방 암호는 서버 인자로 받는 선택 사항)도 이때 정해졌다.

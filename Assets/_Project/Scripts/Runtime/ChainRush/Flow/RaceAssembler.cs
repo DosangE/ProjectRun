@@ -13,12 +13,9 @@ using UnityEngine.SceneManagement;
 
 namespace ProtoHarness.ChainRush.Flow
 {
-    // Puts the race scene together from the lobby's RaceSetup (RaceLaunch): swaps in the chosen track definition before
-    // the circuit is built, gives the runner the chosen profile at the chosen speed class (SpeedScale) and its look, loads the track's environment scene additively, then counts the race in. A finish
-    // goes to the best records (BestRecords) and, when it is the best for its track and speed, becomes the ghost there
-    // (GhostFiles), which every race there shows running alongside, whichever runner (GhostRunner). After the race, ESC or the HUD's button goes back to the lobby. Without a request (the scene opened directly) it does nothing and
-    // the scene runs as saved, Enter to start. A tutorial (RaceMode.Tutorial) lays the round floor instead of a road, has a
-    // TutorialDirector run its stages, and keeps no record or ghost.
+    // Assembles the chosen track, runner, speed and environment before the countdown. Single races use best records
+    // and ghosts. Multi waits at the start line for the network and leaves both records and ghosts alone.
+    // A tutorial runs its stages on a round floor. Without a request the scene runs as saved, Enter to start.
     // A race with opponents (RaceSetup.WithOpponents) loads one more copy of the race scene for each of them, on a physics
     // scene of its own, and hands them to a RaceField that steps every world on the same tick; only then does it count the
     // race in. In such a copy (RaceSetup.IsOpponentWorld) this assembles the simulation and the runner's model and
@@ -34,6 +31,10 @@ namespace ProtoHarness.ChainRush.Flow
         [SerializeField] private Camera viewCamera;
         [Tooltip("Which face the runner wears: off the closed one (visor), on the open one (goggles). Set in the editor; no lobby page picks it.")]
         [SerializeField] private bool openFace;
+        [Tooltip("Built-in tracks and runners available for network races, keyed by asset name.")]
+        [SerializeField] private RaceCatalog catalog;
+        public RaceCatalog Catalog => catalog;
+
         private RaceSetup setup;
         private bool launched;
         private bool countedIn;
@@ -43,7 +44,7 @@ namespace ProtoHarness.ChainRush.Flow
         private BestRecords records;
         private GhostFiles ghosts;
         // The run's path so far, for the ghost of a new best (M4). Read after each tick, never by the simulation.
-        private readonly GhostTrace trace = new GhostTrace();
+        private GhostTrace trace;
         private bool traceBroken;
         private bool started;
         private GhostRunner ghost;
@@ -51,9 +52,7 @@ namespace ProtoHarness.ChainRush.Flow
         private bool ghostReplaced;
         private TutorialDirector tutorial;
         private RaceField field;
-        // A request for an opponent's world is waiting in RaceLaunch for the copy being loaded to take.
-        private bool requestedWorld;
-        private Scene loadedOpponent;
+        private RaceWorldLoader opponentLoader;
         // The opponents' copies of the race scene loaded so far, unloaded again if the race cannot be assembled.
         private readonly System.Collections.Generic.List<Scene> opponentScenes = new System.Collections.Generic.List<Scene>();
 
@@ -149,6 +148,7 @@ namespace ProtoHarness.ChainRush.Flow
                 Debug.Log("RaceAssembler: no race was requested; the scene runs as saved (opened directly).", this);
                 return;
             }
+            RaceWorldLoader.RequestTaken();
             if (setup.Mode == RaceMode.Bots && !setup.IsOpponentWorld && setup.OpponentCount == 0)
             {
                 StopAssembling("a bot race needs opponents.");
@@ -164,14 +164,6 @@ namespace ProtoHarness.ChainRush.Flow
                     foreach (Camera camera in root.GetComponentsInChildren<Camera>(true)) camera.enabled = false;
                     foreach (Light lamp in root.GetComponentsInChildren<Light>(true)) lamp.enabled = false;
                 }
-            // Only what the simulation can race today: multi is locked in the lobby.
-            if (setup.Mode == RaceMode.Multi)
-            {
-                Debug.LogError($"RaceAssembler: {setup.Mode} at {setup.Speed} cannot be raced yet (multi: M7).", this);
-                game.enabled = false;
-                enabled = false;
-                return;
-            }
             // Records and ghosts are named by the track's definition asset (BestRecords, GhostFiles).
             if (string.IsNullOrEmpty(setup.Track.name))
             {
@@ -193,7 +185,7 @@ namespace ProtoHarness.ChainRush.Flow
             launched = true;
             // Enter waits for the field (CountIn gives it back): a run started while the opponents' worlds load would have
             // no grid slot and no opponents (Codex review 2026-11-14). Set in Awake, before any Update can read it.
-            if (!setup.IsOpponentWorld && setup.OpponentCount > 0) game.ManualStart = false;
+            if (setup.Mode == RaceMode.Multi || setup.OpponentCount > 0) game.ManualStart = false;
             if (setup.IsOpponentWorld) return;
             if (isTutorial)
             {
@@ -202,15 +194,24 @@ namespace ProtoHarness.ChainRush.Flow
                 tutorial.Initialize(game, player, circuit.LightMaterial, setup.FirstStage);
                 return;
             }
-            if (setup.Mode != RaceMode.Bots) game.TickCompleted += RecordTick;
+            if (setup.Mode == RaceMode.Single)
+            {
+                trace = new GhostTrace();
+                game.TickCompleted += RecordTick;
+            }
         }
 
         private void OnDestroy()
         {
-            if (launched && game != null) game.TickCompleted -= RecordTick;
-            SceneManager.sceneLoaded -= OpponentLoaded;
-            // A copy that was being loaded when the race was left will not take its request; the next race must not find it.
-            if (requestedWorld) RaceLaunch.Clear();
+            if (trace != null && game != null) game.TickCompleted -= RecordTick;
+            opponentLoader?.Cancel();
+            // A Single scene change already takes down every copy. If only the host is destroyed
+            // during assembly, take down the copies here, including one delivered before we resumed.
+            if (!leaving && IsAssembling && gameObject.scene.isLoaded)
+            {
+                if (opponentLoader != null && opponentLoader.Scene.isLoaded) opponentScenes.Add(opponentLoader.Scene);
+                UnloadOpponents();
+            }
             // The ring was made for this tutorial (TutorialCourse.Setup), so it goes with it — even if TryDress stopped Awake before TutorialDirector was added.
             if (setup.Mode == RaceMode.Tutorial && setup.Track != null) Destroy(setup.Track);
         }
@@ -318,48 +319,20 @@ namespace ProtoHarness.ChainRush.Flow
             for (int i = 0; i < setup.OpponentCount; i++)
             {
                 if (leaving) yield break;
-                RaceLaunch.Request(setup.ForOpponent(i));
-                requestedWorld = true;
-                loadedOpponent = default;
-                SceneManager.sceneLoaded += OpponentLoaded;
-                AsyncOperation load = SceneManager.LoadSceneAsync(RaceLaunch.RaceScene, RaceWorld.IsolatedLoad);
-                if (load == null)
+                opponentLoader = new RaceWorldLoader($"opponent {i}", this);
+                var load = opponentLoader.Load(setup.ForOpponent(i), RaceWorld.IsolatedLoad);
+                // Forward the operation directly so the next copy starts on the same frame as before.
+                while (load.MoveNext()) yield return load.Current;
+                Scene copy = opponentLoader.Scene;
+                if (copy.IsValid() && copy.isLoaded) opponentScenes.Add(copy);
+                if (leaving) yield break;
+                if (!opponentLoader.Succeeded)
                 {
-                    StopAssembling($"could not load a copy of the scene '{RaceLaunch.RaceScene}' for opponent {i}. Is it in the build's scene list?");
+                    StopAssembling(opponentLoader.Error);
                     yield break;
                 }
-                yield return load;
-                SceneManager.sceneLoaded -= OpponentLoaded;
-                Scene copy = loadedOpponent;
-                if (!copy.IsValid() || !copy.isLoaded)
-                {
-                    StopAssembling($"the sceneLoaded event did not supply opponent {i}'s world.");
-                    yield break;
-                }
-                opponentScenes.Add(copy);
-                if (RaceLaunch.HasPending)
-                {
-                    StopAssembling($"the world loaded for opponent {i} did not take its race setup.");
-                    yield break;
-                }
-                requestedWorld = false;
-                RaceWorld world;
-                try
-                {
-                    world = RaceWorld.FromScene(copy);
-                }
-                catch (System.Exception e) when (e is System.ArgumentException || e is System.InvalidOperationException)
-                {
-                    Debug.LogException(e, this);
-                    StopAssembling($"the scene loaded for opponent {i} is not a race world.");
-                    yield break;
-                }
-                RaceAssembler its = AssemblerOf(copy);
-                if (its == null || !its.IsLaunched || !its.enabled || !world.Game.enabled)
-                {
-                    StopAssembling($"the world loaded for opponent {i} did not assemble itself (see its error before this).");
-                    yield break;
-                }
+                RaceWorld world = opponentLoader.World;
+                opponentLoader = null;
                 worlds.Add(world);
                 // Every difficulty is a RaceBot preset; Easy was CircuitBot (no technique at all) until Phase C-4 (user
                 // 2026-12-08). CircuitBot stays the fixed bot of the tests and the circuit fingerprint.
@@ -417,31 +390,19 @@ namespace ProtoHarness.ChainRush.Flow
             animation.BindField(field, racer);
         }
 
-        private void OpponentLoaded(Scene scene, LoadSceneMode mode)
-        {
-            if (requestedWorld && mode == LoadSceneMode.Additive && scene.name == RaceLaunch.RaceScene)
-                loadedOpponent = scene;
-        }
-
-        private static RaceAssembler AssemblerOf(Scene scene)
-        {
-            foreach (GameObject root in scene.GetRootGameObjects())
-            {
-                RaceAssembler found = root.GetComponentInChildren<RaceAssembler>(true);
-                if (found != null) return found;
-            }
-            return null;
-        }
-
         // Stops this race before it counts in and takes down the opponents' worlds loaded for it, so nothing of it runs on.
         private void StopAssembling(string why)
         {
-            SceneManager.sceneLoaded -= OpponentLoaded;
+            opponentLoader?.Cancel();
+            opponentLoader = null;
             Debug.LogError("RaceAssembler: " + why + " The race is not run.", this);
-            if (requestedWorld) RaceLaunch.Clear();
-            requestedWorld = false;
             game.enabled = false;
             enabled = false;
+            UnloadOpponents();
+        }
+
+        private void UnloadOpponents()
+        {
             foreach (Scene copy in opponentScenes)
                 if (copy.isLoaded) SceneManager.UnloadSceneAsync(copy);
             opponentScenes.Clear();
@@ -511,8 +472,7 @@ namespace ProtoHarness.ChainRush.Flow
         // a ghost of its own length; with no record at all, a ghost that decodes (signed for this track and speed) runs.
         private void ShowGhost()
         {
-            // An opponent's world shows no ghost, whichever store it is given.
-            if (setup.IsOpponentWorld || setup.Mode == RaceMode.Bots) return;
+            if (setup.IsOpponentWorld || setup.Mode == RaceMode.Bots || setup.Mode == RaceMode.Multi) return;
             ghostReplaced = false;
             if (ghost != null)
             {
@@ -557,6 +517,11 @@ namespace ProtoHarness.ChainRush.Flow
         {
             if (leaving) return;
             countedIn = true;
+            if (setup.Mode == RaceMode.Multi)
+            {
+                game.ReturnToStart();
+                return;
+            }
             if (setup.OpponentCount > 0) game.ManualStart = true;
             if (tutorial != null) game.ReturnToStart();
             else game.StartCountdown();
@@ -564,8 +529,8 @@ namespace ProtoHarness.ChainRush.Flow
 
         private void Update()
         {
-            // An opponent's world keeps no record and does not leave for the lobby by itself.
-            if (!launched || setup.IsOpponentWorld) return;
+            // Network races and opponent copies neither keep finishes nor leave on Escape.
+            if (!launched || setup.IsOpponentWorld || setup.Mode == RaceMode.Multi) return;
             // Each finish counts once; a restart (pause menu or RUN AGAIN) clears it and the next finish counts again.
             // Marked before it is kept, so a store that throws is not tried (and the flags not overwritten) every frame.
             bool finished = game.HasFinished;

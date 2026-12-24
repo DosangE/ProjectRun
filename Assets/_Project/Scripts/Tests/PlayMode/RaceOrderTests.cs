@@ -188,40 +188,40 @@ namespace ProtoHarness.Tests.PlayMode
             Run(o, 2, 0, 30, 2d);
             int[] places = o.ToArray();
             Assert.That(RaceOrder.Describe(places), Is.EqualTo("0=2 1=- 2=1"));
-            byte[] bytes = RaceWire.EncodeOrder(o.ComparedTick, places);
-            Assert.That(bytes.Length, Is.EqualTo(5 + 3));
-            int[] back = RaceWire.DecodeOrder(bytes, out int tick);
+            byte[] bytes = RaceWire.EncodeOrder(1, o.ComparedTick, places);
+            Assert.That(bytes.Length, Is.EqualTo(9 + 3));
+            int[] back = RaceWire.DecodeOrder(bytes, out _, out int tick);
             Assert.That(tick, Is.EqualTo(30));
             Assert.That(back, Is.EqualTo(places));
-            Assert.That(RaceWire.DecodeOrder(RaceWire.EncodeOrder(-1, new[] { 0, 0 }), out int none), Is.EqualTo(new[] { 0, 0 }));
+            Assert.That(RaceWire.DecodeOrder(RaceWire.EncodeOrder(1, -1, new[] { 0, 0 }), out _, out int none), Is.EqualTo(new[] { 0, 0 }));
             Assert.That(none, Is.EqualTo(-1));
         }
 
         [Test]
         public void Wire_CorruptOrders_Throw()
         {
-            byte[] bytes = RaceWire.EncodeOrder(30, new[] { 2, 0, 1 });
+            byte[] bytes = RaceWire.EncodeOrder(1, 30, new[] { 2, 0, 1 });
             // Layout: tick (4) | count (1) | per racer: place (1).
             var shortBytes = new byte[bytes.Length - 1];
             Array.Copy(bytes, shortBytes, shortBytes.Length);
-            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeOrder(shortBytes, out _));
+            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeOrder(shortBytes, out _, out _));
             var longBytes = new byte[bytes.Length + 1];
             Array.Copy(bytes, longBytes, bytes.Length);
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeOrder(longBytes, out _));
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeOrder(With(bytes, 4, 0), out _), "No racers.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeOrder(With(bytes, 5, 4), out _), "Fourth of three.");
-            byte[] noneCompared = RaceWire.EncodeOrder(-1, new[] { 0, 0 });
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeOrder(longBytes, out _, out _));
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeOrder(With(bytes, 8, 0), out _, out _), "No racers.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeOrder(With(bytes, 9, 4), out _, out _), "Fourth of three.");
+            byte[] noneCompared = RaceWire.EncodeOrder(1, -1, new[] { 0, 0 });
             // Tick -1 is FF FF FF FF (little-endian); FE in the first byte makes it -2.
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeOrder(With(noneCompared, 0, 0xFE), out _), "Compared on tick -2.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeOrder(With(noneCompared, 5, 1), out _), "A place with nobody compared.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeOrder(With(noneCompared, 4, 0xFE), out _, out _), "Compared on tick -2.");
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeOrder(With(noneCompared, 9, 1), out _, out _), "A place with nobody compared.");
 
-            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeOrder(0, null));
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeOrder(0, new int[0]));
-            Assert.Throws<ArgumentException>(() => RaceWire.EncodeOrder(0, new[] { 3, 1 }), "Third of two.");
-            Assert.Throws<ArgumentException>(() => RaceWire.EncodeOrder(0, new[] { -1, 1 }), "A negative place.");
-            Assert.Throws<ArgumentException>(() => RaceWire.EncodeOrder(-1, new[] { 1, 0 }), "A place with nobody compared.");
-            Assert.Throws<ArgumentException>(() => RaceWire.EncodeOrder(-2, new[] { 0, 0 }), "Compared on tick -2.");
-            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeOrder(null, out _));
+            Assert.Throws<ArgumentNullException>(() => RaceWire.EncodeOrder(1, 0, null));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeOrder(1, 0, new int[0]));
+            Assert.Throws<ArgumentException>(() => RaceWire.EncodeOrder(1, 0, new[] { 3, 1 }), "Third of two.");
+            Assert.Throws<ArgumentException>(() => RaceWire.EncodeOrder(1, 0, new[] { -1, 1 }), "A negative place.");
+            Assert.Throws<ArgumentException>(() => RaceWire.EncodeOrder(1, -1, new[] { 1, 0 }), "A place with nobody compared.");
+            Assert.Throws<ArgumentException>(() => RaceWire.EncodeOrder(1, -2, new[] { 0, 0 }), "Compared on tick -2.");
+            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeOrder(null, out _, out _));
         }
 
         private static byte[] With(byte[] bytes, int index, byte value)

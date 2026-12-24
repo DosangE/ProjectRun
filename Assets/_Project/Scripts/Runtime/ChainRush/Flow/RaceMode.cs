@@ -1,9 +1,10 @@
 namespace ProtoHarness.ChainRush.Flow
 {
-    // Who a race is run with. Multi is shown locked in the lobby until the network race comes back (DESIGN.md §5-1 M7).
+    // Who a race is run with.
     public enum RaceMode
     {
         Single,
+        // Assembled at the start line for a network start. Still locked in the lobby.
         Multi,
         // The mission map (Tutorial/TutorialCourse): no laps, records or ghost.
         Tutorial,
