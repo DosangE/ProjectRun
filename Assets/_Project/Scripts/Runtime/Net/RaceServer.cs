@@ -29,6 +29,12 @@ namespace ProtoHarness.Net
     // the racers still running (RaceOrder: progress on the same tick of each run) and sends it the same way, behind the
     // standings, each time it changes. For tests, the state after one tick (checkpointTick) also goes to its owner reliably
     // (race.checkpoint), so that a client whose last states were lost still knows where it stood. Racers do not touch each other, so each world simply runs on its own.
+    // Nobody can hold up the others by staying away or falling silent either. Before the go a client that leaves only gives
+    // its place up; from the go on its racer has Left (RaceStandings, RaceOrder), is not started or not run any further, and
+    // the rest race on; one whose run is over changes nothing by leaving. Three time limits (Configure) send clients away:
+    // a race that does not fill, a running racer whose client sends no new input, and the length of a whole race. Whoever
+    // is sent away is told why with one of the codes below (NetworkManager.DisconnectReason). When the last client has
+    // left, the process ends (quitWhenEmpty) or the room is made new for the next ones: nothing of the race before is left.
     public sealed class RaceServer : MonoBehaviour
     {
         // How far one running racer has to get ahead of another to swap places with it (DECISIONS P3 C1c-3).
@@ -37,6 +43,18 @@ namespace ProtoHarness.Net
         private const double StartDelaySeconds = ChainRushGame.CountdownSeconds;
         // With a checkpoint (tests), how often each racer's missed inputs are logged, in ticks.
         private const int MissedLogTicks = 100;
+        // The most one frame adds to a client's silence (RaceClient.SilenceFrameSeconds): when this process stood still, it was
+        // not the client that was silent.
+        private const double SilenceFrameSeconds = 0.5d;
+
+        // Why a client is sent away: the only texts that go to it, compared as they are (IsDisconnectReason). What exactly its
+        // guard held against it stays in the log here.
+        public const string NotFilledReason = "race.not-filled";
+        public const string NoInputReason = "race.no-input";
+        public const string TimeLimitReason = "race.time-limit";
+        public const string ViolationReason = "race.violation";
+        public const string AlreadyStartedReason = "race.already-started";
+        public const string FullReason = "race.full";
 
         private sealed class Slot
         {
@@ -52,6 +70,9 @@ namespace ProtoHarness.Net
             public ClientGuard Guard;
             // The client has been told to leave; Netcode closes its connection later in the same frame.
             public bool SentAway;
+            // While the racer runs: the buffer's Received when it last went up, and for how long it has not.
+            public int ReceivedSeen;
+            public double SilentSeconds;
             // Messages for this racer's client that had nowhere to go (it was not connected, or had left).
             public int Dropped;
         }
@@ -69,10 +90,24 @@ namespace ProtoHarness.Net
         private int checkpointTick;
         private int seed;
         private float connectTimeoutSeconds;
+        private double fillTimeoutSeconds;
+        private double inputTimeoutSeconds;
+        private double maxRaceSeconds;
+        private bool quitWhenEmpty;
         private NetworkManager manager;
         private bool began;
+        // This component is being destroyed: whoever leaves now leaves a server that is no more.
+        private bool closing;
         private bool anyClientEver;
+        // The clients that have a racer.
         private int connectedClients;
+        // Clients that have connected since the last Update, which gives them a racer or sends them away.
+        private readonly List<ulong> arrivals = new List<ulong>();
+        // The last client has left; the next Update makes the room new before it looks at anybody else.
+        private bool roomEmptied;
+        // When the first client of this room got its racer (Time.realtimeSinceStartupAsDouble).
+        private double firstClientAt;
+        private double lastFrameAt;
         private float startedAt;
         private bool goSent;
         // When the race starts (Time.realtimeSinceStartupAsDouble), from the go on.
@@ -97,12 +132,22 @@ namespace ProtoHarness.Net
         // lossRate: for tests, the share of the unreliable messages (states, positions, time answers) that is lost (0 to 1).
         // checkpointTick: for tests, the tick whose state each racer's client is also sent reliably (0 = none). With one the
         // server also logs each racer's missed inputs as it goes (RACE-SERVER-MISSED).
-        public void Configure(IReadOnlyList<RaceWorld> worlds, ushort port, int bufferTicks, double delaySeconds, double jitterSeconds, int seed, float connectTimeoutSeconds, double lossRate = 0d, int checkpointTick = 0)
+        // The time limits, in seconds, 0 for none as with connectTimeoutSeconds; whoever they send away hears why.
+        // fillTimeoutSeconds: how long the first client waits for the race to fill (counted anew once the room was empty).
+        // inputTimeoutSeconds: how long a running racer's client may send no new tick's input. A client that stops at a last
+        // tick of its own (RaceClient's targetTicks, tests) is silent from there on, so give such a server more.
+        // maxRaceSeconds: how long after the start everyone still there is sent away; no run is ended for it.
+        // quitWhenEmpty: the process ends when the last client has left, instead of waiting for the next ones.
+        public void Configure(IReadOnlyList<RaceWorld> worlds, ushort port, int bufferTicks, double delaySeconds, double jitterSeconds, int seed, float connectTimeoutSeconds, double lossRate = 0d, int checkpointTick = 0,
+            double fillTimeoutSeconds = 120d, double inputTimeoutSeconds = 10d, double maxRaceSeconds = 900d, bool quitWhenEmpty = false)
         {
             if (worlds == null || worlds.Count == 0) throw new ArgumentException("The server needs at least one world.", nameof(worlds));
             if (bufferTicks < 1) throw new ArgumentOutOfRangeException(nameof(bufferTicks), bufferTicks, "The clients have to keep at least one input of slack.");
             if (bufferTicks > ClientPredictor.MaxLead) throw new ArgumentOutOfRangeException(nameof(bufferTicks), bufferTicks, $"A client runs at most {ClientPredictor.MaxLead} ticks ahead of the server; it could never keep that slack.");
             if (checkpointTick < 0) throw new ArgumentOutOfRangeException(nameof(checkpointTick), checkpointTick, "The checkpoint is a tick, or 0 for none.");
+            RequireLimit(fillTimeoutSeconds, nameof(fillTimeoutSeconds));
+            RequireLimit(inputTimeoutSeconds, nameof(inputTimeoutSeconds));
+            RequireLimit(maxRaceSeconds, nameof(maxRaceSeconds));
             slots = new Slot[worlds.Count];
             for (int i = 0; i < slots.Length; i++)
             {
@@ -117,17 +162,35 @@ namespace ProtoHarness.Net
             this.checkpointTick = checkpointTick;
             this.seed = seed;
             this.connectTimeoutSeconds = connectTimeoutSeconds;
+            this.fillTimeoutSeconds = fillTimeoutSeconds;
+            this.inputTimeoutSeconds = inputTimeoutSeconds;
+            this.maxRaceSeconds = maxRaceSeconds;
+            this.quitWhenEmpty = quitWhenEmpty;
         }
+
+        // NaN fails the comparison.
+        private static void RequireLimit(double seconds, string name)
+        {
+            if (!(seconds >= 0d)) throw new ArgumentOutOfRangeException(name, seconds, "A time limit is zero (none) or more seconds.");
+        }
+
+        // Whether a client's disconnect reason is one of this server's codes. Without one Netcode gives a text of its own.
+        public static bool IsDisconnectReason(string reason) =>
+            reason == NotFilledReason || reason == NoInputReason || reason == TimeLimitReason
+            || reason == ViolationReason || reason == AlreadyStartedReason || reason == FullReason;
 
         // For a player started on one circuit scene: loads the other racers' worlds as isolated copies of it, then begins.
         // A failure here is logged and ends the process, so a half-set-up server never sits waiting.
-        public void Launch(int racers, ushort port, int bufferTicks, double delaySeconds, double jitterSeconds, int seed, float connectTimeoutSeconds, double lossRate = 0d, int checkpointTick = 0)
+        public void Launch(int racers, ushort port, int bufferTicks, double delaySeconds, double jitterSeconds, int seed, float connectTimeoutSeconds, double lossRate = 0d, int checkpointTick = 0,
+            double fillTimeoutSeconds = 120d, double inputTimeoutSeconds = 10d, double maxRaceSeconds = 900d, bool quitWhenEmpty = false)
         {
             if (racers < 1) throw new ArgumentOutOfRangeException(nameof(racers), racers, "At least one racer.");
-            StartCoroutine(LaunchRoutine(racers, port, bufferTicks, delaySeconds, jitterSeconds, seed, connectTimeoutSeconds, lossRate, checkpointTick));
+            StartCoroutine(LaunchRoutine(racers, port, bufferTicks, delaySeconds, jitterSeconds, seed, connectTimeoutSeconds, lossRate, checkpointTick,
+                fillTimeoutSeconds, inputTimeoutSeconds, maxRaceSeconds, quitWhenEmpty));
         }
 
-        private IEnumerator LaunchRoutine(int racers, ushort port, int bufferTicks, double delaySeconds, double jitterSeconds, int seed, float connectTimeoutSeconds, double lossRate, int checkpointTick)
+        private IEnumerator LaunchRoutine(int racers, ushort port, int bufferTicks, double delaySeconds, double jitterSeconds, int seed, float connectTimeoutSeconds, double lossRate, int checkpointTick,
+            double fillTimeoutSeconds, double inputTimeoutSeconds, double maxRaceSeconds, bool quitWhenEmpty)
         {
             Scene firstScene = SceneManager.GetActiveScene();
             var worlds = new List<RaceWorld>(racers);
@@ -152,7 +215,8 @@ namespace ProtoHarness.Net
             {
                 try
                 {
-                    Configure(worlds, port, bufferTicks, delaySeconds, jitterSeconds, seed, connectTimeoutSeconds, lossRate, checkpointTick);
+                    Configure(worlds, port, bufferTicks, delaySeconds, jitterSeconds, seed, connectTimeoutSeconds, lossRate, checkpointTick,
+                        fillTimeoutSeconds, inputTimeoutSeconds, maxRaceSeconds, quitWhenEmpty);
                     Begin();
                 }
                 catch (Exception e)
@@ -190,6 +254,26 @@ namespace ProtoHarness.Net
         public void Begin()
         {
             if (slots == null) throw new InvalidOperationException("RaceServer: call Configure before Begin.");
+            PrepareRoom();
+            manager = RaceNetwork.Create("127.0.0.1", port);
+            manager.OnClientConnectedCallback += OnClientConnected;
+            manager.OnClientDisconnectCallback += OnClientDisconnected;
+            if (!manager.StartServer()) throw new InvalidOperationException($"RaceServer: could not listen on port {port}.");
+            manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.InputMessage, OnInput);
+            manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.TimeMessage, OnTime);
+            ranInBackground = Application.runInBackground;
+            Application.runInBackground = true;
+            startedAt = Time.realtimeSinceStartup;
+            lastFrameAt = Time.realtimeSinceStartupAsDouble;
+            began = true;
+            Debug.Log($"RACE-SERVER listening on {port}: {slots.Length} racers, buffer {bufferTicks} ticks, delay {delaySeconds * 1000d:F0} ms + jitter {jitterSeconds * 1000d:F0} ms, loss {lossRate * 100d:F0} %, checkpoint {(checkpointTick > 0 ? $"tick {checkpointTick}" : "none")}.");
+            Debug.Log($"RACE-SERVER-LIMITS (0 = none) to fill {fillTimeoutSeconds:F1} s, without input {inputTimeoutSeconds:F1} s, race {maxRaceSeconds:F1} s; when empty {(quitWhenEmpty ? "quits" : "waits for the next racers")}.");
+        }
+
+        // A room nobody has been in: every racer waits, with a buffer, senders and standings of its own. The caller has let go
+        // of the buffers before (RenewRoom).
+        private void PrepareRoom()
+        {
             standings = new RaceStandings(slots.Length);
             sentStandings = standings.Version;
             order = new RaceOrder(slots.Length, OrderMarginMetres);
@@ -197,7 +281,9 @@ namespace ProtoHarness.Net
             for (int i = 0; i < slots.Length; i++)
             {
                 int index = i;
-                Slot slot = slots[i];
+                // A new one, so that nothing of the client and the race before stays; only the world is kept.
+                var slot = new Slot { World = slots[i].World };
+                slots[i] = slot;
                 slot.Buffer = new ServerInputBuffer(slot.World.Game);
                 slot.ToOwner = new DelayedSender((name, reliable, bytes) => SendTo(name, reliable, index, bytes), delaySeconds, jitterSeconds, lossRate, seed + i * 101);
                 slot.ToOthers = new DelayedSender[slots.Length];
@@ -210,17 +296,24 @@ namespace ProtoHarness.Net
                 slot.Buffer.StateReady += bytes => OnState(index, bytes);
                 slot.Buffer.RunEnded += (endedState, reason) => OnRunEnded(index, endedState, reason);
             }
-            manager = RaceNetwork.Create("127.0.0.1", port);
-            manager.OnClientConnectedCallback += OnClientConnected;
-            manager.OnClientDisconnectCallback += OnClientDisconnected;
-            if (!manager.StartServer()) throw new InvalidOperationException($"RaceServer: could not listen on port {port}.");
-            manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.InputMessage, OnInput);
-            manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.TimeMessage, OnTime);
-            ranInBackground = Application.runInBackground;
-            Application.runInBackground = true;
-            startedAt = Time.realtimeSinceStartup;
-            began = true;
-            Debug.Log($"RACE-SERVER listening on {port}: {slots.Length} racers, buffer {bufferTicks} ticks, delay {delaySeconds * 1000d:F0} ms + jitter {jitterSeconds * 1000d:F0} ms, loss {lossRate * 100d:F0} %, checkpoint {(checkpointTick > 0 ? $"tick {checkpointTick}" : "none")}.");
+            connectedClients = 0;
+            firstClientAt = 0d;
+            goSent = false;
+            startsAt = 0d;
+            racersStarted = false;
+            roomEmptied = false;
+        }
+
+        // The last client has left: everything of its race goes, and the worlds stand at the start line again.
+        private void RenewRoom()
+        {
+            for (int i = 0; i < slots.Length; i++)
+            {
+                slots[i].Buffer.Detach();
+                slots[i].World.Game.ReturnToStart();
+            }
+            PrepareRoom();
+            Debug.Log("RACE-SERVER-ROOM empty; waiting for the next racers.");
         }
 
         private int SlotOfClient(ulong id)
@@ -229,14 +322,22 @@ namespace ProtoHarness.Net
             return -1;
         }
 
+        // Netcode is in the middle of its messages, and the client may have come in the very frame in which the last one of the
+        // race before leaves, before or after it. So Update looks at it, once all of that is known (Admit). It cannot have sent
+        // anything by then: it only hears at the end of this frame that it is connected.
         private void OnClientConnected(ulong id)
         {
-            if (SlotOfClient(id) >= 0) return;
+            if (SlotOfClient(id) < 0 && !arrivals.Contains(id)) arrivals.Add(id);
+        }
+
+        // Gives a client that has connected a racer, or sends it away.
+        private void Admit(ulong id)
+        {
             if (goSent)
             {
-                // The go has gone out; a client taking a place now would never hear it, and its racer would hold every start.
-                Debug.LogError($"RaceServer: client {id} connected after the race was told to go; sending it away.", this);
-                manager.DisconnectClient(id);
+                // The go has gone out; a client taking a place now would never hear it, and its racer may have run already.
+                Debug.LogWarning($"RaceServer: client {id} connected after the race was told to go; sending it away.", this);
+                manager.DisconnectClient(id, AlreadyStartedReason);
                 return;
             }
             for (int i = 0; i < slots.Length; i++)
@@ -249,23 +350,51 @@ namespace ProtoHarness.Net
                 // What still waits is for the client that had this racer before: answers with its clock.
                 slots[i].ToOwner.Clear();
                 anyClientEver = true;
+                if (connectedClients == 0) firstClientAt = Time.realtimeSinceStartupAsDouble;
                 connectedClients++;
                 Debug.Log($"RACE-SERVER client {id} is racer {i}.");
                 return;
             }
-            Debug.LogError($"RaceServer: client {id} connected but all {slots.Length} racers have a client; sending it away.", this);
-            manager.DisconnectClient(id);
+            Debug.LogWarning($"RaceServer: client {id} connected but all {slots.Length} racers have a client; sending it away.", this);
+            manager.DisconnectClient(id, FullReason);
         }
 
+        // Every way of leaving ends here, and only here is a racer given up: its client left, was lost, or was sent away.
+        // Netcode calls it before or after the Updates of a frame, never from inside this one (SendAway gives a reason).
         private void OnClientDisconnected(ulong id)
         {
+            arrivals.Remove(id);
             int slot = SlotOfClient(id);
             if (slot < 0) return;
             slots[slot].HasClient = false;
             connectedClients--;
             Debug.Log($"RACE-SERVER client {id} (racer {slot}) disconnected.");
+            // Before the world goes back to the start line, which puts its tick back to 0.
             Report(slot);
-            if (connectedClients == 0) Application.Quit();
+            if (closing) return;
+            if (goSent) LeaveRace(slot);
+            if (connectedClients > 0) return;
+            if (quitWhenEmpty) Application.Quit();
+            else roomEmptied = true;
+        }
+
+        // The racer's client is gone after the go. A racer that is not over yet leaves the race, waiting or running: its world
+        // stands at the start line and runs no tick more, and the others hear of it. One that is over keeps its line.
+        private void LeaveRace(int index)
+        {
+            RaceStandings.Status status = standings[index].Status;
+            if (status != RaceStandings.Status.Waiting && status != RaceStandings.Status.Running) return;
+            Slot slot = slots[index];
+            if (slot.Running)
+            {
+                slot.Running = false;
+                slot.World.Game.ReturnToStart();
+            }
+            standings.Leave(index);
+            order.Leave(index);
+            double now = Time.realtimeSinceStartupAsDouble;
+            SendStandingsIfChanged(now);
+            SendOrderIfChanged(now);
         }
 
         // Whether a message from a client is to be read, and whose it is. The cheap questions come first, so a flood is dropped
@@ -284,7 +413,7 @@ namespace ProtoHarness.Net
             }
             Slot slot = slots[index];
             // It is being sent away: nothing more is taken from it.
-            if (slot.Guard.ShouldDisconnect) return false;
+            if (slot.SentAway || slot.Guard.ShouldDisconnect) return false;
             if (slot.Guard.TryTake(now)) return true;
             CountViolation(index, now, ClientGuard.Violation.TooFast, 0);
             return false;
@@ -354,22 +483,82 @@ namespace ProtoHarness.Net
             if (slot.Guard.Malformed(problem)) Debug.LogWarning($"RACE-SERVER-GUARD client {slot.ClientId} (racer {index}): first violation, {what} that cannot be read: {problem}.", this);
         }
 
-        // Closes the connections of the clients whose guard has had enough; true when there was one. DisconnectClient sends the
-        // client a reason first and closes the connection at the end of this frame, which raises OnClientDisconnected like
-        // any other leaving, so the racer is given up there and only there.
-        private bool SendAwayOffenders()
+        // Tells a client to go, and why; the caller logs it. With a reason DisconnectClient sends that first and closes the
+        // connection at the end of this frame, which raises OnClientDisconnected like any other leaving, so the racer is
+        // given up there and only there. Until then the client still has it (SentAway).
+        private void SendAway(Slot slot, string reason)
         {
-            bool any = false;
+            if (!slot.HasClient || slot.SentAway) return;
+            slot.SentAway = true;
+            manager.DisconnectClient(slot.ClientId, reason);
+        }
+
+        private void SendEveryoneAway(string reason)
+        {
+            for (int i = 0; i < slots.Length; i++) SendAway(slots[i], reason);
+        }
+
+        // The clients that have a racer and have not been told to leave.
+        private int ClientsStaying()
+        {
+            int staying = 0;
+            for (int i = 0; i < slots.Length; i++) if (slots[i].HasClient && !slots[i].SentAway) staying++;
+            return staying;
+        }
+
+        // The clients whose guard has had enough.
+        private void SendAwayOffenders()
+        {
             for (int i = 0; i < slots.Length; i++)
             {
                 Slot slot = slots[i];
                 if (!slot.HasClient || slot.SentAway || !slot.Guard.ShouldDisconnect) continue;
-                slot.SentAway = true;
-                any = true;
                 Debug.LogWarning($"RACE-SERVER-GUARD client {slot.ClientId} (racer {i}) is sent away: {slot.Guard.DisconnectReason}. {slot.Guard.Summary()}.", this);
-                manager.DisconnectClient(slot.ClientId);
+                SendAway(slot, ViolationReason);
             }
-            return any;
+        }
+
+        // The race has not filled in time: whoever waits need not wait any longer, and the room is free for others.
+        private void SendAwayTheWaiting(double now)
+        {
+            if (fillTimeoutSeconds <= 0d || connectedClients == 0 || now - firstClientAt < fillTimeoutSeconds) return;
+            int staying = ClientsStaying();
+            if (staying == 0) return;
+            Debug.LogWarning($"RACE-SERVER-TIMEOUT only {staying} of {slots.Length} racers have a client {now - firstClientAt:F1} s after the first came; everyone is sent away ({NotFilledReason}).", this);
+            SendEveryoneAway(NotFilledReason);
+        }
+
+        // The clients of running racers that have sent no input for a new tick for too long. `passed` is what this frame adds.
+        // What came during a standstill of this process has been taken before (Netcode reads its messages before Update).
+        private void SendAwayTheSilent(double passed)
+        {
+            if (inputTimeoutSeconds <= 0d) return;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                Slot slot = slots[i];
+                if (!slot.HasClient || slot.SentAway || !slot.Running || !slot.World.Game.IsRunning) continue;
+                if (slot.Buffer.Received != slot.ReceivedSeen)
+                {
+                    slot.ReceivedSeen = slot.Buffer.Received;
+                    slot.SilentSeconds = 0d;
+                    continue;
+                }
+                slot.SilentSeconds += passed;
+                if (slot.SilentSeconds < inputTimeoutSeconds) continue;
+                Debug.LogWarning($"RACE-SERVER-TIMEOUT client {slot.ClientId} (racer {i}) sent no new input for {slot.SilentSeconds:F1} s (at tick {slot.World.Game.Tick}, {slot.Buffer.Received} received); it is sent away ({NoInputReason}).", this);
+                SendAway(slot, NoInputReason);
+            }
+        }
+
+        // The race has gone on for too long, for the running and for those that linger after their end. No run is ended for it:
+        // its client has already been told of ticks after which it was going (ClientPredictor.OnServerEnd refuses such an end).
+        private void SendAwayAtTheLimit(double now)
+        {
+            if (maxRaceSeconds <= 0d || now - startsAt < maxRaceSeconds) return;
+            int staying = ClientsStaying();
+            if (staying == 0) return;
+            Debug.LogWarning($"RACE-SERVER-TIMEOUT the race started {now - startsAt:F1} s ago, the limit is {maxRaceSeconds:F1} s; the {staying} clients still here are sent away ({TimeLimitReason}).", this);
+            SendEveryoneAway(TimeLimitReason);
         }
 
         // A racer's state after a tick: to its owner whole, with its slack, to the others as a position, both unreliably. The racer has run past that tick,
@@ -447,8 +636,14 @@ namespace ProtoHarness.Net
         private void Update()
         {
             if (!began) return;
-            bool leaving = SendAwayOffenders();
+            // First, so that nobody who came meanwhile is held against the race before, or forgotten with it.
+            if (roomEmptied) RenewRoom();
+            for (int i = 0; i < arrivals.Count; i++) Admit(arrivals[i]);
+            arrivals.Clear();
+            SendAwayOffenders();
             double now = Time.realtimeSinceStartupAsDouble;
+            double passed = Math.Min(now - lastFrameAt, SilenceFrameSeconds);
+            lastFrameAt = now;
             for (int i = 0; i < slots.Length; i++)
             {
                 Slot slot = slots[i];
@@ -462,8 +657,21 @@ namespace ProtoHarness.Net
                 return;
             }
             // A client on its way out still has its racer until this frame ends; it is neither told to go nor started with.
-            if (!goSent && !leaving && connectedClients == slots.Length) SendGo(now);
-            if (goSent && !racersStarted && !leaving && now >= startsAt) StartRacers(now);
+            bool leaving = ClientsStaying() < connectedClients;
+            if (!goSent)
+            {
+                if (!leaving && connectedClients == slots.Length) SendGo(now);
+                else SendAwayTheWaiting(now);
+            }
+            else if (!racersStarted)
+            {
+                if (!leaving && now >= startsAt) StartRacers(now);
+            }
+            else
+            {
+                SendAwayTheSilent(passed);
+                SendAwayAtTheLimit(now);
+            }
             for (int i = 0; i < slots.Length; i++)
             {
                 Slot slot = slots[i];
@@ -487,7 +695,7 @@ namespace ProtoHarness.Net
         }
 
         // Starts every racer that has a client in this one frame, so the worlds step together from here and a tick of one
-        // run is the same moment as that tick of every other. A racer without a client is not started (it stays waiting).
+        // run is the same moment as that tick of every other. A racer without a client is not started: it left after the go.
         private void StartRacers(double now)
         {
             racersStarted = true;
@@ -509,6 +717,8 @@ namespace ProtoHarness.Net
                 Slot slot = slots[i];
                 if (!slot.HasClient) continue;
                 slot.Running = true;
+                slot.ReceivedSeen = slot.Buffer.Received;
+                slot.SilentSeconds = 0d;
                 Debug.Log($"RACE-SERVER racer {i} started on frame {Time.frameCount} with {slot.Buffer.Buffered} inputs buffered.");
                 standings.Start(i);
                 order.Start(i);
@@ -532,6 +742,8 @@ namespace ProtoHarness.Net
 
         private void OnDestroy()
         {
+            // Netcode still tells of every client that leaves with the server.
+            closing = true;
             if (began) Application.runInBackground = ranInBackground;
             if (strayMessages > 0) Debug.LogWarning($"RACE-SERVER-GUARD {strayMessages} messages in all came from clients with no racer.", this);
             if (slots != null)
