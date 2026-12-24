@@ -465,11 +465,14 @@ namespace ProtoHarness.Net
                 game.StartRun();
                 // Netcode would only refuse it in a debug build (RaceWire.MaxStateBytes). Its size does not change during a run.
                 int stateBytes = SimSnapshotCodec.Encode(game.CaptureSnapshot()).Length;
-                if (stateBytes > RaceWire.MaxStateBytes)
-                {
-                    game.ReturnToStart();
-                    throw new InvalidOperationException($"RaceServer: racer {i}'s state is {stateBytes} bytes, more than the {RaceWire.MaxStateBytes} one unreliable message may have; the race does not start.");
-                }
+                if (stateBytes <= RaceWire.MaxStateBytes) continue;
+                for (int j = 0; j <= i; j++) if (slots[j].HasClient) slots[j].World.Game.ReturnToStart();
+                throw new InvalidOperationException($"RaceServer: racer {i}'s state is {stateBytes} bytes, more than the {RaceWire.MaxStateBytes} one unreliable message may have; the race does not start.");
+            }
+            for (int i = 0; i < slots.Length; i++)
+            {
+                Slot slot = slots[i];
+                if (!slot.HasClient) continue;
                 slot.Running = true;
                 Debug.Log($"RACE-SERVER racer {i} started on frame {Time.frameCount} with {slot.Buffer.Buffered} inputs buffered.");
                 standings.Start(i);

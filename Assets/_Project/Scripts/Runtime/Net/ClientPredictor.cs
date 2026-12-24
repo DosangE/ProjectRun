@@ -34,7 +34,7 @@ namespace ProtoHarness.Net
         // How far ahead it goes when the server was ahead from the first state on, so there is no lead to go back to.
         public const int DefaultLead = 10;
 
-        // What CheckHistory found: no state remembered for that tick, the same state, or another one.
+        // What CheckHistory found: the client never predicted that tick, it predicted that very state, or something else.
         public enum HistoryCheck
         {
             NoRecord,
@@ -50,6 +50,11 @@ namespace ProtoHarness.Net
         private readonly int[] inputTicks = new int[Window];
         private readonly byte[][] states = new byte[Window][];
         private readonly int[] stateTicks = new int[Window];
+        // What each remembered state says of the client's prediction for its tick (CheckHistory): Match, the prediction itself,
+        // to be compared; Mismatch, the server's state put in place of a wrong one; NoRecord, one a resynchronization went to.
+        private readonly HistoryCheck[] stateKinds = new HistoryCheck[Window];
+        // The newest state for a tick the client has not reached, until ApplyHeldState (null: none).
+        private byte[] heldState;
         private bool replaying;
         private int lastInputTick;
         // The tick of the newest server state taken; -1 before the first, so that the one for tick 0 is newer.
@@ -148,6 +153,7 @@ namespace ProtoHarness.Net
                 stateTicks[i] = -1;
                 states[i] = null;
             }
+            heldState = null;
             replaying = false;
             lastInputTick = 0;
             ackedTick = -1;
@@ -248,7 +254,8 @@ namespace ProtoHarness.Net
         // the state.
         // A state that cannot be taken is a broken prediction, as an end that cannot be: every exception that leaves here
         // leaves the predictor Faulted first, with the cause and the tick in FaultReason, so the caller stops the run
-        // (RaceClient). A refused state does not touch the game; a replay that threw leaves it where the replay stopped.
+        // (RaceClient). Broken bytes do not touch the game; a state of another kind of race (its laps), or a replay that threw,
+        // leaves it where it got to.
         public bool OnServerState(byte[] encoded)
         {
             if (Faulted) throw FaultedError("a server state arrived");
@@ -269,6 +276,47 @@ namespace ProtoHarness.Net
                 }
                 throw;
             }
+        }
+
+        // For states that come in a bunch: after a standstill every state the server sent meanwhile arrives in one frame. One for
+        // a tick the client's run, still going, has not reached is held, and only the newest of them is gone to, by
+        // ApplyHeldState once the bunch is over: going to each in turn would resynchronize again and again, and stop short of
+        // the lead. Any other state is taken at once (OnServerState, whose answer this gives).
+        public bool ReceiveServerState(byte[] encoded)
+        {
+            // OnServerState refuses it: a broken predictor, or bytes too short to have a tick.
+            if (Faulted || ServerEnded || encoded == null || encoded.Length < sizeof(int)) return OnServerState(encoded);
+            int serverTick = SimSnapshotCodec.TickOf(encoded);
+            if (serverTick <= game.Tick || ClientEndTick >= 0) return OnServerState(encoded);
+            if (heldState != null)
+            {
+                // One of the two is not needed any more.
+                StatesIgnored++;
+                if (serverTick <= SimSnapshotCodec.TickOf(heldState)) return false;
+            }
+            heldState = encoded;
+            return false;
+        }
+
+        public bool HasHeldState => heldState != null;
+
+        // Takes the held state, if there is one (OnServerState, whose answer this gives). Call it between ticks, once the
+        // network has been read.
+        public bool ApplyHeldState()
+        {
+            if (heldState == null) return false;
+            byte[] encoded = heldState;
+            heldState = null;
+            return OnServerState(encoded);
+        }
+
+        // Breaks the prediction from outside: the caller got something from the server without which the race cannot go on, and
+        // could not read it. A predictor that is already Faulted keeps its first cause.
+        public void Break(string cause)
+        {
+            if (Faulted) return;
+            FaultReason = cause ?? throw new ArgumentNullException(nameof(cause));
+            Faulted = true;
         }
 
         private bool TakeServerState(int serverTick, byte[] encoded)
@@ -310,7 +358,7 @@ namespace ProtoHarness.Net
             game.RestoreSnapshot(snapshot);
             // The run is going again; an end the replay reaches is remembered afresh.
             ForgetClientEnd();
-            Store(serverTick, encoded);
+            Store(serverTick, encoded, HistoryCheck.Mismatch);
             int replayed = ReplayTo(lastInputTick);
             if (drawnKnown && game.IsRunning)
             {
@@ -345,7 +393,7 @@ namespace ProtoHarness.Net
             long start = Stopwatch.GetTimestamp();
             game.RestoreSnapshot(snapshot);
             ForgetClientEnd();
-            Store(serverTick, encoded);
+            Store(serverTick, encoded, HistoryCheck.Mismatch);
             int replayed = ReplayTo(lastInputTick);
             ReplayedTicks += replayed;
             if (replayed > LongestReplay) LongestReplay = replayed;
@@ -362,7 +410,7 @@ namespace ProtoHarness.Net
             int skipped = serverTick - game.Tick;
             game.RestoreSnapshot(snapshot);
             ackedTick = serverTick;
-            Store(serverTick, encoded);
+            Store(serverTick, encoded, HistoryCheck.NoRecord);
             Resyncs++;
             ResyncSkippedTicks += skipped;
             RunLive(serverTick + leadTarget);
@@ -475,6 +523,11 @@ namespace ProtoHarness.Net
                 // No tick ran, so TickCompleted did not say that the client's run is over now.
                 AfterTick();
             }
+            if (heldState != null)
+            {
+                heldState = null;
+                StatesIgnored++;
+            }
             ServerEnded = true;
             EndTick = tick;
             EndReason = reason;
@@ -482,16 +535,34 @@ namespace ProtoHarness.Net
             return !same;
         }
 
-        // Whether the state remembered for the tick of `encoded`, a state of the server's, is that very state. It only looks: the
-        // game, the history and every count stay as they are. NoRecord is no match: the client has not got to that tick, its run
-        // ended on it, or it never ran it (a resynchronization went past it, or it is older than the history).
+        // Whether the client predicted `encoded`, a state of the server's run still going, for its tick. It only looks: the game,
+        // the history and every count stay as they are. Mismatch: it predicted another state (also when a correction has since
+        // put the server's in its place), or that its run would be over by then. NoRecord, which is no match: it has not got to
+        // that tick, or never ran it (a resynchronization went to it or past it), or it is older than the history.
         public HistoryCheck CheckHistory(byte[] encoded)
         {
             int tick = SimSnapshotCodec.TickOf(encoded);
             if (tick < 0) throw new InvalidDataException($"ClientPredictor: a server state for tick {tick}.");
-            bool endedOnIt = tick == game.Tick && (game.HasFailed || game.HasFinished);
-            if (tick > game.Tick || endedOnIt || stateTicks[tick % Window] != tick) return HistoryCheck.NoRecord;
+            if (tick >= game.Tick && (game.HasFailed || game.HasFinished)) return HistoryCheck.Mismatch;
+            if (tick > game.Tick || stateTicks[tick % Window] != tick) return HistoryCheck.NoRecord;
+            HistoryCheck kind = stateKinds[tick % Window];
+            if (kind != HistoryCheck.Match) return kind;
             return SimSnapshotCodec.SameState(states[tick % Window], encoded) ? HistoryCheck.Match : HistoryCheck.Mismatch;
+        }
+
+        // The checkpoint, the server's state for the caller's last tick (CheckHistory). False while the client may still get to
+        // that tick: ask again after the next one. A tick it got past without predicting it cannot be compared, now or later:
+        // that is no pass but breaks the prediction (Faulted, and false).
+        public bool TryCheckpoint(byte[] encoded, out HistoryCheck result)
+        {
+            result = HistoryCheck.NoRecord;
+            if (Faulted || heldState != null) return false;
+            int tick = SimSnapshotCodec.TickOf(encoded);
+            if (tick > game.Tick && !game.HasFailed && !game.HasFinished) return false;
+            result = CheckHistory(encoded);
+            if (result != HistoryCheck.NoRecord) return true;
+            Break($"the server's checkpoint for tick {tick} could not be compared: this client never predicted that tick ({Resyncs} resynchronizations over {ResyncSkippedTicks} ticks, now at tick {game.Tick}).");
+            return false;
         }
 
         // Built only once Faulted is set, so a healthy tick makes no message.
@@ -501,8 +572,9 @@ namespace ProtoHarness.Net
         private bool EndedAt(int tick, RaceWire.EndReason reason) =>
             game.Tick == tick && (reason == RaceWire.EndReason.Failed ? game.HasFailed : game.HasFinished);
 
-        private void Store(int tick, byte[] encoded)
+        private void Store(int tick, byte[] encoded, HistoryCheck kind = HistoryCheck.Match)
         {
+            stateKinds[tick % Window] = kind;
             states[tick % Window] = encoded;
             stateTicks[tick % Window] = tick;
         }

@@ -1144,13 +1144,103 @@ namespace ProtoHarness.Tests.PlayMode
             predictor.OnServerState(truth[40]);
             Assert.That(predictor.Resyncs, Is.EqualTo(1));
             Assert.That(predictor.CheckHistory(truth[30]), Is.EqualTo(ClientPredictor.HistoryCheck.NoRecord));
-            Assert.That(predictor.CheckHistory(truth[40]), Is.EqualTo(ClientPredictor.HistoryCheck.Match), "The state it went to.");
+            Assert.That(predictor.CheckHistory(truth[40]), Is.EqualTo(ClientPredictor.HistoryCheck.NoRecord), "The state it went to is the server's own, not a prediction.");
+            Assert.That(predictor.CheckHistory(truth[41]), Is.EqualTo(ClientPredictor.HistoryCheck.Match), "From there it predicts again.");
 
-            // The tick a run ended on left no state of a run still going.
+            // Nor is a state a correction put in place of the prediction: that tick was predicted wrong, whichever of the state
+            // and the checkpoint comes first.
+            predictor = PredictorAt20(log, truth);
+            predictor.OnServerState(different);
+            Assert.That(predictor.Corrections, Is.EqualTo(1));
+            Assert.That(predictor.CheckHistory(different), Is.EqualTo(ClientPredictor.HistoryCheck.Mismatch), "The correction hides nothing.");
+
+            // The client's run is over on a tick the server's run was still going: predicted wrong, on that tick and after it.
             predictor = PredictorAt20(log, truth);
             game.FailRun();
-            Assert.That(predictor.CheckHistory(truth[20]), Is.EqualTo(ClientPredictor.HistoryCheck.NoRecord));
+            Assert.That(predictor.CheckHistory(truth[20]), Is.EqualTo(ClientPredictor.HistoryCheck.Mismatch));
+            Assert.That(predictor.CheckHistory(truth[30]), Is.EqualTo(ClientPredictor.HistoryCheck.Mismatch));
             Assert.That(predictor.CheckHistory(truth[19]), Is.EqualTo(ClientPredictor.HistoryCheck.Match));
+        }
+
+        // When a checkpoint is settled: not before the client gets to its tick, at once when the client's own run ended before it
+        // (no tick will ever run, and the states that would put it back can be lost), and never as a pass when the tick was not
+        // predicted.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Client_ACheckpointThatCameEarly_WaitsForItsTick_AndNeitherHangsNorPassesWithoutAPrediction()
+        {
+            yield return Load();
+            const int ticks = 80;
+            InputLog log = RecordBot(ticks);
+            byte[][] truth = RunTruth(log, ticks);
+
+            ClientPredictor predictor = PredictorAt20(log, truth);
+            Assert.That(predictor.TryCheckpoint(truth[21], out _), Is.False, "It came before its tick.");
+            Assert.That(predictor.Faulted, Is.False);
+            game.StepTick(predictor);
+            Assert.That(predictor.TryCheckpoint(truth[21], out ClientPredictor.HistoryCheck result), Is.True);
+            Assert.That(result, Is.EqualTo(ClientPredictor.HistoryCheck.Match));
+
+            predictor = PredictorAt20(log, truth);
+            game.FailRun();
+            Assert.That(predictor.TryCheckpoint(truth[25], out result), Is.True, "The client's run is over; it never gets to tick 25.");
+            Assert.That((result, predictor.Faulted), Is.EqualTo((ClientPredictor.HistoryCheck.Mismatch, false)));
+
+            predictor = PredictorAt20(log, truth);
+            Assert.That(predictor.ReceiveServerState(truth[40]), Is.False);
+            Assert.That(predictor.TryCheckpoint(truth[40], out _), Is.False, "The state held is to be gone to first.");
+            Assert.That(predictor.Faulted, Is.False);
+            Assert.That(predictor.ApplyHeldState(), Is.True);
+            Assert.That(predictor.TryCheckpoint(truth[40], out _), Is.False);
+            Assert.That(predictor.Faulted, Is.True, "A tick the client never predicted is not a pass.");
+            Assert.That(predictor.FaultReason, Does.Contain("checkpoint").And.Contain("tick 40"));
+        }
+
+        // After a standstill the states the server sent meanwhile come all at once. The client goes to the newest, once, and is
+        // then as far ahead of it as it was at the first state; also when it stood still because its run was paused.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Client_StatesOfAStandstillInOneBunch_AreOneResynchronizationToTheNewest()
+        {
+            yield return Load();
+            const int ticks = 120;
+            InputLog log = RecordBot(ticks);
+            byte[][] truth = RunTruth(log, ticks);
+            foreach (bool paused in new[] { false, true })
+            {
+                // Tick 20, the first state (tick 0) taken there: 20 ahead.
+                ClientPredictor predictor = PredictorAt20(log, truth);
+                var sent = new List<int>();
+                predictor.InputConsumed += (tick, _) => sent.Add(tick);
+                if (paused) game.TogglePause();
+                for (int t = 10; t <= 60; t++) if (t != 58) Assert.That(predictor.ReceiveServerState(truth[t]), Is.False, $"tick {t}");
+                // Overtaken by the newer ones.
+                predictor.ReceiveServerState(truth[58]);
+                Assert.That((game.Tick, predictor.LastComparedTick, predictor.HasHeldState), Is.EqualTo((20, 20, true)), $"paused {paused}: nothing is gone to yet.");
+                Assert.That(predictor.ApplyHeldState(), Is.True);
+                Assert.That((predictor.Resyncs, predictor.ResyncSkippedTicks, predictor.LastComparedTick, predictor.HasHeldState), Is.EqualTo((1, 40, 60, false)), $"paused {paused}");
+                Assert.That((game.Tick, game.IsRunning, predictor.Corrections, predictor.Faulted), Is.EqualTo((80, true, 0, false)), $"paused {paused}: 20 ahead again.");
+                Assert.That(predictor.StatesIgnored, Is.EqualTo(39), $"paused {paused}: ticks 21 to 59.");
+                Assert.That(sent, Is.EqualTo(TickRange(61, 80)), $"paused {paused}");
+                Assert.That(predictor.ApplyHeldState(), Is.False, "It is taken once.");
+            }
+
+            // An end that comes with them is the last word.
+            ClientPredictor ended = PredictorAt20(log, truth);
+            ended.ReceiveServerState(truth[30]);
+            Assert.That(ended.OnServerEnd(truth[40], RaceWire.EndReason.Failed), Is.True);
+            Assert.That((ended.HasHeldState, ended.ApplyHeldState(), game.Tick, game.HasFailed, ended.Resyncs), Is.EqualTo((false, false, 40, true, 0)));
+        }
+
+        // What the caller could not read, but cannot do without, breaks the prediction as anything else does.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Client_BrokenFromOutside_IsFaultedWithTheFirstCause()
+        {
+            yield return Load();
+            InputLog log = RecordBot(80);
+            ClientPredictor predictor = PredictorAt20(log, RunTruth(log, 80));
+            predictor.Break("the first cause");
+            predictor.Break("another");
+            Assert.That((predictor.Faulted, predictor.FaultReason), Is.EqualTo((true, "the first cause")));
+            Assert.Throws<InvalidOperationException>(() => game.StepTick(predictor));
         }
 
         // Without a state from the server the client runs on until its history would be overwritten. That breaks the prediction,

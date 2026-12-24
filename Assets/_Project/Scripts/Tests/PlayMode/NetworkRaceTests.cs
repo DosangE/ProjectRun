@@ -80,7 +80,7 @@ namespace ProtoHarness.Tests.PlayMode
             // field, -1 when the line has none.
             public int EditorInputsLost;
             public int BInputsLost;
-            // What each client made of the server's checkpoint for its last tick (RaceClient.Checkpoint: match, mismatch, none, end),
+            // What each client made of the server's checkpoint for its last tick (RaceClient.Checkpoint: match, mismatch, end, waiting),
             // the server states it ignored, its resynchronizations and the ticks they skipped; for the player client the fields of
             // its DONE line (checkpoint null and the numbers -1 when it has none, which is a build from before them).
             public string EditorCheckpoint;
