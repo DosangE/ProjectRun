@@ -24,7 +24,7 @@
   - 고친 버그 넷: ① 지연 큐에 남은 종료·순위가 상한에서 끊길 때 사라짐 → 내보내기 전에 먼저 보낸다 ② 시간 초과 뒤 완료까지 알림 ③ 이탈이 겹치면 고장을 가림 ④ 서버 창에서 Enter 로 멈춘 월드가 출발할 수 있음 → 서버가 도는 동안 `ManualStart` 를 끈다. 넷 다 고치기 전 코드에서 실패하는 시험을 먼저 확인했다.
   - 이유 없이 끊긴 이탈 로그에 `event=` 를 붙였다. K 는 판마다 다른 입력을 쓰고 체크포인트 일치를 단언한다. 다른 사람이 남은 방의 자리 교체 시험을 더했다. 기존 시험의 단언은 약하게 바꾸지 않았다.
   - 반영분은 다시 리뷰하지 않았다.
-- **`Update` 안의 할당**: 방을 새로 만들 때와 접속한 클라에 자리를 줄 때 `new` 가 있다(`RenewRoom`·`Admit`). 프레임마다가 아니라 그 일이 있을 때만이다. 4-a 의 예외에 들어 있지 않고, 따로 승인받지 않았다.
+- **`Update` 안의 할당은 이번 예외** (CLAUDE.md §0, 사용자 2026-12-24 "예외 승인하고", 첫 병합 `1b1aa29` 뒤에 승인): 방을 새로 만들 때와 접속한 클라에 자리를 줄 때 `new` 가 있다(`RenewRoom`·`Admit`). 프레임마다가 아니라 그 일이 있을 때만이다. 프레임마다 도는 할당은 이 예외에 들지 않는다.
 - **검증** (에디터 6000.3.25f1, UTC):
   - 반영 뒤 PlayMode Net 5개 클래스: `testcasecount="146" result="Passed" passed="146" failed="0"`, `start-time="2026-12-24 09:26:04Z"`.
   - 반영·플레이어 재빌드 뒤 `NetworkRaceTests` A~K: `testcasecount="11" result="Failed(Child)" passed="10" failed="1"`, `start-time="2026-12-24 09:30:49Z"`. 실패는 K 하나로, 새로 넣은 시험 코드가 달리기가 멈춘 뒤 `CaptureSnapshot` 을 불렀다(`ChainRushGame: take a snapshot while the run is going.`). 그 한 줄을 고친 뒤 K `testcasecount="1" result="Passed" passed="1"`, `start-time="2026-12-24 09:41:11Z"`. 두 실행 모두 에디터가 앞에 있지 않은 채 시작했다.
