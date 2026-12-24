@@ -257,7 +257,7 @@ B 는 내 러너 기준으로 1~5 를 지키고 6 을 사용자가 받아들여�
 |---|---|---|
 | **1 바탕** | 송신 큐 한 항목화·유실 흉내, 배열 길이 검사, `Left` 자료형. **동작은 바뀌지 않는다** | — |
 | **2 입력** | 비신뢰 입력 묶음, 고정 입력 창, 눌린 순간 지우기(G9), `ClientGuard`, 수신 처리기의 `out byte[]` 제거(서버·클라) | 1 |
-| **3 상태·종료** | 비신뢰 상태, 재동기화, 전체 상태를 싣는 `race.end`, `race.checkpoint`, `NetEndReplay` 재작성 | 2 |
+| **3 상태·종료** | 비신뢰 상태·상대 위치, 재동기화, 전체 상태를 싣는 `race.end`, `race.checkpoint`, `NetEndReplay` 재작성 | 2 |
 | **4 시계·출발·방** | `race.time`, 틱 드라이버, 정시 출발, 제한 시간, 서버의 이탈 처리(자기 줄이 `Left` 인 순위를 받은 클라의 동작도 정한다, `N/RaceClient.cs:231`), 자리·방 재사용 | 3 |
 
 원인 1·2 의 고장은 묶음 3 에서 "고장 → 재동기화" 로 바뀌고, 묶음 4 의 드라이버에서 짧은 멈춤이 재동기화 없이 지나가게 된다.
@@ -343,6 +343,79 @@ B 는 내 러너 기준으로 1~5 를 지키고 6 을 사용자가 받아들여�
 - `NetworkRaceTests` A·B·C 의 단언은 고치지 않는다. B 는 겹쳐 보내기 때문에 놓치는 입력이 줄어든다. `Missed > 0` 이 깨지면 고치지 않고 보고한다.
 
 **위반 처리**: 형식 오류는 즉시 끊는다. 창 밖·빈도 초과(초당 100건, 최대 600건)·`go` 전 입력은 점수이고 10초에 50점이면 끊는다. 결승 뒤 입력은 빈도와 형식만 보고 버린다. 끊기는 수신 처리기 안이 아니라 `Update` 에서 한다. 로그는 클라마다 첫 위반 1건과 끊을 때 요약 1건이다.
+
+### 8-4. 묶음 3 요청서 (사용자 승인 2026-12-24 "구현 시작")
+
+```
+목표:      상태를 비신뢰로 보내도 레이스가 이어지고, 서버가 클라를 앞질러도 고장 대신 재동기화하며,
+           종료는 직전 상태 없이도 받아들인다
+건드릴 것:  R/ChainRushGame.cs:254-272 — 추가만. CaptureEndedSnapshot()(끝난 판에서만), RestoreEnded(스냅샷, 완주 여부).
+             RestoreEnded 는 줄을 먼저 놓고 복원한 뒤 끝난 상태로 두며 소리를 내지 않는다. 기존 두 함수는 그대로
+           N/RaceWire.cs:118-144 — race.end 를 이유(1) + 마지막 틱 뒤 스냅샷 전체로 교체(틱은 스냅샷 안, 입력은 뺀다).
+             상태 크기 상한 상수
+           N/ServerInputBuffer.cs:62-64, :121-133 — RunEnded 가 끝난 상태의 바이트와 이유를 준다
+           N/ClientPredictor.cs — 옛 상태 무시, 앞선 상태 재동기화, 종료 즉시 수용, 확인 틱 대조, 처음 ackedTick -1.
+             endReplay 경로(:39-41, :149-154, :353-436) 제거
+           N/RemoteInterpolator.cs:38-49 — 늦거나 겹친 위치는 예외 대신 버리고 거짓을 돌려준다
+           N/RaceServer.cs — 상태·상대 위치를 비신뢰로, 새 종료 메시지, race.checkpoint, 서버 쪽 유실률
+           N/RaceClient.cs — 위의 수신, 완료 조건, DONE 줄에 resyncs·skipped·statesIgnored·checkpoint 를 더한다
+           N/RaceNetwork.cs — race.checkpoint 이름
+           N/RaceBootstrap.cs — 서버 인자 -raceLossPct, -raceCheckpointTick (둘 다 기본 0 = 끔)
+           T/NetReconcileTests.cs, T/NetRemoteTests.cs, T/NetworkRaceTests.cs, T/ChainRushRollbackTests.cs — 아래 표 + 새 테스트
+           Editor/ChainRush/ChainRushSceneBuilder.cs:244-247, README.md:129, docs/ARCHITECTURE.md:108,
+             docs/RULES/BRANCHING.md:23·28, docs/RULES/VERIFICATION.md:95 — NetEndReplay 제외를 지운다(메인이 고친다)
+새로 만들 것: 없음
+공개 API:   추가 — ChainRushGame.CaptureEndedSnapshot·RestoreEnded. 변경 — RaceWire.EncodeEnd·DecodeEnd,
+           ServerInputBuffer.RunEnded, ClientPredictor.OnServerEnd, RemoteInterpolator.Add 의 반환값,
+           RaceServer.Configure·Launch 의 인자. 부르는 곳은 Net 과 위 테스트뿐이다
+검증 방법:  ① 고치기 전에 실패하는 테스트: 10틱의 클라에 11틱 상태, 직전 상태 없이 온 종료 (지금은 둘 다 고장)
+           ② 예측기: 유실·역순·중복, 재동기화 뒤 서버와 비트 일치, 종료가 상태보다 먼저 옴, 종료 뒤 늦은 상태,
+             깨진 종료는 고장, 결승 소리는 한 번
+           ③ 확인 틱: 일치·불일치·기록 없음, 클라가 그 틱에 닿기 전에 도착
+           ④ 끝난 상태의 캡처·복원이 비트 일치하고 다음 틱이 돌지 않음
+           ⑤ PlayMode Net 5개 클래스 + ChainRushRollbackTests + 서킷 지문. ChainRushGame 은 함수 추가만이라
+             select-tests 가 "전체" 로 판정해도 나머지는 돌리지 않는다(영향 평가를 병합 보고에 적는다). EditMode 전체
+           ⑥ 플레이어 재빌드 뒤 NetworkRaceTests A~D + 새 E(왕복 100 ms + 지터 30 ms + 양쪽 유실 2 %)
+             + 새 F(에디터 클라를 600 ms 한 번 멈춤). E·F 의 합격: 고장 0, 양쪽 완료, 위반 0, F 는 재동기화 1회 이상
+안 하는 것:  시계·틱 드라이버·한 프레임 따라잡기 상한·선행량 조절·판 번호·정시 출발·이탈 처리(묶음 4),
+           되감기 중 효과음(G11), 멀티에서 일시정지 막기(6단계), 패키지·ProjectSettings·씬·asmdef 변경
+배정:      구현 unity-implementer / claude-opus-5-6 / high (Tier 1 경로) / feature/m7-net-state / 위 Assets 파일만 / 커밋 금지.
+           테스트·빌드·문서는 메인 직접. 병합 전 unity-reviewer 1회 + Codex 1회(사용량 소진이면 Antigravity 가 대신)
+```
+
+**설계 문서가 정하지 않았거나 다르게 하는 것** (코드를 대조하며 찾은 것)
+
+| 문제 | 이렇게 한다 |
+|---|---|
+| `race.remote` 를 비신뢰로 바꾸는 일이 4-3 에는 있고 8-1 의 어느 묶음에도 없다 | 이 묶음에 넣는다. 상태와 같은 송신기를 쓰고 바뀌는 줄이 적다 |
+| 재동기화의 선행량 목표(4-1)는 `race.time` 이 있어야 구한다. 그것은 묶음 4 다 | **처음 상태를 받았을 때의 선행량**을 기억해 목표로 쓴다. 두 쪽 다 실시간으로 돌아 잃은 시간이 없으면 그 값이 유지된다. 상한 128틱. 첫 상태부터 앞서 있으면 10틱(4-1 의 계산 예) |
+| 멈춤 직후의 선행량을 목표로 쓰면 0 에 가까워 곧 다시 앞질린다 | 그래서 처음 값으로 고정하고 다시 재지 않는다 |
+| 재동기화한 프레임에 Unity 가 밀린 틱을 최대 16틱(0.333 s) 더 돌린다 | 그만큼 더 앞선 채 남는다. 목표가 고정이라 멈출 때마다 쌓이지는 않는다. 없애는 것은 묶음 4 의 드라이버다 |
+| 한 프레임 따라잡기 상한(4-1)은 드라이버가 있어야 이어 갈 수 있다 | 이 묶음은 한 번에 목표까지 간다(최대 128틱). 비용은 E·F 에서 잰다 |
+| 재동기화를 보정으로 세면 "보정 ≤ 놓친 입력" 단언(B)의 뜻이 바뀐다 | `Resyncs`·건너뛴 틱 수를 따로 센다. `Corrections`·`LargestJolt` 에는 넣지 않는다 |
+| 상태가 512틱 동안 안 오면 `Consume` 이 예외만 내고 `Faulted` 가 되지 않아 틱마다 되풀이된다(`N/ClientPredictor.cs:155-156`). 신뢰 전송에서는 연결이 끊겨야 나던 일이다 | 그때도 `Faulted` 로 만들어 한 번만 알리고 멈춘다 |
+| 클라가 먼저 완주한 뒤 서버의 종료로 상태가 바뀌면 결승 소리가 두 번 나거나, 완주한 적이 없으면 한 번도 안 난다 | `RestoreEnded` 는 소리를 내지 않는다. 예측기가 "이 판에서 완주한 적이 없을 때" 만 `Finish` 를 한 번 낸다 |
+| 종료가 같은 틱·같은 이유면 지금은 상태를 비교하지 않는다 | 끝난 상태도 바이트로 비교한다. 다르면 서버 것으로 바꾸고 보정으로 센다 |
+| 완료 조건에 "목표 틱 상태를 비교했다" 를 남기면 그 한 건의 유실에 좌우된다 | 완료 = 종료를 받음, 또는 `race.checkpoint` 를 받고 그 틱을 지나 대조함. 확인 틱이 클라의 목표 틱과 다르면 예외다 |
+| 비신뢰 한 건은 약 1,260바이트를 넘을 수 없고 그 검사는 디버그 빌드에만 있다(NGO `CustomMessageManager.cs:437-449`) | 서버가 출발할 때 상태가 1,200바이트를 넘으면 예외로 알린다. 지금 형식은 `181 + 4 × 랩 × (1 + 체크포인트)` 바이트다 |
+| Esc 로 멈춘 클라는 지금 고장으로 끝난다 | 서버가 앞지르면 재동기화가 달리기를 다시 켠다. 멀티에서 일시정지를 없애는 것은 6단계다 |
+
+**테스트에서 바뀌는 것** (`CLAUDE.md` §0 — 통과시키려는 수정이 아니라 규칙이 바뀐 것만)
+
+| 테스트 | 바뀌는 이유 |
+|---|---|
+| `Client_WithAServerStateFromTheFuture_ThrowsLoudly` | 앞선 상태는 재동기화, 옛 상태는 무시가 된다 |
+| `Client_AStateThatCannotBeTaken_LeavesThePredictorFaulted` | 위 두 경우가 더는 고장이 아니다. 고장의 예를 깨진 바이트와 랩 수가 다른 상태로 바꾸고, "고장은 풀리지 않는다" 는 단언은 남긴다 |
+| `ClientEnd_BeforeTheStateForTheTickBeforeIt_ThrowsLoudly` | 직전 상태가 없어도 종료를 받는다. 두 번째 종료와 깨진 종료가 고장인 것은 남긴다 |
+| `ClientEnd_WhenTheServerMissedTheInputOfItsLastTick_…` (`NetEndReplay`) | 재실행이 없어져 맞는 런을 찾을 필요가 없다. 서버가 결승 직전 입력을 놓치고 그 뒤 상태가 모두 유실된 경우로 다시 짜고, 카테고리를 떼어 게이트에 넣는다. `FindFinishReplayCase` 와 그것만 쓰는 도우미는 지운다 |
+| `ServerBuffer_AMissedTick_…_AndTheEndCarriesThoseControls`, `Wire_EndsRoundTripAndCorruptOnesThrow` | 종료가 입력 대신 상태를 싣는다. 놓친 틱의 입력 검사는 `ConsumeAt` 단언으로 남는다 |
+| `Remote_RefusesPositionsOutOfOrderAndBadSettings` | 늦은 위치는 거짓을 돌려준다. 잘못된 설정의 예외는 그대로다 |
+| `RunServerToEnd`·`RunClientToEnd` 등 도우미 | 새 종료 형식을 따른다. 단언은 그대로다 |
+| `NetworkRaceTests` A~D | 서버 인자에 확인 틱을 더한다. 놓친 입력이 없는 A·C 만 대조 일치를 단언하고 B·D 는 값만 남긴다(4-3). 기존 단언은 고치지 않는다. **예외**(사용자 승인 2026-12-24 "ㄱㄱ", "PC가 느려도 무관하게 돌아가야하는거아닌가"): A 는 상대 위치를 목표 틱까지만 센다(서버가 그 뒤로도 달려, 마지막 프레임이 길면 비교할 자기 기록이 없는 위치가 온다). A·C 의 입력 여유는 3 → 10틱(느린 프레임 70.6 ms 하나로 "늦은 입력 0" 이 깨졌다). 나머지 단언은 그대로고, 여유 3틱은 D·E·F 가 본다 |
+
+- **위험**: A·C 는 상대 위치가 한 틱도 빠지지 않는다고 단언한다(`RemoteBreaks` 0). 같은 PC 에서도 비신뢰 전송은 이것을 보장하지 않는다. 깨지면 단언을 고치지 않고 원문을 보고한다.
+- 재동기화 뒤 `InputReplay` 는 건너뛴 틱만큼 뒤의 입력을 준다(틱이 아니라 순서로 읽는다). F 는 녹화한 런과 비교하지 않고 서버와의 일치만 본다.
+- 이 문서는 코드를 읽어 썼다. 실행·측정한 것은 없다.
 
 ## 9. 리뷰 기록 (Codex, 2026-12-23, 1차·2차 모두 판정 `needs-attention`)
 

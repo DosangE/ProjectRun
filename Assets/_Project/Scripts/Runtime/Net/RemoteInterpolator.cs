@@ -35,16 +35,18 @@ namespace ProtoHarness.Net
         public int NewestTick => samples.Count == 0 ? -1 : samples[samples.Count - 1].Tick;
         public float DisplayTick => displayTick;
 
-        // Positions come in order, one per tick at most; anything else is a bug upstream and throws.
-        public void Add(int tick, Vector3 position)
+        // Takes a position newer than every one before it; false for any other, which is dropped. The channel loses, repeats and
+        // reorders them, and drawing a runner back where it was would only make it jump. A tick that never comes leaves a gap,
+        // and TryEvaluate draws across it.
+        public bool Add(int tick, Vector3 position)
         {
-            if (samples.Count > 0 && tick <= NewestTick)
-                throw new ArgumentException($"RemoteInterpolator: tick {tick} after tick {NewestTick}; positions must arrive in order.", nameof(tick));
+            if (samples.Count > 0 && tick <= NewestTick) return false;
             samples.Add(new Sample { Tick = tick, Position = position });
             // Only what the display clock can still reach is kept: one sample before it, for the interpolation.
             int drop = 0;
             while (drop + 1 < samples.Count && samples[drop + 1].Tick <= displayTick - maxLagTicks) drop++;
             if (drop > 0) samples.RemoveRange(0, drop);
+            return true;
         }
 
         // Moves the display clock on by `seconds` of real time at `ticksPerSecond`, within the limits above.

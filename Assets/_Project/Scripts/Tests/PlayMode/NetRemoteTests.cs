@@ -67,13 +67,23 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(p.x, Is.InRange(10f, 100f));
         }
 
+        // The channel is unreliable: a late or repeated position is ordinary. It is dropped, and drawing goes on as if it had
+        // never come.
         [Test]
-        public void Remote_RefusesPositionsOutOfOrderAndBadSettings()
+        public void Remote_DropsPositionsThatComeLateOrTwice_AndRefusesBadSettings()
         {
-            var remote = new RemoteInterpolator();
-            remote.Add(5, Vector3.zero);
-            Assert.Throws<ArgumentException>(() => remote.Add(5, Vector3.zero), "The same tick twice.");
-            Assert.Throws<ArgumentException>(() => remote.Add(4, Vector3.zero), "An older tick.");
+            var remote = new RemoteInterpolator(delayTicks: 4f, maxLagTicks: 25f);
+            Assert.That(remote.Add(5, new Vector3(5f, 0f, 0f)), Is.True);
+            Assert.That(remote.Add(5, new Vector3(-1f, 0f, 0f)), Is.False, "The same tick twice.");
+            Assert.That(remote.Add(4, new Vector3(-1f, 0f, 0f)), Is.False, "An older tick.");
+            Assert.That((remote.Count, remote.NewestTick), Is.EqualTo((1, 5)));
+            Assert.That(remote.Add(9, new Vector3(9f, 0f, 0f)), Is.True, "Ticks 6 to 8 were lost.");
+            Assert.That(remote.Add(7, new Vector3(-1f, 0f, 0f)), Is.False, "One of the missing ticks, too late.");
+            Assert.That(remote.Add(11, new Vector3(11f, 0f, 0f)), Is.True);
+            remote.Advance(0f, TicksPerSecond);
+            Assert.That(remote.DisplayTick, Is.EqualTo(7f));
+            Assert.That(remote.TryEvaluate(out Vector3 p), Is.True);
+            Assert.That(p.x, Is.EqualTo(7f).Within(1e-4f), "Drawn across the gap from tick 5 to tick 9, not where the dropped position was.");
             Assert.Throws<ArgumentOutOfRangeException>(() => new RemoteInterpolator(-1f, 25f));
             Assert.Throws<ArgumentOutOfRangeException>(() => new RemoteInterpolator(float.NaN, 25f));
             Assert.Throws<ArgumentOutOfRangeException>(() => new RemoteInterpolator(10f, 5f), "The longest lag cannot be shorter than the delay.");

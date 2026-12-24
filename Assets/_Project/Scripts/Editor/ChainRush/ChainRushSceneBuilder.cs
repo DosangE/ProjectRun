@@ -241,10 +241,9 @@ namespace ProtoHarness.Editor.ChainRush
             return created;
         }
 
-        // Merge gate run (CLAUDE.md §9-2): everything except the Device and NetEndReplay categories.
-        // NetEndReplay waits for multiplayer to reopen (M7, 2026-10-19).
+        // Merge gate run (CLAUDE.md §9-2): everything except the Device category.
         [MenuItem("ProtoHarness/Chain Rush/Run PlayMode Tests")]
-        public static void RunTests() => RunPlayMode("!Device", "!NetEndReplay");
+        public static void RunTests() => RunPlayMode("!Device");
 
         // Tests that need virtual Keyboard/Mouse devices. Not part of the merge gate.
         [MenuItem("ProtoHarness/Chain Rush/Run Device Input Tests")]

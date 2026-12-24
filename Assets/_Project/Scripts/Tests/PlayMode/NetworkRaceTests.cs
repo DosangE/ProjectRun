@@ -80,6 +80,27 @@ namespace ProtoHarness.Tests.PlayMode
             // field, -1 when the line has none.
             public int EditorInputsLost;
             public int BInputsLost;
+            // What each client made of the server's checkpoint for its last tick (RaceClient.Checkpoint: match, mismatch, none, end),
+            // the server states it ignored, its resynchronizations and the ticks they skipped; for the player client the fields of
+            // its DONE line (checkpoint null and the numbers -1 when it has none, which is a build from before them).
+            public string EditorCheckpoint;
+            public string BCheckpoint;
+            public int EditorStatesIgnored;
+            public int BStatesIgnored;
+            public int EditorResyncs;
+            public int BResyncs;
+            public int EditorSkipped;
+            public int BSkipped;
+            // What the editor client's resynchronizations took, all together (ms).
+            public double EditorResyncMs;
+            // The editor client's fault, or null, and how many "RACE-CLIENT-FAULT" lines the player client logged.
+            public string EditorFault;
+            public int BFaultLines;
+            // The states and positions the server lost on purpose (serverLossPct), both racers' (its DONE lines' lost= field; -1 when
+            // they have none, which is a build from before the field).
+            public int ServerLost;
+            // The client's tick when the editor was held still (stallMs), or -1.
+            public int StalledAt;
             // Whether the server logged that racer i's run ended (a fall or a finish) before its client left.
             public bool[] ServerRunEnded;
             // The end the server sent racer i's client (RACE-SERVER-END), as "<reason>@<tick>"; "none" when there was none within
@@ -192,17 +213,19 @@ namespace ProtoHarness.Tests.PlayMode
             TestLogs.AssertNoUnexpected();
         }
 
-        // 100 ms round trip (50 ms each way), no jitter, an input buffer of 3 ticks: nothing arrives late, so the server's
+        // 100 ms round trip (50 ms each way), no jitter, an input buffer of 10 ticks (200 ms, more than a slow frame of a busy
+        // machine takes; D, E and F run on 3): nothing arrives late, so the server's
         // two worlds and both clients must agree to the bit, and the other racer is drawn without jumps.
         [UnityTest, Timeout(300000)]
         public IEnumerator TwoClients_FixedDelay_AgreeBitForBitAndTheGhostMovesSmoothly()
         {
             const int ticks = 1000;
             Outcome o = default;
-            yield return Scenario(7793, ticks, 3, 50, 0, r => o = r);
-            Debug.Log($"Net race A (rtt 100 ms, buffer 3): {Describe(o)}");
+            yield return Scenario(7793, ticks, 10, 50, 0, r => o = r);
+            Debug.Log($"Net race A (rtt 100 ms, buffer 10): {Describe(o)}");
             Assert.That(o.Finished, Is.True, "The editor client did not get to compare the server's last state. " + o.ServerLog);
             AssertStartedTogether(o);
+            AssertCheckpointsMatch(o);
             Assert.That(o.Corrections, Is.EqualTo(0), "The editor client had to be corrected.");
             Assert.That(o.StatesCompared, Is.GreaterThan(900));
             Assert.That(o.BCorrections, Is.EqualTo(0), "The player client had to be corrected. " + o.ClientB);
@@ -212,9 +235,9 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(o.Late[i], Is.EqualTo(0), $"racer {i}: an input came late.");
                 Assert.That(o.Missed[i], Is.EqualTo(o.Ticks[i] - o.Received[i]), $"racer {i}: an input was missing in the middle of the run (ticks {o.Ticks[i]}, received {o.Received[i]}, missed {o.Missed[i]}).");
             }
-            // The other racer's positions keep arriving: from its first tick, with none missing or out of order (no jitter, an
-            // ordered reliable channel), for as long as both ran. Both started together, so the first arrives a round trip and
-            // a buffer after this run started (here about 8 ticks); 25 ticks (0.5 s) leave room for frames and for the other
+            // The other racer's positions keep arriving: from its first tick, with none missing or out of order (no jitter and no
+            // loss on one machine; the channel itself is unreliable and promises neither), for as long as both ran. Both started together, so the first arrives a round trip and
+            // a buffer after this run started (here about 15 ticks); 25 ticks (0.5 s) leave room for frames and for the other
             // client hearing the go a frame or two later. The count is judged against the editor's own ticks since the first
             // arrived; 5 ticks cover frames.
             Assert.That(o.FirstRemoteAt, Is.InRange(0, 25), "The other racer must start with this one.");
@@ -222,8 +245,10 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(o.RemoteBreaks, Is.EqualTo(0), "The other racer's positions must arrive one tick after another.");
             Assert.That(o.RemoteSamples, Is.GreaterThanOrEqualTo(o.EndAt - o.FirstRemoteAt - 5), "The other racer's positions must keep arriving.");
             Assert.That(o.BRemote, Is.GreaterThan(900), o.ClientB);
-            // Every position but the one for tick 0 is compared with this racer's own (its own tick 0 is not a completed tick).
-            Assert.That(o.RemoteChecked, Is.GreaterThanOrEqualTo(o.RemoteSamples - 1));
+            // Every position within the ticks but the one for tick 0 is compared with this racer's own (its own tick 0 is not a
+            // completed tick). The server runs on past them, so a long last frame can bring positions this racer has no tick for.
+            int remoteWithin = o.RemotePositions.FindAll(r => r.Tick <= ticks).Count;
+            Assert.That(o.RemoteChecked, Is.GreaterThanOrEqualTo(remoteWithin - 1));
             Assert.That(o.RemoteMismatches, Is.EqualTo(0), "Both racers play the same run in separate worlds, so the other racer's position at a tick must be this racer's own.");
             Assert.That(o.GhostJumps, Is.EqualTo(0), $"The ghost jumped (largest step {o.GhostLargestStep:F2} m in a frame).");
             Assert.That(o.ServerRunEnded[0] || o.ServerRunEnded[1], Is.False, "A server run ended with nothing late.");
@@ -251,7 +276,7 @@ namespace ProtoHarness.Tests.PlayMode
         // Jitter of up to 120 ms against a 1-tick buffer: inputs arrive late and the server goes on with what was held. A missed jump
         // can make the server's run fall, which since 2026-10-14 puts it back on the track instead of ending it (RunnerMotor
         // .RespawnOnTrack), so within these ticks a run ends only by a finish. When a run does end, the server tells that racer's client (race.end), which ends its own run
-        // on the same tick. So each client finishes, with no timeout: by comparing the state for its last tick, or by taking the
+        // on the same tick. So each client finishes, with no timeout: by comparing the checkpoint for its last tick, or by taking the
         // end of a server run that ended within its ticks. Each client takes exactly the end of its own racer, at the same tick
         // and for the same reason, and none ("none") when its racer's run did not end within the ticks. Every correction still
         // needs a missed input on the server to come from.
@@ -275,6 +300,7 @@ namespace ProtoHarness.Tests.PlayMode
                              $"player client {o.BId} ({o.BIdLines} connected lines) is racer {bRacer}, ended {o.BEnded ?? "(no ended= field)"}.";
             TestContext.WriteLine("Net race B pairing: " + pairing);
             Debug.Log($"Net race B (30 ms + 0..120 ms jitter, buffer 1): {Describe(o)}; {pairing}");
+            TestContext.WriteLine("Net race B states: " + States(o));
             Assert.That(o.Finished, Is.True, "The editor client neither compared the state for its last tick nor took the server's end. " + o.ServerLog);
             AssertStartedTogether(o);
             Assert.That(o.BTimedOut, Is.False, "The player client timed out. " + o.ClientB);
@@ -337,7 +363,7 @@ namespace ProtoHarness.Tests.PlayMode
             Outcome o = default;
             List<SimSnapshot> editorRun = null, playerRun = null;
             List<(int Tick, string Places)> expected = null;
-            yield return Scenario(7795, ticks, 3, 50, 0, r => o = r, () =>
+            yield return Scenario(7795, ticks, 10, 50, 0, r => o = r, () =>
             {
                 InputLog editorLog = RecordBot(BotTicks, editorWeaveFrom, editorWeaveTo);
                 InputLog playerLog = RecordBot(BotTicks, playerWeaveFrom, playerWeaveTo);
@@ -354,10 +380,11 @@ namespace ProtoHarness.Tests.PlayMode
             });
             int editorRacer = RacerOf(o, o.EditorId);
             int bRacer = RacerOf(o, o.BId);
-            Debug.Log($"Net race C (rtt 100 ms, buffer 3, different runs): {Describe(o)}; editor client is racer {editorRacer}, player client is racer {bRacer}.");
+            Debug.Log($"Net race C (rtt 100 ms, buffer 10, different runs): {Describe(o)}; editor client is racer {editorRacer}, player client is racer {bRacer}.");
             Assert.That(o.Finished, Is.True, "The editor client did not get to compare the server's last state. " + o.ServerLog);
             Assert.That(o.BDone, Is.True, "The player client did not finish. " + o.ClientB);
             AssertStartedTogether(o);
+            AssertCheckpointsMatch(o);
             Assert.That(editorRacer, Is.GreaterThanOrEqualTo(0), "The server made no racer of the editor client. " + o.ServerLog);
             Assert.That(bRacer, Is.EqualTo(1 - editorRacer), "The player client must be the other racer. " + o.ServerLog);
             Assert.That(o.Corrections, Is.EqualTo(0), "The editor client had to be corrected.");
@@ -412,6 +439,7 @@ namespace ProtoHarness.Tests.PlayMode
             int lost = o.EditorInputsLost + o.BInputsLost;
             string loss = $"input messages lost: editor client {o.EditorInputsLost}, player client {o.BInputsLost}; inputs missed within {ticks} ticks: {missed} on both racers; violations: racer 0 {o.Violations[0]}, racer 1 {o.Violations[1]}, {o.ServerGuardLines} guard lines.";
             TestContext.WriteLine("Net race D loss: " + loss);
+            TestContext.WriteLine("Net race D states: " + States(o));
             Debug.Log($"Net race D (rtt 100 ms, buffer 3, 5 % of the inputs lost): {Describe(o)}; {loss}");
             Assert.That(o.Finished, Is.True, "The editor client did not get to compare the server's last state. " + o.ServerLog);
             Assert.That(o.BTimedOut, Is.False, "The player client timed out. " + o.ClientB);
@@ -434,6 +462,70 @@ namespace ProtoHarness.Tests.PlayMode
             // frame or two, and is far below what sending once would give.
             Assert.That(missed, Is.LessThanOrEqualTo(lost / 4), "Sending the inputs again must make up for nearly every lost message. " + loss);
         }
+
+        // What the race has to stand (PROPOSAL_M7 5, step 1): 100 ms round trip, up to 30 ms of jitter each way, and 2 % of the
+        // unreliable messages lost both ways, so inputs, states and positions are lost and overtake each other. Neither client's
+        // prediction breaks, both finish, and the server holds nothing against either. A missed input shortly before the last
+        // tick can make an honest client's state for it differ, so the checkpoints are only recorded.
+        [UnityTest, Timeout(300000)]
+        public IEnumerator TwoClients_WithJitterAndLossBothWays_BothFinishWithoutAFault()
+        {
+            const int ticks = 1000;
+            Outcome o = default;
+            yield return Scenario(7797, ticks, 3, 50, 30, r => o = r, lossPct: 2, serverLossPct: 2);
+            string states = States(o);
+            TestContext.WriteLine("Net race E states: " + states);
+            Debug.Log($"Net race E (rtt 100 ms + 0..30 ms jitter each way, buffer 3, 2 % lost both ways): {Describe(o)}; {states}");
+            AssertBothFinishedWithoutAFault(o, states);
+            Assert.That(o.EditorInputsLost + o.BInputsLost, Is.GreaterThan(0), "The clients lost no message, so this says nothing about loss. " + states);
+            Assert.That(o.ServerLost, Is.GreaterThan(0), "The server lost no message, so this says nothing about loss (-1: the race build is too old, rebuild it). " + states + " " + o.ServerLog);
+        }
+
+        // The editor's main thread stands still once for 600 ms in the middle of the race, over 100 ms round trip: the server
+        // runs on and gets ahead of the editor client, which goes to the server's state and on from there instead of breaking.
+        // The controls after that are not those of the recorded run (InputReplay plays its log in order), so nothing is held
+        // against a recording, and the checkpoints are only recorded.
+        [UnityTest, Timeout(300000)]
+        public IEnumerator TwoClients_WhenTheEditorStandsStillFor600Ms_ItResynchronizesAndBothFinish()
+        {
+            const int ticks = 1000;
+            const int stallTick = 400;
+            Outcome o = default;
+            yield return Scenario(7798, ticks, 3, 50, 0, r => o = r, stallTick: stallTick, stallMs: 600);
+            string states = States(o);
+            TestContext.WriteLine("Net race F states: " + states);
+            Debug.Log($"Net race F (rtt 100 ms, buffer 3, the editor held still for 600 ms): {Describe(o)}; {states}");
+            Assert.That(o.StalledAt, Is.GreaterThanOrEqualTo(stallTick).And.LessThan(ticks), "Premise: the editor must have stood still in the middle of the race. " + states);
+            AssertBothFinishedWithoutAFault(o, states);
+            Assert.That(o.EditorResyncs, Is.GreaterThanOrEqualTo(1), "The server must have got ahead of the editor client. " + states);
+        }
+
+        private static void AssertBothFinishedWithoutAFault(Outcome o, string states)
+        {
+            Assert.That(o.EditorFault, Is.Null, "The editor client's prediction broke. " + states);
+            Assert.That(o.BFaultLines, Is.EqualTo(0), "The player client's prediction broke. " + states + " " + o.ClientB);
+            Assert.That(o.Finished, Is.True, "The editor client did not finish. " + states + " " + o.ServerLog);
+            Assert.That(o.BTimedOut, Is.False, "The player client timed out. " + o.ClientB);
+            Assert.That(o.BDone, Is.True, "The player client did not finish. " + o.ClientB);
+            AssertStartedTogether(o);
+            for (int i = 0; i < 2; i++)
+                Assert.That(o.Violations[i], Is.EqualTo(0), $"racer {i}: the server held something against an honest client (-1: the race build is too old, rebuild it). " + states + " " + o.ServerLog);
+            Assert.That(o.ServerGuardLines, Is.EqualTo(0), "The server warned about a client or sent one away. " + o.ServerLog);
+        }
+
+        // With no input missed, each client's own state for its last tick is the server's, bit for bit.
+        private static void AssertCheckpointsMatch(Outcome o)
+        {
+            string states = States(o);
+            TestContext.WriteLine("States: " + states);
+            Assert.That(o.EditorCheckpoint, Is.EqualTo("match"), "The editor client's state for its last tick against the server's. " + states);
+            Assert.That(o.BCheckpoint, Is.EqualTo("match"), "The player client's state for its last tick against the server's (null: the race build is too old, rebuild it). " + states + " " + o.ClientB);
+        }
+
+        private static string States(Outcome o) =>
+            $"editor client: checkpoint {o.EditorCheckpoint}, {o.StatesCompared} states compared, {o.EditorStatesIgnored} ignored, {o.Corrections} corrections, {o.EditorResyncs} resyncs over {o.EditorSkipped} ticks in {o.EditorResyncMs:F3} ms, {o.EditorInputsLost} inputs lost, fault {o.EditorFault ?? "none"}; " +
+            $"player client: checkpoint {o.BCheckpoint ?? "(no field)"}, {o.BCompared} compared, {o.BStatesIgnored} ignored, {o.BCorrections} corrections, {o.BResyncs} resyncs over {o.BSkipped} ticks, {o.BInputsLost} inputs lost, {o.BFaultLines} fault lines; " +
+            $"server: {o.ServerLost} messages lost, missed {o.Missed[0]} and {o.Missed[1]}, violations {o.Violations[0]} and {o.Violations[1]}, {o.ServerGuardLines} guard lines; the editor stood still at tick {o.StalledAt}.";
 
         // Both clients were told to go once, counted down, and the server started both racers in one frame.
         private static void AssertStartedTogether(Outcome o)
@@ -547,9 +639,11 @@ namespace ProtoHarness.Tests.PlayMode
             $"editor frames: longest {o.LongestFrameMs:F1} ms after tick {o.LongestFrameTick}, over 50 ms {o.SlowFrames} [{o.SlowFrameList}], first standings at tick {o.FirstStandingsTick}.";
 
         // record: the editor client's and the player client's logs, made once the circuit is loaded; without it both play the
-        // same bot run. lossPct: how many percent of its input messages each client loses.
+        // same bot run. lossPct: how many percent of its input messages each client loses; serverLossPct: how many percent of its
+        // states and positions the server loses. stallMs: how long the editor's main thread stands still, once, when its client
+        // has run stallTick ticks (0: never).
         private IEnumerator Scenario(ushort port, int ticks, int bufferTicks, int delayMs, int jitterMs, Action<Outcome> done,
-            Func<(InputLog Editor, InputLog Player)> record = null, int lossPct = 0)
+            Func<(InputLog Editor, InputLog Player)> record = null, int lossPct = 0, int serverLossPct = 0, int stallTick = 0, int stallMs = 0)
         {
             if (!File.Exists(RaceBuildExe)) Assert.Inconclusive($"No race build at {RaceBuildExe}. Build the circuit scene as a Windows standalone player there first.");
             yield return Load();
@@ -564,7 +658,7 @@ namespace ProtoHarness.Tests.PlayMode
             foreach (string stale in new[] { serverLog, clientLog }) if (File.Exists(stale)) File.Delete(stale);
 
             using Process server = Start($"-batchmode -nographics -logFile \"{serverLog}\" -raceServer -racePort {port} -raceRacers 2 -raceBuffer {bufferTicks} " +
-                                         $"-raceDelayMs {delayMs} -raceJitterMs {jitterMs} -raceSeed 7 -raceConnectTimeout 90");
+                                         $"-raceDelayMs {delayMs} -raceJitterMs {jitterMs} -raceSeed 7 -raceConnectTimeout 90 -raceCheckpointTick {ticks} -raceLossPct {serverLossPct}");
             float listenDeadline = Time.realtimeSinceStartup + 60f;
             while (Time.realtimeSinceStartup < listenDeadline && !server.HasExited && !LogHas(serverLog, "RACE-SERVER listening")) yield return null;
             Assert.That(LogHas(serverLog, "RACE-SERVER listening"), Is.True, "The server did not start listening. " + Tail(serverLog));
@@ -608,7 +702,7 @@ namespace ProtoHarness.Tests.PlayMode
             host.SetActive(true);
             client.Begin();
 
-            var outcome = new Outcome { FirstStandingsTick = -1, LongestFrameTick = -1 };
+            var outcome = new Outcome { FirstStandingsTick = -1, LongestFrameTick = -1, StalledAt = -1 };
             var slowFrames = new List<string>();
             bool havePrevious = false;
             Vector3 previous = default;
@@ -616,6 +710,12 @@ namespace ProtoHarness.Tests.PlayMode
             while (!client.Finished && Time.realtimeSinceStartup < deadline && !server.HasExited)
             {
                 yield return null;
+                // The go starts the countdown, which puts the tick back to 0 from wherever the recording left it.
+                if (stallMs > 0 && outcome.StalledAt < 0 && client.GoReceived && game.Tick >= stallTick)
+                {
+                    outcome.StalledAt = game.Tick;
+                    System.Threading.Thread.Sleep(stallMs);
+                }
                 if (client.Connected)
                 {
                     float frameMs = Time.unscaledDeltaTime * 1000f;
@@ -657,9 +757,15 @@ namespace ProtoHarness.Tests.PlayMode
                 outcome.Corrections = p.Corrections;
                 outcome.StatesCompared = p.StatesCompared;
                 if (p.ServerEnded) outcome.EditorEnded = $"{p.EndReason}@{p.EndTick}";
+                outcome.EditorStatesIgnored = p.StatesIgnored;
+                outcome.EditorResyncs = p.Resyncs;
+                outcome.EditorSkipped = p.ResyncSkippedTicks;
+                outcome.EditorResyncMs = p.ResyncMilliseconds;
+                outcome.EditorFault = p.FaultReason;
             }
             outcome.RemoteSamples = client.RemoteSamples;
             outcome.EditorInputsLost = client.InputsLost;
+            outcome.EditorCheckpoint = client.Checkpoint;
             outcome.RemotePositions = received;
             outcome.EndAt = game.Tick;
             outcome.FirstRemoteAt = firstRemoteAt;
@@ -785,6 +891,9 @@ namespace ProtoHarness.Tests.PlayMode
                 int racer = int.Parse(m.Groups[1].Value);
                 if (racer >= 0 && racer <= 1) outcome.Violations[racer] = int.Parse(m.Groups[2].Value);
             }
+            outcome.ServerLost = -1;
+            foreach (Match m in Regex.Matches(server, @"RACE-SERVER-DONE racer=\d+ [^\r\n]* lost=(\d+)"))
+                outcome.ServerLost = Math.Max(outcome.ServerLost, 0) + int.Parse(m.Groups[1].Value);
             outcome.ServerGuardLines = Regex.Matches(server, @"RACE-SERVER-GUARD ").Count;
             foreach (Match m in Regex.Matches(server, @"RACE-SERVER-STANDINGS v=\d+ ([^\r\n]+)"))
             {
@@ -821,6 +930,12 @@ namespace ProtoHarness.Tests.PlayMode
             outcome.BDone = done.Success;
             Match lost = Regex.Match(client, @"RACE-CLIENT-DONE [^\r\n]* inputsLost=(\d+)");
             outcome.BInputsLost = lost.Success ? int.Parse(lost.Groups[1].Value) : -1;
+            Match held = Regex.Match(client, @"RACE-CLIENT-DONE [^\r\n]* resyncs=(\d+) skipped=(\d+) [^\r\n]*statesIgnored=(\d+) checkpoint=(\S+)");
+            outcome.BResyncs = held.Success ? int.Parse(held.Groups[1].Value) : -1;
+            outcome.BSkipped = held.Success ? int.Parse(held.Groups[2].Value) : -1;
+            outcome.BStatesIgnored = held.Success ? int.Parse(held.Groups[3].Value) : -1;
+            outcome.BCheckpoint = held.Success ? held.Groups[4].Value : null;
+            outcome.BFaultLines = Regex.Matches(client, "RACE-CLIENT-FAULT").Count;
             outcome.BTimedOut = client.Contains("RACE-CLIENT-TIMEOUT");
             foreach (Match m in Regex.Matches(client, ConnectedPattern))
             {

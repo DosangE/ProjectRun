@@ -8,7 +8,9 @@ namespace ProtoHarness.Net
 {
     // Turns a standalone player into a race server (-raceServer) or a scripted client (-raceClient) from the command line;
     // the editor and every other player ignore this.
-    //   server: -racePort, -raceRacers, -raceBuffer (ticks), -raceDelayMs, -raceJitterMs, -raceSeed, -raceConnectTimeout (s, 0 = wait forever)
+    //   server: -racePort, -raceRacers, -raceBuffer (ticks), -raceDelayMs, -raceJitterMs, -raceSeed, -raceConnectTimeout (s, 0 = wait forever),
+    //           -raceLossPct (whole percent of the states and positions lost, for tests; 0 = none),
+    //           -raceCheckpointTick (for tests: the state after this tick also goes out reliably, 0 = none; give it the clients' -raceTicks, a client ends on it)
     //   client: -racePort, -raceInputLog (a file written by InputLogFile), -raceTicks, -raceDelayMs, -raceJitterMs, -raceSeed, -raceTimeout (s, 0 = forever),
     //           -raceLossPct (whole percent of the input messages lost, for tests; 0 = none)
     // Both start from the circuit scene the player opened with.
@@ -47,7 +49,9 @@ namespace ProtoHarness.Net
                 IntArg(args, "-raceDelayMs", 0) / 1000d,
                 IntArg(args, "-raceJitterMs", 0) / 1000d,
                 IntArg(args, "-raceSeed", 1),
-                IntArg(args, "-raceConnectTimeout", 120));
+                IntArg(args, "-raceConnectTimeout", 120),
+                lossRate: IntArg(args, "-raceLossPct", 0) / 100d,
+                checkpointTick: IntArg(args, "-raceCheckpointTick", 0));
         }
 
         private static void StartClient(string[] args)

@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using ProtoHarness.ChainRush;
+using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Control;
 using UnityEngine;
 
@@ -13,21 +15,36 @@ namespace ProtoHarness.Net
     // When the server's state for a past tick arrives (OnServerState) it compares it with
     // what was predicted. Equal: nothing happens. Different: the game goes back to the server's state and the
     // remembered controls are run again up to the present tick (a correction), so the server's word wins and
-    // the controls typed since are not lost. When the server's run ends (OnServerEnd), the client plays the same
-    // ending from the server's state before it, and predicts nothing after it. When the client's own run ends first and
-    // the server's state for that tick or a later one arrives, the server's run was still going there: the game goes back
-    // to that state, runs the remembered controls again, and then runs on live controls until it is as far ahead of the
+    // the controls typed since are not lost. States come over an unreliable channel: one that is not newer than the
+    // newest taken is ignored, and a lost one costs nothing. A state for a tick the client has not reached means the client
+    // lost time the server did not: the game goes to that state and runs on live controls until it is as far ahead of the
+    // server as it was at the first state (a resynchronization). When the server's run ends (OnServerEnd), the client takes
+    // the state it ended in, whatever states came before it, and predicts nothing after it. When the client's own run ends
+    // first and the server's state for that tick or a later one arrives, the server's run was still going there: the game goes
+    // back to that state, runs the remembered controls again, and then runs on live controls until it is as far ahead of the
     // server as it was when its run ended (a catch-up); an older state whose correction puts the ended run back to going
-    // catches up the same way. Anything that cannot be taken, or a restart, breaks the prediction for good (Faulted).
-    // Nothing here knows about the network.
+    // catches up the same way. Anything that cannot be taken, a restart, or a silence longer than the history breaks the
+    // prediction for good (Faulted). Nothing here knows about the network.
     public sealed class ClientPredictor : IInputSource
     {
-        // How many ticks the client may run ahead of the newest server state it has compared.
+        // How many ticks the client may run ahead of the newest server state it has taken.
         public const int Window = 512;
+        // A resynchronization goes no further ahead of the server than this, however far ahead the client was at the first state.
+        public const int MaxLead = 128;
+        // How far ahead it goes when the server was ahead from the first state on, so there is no lead to go back to.
+        public const int DefaultLead = 10;
+
+        // What CheckHistory found: no state remembered for that tick, the same state, or another one.
+        public enum HistoryCheck
+        {
+            NoRecord,
+            Match,
+            Mismatch,
+        }
 
         private readonly ChainRushGame game;
         private readonly IInputSource live;
-        // The last tick a catch-up may run (the caller's last tick; int.MaxValue: no limit).
+        // The last tick a catch-up or a resynchronization may run (the caller's last tick; int.MaxValue: no limit).
         private readonly int catchUpLimit;
         private readonly TickInput[] inputs = new TickInput[Window];
         private readonly int[] inputTicks = new int[Window];
@@ -35,16 +52,18 @@ namespace ProtoHarness.Net
         private readonly int[] stateTicks = new int[Window];
         private bool replaying;
         private int lastInputTick;
+        // The tick of the newest server state taken; -1 before the first, so that the one for tick 0 is newer.
         private int ackedTick;
-        // While OnServerEnd replays the server's last tick: that tick (0 otherwise) and the controls the server ran it on.
-        private int endReplayTick;
-        private TickInput endReplayInput;
+        // How far ahead of the server a resynchronization goes: set by the first state taken, never again (-1 until then).
+        private int leadTarget;
+        // The client's own run has finished, so its finish has been heard (ChainRushGame.CompleteRun), even if it was undone.
+        private bool finishHeard;
         // True once the predictor has given the controls of a live tick: from then on a Clear is a restart, not a start. Not
         // set by AfterTick, which hears every tick of the game, also those run on another source before this one is set.
         private bool armed;
 
-        // catchUpLimit: the last tick a catch-up may run. The caller that stops sending controls after some tick passes that
-        // tick, so a catch-up never runs past it (RaceClient's target).
+        // catchUpLimit: the last tick a catch-up or a resynchronization may run. The caller that stops sending controls after
+        // some tick passes that tick, so neither runs past it (RaceClient's target).
         public ClientPredictor(ChainRushGame game, IInputSource live, int catchUpLimit = int.MaxValue)
         {
             this.game = game != null ? game : throw new ArgumentNullException(nameof(game));
@@ -65,7 +84,10 @@ namespace ProtoHarness.Net
         public event Action<int, TickInput> InputConsumed;
 
         public int Corrections { get; private set; }
+        // The server states held against the prediction (not those a resynchronization went to, nor the ignored ones).
         public int StatesCompared { get; private set; }
+        // The server states that came too late to say anything: not newer than the newest taken, or after the server's end.
+        public int StatesIgnored { get; private set; }
         public int ReplayedTicks { get; private set; }
         public int LongestReplay { get; private set; }
         public double ReplayMilliseconds { get; private set; }
@@ -73,6 +95,7 @@ namespace ProtoHarness.Net
         public float LargestJolt { get; private set; }
         // The first server tick that did not match the prediction, or -1.
         public int FirstMismatchTick { get; private set; }
+        // The tick of the newest server state taken, -1 before the first.
         public int LastComparedTick => ackedTick;
         public int LastInputTick => lastInputTick;
         // True once the server's end has been taken: the client's run ended on EndTick for EndReason, as the server's did,
@@ -81,14 +104,14 @@ namespace ProtoHarness.Net
         public int EndTick { get; private set; }
         public RaceWire.EndReason EndReason { get; private set; }
         // True once the prediction broke: a server state or the server's end could not be taken (OnServerState or OnServerEnd
-        // threw, for any reason), or the run was restarted (Clear after the run began). The client can no longer follow the
-        // server's run, and a failed replay leaves the game on a tick that is neither run. Consume, OnServerState and
-        // OnServerEnd throw from then on, with FaultReason (the first cause, with its tick; null until then). Nothing lifts
-        // it: a new race needs a new predictor.
+        // threw, for any reason), the run was restarted (Clear after the run began), or no state came for so long that the
+        // history would be overwritten (Consume). The client can no longer follow the server's run, and a failed replay leaves
+        // the game on a tick that is neither run. Consume, OnServerState and OnServerEnd throw from then on, with FaultReason
+        // (the first cause, with its tick; null until then). Nothing lifts it: a new race needs a new predictor.
         public bool Faulted { get; private set; }
         public string FaultReason { get; private set; }
         // The tick the client's run ended on (a fall or a finish, seen after the tick that ended it, whichever way that tick
-        // ran), and how far ahead of the newest compared server state the client then was (LastInputTick - LastComparedTick).
+        // ran), and how far ahead of the newest server state taken the client then was (of tick 0 before the first).
         // Both -1 while the run is going: a correction that puts the run back to going forgets them.
         public int ClientEndTick { get; private set; }
         public int ClientEndLead { get; private set; }
@@ -96,6 +119,11 @@ namespace ProtoHarness.Net
         // are new controls, sent to the server like any live tick.
         public int CatchUps { get; private set; }
         public int CaughtUpTicks { get; private set; }
+        // Resynchronizations, and the ticks the client never ran because of them (the server's tick less the client's, added
+        // up). They are not corrections or catch-ups, and are in none of those numbers.
+        public int Resyncs { get; private set; }
+        public int ResyncSkippedTicks { get; private set; }
+        public double ResyncMilliseconds { get; private set; }
 
         public void Poll() => live.Poll();
 
@@ -108,7 +136,8 @@ namespace ProtoHarness.Net
             if (Faulted) return;
             if (armed)
             {
-                FaultReason = $"the run was restarted after tick {lastInputTick} (the server's state for tick {ackedTick} was the newest compared); a network race has no restart.";
+                string newest = ackedTick < 0 ? "no server state had been taken" : $"the server's state for tick {ackedTick} was the newest taken";
+                FaultReason = $"the run was restarted after tick {lastInputTick} ({newest}); a network race has no restart.";
                 Faulted = true;
                 return;
             }
@@ -121,9 +150,9 @@ namespace ProtoHarness.Net
             }
             replaying = false;
             lastInputTick = 0;
-            ackedTick = 0;
-            endReplayTick = 0;
-            endReplayInput = default;
+            ackedTick = -1;
+            leadTarget = -1;
+            finishHeard = false;
             ServerEnded = false;
             EndTick = -1;
             EndReason = default;
@@ -133,8 +162,12 @@ namespace ProtoHarness.Net
             ClientEndLead = -1;
             CatchUps = 0;
             CaughtUpTicks = 0;
+            Resyncs = 0;
+            ResyncSkippedTicks = 0;
+            ResyncMilliseconds = 0d;
             Corrections = 0;
             StatesCompared = 0;
+            StatesIgnored = 0;
             ReplayedTicks = 0;
             LongestReplay = 0;
             ReplayMilliseconds = 0d;
@@ -146,14 +179,13 @@ namespace ProtoHarness.Net
         {
             int tick = game.Tick;
             if (Faulted) throw FaultedError($"the controls for tick {tick} were asked for");
-            if (endReplayTick > 0)
+            if (!replaying && tick - AheadFrom >= Window)
             {
-                if (tick != endReplayTick)
-                    throw new InvalidOperationException($"ClientPredictor: replaying the server's last tick {endReplayTick}, but the game asked for the controls of tick {tick}.");
-                return endReplayInput;
+                // Said once and for good: thrown alone it would come again every tick.
+                FaultReason = $"{tick - AheadFrom} ticks went by without a server state (window {Window}, the client at tick {tick}); the history would be overwritten.";
+                Faulted = true;
+                throw new InvalidOperationException("ClientPredictor: " + FaultReason);
             }
-            if (!replaying && tick - ackedTick >= Window)
-                throw new InvalidOperationException($"ClientPredictor: {tick - ackedTick} ticks without a server state to compare (window {Window}); the history would be overwritten.");
             TickInput input;
             if (replaying)
             {
@@ -173,6 +205,9 @@ namespace ProtoHarness.Net
             return input;
         }
 
+        // What the client is ahead of: the newest server state taken, tick 0 before the first.
+        private int AheadFrom => Math.Max(ackedTick, 0);
+
         // Remembers the state the game is in after the tick that just ran. TickCompleted calls it after every tick; call it
         // once yourself after StartRun, for tick 0. A run that has just ended has no state to remember (the server's states
         // stop there too, if its run ended there as well); the first call after a fall or a finish remembers the tick instead,
@@ -181,10 +216,11 @@ namespace ProtoHarness.Net
         {
             if (!game.IsRunning)
             {
+                if (game.HasFinished) finishHeard = true;
                 if ((game.HasFailed || game.HasFinished) && ClientEndTick != game.Tick)
                 {
                     ClientEndTick = game.Tick;
-                    ClientEndLead = lastInputTick - ackedTick;
+                    ClientEndLead = lastInputTick - AheadFrom;
                 }
                 return;
             }
@@ -192,7 +228,14 @@ namespace ProtoHarness.Net
         }
 
         // The server's state after tick N (encoded). Call it between ticks, never from inside StepTick.
-        // Returns true when it differed from the prediction and the game was corrected.
+        // Returns true when the game was moved to it: it differed from the prediction (a correction), or the client had not got
+        // that far (a resynchronization).
+        // A state not newer than the newest taken, or one that comes after the server's end, is ignored (StatesIgnored): the
+        // channel loses, repeats and reorders them.
+        // A state for a tick the client's run, still going, has not reached is no fault: the client stood still, or lost time
+        // for good. The game goes to that state and runs live controls (sent, InputConsumed) until it is as far past it as it
+        // was past the first state taken (MaxLead at most; DefaultLead when the server was ahead from the start), but never
+        // past the catch-up limit. The ticks in between never had controls and are not sent.
         // If the client's run has ended on tick E and the state is for E or later (even past the client's tick), the
         // server's run was still going on that tick: had it ended there too it would have sent its end instead of a state.
         // That is always a correction: the game goes back to the state, the remembered controls are run again up to the
@@ -231,23 +274,27 @@ namespace ProtoHarness.Net
         private bool TakeServerState(int serverTick, byte[] encoded)
         {
             if (replaying) throw new InvalidOperationException("ClientPredictor: OnServerState called during a replay.");
-            if (ServerEnded)
-                throw new InvalidOperationException($"ClientPredictor: the server's state for tick {serverTick} arrived after its run ended at tick {EndTick}.");
-            bool pastClientEnd = ClientEndTick >= 0 && serverTick >= ClientEndTick;
-            if (serverTick > game.Tick && !pastClientEnd)
-                throw new InvalidOperationException($"ClientPredictor: the server's state is for tick {serverTick} but the client is at tick {game.Tick}.");
-            if (serverTick < ackedTick)
-                throw new InvalidOperationException($"ClientPredictor: the server's state for tick {serverTick} arrived after tick {ackedTick} was compared.");
-            if (pastClientEnd) return TakeStatePastClientEnd(serverTick, encoded);
+            if (serverTick < 0) throw new InvalidDataException($"ClientPredictor: a server state for tick {serverTick}.");
+            if (ServerEnded || serverTick <= ackedTick)
+            {
+                StatesIgnored++;
+                return false;
+            }
+            if (leadTarget < 0) leadTarget = serverTick > game.Tick ? DefaultLead : Math.Min(game.Tick - serverTick, MaxLead);
+            if (ClientEndTick >= 0 && serverTick >= ClientEndTick) return TakeStatePastClientEnd(serverTick, encoded);
+            if (serverTick > game.Tick) return Resynchronize(serverTick, encoded);
             // Between ticks, so the present state can be taken now if AfterTick was not called for it.
             if (serverTick == game.Tick && stateTicks[serverTick % Window] != serverTick)
                 Store(serverTick, SimSnapshotCodec.Encode(game.CaptureSnapshot()));
             if (stateTicks[serverTick % Window] != serverTick)
                 throw new InvalidOperationException($"ClientPredictor: the predicted state for tick {serverTick} is gone from the history.");
 
+            bool same = SimSnapshotCodec.SameState(states[serverTick % Window], encoded);
+            // Read before anything is counted, so that broken bytes change nothing.
+            SimSnapshot snapshot = same ? default : SimSnapshotCodec.Decode(encoded);
             StatesCompared++;
             ackedTick = serverTick;
-            if (SimSnapshotCodec.SameState(states[serverTick % Window], encoded)) return false;
+            if (same) return false;
 
             if (FirstMismatchTick < 0) FirstMismatchTick = serverTick;
             Corrections++;
@@ -260,7 +307,7 @@ namespace ProtoHarness.Net
             // An ended run stood still while the server's states came; if the replay puts it back to going it catches up.
             bool wasEnded = ClientEndTick >= 0;
             int endLead = ClientEndLead;
-            game.RestoreSnapshot(SimSnapshotCodec.Decode(encoded));
+            game.RestoreSnapshot(snapshot);
             // The run is going again; an end the replay reaches is remembered afresh.
             ForgetClientEnd();
             Store(serverTick, encoded);
@@ -290,12 +337,13 @@ namespace ProtoHarness.Net
             int lead = ClientEndLead;
             if (lead < 0)
                 throw new InvalidOperationException($"ClientPredictor: the client's run ended at tick {ClientEndTick} with a lead of {lead} ticks over the server's states.");
+            SimSnapshot snapshot = SimSnapshotCodec.Decode(encoded);
             StatesCompared++;
             ackedTick = serverTick;
             if (FirstMismatchTick < 0) FirstMismatchTick = serverTick;
             Corrections++;
             long start = Stopwatch.GetTimestamp();
-            game.RestoreSnapshot(SimSnapshotCodec.Decode(encoded));
+            game.RestoreSnapshot(snapshot);
             ForgetClientEnd();
             Store(serverTick, encoded);
             int replayed = ReplayTo(lastInputTick);
@@ -303,6 +351,22 @@ namespace ProtoHarness.Net
             if (replayed > LongestReplay) LongestReplay = replayed;
             ReplayMilliseconds += (Stopwatch.GetTimestamp() - start) * 1000d / Stopwatch.Frequency;
             CatchUp(serverTick + lead);
+            return true;
+        }
+
+        // The server's state for a tick the client's run, still going (or paused), has not reached.
+        private bool Resynchronize(int serverTick, byte[] encoded)
+        {
+            SimSnapshot snapshot = SimSnapshotCodec.Decode(encoded);
+            long start = Stopwatch.GetTimestamp();
+            int skipped = serverTick - game.Tick;
+            game.RestoreSnapshot(snapshot);
+            ackedTick = serverTick;
+            Store(serverTick, encoded);
+            Resyncs++;
+            ResyncSkippedTicks += skipped;
+            RunLive(serverTick + leadTarget);
+            ResyncMilliseconds += (Stopwatch.GetTimestamp() - start) * 1000d / Stopwatch.Frequency;
             return true;
         }
 
@@ -326,22 +390,29 @@ namespace ProtoHarness.Net
             return replayed;
         }
 
+        // After a correction of a run that had ended: live ticks up to `target` (RunLive), counted.
+        private void CatchUp(int target)
+        {
+            int ran = RunLive(target);
+            CaughtUpTicks += ran;
+            if (ran > 0) CatchUps++;
+        }
+
         // Runs live ticks (controls taken, remembered and sent, as on any live tick) up to `target` but never past the
         // catch-up limit, or until the run ends. Only ticks past the last one that has controls: a tick whose controls were
-        // sent once is never sent again.
-        private void CatchUp(int target)
+        // sent once is never sent again. Returns how many ran.
+        private int RunLive(int target)
         {
             int until = Math.Min(target, catchUpLimit);
             if (game.IsRunning && game.Tick < lastInputTick)
-                throw new InvalidOperationException($"ClientPredictor: a catch-up from tick {game.Tick} would take new controls for ticks up to {lastInputTick}, which were already sent.");
+                throw new InvalidOperationException($"ClientPredictor: live ticks from tick {game.Tick} on would take new controls for ticks up to {lastInputTick}, which were already sent.");
             int ran = 0;
             while (game.IsRunning && game.Tick < until)
             {
                 game.StepTick(this);
                 ran++;
             }
-            CaughtUpTicks += ran;
-            if (ran > 0) CatchUps++;
+            return ran;
         }
 
         private void ForgetClientEnd()
@@ -350,89 +421,77 @@ namespace ProtoHarness.Net
             ClientEndLead = -1;
         }
 
-        // The server's word that its run ended on tick `tick`, for `reason`, with the controls it ran that tick on. The
-        // server's state for the tick before is sent first on the same ordered channel, so it must have been compared already:
-        // the client then stands where the server stood before its last tick. If the client's run also ended on that tick for
-        // that reason, nothing happens. Otherwise the game goes back to that state and runs the last tick again on the
-        // server's controls (a correction). Either way the run is over and nothing is predicted after it. Call it between
-        // ticks, never from inside StepTick. Returns true when the game was corrected.
-        // An end that cannot be taken is a broken prediction, whatever the reason: one out of order or for an unknown reason,
-        // a second end, a replay that throws, or a replay that does not end the run as the server's did (the two simulations
-        // differ). Every exception that leaves here leaves the predictor Faulted first, with the cause and the tick in
-        // FaultReason, so the caller stops the run (RaceClient). A refused end does not touch the game; a replay that threw
-        // or ended differently leaves it where the replay stopped. A call on a predictor that is already Faulted throws
-        // without changing the first cause.
-        public bool OnServerEnd(int tick, RaceWire.EndReason reason, in TickInput serverInput)
+        // The server's word that its run ended, for `reason`, with the state that run's last tick left (encoded; the tick is in
+        // it). It needs no state before it and nothing of the client's: the client may have lost them, or not have got that far.
+        // If the client's run ended on that tick for that reason in that very state, nothing happens. Otherwise the game is put
+        // in the server's ended state (a correction; as after any ended run it is not in LargestJolt). Either way the run is
+        // over and nothing is predicted after it. Putting it there makes no sound, so when the run finished and the client's
+        // own never had, the finish is played here, once. Call it between ticks, never from inside StepTick. Returns true when
+        // the game was corrected.
+        // An end that cannot be taken is a broken prediction, whatever the reason: broken bytes, an unknown reason, a second
+        // end, an end on a tick whose state said the run was going, or a finish whose laps are not done. Every exception that
+        // leaves here leaves the predictor Faulted first, with the cause and the tick in FaultReason, so the caller stops the
+        // run (RaceClient). A call on a predictor that is already Faulted throws without changing the first cause.
+        public bool OnServerEnd(byte[] encoded, RaceWire.EndReason reason)
         {
-            if (Faulted) throw FaultedError($"the server's end for tick {tick} arrived");
+            if (Faulted) throw FaultedError("the server's end arrived");
+            int tick = -1;
             try
             {
-                return TakeServerEnd(tick, reason, serverInput);
+                tick = SimSnapshotCodec.TickOf(encoded);
+                return TakeServerEnd(tick, encoded, reason);
             }
             catch (Exception e)
             {
-                // Not handled here: the cause is recorded, and the exception goes on unchanged. A fault TakeServerEnd set
-                // itself keeps its own, fuller cause.
+                // Not handled here: the cause is recorded, and the exception goes on unchanged.
                 if (!Faulted)
                 {
-                    FaultReason = $"the server's end for tick {tick} ({reason}) could not be taken: {e.GetType().Name}: {e.Message}";
+                    string which = tick >= 0 ? $"the server's end for tick {tick}" : "a server's end";
+                    FaultReason = $"{which} ({reason}) could not be taken: {e.GetType().Name}: {e.Message}";
                     Faulted = true;
                 }
                 throw;
             }
         }
 
-        private bool TakeServerEnd(int tick, RaceWire.EndReason reason, in TickInput serverInput)
+        private bool TakeServerEnd(int tick, byte[] encoded, RaceWire.EndReason reason)
         {
             if (replaying) throw new InvalidOperationException("ClientPredictor: OnServerEnd called during a replay.");
             if (!RaceWire.IsKnown(reason))
                 throw new ArgumentOutOfRangeException(nameof(reason), reason, $"ClientPredictor: not an end reason (tick {tick}).");
             if (ServerEnded)
                 throw new InvalidOperationException($"ClientPredictor: the server's run already ended at tick {EndTick}; another end for tick {tick} arrived.");
-            if (ackedTick != tick - 1)
-                throw new InvalidOperationException($"ClientPredictor: the server's run ended at tick {tick}, but the newest server state compared is for tick {ackedTick}, not {tick - 1}.");
-            if (game.Tick < tick)
-                throw new InvalidOperationException($"ClientPredictor: the server's run ended at tick {tick} but the client is at tick {game.Tick}.");
-            int before = tick - 1;
-            if (stateTicks[before % Window] != before)
-                throw new InvalidOperationException($"ClientPredictor: the state for tick {before}, before the server's end at tick {tick}, is gone from the history.");
-
-            bool corrected = false;
-            if (!EndedAt(tick, reason))
+            if (tick < 1) throw new InvalidDataException($"ClientPredictor: a run cannot end on tick {tick}.");
+            if (tick <= ackedTick)
+                throw new InvalidOperationException($"ClientPredictor: the server's run ended at tick {tick}, but its state for tick {ackedTick} said it was still going.");
+            SimSnapshot snapshot = SimSnapshotCodec.Decode(encoded);
+            bool same = EndedAt(tick, reason) && SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(game.CaptureEndedSnapshot()), encoded);
+            bool playFinish = reason == RaceWire.EndReason.Finished && !finishHeard;
+            if (!same)
             {
+                game.RestoreEnded(snapshot, reason == RaceWire.EndReason.Finished);
                 if (FirstMismatchTick < 0) FirstMismatchTick = tick;
                 Corrections++;
-                long start = Stopwatch.GetTimestamp();
-                game.RestoreSnapshot(SimSnapshotCodec.Decode(states[before % Window]));
-                endReplayTick = tick;
-                endReplayInput = serverInput;
-                replaying = true;
-                try
-                {
-                    game.StepTick(this);
-                }
-                finally
-                {
-                    replaying = false;
-                    endReplayTick = 0;
-                }
-                ReplayedTicks++;
-                if (LongestReplay < 1) LongestReplay = 1;
-                ReplayMilliseconds += (Stopwatch.GetTimestamp() - start) * 1000d / Stopwatch.Frequency;
-                if (!EndedAt(tick, reason))
-                {
-                    // The game now stands after a replayed tick that is neither the server's run nor the client's: nothing
-                    // after this can be trusted, so the predictor refuses everything until Clear.
-                    FaultReason = $"replaying tick {tick} on the server's controls from the state after tick {before} did not end the run as the server's did ({reason}); the client is at tick {game.Tick} (running {game.IsRunning}, failed {game.HasFailed}, finished {game.HasFinished}).";
-                    Faulted = true;
-                    throw new InvalidOperationException("ClientPredictor: " + FaultReason);
-                }
-                corrected = true;
+                // No tick ran, so TickCompleted did not say that the client's run is over now.
+                AfterTick();
             }
             ServerEnded = true;
             EndTick = tick;
             EndReason = reason;
-            return corrected;
+            if (playFinish) game.PlayCue(RaceCue.Finish);
+            return !same;
+        }
+
+        // Whether the state remembered for the tick of `encoded`, a state of the server's, is that very state. It only looks: the
+        // game, the history and every count stay as they are. NoRecord is no match: the client has not got to that tick, its run
+        // ended on it, or it never ran it (a resynchronization went past it, or it is older than the history).
+        public HistoryCheck CheckHistory(byte[] encoded)
+        {
+            int tick = SimSnapshotCodec.TickOf(encoded);
+            if (tick < 0) throw new InvalidDataException($"ClientPredictor: a server state for tick {tick}.");
+            bool endedOnIt = tick == game.Tick && (game.HasFailed || game.HasFinished);
+            if (tick > game.Tick || endedOnIt || stateTicks[tick % Window] != tick) return HistoryCheck.NoRecord;
+            return SimSnapshotCodec.SameState(states[tick % Window], encoded) ? HistoryCheck.Match : HistoryCheck.Mismatch;
         }
 
         // Built only once Faulted is set, so a healthy tick makes no message.
