@@ -1200,6 +1200,15 @@ namespace ProtoHarness.Tests.PlayMode
                 SetTracks(catalog, track, track);
                 Assert.That(catalog.TryValidate(out _), Is.False);
                 SetTracks(catalog, track);
+                Assert.That(catalog.TryValidate(out _), Is.True);
+                var tracks = (Array)typeof(RaceCatalog).GetField("tracks",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(catalog);
+                object entry = tracks.GetValue(0);
+                SetField(entry, "title", "");
+                tracks.SetValue(entry, 0);
+                Assert.That(catalog.TryValidate(out string titleError), Is.False);
+                Assert.That(titleError, Does.Contain("title"));
+                SetTracks(catalog, track);
                 SetField(catalog, "runners", Array.Empty<RunnerProfile>());
                 Assert.That(catalog.TryValidate(out _), Is.False);
                 SetField(catalog, "runners", new RunnerProfile[] { null });

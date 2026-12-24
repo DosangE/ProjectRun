@@ -90,7 +90,7 @@ namespace ProtoHarness.ChainRush.Race
         internal Vector3 ObservedVelocity(int racer) => observedVelocities[racer];
         internal bool ObservedActive(int racer) => observedActive[racer];
         internal int ContactSwingBreaks(int racer) => contactSwingBreaks[racer];
-        internal uint ContactSequence(int racer) => contactSequences[racer];
+        public uint ContactSequence(int racer) => contactSequences[racer];
         internal float CatchupShare(int racer) => catchups[racer];
         internal double Progress(int racer) => progress[racer];
 
@@ -105,10 +105,18 @@ namespace ProtoHarness.ChainRush.Race
             observationReady = false;
         }
 
+        // The caller stops this world. Its distance stays out of the lead until Reset.
+        public void Exclude(int racer)
+        {
+            if (racer < 0 || racer >= RacerCount) throw new ArgumentOutOfRangeException(nameof(racer));
+            progress[racer] = double.NegativeInfinity;
+        }
+
         // Commit each distance only after the caller has checked the tick, up to and including the finish tick.
         public double UpdateProgress(int racer)
         {
             if (racer < 0 || racer >= RacerCount) throw new ArgumentOutOfRangeException(nameof(racer));
+            if (double.IsNegativeInfinity(progress[racer])) throw new InvalidOperationException("Excluded racer: reset the field first.");
             progress[racer] = games[racer].Circuit.Laps.Progress;
             return progress[racer];
         }
@@ -168,9 +176,11 @@ namespace ProtoHarness.ChainRush.Race
             double leader = progress[0];
             for (int r = 1; r < RacerCount; r++) leader = Math.Max(leader, progress[r]);
             for (int i = 0; i < RacerCount; i++)
-                if (games[i].IsRunning) catchups[i] = Catchup.Share(leader - progress[i], games[i].Player.SpeedClassScale);
+                if (games[i].IsRunning && !double.IsNegativeInfinity(progress[i]))
+                    catchups[i] = Catchup.Share(leader - progress[i], games[i].Player.SpeedClassScale);
         }
 
+        // Public for tests. StepTick already resolves contact.
         public void ResolveContact()
         {
             // Pack only running racers, preserving their field index order, into a prefix of the cached arrays. A runner

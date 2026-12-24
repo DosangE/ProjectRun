@@ -140,17 +140,19 @@ namespace ProtoHarness.ChainRush.Race
                     if (worlds[k].Game == world.Game) throw new ArgumentException($"Opponent worlds {k} and {i} are the same world.", nameof(opponentWorlds));
                 worlds[i] = world;
             }
-            game = playerGame;
-            opponents = worlds;
-            games = new ChainRushGame[RacerCount];
-            games[0] = game;
-            for (int i = 0; i < opponents.Length; i++) games[i + 1] = opponents[i].Game;
-            core = new RaceFieldCore(games)
+            var runners = new ChainRushGame[worlds.Length + 1];
+            runners[0] = playerGame;
+            for (int i = 0; i < worlds.Length; i++) runners[i + 1] = worlds[i].Game;
+            var field = new RaceFieldCore(runners)
             {
                 ContactEnabled = initialContact,
                 DraftEnabled = initialDraft,
                 CatchupEnabled = initialCatchup
             };
+            game = playerGame;
+            opponents = worlds;
+            games = runners;
+            core = field;
             inputs = new IInputSource[opponents.Length];
             places = new int[RacerCount];
             finishTicks = new int[RacerCount];

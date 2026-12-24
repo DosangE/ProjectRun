@@ -16,7 +16,7 @@ namespace ProtoHarness.Net.Protocol
     // encoded SimSnapshot (SimSnapshotCodec), which carries its own tick. A checkpoint (tests
     // only) is one of those snapshots sent once more, reliably and by itself. End (server to the racer it belongs to): why the run ended and
     // the state its last tick left, an encoded SimSnapshot too, so that a client needs nothing else to end where the server
-    // did. Remote (server to the other racer): where a racer was after a tick, for drawing it. Standings (server to every
+    // did. Remote (server to other racers): racer number, position and pose inputs after a tick, for drawing it. Standings (server to every
     // racer, each time they change): every racer's line in the race (RaceStandings) and which of them the message is for.
     // Order (server to every racer, each time it changes): each running racer's place among those running (RaceOrder).
     // Setup locks the roster. Ready acknowledges assembly. Go selects the ready racers and gives their start time.
@@ -26,7 +26,7 @@ namespace ProtoHarness.Net.Protocol
     {
         // Raise this when a message format changes (the fixed bytes tests catch that), or the simulation rules change
         // (a change in the circuit fingerprint is the signal). Netcode compares it before either side sends race messages.
-        public const ushort ProtocolVersion = 2;
+        public const ushort ProtocolVersion = 3;
         public const int ReadyBytes = 4;
 
         private static void WriteRound(byte[] bytes, uint round)
@@ -325,29 +325,61 @@ namespace ProtoHarness.Net.Protocol
         // Whether this build knows the end reason (ClientPredictor checks with it too).
         internal static bool IsKnown(EndReason reason) => reason == EndReason.Failed || reason == EndReason.Finished;
 
-        public static byte[] EncodeRemote(uint round, int tick, Vector3 position)
+        private const int RemoteBytes = 28;
+        private const double HeadingUnits = 65536d / 360d;
+        private const float SpeedStep = 0.25f;
+        // Signed byte, -64 to +63.5 m/s. Steering uses -127..127 for -1..1.
+        private const float VerticalStep = 0.5f;
+        private const byte UnknownFlags = 0xc0;
+
+        private static bool FinitePosition(Vector3 p) => IsFinite(p.x) && IsFinite(p.y) && IsFinite(p.z);
+
+        private static void WriteFloat(byte[] bytes, int offset, float value) =>
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), BitConverter.SingleToInt32Bits(value));
+
+        private static float ReadFloat(byte[] bytes, int offset) =>
+            BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset)));
+
+        public static byte[] EncodeRemote(uint round, int racer, int tick, RemoteState state)
         {
-            using var stream = new MemoryStream(20);
-            using var writer = new BinaryWriter(stream);
-            if (round == 0) throw new ArgumentOutOfRangeException(nameof(round));
-            writer.Write(round);
-            writer.Write(tick);
-            writer.Write(position.x);
-            writer.Write(position.y);
-            writer.Write(position.z);
-            writer.Flush();
-            return stream.ToArray();
+            if (racer < 0 || racer >= RoundSetup.MaxRacers) throw new ArgumentOutOfRangeException(nameof(racer));
+            if (tick < 0) throw new ArgumentOutOfRangeException(nameof(tick));
+            if (!FinitePosition(state.Position) || !IsFinite(state.Heading) || !IsFinite(state.ForwardSpeed)
+                || !IsFinite(state.Steer) || !IsFinite(state.VerticalSpeed) || ((byte)state.Status & UnknownFlags) != 0)
+                throw new ArgumentException("Invalid remote state.", nameof(state));
+
+            var bytes = new byte[RemoteBytes];
+            WriteRound(bytes, round);
+            bytes[4] = (byte)racer;
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(5), tick);
+            WriteFloat(bytes, 9, state.Position.x);
+            WriteFloat(bytes, 13, state.Position.y);
+            WriteFloat(bytes, 17, state.Position.z);
+            double degrees = state.Heading % 360d;
+            if (degrees < 0d) degrees += 360d;
+            int heading = (int)Math.Round(degrees * HeadingUnits);
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(21), (ushort)(heading & 0xffff));
+            bytes[23] = (byte)Mathf.RoundToInt(Mathf.Clamp(state.ForwardSpeed, 0f, 255 * SpeedStep) / SpeedStep);
+            bytes[24] = unchecked((byte)Mathf.RoundToInt(Mathf.Clamp(state.Steer, -1f, 1f) * 127f));
+            bytes[25] = unchecked((byte)Mathf.RoundToInt(Mathf.Clamp(state.VerticalSpeed, -128 * VerticalStep, 127 * VerticalStep) / VerticalStep));
+            bytes[26] = (byte)state.Status;
+            bytes[27] = state.Bump;
+            return bytes;
         }
 
-        public static Vector3 DecodeRemote(byte[] bytes, out uint round, out int tick)
+        public static RemoteState DecodeRemote(byte[] bytes, out uint round, out int racer, out int tick)
         {
+            if (bytes == null || bytes.Length != RemoteBytes) throw new InvalidDataException("Invalid remote length.");
             round = RoundOf(bytes);
-            using var stream = new MemoryStream(bytes, 4, bytes.Length - 4, false);
-            using var reader = new BinaryReader(stream);
-            tick = reader.ReadInt32();
-            var position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
-            if (stream.Position != stream.Length) throw new InvalidDataException("RaceWire: unread bytes after a remote position.");
-            return position;
+            racer = bytes[4];
+            tick = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(5));
+            var position = new Vector3(ReadFloat(bytes, 9), ReadFloat(bytes, 13), ReadFloat(bytes, 17));
+            if (racer >= RoundSetup.MaxRacers || tick < 0 || !FinitePosition(position) || (bytes[26] & UnknownFlags) != 0)
+                throw new InvalidDataException("Invalid remote state.");
+            float heading = (float)(BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(21)) / HeadingUnits);
+            return new RemoteState(position, heading, bytes[23] * SpeedStep,
+                Mathf.Max(-1f, unchecked((sbyte)bytes[24]) / 127f), unchecked((sbyte)bytes[25]) * VerticalStep,
+                (RemoteState.Flags)bytes[26], bytes[27]);
         }
 
         // Standings: the racer the message is for, the number of racers, then for each racer its status, end tick, place and

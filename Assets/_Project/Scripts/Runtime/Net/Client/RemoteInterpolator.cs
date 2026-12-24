@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ProtoHarness.Net.Protocol;
 using UnityEngine;
 
 namespace ProtoHarness.Net.Client
@@ -14,7 +15,7 @@ namespace ProtoHarness.Net.Client
         private struct Sample
         {
             public int Tick;
-            public Vector3 Position;
+            public RemoteState State;
         }
 
         private readonly List<Sample> samples = new List<Sample>(64);
@@ -38,10 +39,13 @@ namespace ProtoHarness.Net.Client
         // Takes a position newer than every one before it; false for any other, which is dropped. The channel loses, repeats and
         // reorders them, and drawing a runner back where it was would only make it jump. A tick that never comes leaves a gap,
         // and TryEvaluate draws across it.
-        public bool Add(int tick, Vector3 position)
+        public bool Add(int tick, Vector3 position) =>
+            Add(tick, new RemoteState(position, 0f, 0f, 0f, 0f, RemoteState.Flags.None, 0));
+
+        public bool Add(int tick, RemoteState state)
         {
             if (samples.Count > 0 && tick <= NewestTick) return false;
-            samples.Add(new Sample { Tick = tick, Position = position });
+            samples.Add(new Sample { Tick = tick, State = state });
             // Only what the display clock can still reach is kept: one sample before it, for the interpolation.
             int drop = 0;
             while (drop + 1 < samples.Count && samples[drop + 1].Tick <= displayTick - maxLagTicks) drop++;
@@ -68,13 +72,18 @@ namespace ProtoHarness.Net.Client
         }
 
         // The position at the display tick: before the first sample the first sample, after the last the last.
-        public bool TryEvaluate(out Vector3 position)
+        public bool TryEvaluate(out Vector3 position) => TryEvaluate(out position, out _);
+
+        // Hold pose inputs from the most recent sample at or before the display tick.
+        public bool TryEvaluate(out Vector3 position, out RemoteState state)
         {
             position = default;
+            state = default;
             if (samples.Count == 0) return false;
             if (displayTick <= samples[0].Tick)
             {
-                position = samples[0].Position;
+                state = samples[0].State;
+                position = state.Position;
                 return true;
             }
             for (int i = 1; i < samples.Count; i++)
@@ -83,10 +92,12 @@ namespace ProtoHarness.Net.Client
                 Sample a = samples[i - 1];
                 Sample b = samples[i];
                 float t = (displayTick - a.Tick) / (b.Tick - a.Tick);
-                position = Vector3.LerpUnclamped(a.Position, b.Position, t);
+                state = displayTick == b.Tick ? b.State : a.State;
+                position = Vector3.LerpUnclamped(a.State.Position, b.State.Position, t);
                 return true;
             }
-            position = samples[samples.Count - 1].Position;
+            state = samples[samples.Count - 1].State;
+            position = state.Position;
             return true;
         }
     }

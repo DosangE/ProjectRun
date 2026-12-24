@@ -27,7 +27,7 @@ namespace ProtoHarness.Tests.PlayMode
     // (two racer worlds) and, in a second process, a scripted client; the editor is the other client. All three play
     // the runs recorded for their own grid slots. Real time:
     // a run of N ticks takes N / 50 seconds. The last tests are about a client that falls silent or leaves, which the others race on
-    // without, and about one server that gives several races. Needs the build (ServerExe), so it is Explicit: it never runs with a group
+    // without, about one server that gives several races, and about four racers that touch, draft and catch up (race P). Needs the build (ServerExe), so it is Explicit: it never runs with a group
     // or the merge gate, only when selected by name.
     [Explicit("Needs the race build at NetworkRaceTests.RaceBuildExe and takes several minutes; select it by name.")]
     [Category("NetRace")]
@@ -987,6 +987,181 @@ namespace ProtoHarness.Tests.PlayMode
             TestContext.WriteLine("Net race O " + RaceStandings.Describe(client.Standings));
         }
 
+        private const int FieldRacers = 4;
+
+        // One race of four recorded in the editor, as the server's field runs it.
+        private sealed class RecordedField
+        {
+            public readonly InputLog[] Logs = new InputLog[FieldRacers];
+            // By racer, then by tick, while it runs (tick 0 is the start).
+            public readonly List<Vector3>[] Positions = new List<Vector3>[FieldRacers];
+            public readonly int[] Finish = new int[FieldRacers];
+            public uint Contacts;
+            public int DraftTicks;
+            public int CatchupTicks;
+        }
+
+        // Four bots in this scene and three copies, from the server's grid, with contact, draft and catch-up on, to the last finish.
+        private IEnumerator RecordField(RecordedField field)
+        {
+            var worlds = new RaceWorld[FieldRacers];
+            worlds[0] = RaceWorld.FromScene(game.gameObject.scene);
+            for (int i = 1; i < worlds.Length; i++)
+            {
+#if UNITY_EDITOR
+                yield return EditorSceneManager.LoadSceneAsyncInPlayMode(CircuitScene, RaceWorld.IsolatedLoad);
+#endif
+                Scene copy = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+                foreach (GameObject root in copy.GetRootGameObjects())
+                {
+                    foreach (AudioListener listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
+                    foreach (Camera camera in root.GetComponentsInChildren<Camera>(true)) camera.enabled = false;
+                }
+                worlds[i] = RaceWorld.FromScene(copy);
+                worlds[i].Player.Configure(player.Profile);
+            }
+            Time.timeScale = 0f;
+            int[] grid = StartGrid.Assign(FieldRacers, GridSeed + 1);
+            var games = new ChainRushGame[FieldRacers];
+            for (int i = 0; i < FieldRacers; i++)
+            {
+                RaceWorld world = worlds[i];
+                games[i] = world.Game;
+                world.Game.SelfStepping = false;
+                world.Game.ReturnToStart();
+                world.Circuit.UseStartSlot(FieldRacers, grid[i]);
+                world.Game.ReturnToStart();
+                field.Logs[i] = new InputLog();
+                field.Positions[i] = new List<Vector3>(RaceTicksLimit);
+                field.Finish[i] = -1;
+                world.Game.SetInputSource(new InputRecorder(new CircuitBot(world.Game, world.Player, world.Grapple, world.Circuit), field.Logs[i]));
+            }
+            var core = new RaceFieldCore(games);
+            for (int i = 0; i < FieldRacers; i++)
+            {
+                games[i].StartRun();
+                field.Positions[i].Add(games[i].CaptureSnapshot().Position);
+            }
+            for (int t = 1; t <= RaceTicksLimit && Array.Exists(games, g => g.IsRunning); t++)
+            {
+                core.StepTick();
+                for (int i = 0; i < FieldRacers; i++)
+                {
+                    core.UpdateProgress(i);
+                    if (field.Finish[i] >= 0) continue;
+                    if (games[i].Player.DraftCharge > 0f) field.DraftTicks++;
+                    if (games[i].Player.AppliedCatchupShare > 0f) field.CatchupTicks++;
+                    if (games[i].IsRunning) field.Positions[i].Add(games[i].CaptureSnapshot().Position);
+                    else if (games[i].HasFinished) field.Finish[i] = games[i].Tick;
+                    else Assert.Fail($"Premise: bot {i} must finish; it fell at tick {games[i].Tick}.");
+                }
+            }
+            for (int i = 0; i < FieldRacers; i++)
+            {
+                field.Contacts += core.ContactSequence(i);
+                Assert.That(field.Finish[i], Is.GreaterThan(0), $"Premise: bot {i} must finish within {RaceTicksLimit} ticks.");
+                Assert.That(field.Logs[i].Count, Is.EqualTo(field.Finish[i]));
+                // A reset clears the recorder's log (KeepRecording).
+                games[i].SetInputSource(new InputReplay(new InputLog()));
+            }
+            game.SelfStepping = true;
+            for (int i = 1; i < worlds.Length; i++) yield return SceneManager.UnloadSceneAsync(worlds[i].Scene);
+        }
+
+        // Race P. Four racers with contact, draft and catch-up on: three players and the editor send the inputs of a race
+        // recorded in the editor. When no input is missed the server's race is the recorded one: every position that comes is
+        // its position bit for bit, and so are the finish ticks and the places. A client predicts its own run alone, so it is
+        // corrected whenever the others do something to its runner; that is counted here, not judged.
+        [UnityTest, Timeout(900000)]
+        public IEnumerator FourClients_WithInteraction_TheServersRaceIsTheRecordedOneBitForBit()
+        {
+            const ushort port = 7818;
+            RequireBuild();
+            yield return Load();
+            var field = new RecordedField();
+            yield return RecordField(field);
+            string recorded = $"recorded: finishes {string.Join(", ", field.Finish)}, contacts {field.Contacts}, draft ticks {field.DraftTicks}, catch-up ticks {field.CatchupTicks}";
+            TestContext.WriteLine("Net race P " + recorded);
+            Assert.That(field.Contacts, Is.GreaterThan(0u), "Premise: they touched. " + recorded);
+            Assert.That(field.DraftTicks, Is.GreaterThan(0), "Premise: one ran behind another. " + recorded);
+            Assert.That(field.CatchupTicks, Is.GreaterThan(0), "Premise: one was pulled along. " + recorded);
+
+            string serverLog = FreshLog($"server-{port}.log");
+            var logs = new string[FieldRacers];
+            Process server = Start(ServerArguments(port, serverLog, FieldRacers, interaction: true) + " -raceQuitWhenEmpty");
+            yield return UntilListening(server, serverLog);
+            RaceClient client = EditorClient(port, field.Logs[0], field.Finish[0]);
+            var taken = new int[FieldRacers];
+            int differ = 0;
+            string firstDifference = "none";
+            client.RemoteReceived += (racer, tick, position) =>
+            {
+                taken[racer]++;
+                bool same = tick < field.Positions[racer].Count && SameBits(field.Positions[racer][tick], position);
+                if (!same && differ++ == 0) firstDifference = $"racer {racer} at tick {tick}";
+            };
+            var clients = new Process[FieldRacers];
+            for (int i = 0; i < FieldRacers; i++)
+            {
+                if (i > 0)
+                {
+                    logs[i] = FreshLog($"client-{port}-{i}.log");
+                    string path = LogPath($"input-{port}-{i}.bin");
+                    InputLogFile.Save(path, field.Logs[i]);
+                    clients[i] = Start(ClientArguments(port, logs[i], path, field.Finish[i]) + $" -raceStaySeconds {StaySeconds}");
+                }
+                string place = $" is racer {i}.";
+                yield return Until(() => server.HasExited || LinesWith(serverLog, place) > 0, 40f);
+                Assert.That(LinesWith(serverLog, place), Is.EqualTo(1), $"Premise: client {i} is racer {i}. " + Tail(serverLog));
+            }
+            int last = Math.Max(Math.Max(field.Finish[0], field.Finish[1]), Math.Max(field.Finish[2], field.Finish[3]));
+            bool AllFinal() => client.Standings != null && Array.TrueForAll(new[] { 0, 1, 2, 3 }, i => client.Standings[i].Final);
+            yield return Until(() => (client.Finished && AllFinal()) || client.LeftRace || (client.Predictor != null && client.Predictor.Faulted) || server.HasExited, last * 0.02f + 60f);
+            string standings = client.Standings == null ? "none" : RaceStandings.Describe(client.Standings);
+            ClientPredictor p = client.Predictor;
+            string editor = $"editor: corrections {p.Corrections}, resyncs {p.Resyncs}, largest jolt {p.LargestJolt:F4} m, replays {p.ReplayMilliseconds:F1} ms, positions {string.Join(", ", taken)}, {differ} differ (first: {firstDifference}), fault {p.FaultReason ?? "none"}, left {client.LeftBecause ?? "no"}";
+            TestContext.WriteLine("Net race P " + editor + "; standings " + standings);
+            client.Disconnect();
+            yield return Until(() => server.HasExited && clients[1].HasExited && clients[2].HasExited && clients[3].HasExited, 40f);
+
+            string report = ReadShared(serverLog);
+            foreach (Match m in Regex.Matches(report, @"RACE-SERVER-DONE [^\r\n]*")) TestContext.WriteLine("Net race P " + m.Value);
+            for (int i = 1; i < FieldRacers; i++) TestContext.WriteLine($"Net race P client {i}: " + Regex.Match(ReadShared(logs[i]), @"RACE-CLIENT-DONE [^\r\n]*").Value);
+            // First: with an input missed, the server ran another race than the recorded one, and nothing below means anything.
+            for (int i = 0; i < FieldRacers; i++)
+                Assert.That(report, Does.Match($@"RACE-SERVER-DONE racer={i} [^\r\n]*missed=0 "), $"Premise: the server must not miss an input of racer {i}. " + Tail(serverLog));
+            Assert.That(differ, Is.Zero, editor);
+            for (int i = 0; i < FieldRacers; i++)
+            {
+                RaceStandings.Entry entry = client.Standings[i];
+                int place = 1 + Array.FindAll(field.Finish, f => f < field.Finish[i]).Length;
+                Assert.That((entry.Status, entry.EndTick, entry.Place, entry.Final), Is.EqualTo((RaceStandings.Status.Finished, field.Finish[i], place, true)), $"racer {i}: {standings}; {recorded}");
+                if (i > 0) Assert.That(taken[i], Is.GreaterThan(field.Finish[i] * 9 / 10), "Too few positions to judge. " + editor);
+            }
+            Assert.That((client.Finished, p.Faulted, p.Resyncs, client.LeftRace), Is.EqualTo((true, false, 0, false)), editor);
+            Assert.That(server.HasExited, Is.True, "The server must end by itself.");
+            Assert.That(server.ExitCode, Is.Zero);
+            Assert.That(report, Does.Not.Match(ExceptionLine).And.Not.Contain("RACE-SERVER-GUARD "));
+            for (int i = 1; i < FieldRacers; i++)
+            {
+                Assert.That(clients[i].HasExited, Is.True, $"client {i} must end by itself.");
+                Assert.That(clients[i].ExitCode, Is.Zero);
+                string text = ReadShared(logs[i]);
+                Assert.That(text, Does.Match($@"RACE-CLIENT-DONE [^\r\n]*ended=Finished@{field.Finish[i]} [^\r\n]*resyncs=0 "), Tail(logs[i]));
+                Assert.That(text, Does.Not.Contain("RACE-CLIENT-FAULT").And.Not.Contain("RACE-CLIENT-TIMEOUT").And.Not.Match(ExceptionLine));
+            }
+        }
+
+        private const string ExceptionLine = @"(?m)^\w*Exception: ";
+
+        private static bool SameBits(Vector3 a, Vector3 b) =>
+            BitConverter.SingleToInt32Bits(a.x) == BitConverter.SingleToInt32Bits(b.x)
+            && BitConverter.SingleToInt32Bits(a.y) == BitConverter.SingleToInt32Bits(b.y)
+            && BitConverter.SingleToInt32Bits(a.z) == BitConverter.SingleToInt32Bits(b.z);
+
+        // The one other racer's picture in a race of two, or null while there is none.
+        private static RemoteGhost OtherGhost(RaceClient client) => client.You < 0 ? null : client.GhostOf(1 - client.You);
+
         // Tie each recording to its racer independently of process startup and simulated latency.
         private static IEnumerator FirstReservation(Process server, string serverLog, int occurrence = 1)
         {
@@ -1013,8 +1188,9 @@ namespace ProtoHarness.Tests.PlayMode
 
         // For the races above: two racers, 40 ms round trip, and a slack of 15 ticks (300 ms). The clients play a recorded run,
         // which does not steer back when the server had to run a tick without its input, so there is more slack than in A.
-        private static string ServerArguments(ushort port, string log) =>
-            $"-batchmode -nographics -logFile \"{log}\" -raceServer -raceGridSeed {GridSeed} -racePort {port} -raceRacers 2 -raceBuffer 15 -raceDelayMs 20 -raceSeed 7 -raceConnectTimeout 90";
+        // interaction: contact, draft and catch-up. Off, every world is the run its client predicts.
+        private static string ServerArguments(ushort port, string log, int racers = 2, bool interaction = false) =>
+            $"-batchmode -nographics -logFile \"{log}\" -raceServer -raceGridSeed {GridSeed} -racePort {port} -raceRacers {racers} -raceBuffer 15 -raceDelayMs 20 -raceSeed 7 -raceConnectTimeout 90" + (interaction ? "" : " -raceNoInteraction");
 
         private static string ClientArguments(ushort port, string log, string inputLog, int ticks) =>
             $"-batchmode -nographics -logFile \"{log}\" -raceClient -racePort {port} -raceInputLog \"{inputLog}\" -raceTicks {ticks} -raceDelayMs 20 -raceSeed 13 -raceTimeout {(int)(ticks * 0.02f * 1.5f + 20f)}";
@@ -1225,7 +1401,7 @@ namespace ProtoHarness.Tests.PlayMode
             // Past their last tick the clients send no input and stay all the same: the server must not take that for silence.
             Process server = Start($"-batchmode -nographics -logFile \"{serverLog}\" -raceServer -raceGridSeed {GridSeed} -racePort {port} -raceRacers 2 -raceBuffer {bufferTicks} " +
                                    $"-raceDelayMs {delayMs} -raceJitterMs {jitterMs} -raceSeed 7 -raceConnectTimeout 90 -raceCheckpointTick {ticks} -raceLossPct {serverLossPct} " +
-                                   "-raceInputTimeout 120 -raceQuitWhenEmpty");
+                                   "-raceInputTimeout 120 -raceQuitWhenEmpty -raceNoInteraction");
             yield return UntilListening(server, serverLog);
 
             // Record all incoming remote samples, including tick zero.
@@ -1237,7 +1413,7 @@ namespace ProtoHarness.Tests.PlayMode
             host.SetActive(false);
             RaceClient client = host.AddComponent<RaceClient>();
             client.Configure(game, new InputReplay(log), "127.0.0.1", port, delayMs / 1000d, jitterMs / 1000d, 11, ticks, showRemote: true, quitWhenDone: false, lossRate: lossPct / 100d);
-            client.RemoteReceived += (tick, position) =>
+            client.RemoteReceived += (racer, tick, position) =>
             {
                 if (firstRemoteAt < 0) firstRemoteAt = game.Tick;
                 received.Add((tick, position));
@@ -1303,7 +1479,7 @@ namespace ProtoHarness.Tests.PlayMode
                     }
                     if (outcome.FirstStandingsTick < 0 && client.StandingsReceived > 0) outcome.FirstStandingsTick = game.Tick;
                 }
-                RemoteGhost ghost = client.Ghost;
+                RemoteGhost ghost = OtherGhost(client);
                 if (ghost != null && ghost.HasPosition)
                 {
                     if (havePrevious)
@@ -1366,7 +1542,7 @@ namespace ProtoHarness.Tests.PlayMode
             outcome.EditorStandings = client.Standings == null ? null : RaceStandings.Describe(client.Standings);
             outcome.EditorYou = client.You;
             outcome.EditorStandingsCount = client.StandingsReceived;
-            outcome.EditorGhostVisible = client.Ghost != null && client.Ghost.Visible;
+            outcome.EditorGhostVisible = OtherGhost(client) != null && OtherGhost(client).Visible;
             outcome.EditorHasStandingsView = client.StandingsView != null;
             outcome.EditorOrder = client.Order == null ? null : RaceOrder.Describe(client.Order);
             outcome.EditorOrderCount = client.OrderReceived;
