@@ -6,8 +6,9 @@ using UnityEngine;
 
 namespace ProtoHarness.Net.Protocol
 {
-    // Builds the one NetworkManager a process uses, from code: no prefabs, no scene objects, no scene changes. The nine
-    // message names are the whole protocol: a client asks the server for its clock all along, and is answered; once every
+    // Builds the one NetworkManager a process uses, from code: no prefabs, no scene objects, no scene changes. The ten
+    // message names are the whole protocol: a client first sends a reliable hello for a place, then asks for the clock
+    // throughout the race. The server answers once the client has a place; once every
     // racer has a client, the server tells them all to go, and when; the client counts down, starts and sends inputs; the server sends each racer its own states, then, once that racer's run is
     // over, how it ended and in what state; it sends every racer the other racers' positions; and, each time they change, it
     // sends every racer the standings and the order of the racers still running. Inputs, states, positions and the clock go
@@ -16,6 +17,7 @@ namespace ProtoHarness.Net.Protocol
     // Netcode already hands each one over with its own length, so no length is written in front, and none is believed.
     internal static class RaceNetwork
     {
+        public const string HelloMessage = "race.hello";
         public const string InputMessage = "race.input";
         public const string TimeMessage = "race.time";
         public const string StateMessage = "race.state";
@@ -40,6 +42,8 @@ namespace ProtoHarness.Net.Protocol
             {
                 NetworkTransport = transport,
                 EnableSceneManagement = false,
+                ProtocolVersion = RaceWire.ProtocolVersion,
+                EnableNetworkLogs = false,
                 ConnectionApproval = false,
             };
             // Application.runInBackground is a project-wide setting. RaceClient and RaceServer turn it on for the race and put

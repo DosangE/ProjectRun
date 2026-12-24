@@ -828,6 +828,56 @@ namespace ProtoHarness.Tests.PlayMode
             Kill(server);
         }
 
+        // M: the refused client must leave both places free. Both admitted clients run to the actual finish.
+        [UnityTest, Timeout(600000)]
+        public IEnumerator OneServer_WithAPassword_RefusesTheWrongOneAndBothWithTheRightOneFinish()
+        {
+            const ushort port = 7815;
+            const string password = "M7RoomTest8429";
+            const string wrong = "M7OtherTest3591";
+            RequireBuild();
+            yield return Load();
+            InputLog log = RecordBotToFinish();
+            int ticks = log.Count + SpareTicks;
+            string input = LogPath($"input-{port}.bin");
+            InputLogFile.Save(input, log);
+            string serverLog = FreshLog($"server-{port}.log");
+            string clientLog = FreshLog($"client-{port}.log");
+            bool leaked = false;
+            bool HasPassword(string line) => line != null && (line.Contains(password) || line.Contains(wrong));
+            editorLogWatch = (line, stack, type) => leaked |= HasPassword(line) || HasPassword(stack);
+            Application.logMessageReceived += editorLogWatch;
+            Process server = Start(ServerArguments(port, serverLog) + $" -racePassword {password} -raceQuitWhenEmpty");
+            yield return Until(() => server.HasExited || LogHas(serverLog, "RACE-SERVER listening"), 60f);
+            Assert.That(LogHas(serverLog, "RACE-SERVER listening"), Is.True);
+            RaceClient refused = EditorClient(port, log, ticks, wrong);
+            yield return Until(() => refused.LeftRace || server.HasExited, 20f);
+            Assert.That((refused.Connected, refused.LeftBecause, refused.GoReceived), Is.EqualTo((true, RaceServer.WrongPasswordReason, false)));
+            Assert.That(LogHas(serverLog, " is racer "), Is.False);
+            Assert.That(server.HasExited, Is.False);
+            UnityEngine.Object.Destroy(refused.gameObject);
+            yield return null;
+
+            Process other = Start(ClientArguments(port, clientLog, input, ticks) + $" -racePassword {password} -raceStaySeconds {StaySeconds}");
+            RaceClient client = EditorClient(port, log, ticks, password);
+            yield return Until(() => (HasAFinalPlace(client) && IsOver(clientLog)) || client.LeftRace || client.Predictor.Faulted || server.HasExited,
+                ticks * 0.02f + 90f);
+            Assert.That((client.Finished, client.LeftRace, client.Predictor.Faulted), Is.EqualTo((true, false, false)));
+            Assert.That(client.Predictor.EndReason, Is.EqualTo(RaceWire.EndReason.Finished));
+            Assert.That(HasAFinalPlace(client), Is.True);
+            client.Disconnect();
+            yield return Until(() => other.HasExited && server.HasExited, 30f);
+            Assert.That(other.HasExited && server.HasExited, Is.True, "Both players must end by themselves.");
+            Assert.That((other.ExitCode, server.ExitCode), Is.EqualTo((0, 0)));
+            string serverText = ReadShared(serverLog);
+            string clientText = ReadShared(clientLog);
+            // Only assert booleans: even a failure must not copy the offending line to another log.
+            Assert.That(leaked || HasPassword(serverText) || HasPassword(clientText), Is.False, "A password appears in a log.");
+            Assert.That(Regex.Matches(serverText, @"RACE-SERVER-END racer=\d+ reason=Finished ").Count, Is.EqualTo(2));
+            Assert.That(Regex.IsMatch(clientText, @"RACE-CLIENT-DONE [^\r\n]* ended=Finished@\d+"), Is.True);
+            Assert.That(clientText.Contains("RACE-CLIENT-FAULT") || clientText.Contains("RACE-CLIENT-TIMEOUT"), Is.False);
+        }
+
         private static void RequireBuild()
         {
             if (!File.Exists(RaceBuildExe)) Assert.Inconclusive($"No race build at {RaceBuildExe}. Build the circuit scene as a Windows standalone player there first.");
@@ -854,14 +904,14 @@ namespace ProtoHarness.Tests.PlayMode
             $"-batchmode -nographics -logFile \"{log}\" -raceClient -racePort {port} -raceInputLog \"{inputLog}\" -raceTicks {ticks} -raceDelayMs 20 -raceSeed 13 -raceTimeout {(int)(ticks * 0.02f * 1.5f + 20f)}";
 
         // The editor's client in those races, on this scene's game.
-        private RaceClient EditorClient(ushort port, InputLog log, int ticks)
+        private RaceClient EditorClient(ushort port, InputLog log, int ticks, string password = null)
         {
             Time.timeScale = 1f;
             var host = new GameObject("RaceClient");
             hosts.Add(host);
             host.SetActive(false);
             RaceClient client = host.AddComponent<RaceClient>();
-            client.Configure(game, new InputReplay(log), "127.0.0.1", port, 0.02d, 0d, 11, ticks, showRemote: true, quitWhenDone: false);
+            client.Configure(game, new InputReplay(log), "127.0.0.1", port, 0.02d, 0d, 11, ticks, showRemote: true, quitWhenDone: false, password: password);
             host.SetActive(true);
             client.Begin();
             return client;

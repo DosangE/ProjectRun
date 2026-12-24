@@ -384,6 +384,19 @@ namespace ProtoHarness.Tests.PlayMode
         // ---- the time, position and go messages --------------------------------------------------
 
         [Test]
+        public void Wire_ClockPositionAndGo_KeepTheirBytes()
+        {
+            void Check(string name, byte[] bytes, string expected) =>
+                Assert.That(BitConverter.ToString(bytes).Replace("-", ""), Is.EqualTo(expected),
+                    $"{name} changed. Check that ProtocolVersion was raised.");
+
+            Check("race.time request", RaceWire.EncodeTimeRequest(1d), "000000000000F03F0000000000000000");
+            Check("race.time answer", RaceWire.EncodeTimeAnswer(BitConverter.DoubleToInt64Bits(1d), 2d), "000000000000F03F0000000000000040");
+            Check("race.remote", RaceWire.EncodeRemote(258, new Vector3(1f, -2f, 0.5f)), "020100000000803F000000C00000003F");
+            Check("race.go", RaceWire.EncodeGo(2, 3, 2d), "02030000000000000040");
+        }
+
+        [Test]
         public void Wire_TimeRoundTrips_AndTheServerSendsBackWhatItGot()
         {
             byte[] request = RaceWire.EncodeTimeRequest(1234.5678d);

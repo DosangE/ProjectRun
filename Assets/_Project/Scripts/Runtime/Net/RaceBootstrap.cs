@@ -19,6 +19,7 @@ namespace ProtoHarness.Net
     //   client: -racePort, -raceInputLog (a file written by InputLogFile), -raceTicks, -raceDelayMs, -raceJitterMs, -raceSeed, -raceTimeout (s, 0 = forever),
     //           -raceLossPct (whole percent of the input messages and time requests lost, for tests; 0 = none),
     //           -raceStaySeconds (for tests: s it stays connected after it is done)
+    //   both: -racePassword (optional, 1 to 32 UTF-8 bytes; visible on the command line and sent in clear text)
     // Both start from the circuit scene the player opened with.
     public static class RaceBootstrap
     {
@@ -61,7 +62,8 @@ namespace ProtoHarness.Net
                 fillTimeoutSeconds: IntArg(args, "-raceFillTimeout", 120),
                 inputTimeoutSeconds: IntArg(args, "-raceInputTimeout", 10),
                 maxRaceSeconds: IntArg(args, "-raceMaxSeconds", 900),
-                quitWhenEmpty: Array.IndexOf(args, "-raceQuitWhenEmpty") >= 0);
+                quitWhenEmpty: Array.IndexOf(args, "-raceQuitWhenEmpty") >= 0,
+                password: Password(args));
         }
 
         private static void StartClient(string[] args)
@@ -81,9 +83,17 @@ namespace ProtoHarness.Net
                 showRemote: true, quitWhenDone: true,
                 timeoutSeconds: IntArg(args, "-raceTimeout", 0),
                 lossRate: IntArg(args, "-raceLossPct", 0) / 100d,
-                staySeconds: IntArg(args, "-raceStaySeconds", 1));
+                staySeconds: IntArg(args, "-raceStaySeconds", 1),
+                password: Password(args));
             host.SetActive(true);
             client.Begin();
+        }
+
+        private static string Password(string[] args)
+        {
+            const string name = "-racePassword";
+            if (Array.IndexOf(args, name) < 0) return null;
+            return StringArg(args, name);
         }
 
         private static int IntArg(string[] args, string name, int fallback)

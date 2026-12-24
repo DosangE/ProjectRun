@@ -2,13 +2,15 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.Net.Client;
 using UnityEngine;
 
 namespace ProtoHarness.Net.Protocol
 {
-    // What goes over the wire. Input (client to server): the controls of the client's newest ticks. Time (client to server
+    // What goes over the wire. Hello (client to server): the format, password length and password bytes.
+    // Input (client to server): the controls of the client's newest ticks. Time (client to server
     // and back): what the client's clock said, and in the answer what the server's says (RaceClock). State (server to
     // the racer it belongs to): how many inputs the server had waiting for that racer (ServerInputBuffer.Slack), and an
     // encoded SimSnapshot (SimSnapshotCodec), which carries its own tick. A checkpoint (tests
@@ -20,12 +22,43 @@ namespace ProtoHarness.Net.Protocol
     // Go (server to every racer, once, when every racer has a client): the number of racers, the input slack the clients are
     // to keep, and when the race starts by the server's clock; the client counts down to that and starts.
     // Decoding is strict: a short or long message, an end reason or status this build does not know, or a standings line
-    // RaceStandings or an order RaceOrder cannot make, throws. Inputs and time requests are all the server takes from
-    // clients, so they are refused with a reason instead (TryDecodeInputs, TryDecodeTimeRequest): no bytes a client sends
+    // RaceStandings or an order RaceOrder cannot make, throws. Hello, inputs and time requests are all the server takes from
+    // clients, so they are refused with a reason instead (TryDecodeHello, TryDecodeInputs, TryDecodeTimeRequest): no bytes a client sends
     // make it throw. Inputs delegate flags to TickInputCodec (bit 2 reserved,
-    // incompatible with older builds that set the retired attack bit; multiplayer stays frozen until M7).
+    // incompatible with older builds that set the retired attack bit).
     public static class RaceWire
     {
+        // Raise this when a message format changes (the fixed bytes tests catch that), or the simulation rules change
+        // (a change in the circuit fingerprint is the signal). Netcode compares it before either side sends race messages.
+        public const ushort ProtocolVersion = 1;
+        private const byte HelloFormat = 1;
+        private const int HelloHeaderBytes = 2;
+        public const int MaxHelloBytes = HelloHeaderBytes + 32;
+
+        // Both ends configure their hello here. Only null means that no password was given.
+        public static byte[] EncodeHello(string password)
+        {
+            int count = password == null ? 0 : Encoding.UTF8.GetByteCount(password);
+            if (password != null && (count == 0 || count > MaxHelloBytes - HelloHeaderBytes))
+                throw new ArgumentException("A race password needs 1 to 32 UTF-8 bytes.", nameof(password));
+            var bytes = new byte[HelloHeaderBytes + count];
+            bytes[0] = HelloFormat;
+            bytes[1] = (byte)count;
+            if (password != null) Encoding.UTF8.GetBytes(password, 0, password.Length, bytes, HelloHeaderBytes);
+            return bytes;
+        }
+
+        // The caller keeps the bytes. Compare them as sent: decoding bad UTF-8 could turn it into a real password.
+        public static bool TryDecodeHello(byte[] bytes, int length, out string problem)
+        {
+            if (bytes == null || length < HelloHeaderBytes || length > MaxHelloBytes || length > bytes.Length)
+                problem = "invalid hello size";
+            else if (bytes[0] != HelloFormat) problem = "unknown hello format";
+            else if (length != HelloHeaderBytes + bytes[1]) problem = "wrong hello length";
+            else problem = null;
+            return problem == null;
+        }
+
         // Why a run ended. The values are the bytes on the wire.
         public enum EndReason : byte
         {

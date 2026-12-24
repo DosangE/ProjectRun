@@ -10,6 +10,22 @@
 
 ---
 
+## 2026-12-24 · M7 2단계 묶음 2-b — 입장 확인 `race.hello` (`feature/m7-net-entry`)
+
+- **승인** (사용자 2026-12-24 "2-b 진행"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-10. 보안 B3 (a)(방 암호는 서버 인자로 받는 선택 사항)도 이때 정해졌다.
+- **결정**: 연결과 자리 받기를 나눴다. 클라는 연결되면 `race.hello`(형식 번호·암호)를 신뢰로 보내고, 서버는 그것을 통과한 연결에만 자리를 준다. 자리 없는 연결은 `Server/PendingClients.cs` 가 최대 8개, 3초까지 들고 있다. 판정은 `RaceServer.Update` 가 암호 → 시작 여부 → 빈자리 순으로 한다.
+  - `RaceWire.ProtocolVersion`(1)을 NGO 설정에 넣어 다른 버전은 접속 단계에서 끊긴다. 메시지 형식이나 시뮬 규칙이 바뀌면 올린다. 형식은 고정 바이트 시험이 잡는다.
+  - `EnableNetworkLogs = false` 로 NGO `ServerLogMessage` 구멍을 닫았다. `ProxyMessage` 는 S-3 에 남는다.
+  - 새 이유 코드: 서버 `race.no-hello`·`race.wrong-password`, 클라 `race.connect-failed`.
+  - 보안 설계와 다른 점 셋(`hello` 전 `race.time` 허용, 빌드 표시 없음, 주소별 상한은 S-3)은 8-10 에 이유가 있다.
+  - 거절 로그는 방마다 20건까지다. 자리 있는 레이서의 `RACE-SERVER-TIMEOUT` 은 상한에 넣지 않는다. 외부인이 접속을 되풀이해 레이서가 끊긴 기록을 가리지 못하게 하려는 것이다.
+- **구현**: Codex `gpt-6.3-astra` / medium, `tools/codex-unity.ps1 -Write` 1회, Unity MCP 없음. 메인이 위 로그 상한을 고치고, 사용자 승인("승인, 고치고 커밋까지 진행")을 받아 `Connected_WhenARaceDoesNotFill_…` 의 대기 조건 한 줄을 고쳤다.
+- **검증** (에디터 6000.3.25f1, UTC):
+  - Net 5개 클래스 `testcasecount="174" result="Passed" passed="174" failed="0"`, `start-time="2026-12-24 13:29:35Z"`. 고치기 전 실행(13:06:55Z)은 173 통과·1 실패였다(위 시험).
+  - EditMode 전체 `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-24 13:12:30Z"`. 그 뒤 바뀐 것은 PlayMode 시험 한 줄이다.
+  - 플레이어 재빌드 `result=Succeeded errors=0`(13:13:40Z). 빌드가 바꾼 설정 파일 5개는 빌드 전 내용으로 되돌렸다. 네트워크 레이스 A~L 12/12(13:17:46Z), 새 M(암호가 있는 서버) 1/1(13:14:53Z).
+- **미확인**: 거절 로그 상한의 시험, 다른 PC, 유실이 있는 회선에서의 입장.
+
 ## 2026-12-24 · M7 2단계 묶음 2-a — `RaceField` 의 틱 본문을 `RaceFieldCore` 로 (`refactor/m7-field-core`)
 
 - **승인** (사용자 2026-12-24): 2단계를 묶음 넷(2-a~2-d)으로 나누는 안과 2-a 요청서(`docs/PROPOSAL_M7_MULTIPLAYER.md` 8-8·8-9)에 "Codex 6.3 astra medium으로 작업 진행".
