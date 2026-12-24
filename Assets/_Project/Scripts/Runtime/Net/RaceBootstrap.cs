@@ -10,9 +10,13 @@ namespace ProtoHarness.Net
     // the editor and every other player ignore this.
     //   server: -racePort, -raceRacers, -raceBuffer (the input slack the clients are to keep, in ticks), -raceDelayMs, -raceJitterMs, -raceSeed, -raceConnectTimeout (s, 0 = wait forever),
     //           -raceLossPct (whole percent of the states, positions and time answers lost, for tests; 0 = none),
-    //           -raceCheckpointTick (for tests: the state after this tick also goes out reliably, 0 = none; give it the clients' -raceTicks, a client ends on it)
+    //           -raceCheckpointTick (for tests: the state after this tick also goes out reliably, 0 = none; give it the clients' -raceTicks, a client ends on it),
+    //           -raceFillTimeout (s from the first client until the race must have filled), -raceInputTimeout (s a running racer's client may send no new input;
+    //           a client past its -raceTicks sends none), -raceMaxSeconds (s from the start until everyone still there is sent away), each 0 = no limit,
+    //           -raceQuitWhenEmpty (no value: end the process when the last client has left, instead of waiting for the next race)
     //   client: -racePort, -raceInputLog (a file written by InputLogFile), -raceTicks, -raceDelayMs, -raceJitterMs, -raceSeed, -raceTimeout (s, 0 = forever),
-    //           -raceLossPct (whole percent of the input messages and time requests lost, for tests; 0 = none)
+    //           -raceLossPct (whole percent of the input messages and time requests lost, for tests; 0 = none),
+    //           -raceStaySeconds (for tests: s it stays connected after it is done)
     // Both start from the circuit scene the player opened with.
     public static class RaceBootstrap
     {
@@ -51,7 +55,11 @@ namespace ProtoHarness.Net
                 IntArg(args, "-raceSeed", 1),
                 IntArg(args, "-raceConnectTimeout", 120),
                 lossRate: IntArg(args, "-raceLossPct", 0) / 100d,
-                checkpointTick: IntArg(args, "-raceCheckpointTick", 0));
+                checkpointTick: IntArg(args, "-raceCheckpointTick", 0),
+                fillTimeoutSeconds: IntArg(args, "-raceFillTimeout", 120),
+                inputTimeoutSeconds: IntArg(args, "-raceInputTimeout", 10),
+                maxRaceSeconds: IntArg(args, "-raceMaxSeconds", 900),
+                quitWhenEmpty: Array.IndexOf(args, "-raceQuitWhenEmpty") >= 0);
         }
 
         private static void StartClient(string[] args)
@@ -70,7 +78,8 @@ namespace ProtoHarness.Net
                 IntArg(args, "-raceTicks", log.Count),
                 showRemote: true, quitWhenDone: true,
                 timeoutSeconds: IntArg(args, "-raceTimeout", 0),
-                lossRate: IntArg(args, "-raceLossPct", 0) / 100d);
+                lossRate: IntArg(args, "-raceLossPct", 0) / 100d,
+                staySeconds: IntArg(args, "-raceStaySeconds", 1));
             host.SetActive(true);
             client.Begin();
         }

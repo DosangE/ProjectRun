@@ -25,7 +25,8 @@ namespace ProtoHarness.Tests.PlayMode
     // hand (Time.timeScale = 0, ChainRushGame.StepTick), so the server's run, the truth and the client's run can be
     // held against each other tick by tick, bit for bit.
     // The Connected_ tests are the exception: a real RaceServer and RaceClient in this one process, over the loopback, with
-    // what the server sends its client changed or dropped on the way, for what only shows between the two.
+    // what the server sends its client changed or dropped on the way, for what only shows between the two; and with clients
+    // that leave, fall silent or never come, for what the server and the others make of it.
     [Category("Net")]
     public sealed class NetReconcileTests
     {
@@ -1958,36 +1959,575 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // The server answers a second late. One client asks and leaves, and another takes its place before the answers are due:
-        // they are not for the new one, whose own come a second after it asked.
+        // they are not for the new one, whose own come a second after it asked. Alone, its leaving empties the room, which is made
+        // new; with another client that stays, only its place changes hands.
         [UnityTest, Timeout(120000)]
-        public IEnumerator Connected_AClientThatTakesAnothersPlace_GetsNoneOfItsAnswers()
+        public IEnumerator Connected_AClientThatTakesAnothersPlace_GetsNoneOfItsAnswers([Values(false, true)] bool anotherStays)
         {
             const double delay = 1d;
             yield return Load();
             RaceWorld world = RaceWorld.FromScene(SceneManager.GetActiveScene());
             Time.timeScale = 1f;
-            // Two places, so the race never starts; neither world is run.
-            RaceServer server = MakeServer(new[] { world, world }, 7806, delay, 0);
-            RaceClient first = MakeClient(7806, 200, new InputReplay(new InputLog()));
+            ushort port = (ushort)(anotherStays ? 7828 : 7806);
+            // One place more than there are clients, so the race never starts; no world is run.
+            RaceServer server = MakeServer(anotherStays ? new[] { world, world, world } : new[] { world, world }, port, delay, 0);
+            int place = 0;
+            RaceClient stays = null;
+            if (anotherStays)
+            {
+                stays = MakeClient(port, 200, new InputReplay(new InputLog()));
+                yield return Until(() => stays.Connected && HasClient(server, 0), 10f);
+                Assert.That(stays.Connected && HasClient(server, 0), Is.True, "Premise: the one that stays is racer 0.");
+                place = 1;
+            }
+            RaceStandings room = server.Standings;
+            RaceClient first = MakeClient(port, 200, new InputReplay(new InputLog()));
             yield return Until(() => first.Connected, 10f);
             Assert.That(first.Connected, Is.True, "Premise: the first client is connected.");
             float asked = Time.realtimeSinceStartup;
             yield return new WaitForSecondsRealtime(0.1f);
             first.Disconnect();
-            yield return Until(() => !HasClient(server, 0), 5f);
-            Assert.That(HasClient(server, 0), Is.False, "Premise: it has left.");
+            yield return Until(() => !HasClient(server, place), 5f);
+            Assert.That(HasClient(server, place), Is.False, "Premise: it has left.");
             UnityEngine.Object.Destroy(first.gameObject);
             yield return null;
 
-            RaceClient second = MakeClient(7806, 200, new InputReplay(new InputLog()));
+            RaceClient second = MakeClient(port, 200, new InputReplay(new InputLog()));
             yield return Until(() => second.Connected, 10f);
             float connected = Time.realtimeSinceStartup;
-            Assert.That(second.Connected && HasClient(server, 0), Is.True, "Premise: the second client has its place.");
+            Assert.That(second.Connected && HasClient(server, place), Is.True, "Premise: the second client has its place.");
+            Assert.That(ReferenceEquals(server.Standings, room), Is.EqualTo(anotherStays), "Premise: the room is made new only when nobody stays.");
             Assert.That(connected - asked, Is.LessThan(0.9f), "Premise: before the first one's answers were due.");
             var clock = (RaceClock)typeof(RaceClient).GetField("clock", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(second);
             yield return Until(() => clock.HasEstimate, 5f);
             Assert.That(clock.HasEstimate, Is.True, "Its own answers must come.");
             Assert.That(Time.realtimeSinceStartup - connected, Is.GreaterThan(0.95f), "An answer came sooner than its own could.");
+            // As a client's process ends (RaceClient.QuitSoon): Netcode closes a connection at the end of a frame, and its manager
+            // must still be there then.
+            if (stays != null) stays.Disconnect();
+            second.Disconnect();
+            yield return null;
+            yield return CloseAll();
+        }
+
+        // One comes and nobody else does. When the time to fill the race is over the one is sent away and told why, and the
+        // place is free: the next one gets it, with the whole time to wait.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_WhenARaceDoesNotFill_EveryoneIsSentAwayAndTheNextMayWaitAsLong()
+        {
+            const double fill = 2d;
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("RACE-SERVER-TIMEOUT only 1 of 2 racers have a client"));
+            yield return Load();
+            RaceWorld world = RaceWorld.FromScene(SceneManager.GetActiveScene());
+            Time.timeScale = 1f;
+            // Two places, so the race never starts; neither world is run.
+            RaceServer server = MakeServer(new[] { world, world }, 7807, 0d, 0, fill: fill);
+            RaceClient first = MakeClient(7807, 200, new InputReplay(new InputLog()));
+            yield return Until(() => first.Connected, 10f);
+            Assert.That(first.Connected, Is.True, "Premise: the first client is connected.");
+            float connected = Time.realtimeSinceStartup;
+            yield return Until(() => first.LeftRace, 10f);
+            Assert.That((first.LeftRace, first.LeftBecause), Is.EqualTo((true, RaceServer.NotFilledReason)));
+            // Its place was given a few frames before it heard that it is connected.
+            Assert.That(Time.realtimeSinceStartup - connected, Is.InRange((float)fill - 0.5f, (float)fill + 3f));
+            Assert.That((first.Predictor.Faulted, first.GoReceived), Is.EqualTo((false, false)), first.Predictor.FaultReason);
+            Assert.That(HasClient(server, 0), Is.False, "Its place must be free.");
+            UnityEngine.Object.Destroy(first.gameObject);
+            yield return null;
+
+            RaceClient second = MakeClient(7807, 200, new InputReplay(new InputLog()));
+            yield return Until(() => second.Connected, 10f);
+            Assert.That(second.Connected && HasClient(server, 0), Is.True, "The next one must get the place.");
+            yield return new WaitForSecondsRealtime((float)fill * 0.5f);
+            Assert.That((second.LeftRace, HasClient(server, 0)), Is.EqualTo((false, true)), "Its own time has only begun.");
+            yield return CloseAll();
+        }
+
+        // All that the client sends is lost, so the server hears no input once the race is on. It counts from the start, not from
+        // the go, and sends the client away; the client says why and stands still, which is no fault.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_AClientThatSendsNoInput_IsSentAwayAndStandsStillWithoutAFault()
+        {
+            const double limit = 1.5d;
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex(@"RACE-SERVER-TIMEOUT client \d+ \(racer 0\) sent no new input"));
+            RaceServer server = null;
+            RaceClient client = null;
+            yield return Connect(7808, 5000, new InputReplay(new InputLog()), null, (s, c) => (server, client) = (s, c), input: limit, clientLoss: 1d);
+            yield return Until(() => client.Predictor.StatesCompared > 0 || client.LeftRace, 15f);
+            float started = Time.realtimeSinceStartup;
+            Assert.That(client.LeftRace, Is.False, "The time before the start must not count.");
+            yield return Until(() => client.LeftRace, 10f);
+            Assert.That((client.LeftRace, client.LeftBecause), Is.EqualTo((true, RaceServer.NoInputReason)));
+            Assert.That(Time.realtimeSinceStartup - started, Is.InRange((float)limit - 0.5f, (float)limit + 3f));
+            Assert.That(client.InputsLost, Is.GreaterThan(0), "Premise: it did send.");
+            yield return AssertStandsStill(client, game);
+            Assert.That(server.IsRunning(0) || HasClient(server, 0), Is.False, "The racer must be free again.");
+            yield return CloseAll();
+        }
+
+        // The race has a longest time. The client that is still on its way then is sent away like any other: its run is not ended
+        // for it, which its prediction could not take. As long as it sent inputs it was not silent.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_PastTheLongestTimeOfARace_WhoeverIsLeftIsSentAwayWithoutAnEnd()
+        {
+            const double limit = 4d;
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("RACE-SERVER-TIMEOUT the race started .* the 1 clients still here are sent away"));
+            RaceClient client = null;
+            yield return Connect(7809, 5000, new InputReplay(new InputLog()), null, (s, c) => client = c, input: 2d, longest: limit);
+            yield return Until(() => client.Predictor.StatesCompared > 0 || client.LeftRace, 15f);
+            float started = Time.realtimeSinceStartup;
+            yield return Until(() => client.LeftRace, 15f);
+            Assert.That((client.LeftRace, client.LeftBecause), Is.EqualTo((true, RaceServer.TimeLimitReason)));
+            Assert.That(Time.realtimeSinceStartup - started, Is.InRange((float)limit - 0.5f, (float)limit + 3f));
+            Assert.That((client.Finished, client.Predictor.ServerEnded), Is.EqualTo((false, false)), "The run was not ended.");
+            yield return AssertStandsStill(client, game);
+            yield return CloseAll();
+        }
+
+        // One of two leaves between the go and the start. The other starts at the time the go named, alone, and its place is final
+        // when it finishes: a racer that waited for ever would hold it back. Whoever comes now is told that the race has begun.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Connected_ARacerThatLeavesBetweenTheGoAndTheStart_IsNotStarted_AndHoldsNobodyBack()
+        {
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("connected after the race was told to go"));
+            var pair = new Pair();
+            yield return StartPair(7810, pair);
+            RaceServer server = pair.Server;
+            yield return Until(() => pair.Clients[0].GoReceived && pair.Clients[1].GoReceived, 10f);
+            Assert.That(pair.Clients[0].GoReceived && pair.Clients[1].GoReceived, Is.True, "Premise: both were told to go.");
+            double startsAt = (double)Private(typeof(RaceServer), "startsAt").GetValue(server);
+            pair.Clients[1].Disconnect();
+            yield return Until(() => !HasClient(server, 1), 2f);
+            Assert.That((HasClient(server, 1), server.IsRunning(0)), Is.EqualTo((false, false)), "Premise: it left before the start.");
+            Assert.That(RaceStandings.Describe(server.Standings.ToArray()), Is.EqualTo("0=Waiting 1=Left"));
+
+            yield return Until(() => server.IsRunning(0), 6f);
+            Assert.That(server.IsRunning(0), Is.True, "The other must start.");
+            Assert.That(Time.realtimeSinceStartupAsDouble - startsAt, Is.InRange(0d, 0.5d), "At the time the go named.");
+            yield return Until(() => pair.Worlds[0].Game.Tick > 60, 10f);
+            Assert.That(pair.Worlds[0].Game.Tick, Is.GreaterThan(60));
+            Assert.That((server.IsRunning(1), pair.Worlds[1].Game.IsRunning, pair.Worlds[1].Game.Tick), Is.EqualTo((false, false, 0)), "The racer that left must not start.");
+            Assert.That((pair.Games[1].IsRunning, pair.Games[1].Tick, pair.Clients[1].LeftRace, pair.Clients[1].Predictor.Faulted), Is.EqualTo((false, 0, false, false)),
+                "Nor does its client, which left of its own accord and needs no telling.");
+
+            PutBeforeTheFinish(pair.Worlds[0].Game);
+            yield return Until(() => pair.Clients[0].Finished && pair.Clients[0].Standings[0].Final, 5f);
+            string standings = RaceStandings.Describe(pair.Clients[0].Standings);
+            Assert.That(pair.Clients[0].Predictor.Faulted, Is.False, pair.Clients[0].Predictor.FaultReason);
+            Assert.That(standings, Does.Match(@"^0=Finished@\d+#1 1=Left$"));
+
+            UnityEngine.Object.Destroy(pair.Clients[1].gameObject);
+            yield return null;
+            RaceClient late = MakeClient(7810, 5000, new InputReplay(new InputLog()), pair.Games[1]);
+            yield return Until(() => late.LeftRace, 10f);
+            Assert.That((late.LeftRace, late.LeftBecause, late.GoReceived), Is.EqualTo((true, RaceServer.AlreadyStartedReason, false)));
+            yield return CloseAll();
+        }
+
+        // One of two leaves in the middle of its run: its world runs no tick more, the other hears that it left and races on to a
+        // final place. The run did not end, so the server says nothing of an end.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Connected_ARacerThatLeavesWhileRunning_StopsItsWorld_AndTheOtherFinishesWithAFinalPlace()
+        {
+            var pair = new Pair();
+            yield return StartPair(7821, pair);
+            RaceServer server = pair.Server;
+            yield return Until(() => pair.Worlds[0].Game.Tick > 60 && pair.Worlds[1].Game.Tick > 60, 15f);
+            Assert.That(pair.Worlds[1].Game.Tick, Is.GreaterThan(60), "Premise: both run.");
+            Assert.That(RaceStandings.Describe(server.Standings.ToArray()), Is.EqualTo("0=Running 1=Running"), "Premise: both run.");
+            var logs = new List<string>();
+            Application.LogCallback watch = (message, stackTrace, type) => logs.Add(message);
+            Application.logMessageReceived += watch;
+            try
+            {
+                pair.Clients[1].Disconnect();
+                yield return Until(() => !HasClient(server, 1), 5f);
+                Assert.That(HasClient(server, 1), Is.False, "Premise: it has left.");
+                Assert.That((server.IsRunning(1), pair.Worlds[1].Game.IsRunning, pair.Worlds[1].Game.Tick), Is.EqualTo((false, false, 0)));
+                Assert.That(RaceStandings.Describe(server.Standings.ToArray()), Is.EqualTo("0=Running 1=Left"));
+                Assert.That(RaceOrder.Describe(server.Order.ToArray()), Is.EqualTo("0=1 1=-"));
+
+                int before = pair.Worlds[0].Game.Tick;
+                RaceClient other = pair.Clients[0];
+                yield return Until(() => other.Standings[1].Status == RaceStandings.Status.Left && other.Order[1] == 0, 5f);
+                Assert.That((RaceStandings.Describe(other.Standings), RaceOrder.Describe(other.Order)), Is.EqualTo(("0=Running 1=Left", "0=1 1=-")), "The other must hear of it.");
+                yield return Until(() => pair.Worlds[0].Game.Tick > before + 20, 5f);
+                Assert.That(pair.Worlds[0].Game.Tick, Is.GreaterThan(before + 20), "The other must run on.");
+                Assert.That(pair.Worlds[1].Game.Tick, Is.EqualTo(0), "The world of the racer that left must stand.");
+
+                PutBeforeTheFinish(pair.Worlds[0].Game);
+                yield return Until(() => other.Finished && other.Standings[0].Final, 5f);
+                Assert.That(other.Predictor.Faulted, Is.False, other.Predictor.FaultReason);
+                Assert.That(RaceStandings.Describe(other.Standings), Does.Match(@"^0=Finished@\d+#1 1=Left$"));
+            }
+            finally
+            {
+                Application.logMessageReceived -= watch;
+            }
+            Assert.That(logs.FindAll(l => l.Contains("RACE-SERVER racer 1: the run is no longer going")), Is.Empty, "Its run did not end.");
+            string done = logs.Find(l => l.StartsWith("RACE-SERVER-DONE racer=1 ", StringComparison.Ordinal));
+            Assert.That(done, Does.Match(@" ticks=(6[1-9]|[7-9]\d|\d{3,}) "), "The report must tell how far it had got.");
+            yield return CloseAll();
+        }
+
+        // Leaving after the finish changes no line. When the last one leaves, in the middle of its run, the room is new.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Connected_ARacerThatLeavesAfterItsFinish_KeepsItsPlace_AndTheRoomIsNewOnceTheLastHasLeft()
+        {
+            var pair = new Pair();
+            yield return StartPair(7822, pair);
+            RaceServer server = pair.Server;
+            yield return Until(() => pair.Worlds[0].Game.Tick > 60 && pair.Worlds[1].Game.Tick > 60, 15f);
+            Assert.That(pair.Worlds[1].Game.Tick, Is.GreaterThan(60), "Premise: both run.");
+            PutBeforeTheFinish(pair.Worlds[1].Game);
+            // Final once the other has run past that tick.
+            yield return Until(() => pair.Clients[1].Finished && server.Standings[1].Final, 5f);
+            string standings = RaceStandings.Describe(server.Standings.ToArray());
+            Assert.That(standings, Does.Match(@"^0=Running 1=Finished@\d+#1$"), "Premise: racer 1 has finished.");
+            RaceStandings race = server.Standings;
+            int version = race.Version;
+
+            pair.Clients[1].Disconnect();
+            yield return Until(() => !HasClient(server, 1), 5f);
+            Assert.That(HasClient(server, 1), Is.False, "Premise: it has left.");
+            yield return new WaitForSecondsRealtime(0.2f);
+            Assert.That((RaceStandings.Describe(server.Standings.ToArray()), server.Standings.Version), Is.EqualTo((standings, version)));
+            Assert.That(RaceStandings.Describe(pair.Clients[0].Standings), Is.EqualTo(standings));
+            Assert.That((server.IsRunning(0), pair.Clients[1].Finished), Is.EqualTo((true, true)), "The other runs on, and the one that left keeps its result.");
+
+            pair.Clients[0].Disconnect();
+            yield return Until(() => !HasClient(server, 0) && server.Standings != race, 5f);
+            Assert.That(RaceStandings.Describe(race.ToArray()), Does.Match(@"^0=Left 1=Finished@\d+#1$"), "The race that is over ended with that.");
+            Assert.That(RaceStandings.Describe(server.Standings.ToArray()), Is.EqualTo("0=Waiting 1=Waiting"));
+            Assert.That((server.IsRunning(0), server.IsRunning(1)), Is.EqualTo((false, false)));
+            yield return CloseAll();
+        }
+
+        // The last client leaves in the middle of its race, and the next one gets a race of its own on the same server: from tick
+        // 0, with nothing of the first one's standings, inputs or violations.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_AfterTheRoomEmpties_TheNextRaceStartsFromNothing()
+        {
+            RaceServer server = null;
+            RaceClient first = null;
+            yield return Connect(7823, 5000, new InputReplay(new InputLog()), null, (s, c) => (server, first) = (s, c));
+            yield return Until(() => first.Predictor.StatesCompared > 40, 15f);
+            Assert.That(first.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the first race is on.");
+            ServerInputBuffer oldBuffer = server.BufferOf(0);
+            RaceStandings oldStandings = server.Standings;
+            Assert.That(oldBuffer.Received, Is.GreaterThan(0), "Premise: it had inputs.");
+            GuardOf(server, 0).Violate(0d, ClientGuard.Violation.OutsideWindow);
+            Assert.That(GuardOf(server, 0).Violations, Is.EqualTo(1), "Premise: it had something against its client.");
+            first.Disconnect();
+            yield return Until(() => !HasClient(server, 0) && server.Standings != oldStandings, 5f);
+            Assert.That(server.Standings, Is.Not.SameAs(oldStandings), "The room must be new.");
+            Assert.That(RaceStandings.Describe(oldStandings.ToArray()), Is.EqualTo("0=Left"));
+            Assert.That((RaceStandings.Describe(server.Standings.ToArray()), server.Order.ComparedTick, server.IsRunning(0)), Is.EqualTo(("0=Waiting", -1, false)));
+            Assert.That(server.BufferOf(0), Is.Not.SameAs(oldBuffer));
+            Assert.That((server.BufferOf(0).Received, server.BufferOf(0).Buffered, server.BufferOf(0).Slack), Is.EqualTo((0, 0, 0)));
+            UnityEngine.Object.Destroy(first.gameObject);
+            yield return null;
+
+            RaceClient second = MakeClient(7823, 5000, new InputReplay(new InputLog()));
+            var ticks = new List<int>();
+            second.SlackReceived += (tick, slack) => ticks.Add(tick);
+            yield return Until(() => second.Predictor.StatesCompared > 40 || second.LeftRace, 20f);
+            Assert.That(second.LeftRace, Is.False, second.LeftBecause);
+            Assert.That(second.Predictor.StatesCompared, Is.GreaterThan(40), "The next race must be on.");
+            Assert.That((ticks[0], second.Predictor.Faulted), Is.EqualTo((0, false)), second.Predictor.FaultReason);
+            Assert.That(RaceStandings.Describe(second.Standings), Is.EqualTo("0=Running"));
+            Assert.That((second.You, GuardOf(server, 0).Violations), Is.EqualTo((0, 0)));
+            // Both idle, so anything the server's world had kept of the first race would show as a state to correct.
+            Assert.That((second.Predictor.Corrections, second.Predictor.FirstMismatchTick), Is.EqualTo((0, -1)), "The server's run must be the one the client predicts from the start.");
+            yield return CloseAll();
+        }
+
+        // The finish is still held back for the delay when the race's longest time is over. The client hears of its finish all
+        // the same, and of its place, before it is sent away.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_AFinishRightBeforeTheLongestTime_IsHeardBeforeTheClientIsSentAway()
+        {
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("RACE-SERVER-TIMEOUT the race started .* the 1 clients still here are sent away"));
+            RaceServer server = null;
+            RaceClient client = null;
+            yield return Connect(7830, 5000, new InputReplay(new InputLog()), null, (s, c) => (server, client) = (s, c));
+            yield return Until(() => client.Predictor.StatesCompared > 40, 15f);
+            Assert.That(client.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the race is on.");
+            object slot = SlotOf(server, 0);
+            FieldInfo toOwner = slot.GetType().GetField("ToOwner");
+            var real = (DelayedSender)toOwner.GetValue(slot);
+            // From here on what the server says takes a second, much longer than the finish is before the limit.
+            toOwner.SetValue(slot, new DelayedSender((name, reliable, bytes) =>
+            {
+                real.Send(name, reliable, bytes, 0d);
+                real.Pump(double.MaxValue);
+            }, 1d, 0d, 0d, 1));
+            PutBeforeTheFinish(((RaceWorld)slot.GetType().GetField("World").GetValue(slot)).Game);
+            yield return Until(() => server.Standings[0].Status == RaceStandings.Status.Finished, 5f);
+            Assert.That((server.Standings[0].Status, client.Finished), Is.EqualTo((RaceStandings.Status.Finished, false)), "Premise: it has finished and does not know.");
+            Private(typeof(RaceServer), "startsAt").SetValue(server, Time.realtimeSinceStartupAsDouble - 1000d);
+            yield return Until(() => client.LeftRace, 5f);
+            Assert.That((client.LeftRace, client.LeftBecause), Is.EqualTo((true, RaceServer.TimeLimitReason)));
+            Assert.That((client.Finished, client.Predictor.Faulted), Is.EqualTo((true, false)), client.Predictor.FaultReason);
+            Assert.That(RaceStandings.Describe(client.Standings), Does.Match(@"^0=Finished@\d+#1$"));
+            yield return CloseAll();
+        }
+
+        // The server closes the connection and gives none of its reasons. The client is out of the race and stands still, and its
+        // line says how the connection ended, which the reason cannot.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_WhenTheServerShutsDown_TheClientStandsStillAndSaysTheConnectionWasLost()
+        {
+            RaceServer server = null;
+            RaceClient client = null;
+            yield return Connect(7829, 5000, new InputReplay(new InputLog()), null, (s, c) => (server, client) = (s, c));
+            yield return Until(() => client.Predictor.StatesCompared > 40, 15f);
+            Assert.That(client.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the race is on.");
+            var logs = new List<string>();
+            Application.LogCallback watch = (message, stackTrace, type) => logs.Add(message);
+            Application.logMessageReceived += watch;
+            try
+            {
+                object manager = Private(typeof(RaceServer), "manager").GetValue(server);
+                manager.GetType().GetMethod("Shutdown").Invoke(manager, new object[] { false });
+                yield return Until(() => client.LeftRace, 5f);
+                Assert.That((client.LeftRace, client.LeftBecause), Is.EqualTo((true, RaceClient.ConnectionLostReason)));
+                yield return AssertStandsStill(client, game);
+            }
+            finally
+            {
+                Application.logMessageReceived -= watch;
+            }
+            List<string> left = logs.FindAll(l => l.StartsWith("RACE-CLIENT-LEFT ", StringComparison.Ordinal));
+            Assert.That(left.Count, Is.EqualTo(1));
+            Assert.That(left[0], Does.Match(" event=[A-Za-z]+$"));
+            yield return CloseAll();
+        }
+
+        // The prediction breaks, and before the client has told of it the connection closes. The fault is told, once, and the
+        // client has not "left without a fault".
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_AFaultRightBeforeTheConnectionCloses_IsStillTold_AndIsNoLeaving()
+        {
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("RACE-CLIENT-FAULT the run was restarted"));
+            RaceServer server = null;
+            RaceClient client = null;
+            yield return Connect(7831, 5000, new InputReplay(new InputLog()), null, (s, c) => (server, client) = (s, c));
+            yield return Until(() => client.Predictor.StatesCompared > 40, 15f);
+            Assert.That(client.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the race is on.");
+            // As a restart does it (ClientPredictor.Clear): the client only finds out in its next Update.
+            client.Predictor.Clear();
+            Assert.That(client.Predictor.Faulted, Is.True, "Premise: broken.");
+            typeof(RaceClient).GetMethod("OnDisconnected", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(client, new object[] { 0ul });
+            UnityEngine.Object.Destroy(server.gameObject);
+            yield return new WaitForSecondsRealtime(0.5f);
+            Assert.That((client.Predictor.Faulted, client.LeftRace, client.LeftBecause, game.IsRunning), Is.EqualTo((true, false, (string)null, false)));
+            yield return CloseAll();
+        }
+
+        // A client that has given up waiting still has a moment before its process ends. The end that comes then is too late: it
+        // has said how its race went, and does not say otherwise now.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_AnEndAfterTheClientGaveUp_IsNotReportedAsDone()
+        {
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("RACE-CLIENT-TIMEOUT"));
+            RaceServer server = null;
+            RaceClient client = null;
+            yield return Connect(7832, 5000, new InputReplay(new InputLog()), null, (s, c) => (server, client) = (s, c));
+            yield return Until(() => client.Predictor.StatesCompared > 40, 15f);
+            Assert.That(client.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the race is on.");
+            var logs = new List<string>();
+            Application.LogCallback watch = (message, stackTrace, type) => logs.Add(message);
+            Application.logMessageReceived += watch;
+            try
+            {
+                Private(typeof(RaceClient), "timeoutSeconds").SetValue(client, 0.01f);
+                // The editor ignores Application.Quit.
+                Private(typeof(RaceClient), "quitWhenDone").SetValue(client, true);
+                yield return Until(() => logs.Exists(l => l.StartsWith("RACE-CLIENT-TIMEOUT", StringComparison.Ordinal)), 2f);
+                object slot = SlotOf(server, 0);
+                PutBeforeTheFinish(((RaceWorld)slot.GetType().GetField("World").GetValue(slot)).Game);
+                yield return Until(() => client.Finished, 0.8f);
+                Assert.That(client.Finished, Is.True, "Premise: the end came after all.");
+                yield return new WaitForSecondsRealtime(1.5f);
+            }
+            finally
+            {
+                Application.logMessageReceived -= watch;
+            }
+            Assert.That(logs.FindAll(l => l.StartsWith("RACE-CLIENT-DONE", StringComparison.Ordinal)), Is.Empty);
+            yield return CloseAll();
+        }
+
+        // The keyboard starts a run that stands (Enter, ChainRushGame.Update). None of the server's may be started by it: the
+        // world of a racer that left stands while the race goes on.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_TheServersWorlds_CannotBeStartedFromTheKeyboard()
+        {
+            yield return Load();
+            RaceWorld world = RaceWorld.FromScene(SceneManager.GetActiveScene());
+            Assert.That(world.Game.ManualStart, Is.True, "Premise: by itself it can.");
+            MakeServer(new[] { world }, 7833, 0d, 0);
+            Assert.That(world.Game.ManualStart, Is.False);
+            yield return CloseAll();
+            Assert.That(world.Game.ManualStart, Is.True, "Without the server it is as before.");
+        }
+
+        // Netcode tells of a new client and of the last one leaving in one frame, in either order. The new one must neither be
+        // refused for the race that is over nor lose its place when the room is made new. No connection does that when asked
+        // to, so the two are told by hand here, of clients that do not exist.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_AClientThatComesInTheFrameTheRoomEmpties_IsGivenAPlaceAndKeepsIt([Values(true, false)] bool comesFirst)
+        {
+            yield return Load();
+            RaceWorld world = RaceWorld.FromScene(SceneManager.GetActiveScene());
+            Time.timeScale = 1f;
+            // Two places, so the room is never full and nothing is sent to those clients.
+            RaceServer server = MakeServer(new[] { world, world }, (ushort)(comesFirst ? 7825 : 7826), 0d, 0);
+            MethodInfo connected = typeof(RaceServer).GetMethod("OnClientConnected", BindingFlags.NonPublic | BindingFlags.Instance);
+            MethodInfo disconnected = typeof(RaceServer).GetMethod("OnClientDisconnected", BindingFlags.NonPublic | BindingFlags.Instance);
+            FieldInfo goSent = Private(typeof(RaceServer), "goSent");
+            connected.Invoke(server, new object[] { 101ul });
+            yield return null;
+            yield return null;
+            Assert.That(HasClient(server, 0), Is.True, "Premise: the first has a place.");
+            // As if its race were on.
+            goSent.SetValue(server, true);
+            if (comesFirst) connected.Invoke(server, new object[] { 102ul });
+            disconnected.Invoke(server, new object[] { 101ul });
+            if (!comesFirst) connected.Invoke(server, new object[] { 102ul });
+            for (int frame = 0; frame < 5; frame++)
+            {
+                yield return null;
+                object slot = SlotOf(server, 0);
+                Assert.That((HasClient(server, 0), slot.GetType().GetField("ClientId").GetValue(slot), goSent.GetValue(server)), Is.EqualTo((true, (object)102ul, (object)false)), $"frame {frame}");
+            }
+            Assert.That(RaceStandings.Describe(server.Standings.ToArray()), Is.EqualTo("0=Waiting 1=Waiting"));
+            yield return CloseAll();
+        }
+
+        // Standings that say this client's racer left: it stands still as when it is sent away, and keeps what they said.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_StandingsThatSayTheClientsRacerLeft_StopItWithoutAFault()
+        {
+            RaceServer server = null;
+            RaceClient client = null;
+            yield return Connect(7824, 5000, new InputReplay(new InputLog()), null, (s, c) => (server, client) = (s, c));
+            yield return Until(() => client.Predictor.StatesCompared > 40, 15f);
+            Assert.That(client.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the race is on.");
+            object slot = SlotOf(server, 0);
+            var toOwner = (DelayedSender)slot.GetType().GetField("ToOwner").GetValue(slot);
+            toOwner.Send("race.standings", true, RaceWire.EncodeStandings(0, new[] { new RaceStandings.Entry(RaceStandings.Status.Left, -1, 0, true) }), 0d);
+            yield return Until(() => client.LeftRace, 5f);
+            Assert.That((client.LeftRace, client.LeftBecause), Is.EqualTo((true, RaceClient.LeftReason)));
+            Assert.That(RaceStandings.Describe(client.Standings), Is.EqualTo("0=Left"));
+            yield return AssertStandsStill(client, game);
+            yield return CloseAll();
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_ANegativeOrNaNTimeLimit_IsRefused_AndZeroIsNoLimit()
+        {
+            yield return Load();
+            var worlds = new[] { RaceWorld.FromScene(SceneManager.GetActiveScene()) };
+            var host = new GameObject("RaceServer and RaceClient");
+            hosts.Add(host);
+            RaceServer server = host.AddComponent<RaceServer>();
+            foreach (double bad in new[] { -1d, double.NaN })
+            {
+                Assert.Throws<ArgumentOutOfRangeException>(() => server.Configure(worlds, 7827, 3, 0d, 0d, 1, 0f, fillTimeoutSeconds: bad), $"fill {bad}");
+                Assert.Throws<ArgumentOutOfRangeException>(() => server.Configure(worlds, 7827, 3, 0d, 0d, 1, 0f, inputTimeoutSeconds: bad), $"input {bad}");
+                Assert.Throws<ArgumentOutOfRangeException>(() => server.Configure(worlds, 7827, 3, 0d, 0d, 1, 0f, maxRaceSeconds: bad), $"race {bad}");
+            }
+            Assert.DoesNotThrow(() => server.Configure(worlds, 7827, 3, 0d, 0d, 1, 0f, fillTimeoutSeconds: 0d, inputTimeoutSeconds: 0d, maxRaceSeconds: 0d), "0 is no limit.");
+            RaceClient client = host.AddComponent<RaceClient>();
+            foreach (float bad in new[] { -1f, float.NaN })
+                Assert.Throws<ArgumentOutOfRangeException>(() => client.Configure(game, new InputReplay(new InputLog()), "127.0.0.1", 7827, 0d, 0d, 2, 200, showRemote: false, quitWhenDone: false, staySeconds: bad), $"stay {bad}");
+        }
+
+        // A race of two in this one process: racer i's client plays Games[i], and the server runs that racer in Worlds[i].
+        private sealed class Pair
+        {
+            public RaceServer Server;
+            public readonly RaceWorld[] Worlds = new RaceWorld[2];
+            public readonly RaceClient[] Clients = new RaceClient[2];
+            public readonly ChainRushGame[] Games = new ChainRushGame[2];
+        }
+
+        // The first client's game is the scene itself (`game`); the second's and the server's two are copies of it.
+        private IEnumerator StartPair(ushort port, Pair pair)
+        {
+            yield return Load();
+            pair.Games[0] = game;
+            for (int i = 0; i < 3; i++)
+            {
+#if UNITY_EDITOR
+                yield return EditorSceneManager.LoadSceneAsyncInPlayMode(CircuitScene, RaceWorld.IsolatedLoad);
+#endif
+                Scene copy = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+                // One listener and one camera are enough: the scene's own.
+                foreach (GameObject root in copy.GetRootGameObjects())
+                {
+                    foreach (AudioListener listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
+                    foreach (Camera camera in root.GetComponentsInChildren<Camera>(true)) camera.enabled = false;
+                }
+                RaceWorld world = RaceWorld.FromScene(copy);
+                Assert.That(world.Game, Is.Not.SameAs(game));
+                if (i < 2) pair.Worlds[i] = world;
+                else pair.Games[1] = world.Game;
+            }
+            Time.timeScale = 1f;
+            pair.Server = MakeServer(pair.Worlds, port, 0d, 0);
+            for (int i = 0; i < 2; i++)
+            {
+                int racer = i;
+                RaceClient client = MakeClient(port, 5000, new InputReplay(new InputLog()), pair.Games[i]);
+                pair.Clients[i] = client;
+                yield return Until(() => client.Connected && HasClient(pair.Server, racer), 10f);
+                Assert.That(client.Connected && HasClient(pair.Server, racer), Is.True, $"Premise: client {i} is connected and is racer {i}.");
+            }
+        }
+
+        // The runner stays where it is, but its last lap is done but for a step: the server's run finishes on one of its next
+        // ticks. The lap times are nonsense, and nobody reads them here. Between ticks, while it runs.
+        private static void PutBeforeTheFinish(ChainRushGame run)
+        {
+            SimSnapshot now = run.CaptureSnapshot();
+            CircuitRace.Snapshot circuitNow = now.Circuit;
+            LapCounter.Snapshot laps = circuitNow.Laps;
+            int lapCount = laps.LapEndTicks.Length;
+            laps.Completed = lapCount - 1;
+            laps.NextCheckpoint = laps.CheckpointTicks.Length / lapCount;
+            laps.Progress = run.Circuit.Definition.LapLength * lapCount - 0.01d;
+            circuitNow.Laps = laps;
+            run.RestoreSnapshot(new SimSnapshot(now.Tick, now.Racer, now.Position, circuitNow));
+        }
+
+        // Out of the race: no fault, and no tick more.
+        private static IEnumerator AssertStandsStill(RaceClient client, ChainRushGame run)
+        {
+            int tick = run.Tick;
+            Assert.That((client.Predictor.Faulted, run.IsRunning, client.Finished), Is.EqualTo((false, false, false)), client.Predictor.FaultReason);
+            // As the keyboard would (ChainRushGame.Update).
+            run.TogglePause();
+            yield return new WaitForSecondsRealtime(0.3f);
+            Assert.That((client.Predictor.Faulted, run.IsRunning, run.Tick), Is.EqualTo((false, false, tick)), client.Predictor.FaultReason);
+        }
+
+        // Ends the test's servers and clients while it still runs: what they log as they go is not for TearDown's check.
+        private IEnumerator CloseAll()
+        {
+            foreach (GameObject host in hosts) if (host != null) UnityEngine.Object.Destroy(host);
+            hosts.Clear();
+            for (int frame = 0; frame < 3; frame++) yield return null;
+        }
+
+        private static FieldInfo Private(Type type, string name) => type.GetField(name, BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private static ClientGuard GuardOf(RaceServer server, int index)
+        {
+            object slot = SlotOf(server, index);
+            return (ClientGuard)slot.GetType().GetField("Guard").GetValue(slot);
         }
 
         // Plays nothing, and takes `Milliseconds` for each tick.
@@ -2009,7 +2549,9 @@ namespace ProtoHarness.Tests.PlayMode
 
         // Loads two worlds and connects a client in the first (`game`) to a server that runs its racer in the second. `filter`,
         // if given, is asked about everything the server sends that client: what to send instead, or null for nothing.
-        private IEnumerator Connect(ushort port, int ticks, IInputSource live, Func<string, byte[], byte[]> filter, Action<RaceServer, RaceClient> made)
+        // input, longest: the server's time limits (inputTimeoutSeconds, maxRaceSeconds); clientLoss: the client's lossRate.
+        private IEnumerator Connect(ushort port, int ticks, IInputSource live, Func<string, byte[], byte[]> filter, Action<RaceServer, RaceClient> made,
+            double input = 10d, double longest = 900d, double clientLoss = 0d)
         {
             yield return Load();
             Scene clientScene = SceneManager.GetActiveScene();
@@ -2022,7 +2564,7 @@ namespace ProtoHarness.Tests.PlayMode
             RaceWorld world = RaceWorld.FromScene(SceneManager.GetSceneAt(SceneManager.sceneCount - 1));
             Assert.That(world.Game, Is.Not.SameAs(game));
             Time.timeScale = 1f;
-            RaceServer server = MakeServer(new[] { world }, port, 0d, ticks);
+            RaceServer server = MakeServer(new[] { world }, port, 0d, ticks, input: input, longest: longest);
             if (filter != null)
             {
                 object slot = SlotOf(server, 0);
@@ -2036,28 +2578,30 @@ namespace ProtoHarness.Tests.PlayMode
                     real.Pump(0d);
                 }, 0d, 0d, 0d, 1));
             }
-            RaceClient client = MakeClient(port, ticks, live);
+            RaceClient client = MakeClient(port, ticks, live, lossRate: clientLoss);
             made(server, client);
             yield return Until(() => client.Connected, 10f);
             Assert.That(client.Connected, Is.True, "Premise: the client is connected.");
         }
 
-        private RaceServer MakeServer(IReadOnlyList<RaceWorld> worlds, ushort port, double delaySeconds, int checkpointTick)
+        // fill, input, longest: the time limits, which are RaceServer.Configure's own when not given.
+        private RaceServer MakeServer(IReadOnlyList<RaceWorld> worlds, ushort port, double delaySeconds, int checkpointTick, double fill = 120d, double input = 10d, double longest = 900d)
         {
             var host = new GameObject("RaceServer");
             hosts.Add(host);
             RaceServer server = host.AddComponent<RaceServer>();
-            server.Configure(worlds, port, 3, delaySeconds, 0d, 1, 0f, 0d, checkpointTick);
+            server.Configure(worlds, port, 3, delaySeconds, 0d, 1, 0f, 0d, checkpointTick, fill, input, longest);
             server.Begin();
             return server;
         }
 
-        private RaceClient MakeClient(ushort port, int ticks, IInputSource live)
+        // on: the game it plays, `game` when not given.
+        private RaceClient MakeClient(ushort port, int ticks, IInputSource live, ChainRushGame on = null, double lossRate = 0d)
         {
             var host = new GameObject("RaceClient");
             hosts.Add(host);
             RaceClient client = host.AddComponent<RaceClient>();
-            client.Configure(game, live, "127.0.0.1", port, 0d, 0d, 2, ticks, showRemote: false, quitWhenDone: false);
+            client.Configure(on != null ? on : game, live, "127.0.0.1", port, 0d, 0d, 2, ticks, showRemote: false, quitWhenDone: false, lossRate: lossRate);
             client.Begin();
             return client;
         }

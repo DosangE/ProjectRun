@@ -25,7 +25,9 @@ namespace ProtoHarness.Net
     // (race.checkpoint), has been held against what was predicted; a server run without a checkpoint gives only the end.
     // A state or an end the predictor cannot take (any exception from OnServerState or OnServerEnd), a restart (StartRun
     // called on the game mid-race), or a server silent for too long (SilenceSeconds) leaves it Faulted: the run is then stopped
-    // for good (RACE-CLIENT-FAULT), not Finished. The standings the
+    // for good (RACE-CLIENT-FAULT), not Finished. A connection that closes, or standings that say this racer left, are no fault:
+    // the client is out of the race (LeftRace, LeftBecause, RACE-CLIENT-LEFT), its run stands still and it sends nothing
+    // more, but what it had Finished before stays. The standings the
     // server sends (race.standings) are kept as they come (Standings, You), and so is the order of the racers still running
     // (race.order: Order, OrderTick); they only tell, the run never reads them. With showRemote they are drawn
     // (RaceStandingsView), and the ghost is hidden once the standings say the other racer's run has ended or that it left.
@@ -40,6 +42,13 @@ namespace ProtoHarness.Net
         private const double SilenceSeconds = 10d;
         // The most one frame adds to the silence: when this process stood still, it was not the server that was silent.
         private const double SilenceFrameSeconds = 0.5d;
+        // How long the last messages get to leave before the process ends after a fault, a timeout or leaving the race.
+        private const float QuitSeconds = 1f;
+
+        // Why this client is out of the race when the server gave none of its reasons (RaceServer.IsDisconnectReason): the
+        // connection closed, or was never made; or the server's standings say that this racer left.
+        public const string ConnectionLostReason = "race.connection-lost";
+        public const string LeftReason = "race.left";
 
         private ChainRushGame game;
         private IInputSource live;
@@ -53,8 +62,13 @@ namespace ProtoHarness.Net
         private bool showRemote;
         private bool quitWhenDone;
         private float timeoutSeconds;
+        private float staySeconds;
         private float connectedAt;
         private bool gaveUp;
+        // The process is about to end (QuitSoon).
+        private bool quitting;
+        // This client closes the connection itself: Netcode reports that like any other end of one.
+        private bool closing;
         private bool faultReported;
         private NetworkManager manager;
         private ClientPredictor predictor;
@@ -131,6 +145,13 @@ namespace ProtoHarness.Net
         // The standings panel, or null when the client was made without one (as the ghost).
         public RaceStandingsView StandingsView { get; private set; }
         public bool Connected => started;
+        // True once this client is out of the race without a fault of its prediction: the connection is closed, not by itself
+        // (Disconnect), or the server's standings say that it left. When Finished is true as well its race was over before,
+        // and the result stands.
+        public bool LeftRace { get; private set; }
+        // Why, once LeftRace: one of the server's codes (RaceServer.NotFilledReason and the others there),
+        // ConnectionLostReason or LeftReason; the first that was given. Null until then.
+        public string LeftBecause { get; private set; }
         // How many positions of the other racer were taken (not those that came late or twice).
         public int RemoteSamples => remoteSamples;
         // How many input messages were lost on purpose (Configure's lossRate).
@@ -168,7 +189,8 @@ namespace ProtoHarness.Net
         // before it gives up and ends the process (0 = forever). Both are sent reliably, so a timeout means something did not
         // arrive, or that the server was not told to send a checkpoint for tick `targetTicks`.
         // lossRate: for tests, the share of the input messages and time requests that is lost (0 to 1).
-        public void Configure(ChainRushGame game, IInputSource live, string address, ushort port, double delaySeconds, double jitterSeconds, int seed, int targetTicks, bool showRemote, bool quitWhenDone, float timeoutSeconds = 0f, double lossRate = 0d)
+        // staySeconds: with quitWhenDone, how long the process stays connected after it is done (RACE-CLIENT-DONE).
+        public void Configure(ChainRushGame game, IInputSource live, string address, ushort port, double delaySeconds, double jitterSeconds, int seed, int targetTicks, bool showRemote, bool quitWhenDone, float timeoutSeconds = 0f, double lossRate = 0d, float staySeconds = 1f)
         {
             this.game = game != null ? game : throw new ArgumentNullException(nameof(game));
             this.live = live ?? throw new ArgumentNullException(nameof(live));
@@ -183,7 +205,10 @@ namespace ProtoHarness.Net
             this.showRemote = showRemote;
             this.quitWhenDone = quitWhenDone;
             if (timeoutSeconds < 0f) throw new ArgumentOutOfRangeException(nameof(timeoutSeconds), timeoutSeconds, "The timeout must be zero or more.");
+            // NaN fails the comparison.
+            if (!(staySeconds >= 0f)) throw new ArgumentOutOfRangeException(nameof(staySeconds), staySeconds, "The time to stay must be zero or more.");
             this.timeoutSeconds = timeoutSeconds;
+            this.staySeconds = staySeconds;
             this.lossRate = lossRate;
         }
 
@@ -213,6 +238,7 @@ namespace ProtoHarness.Net
             }
             manager = RaceNetwork.Create(address, port);
             manager.OnClientConnectedCallback += OnConnected;
+            manager.OnClientDisconnectCallback += OnDisconnected;
             if (!manager.StartClient()) throw new InvalidOperationException($"RaceClient: could not start a client for {address}:{port}.");
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.TimeMessage, OnTime);
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.StateMessage, OnState);
@@ -224,10 +250,55 @@ namespace ProtoHarness.Net
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.CheckpointMessage, OnCheckpoint);
         }
 
-        // Closes the connection (the server notices when its client leaves).
+        // Closes the connection (the server notices when its client leaves). The run stands still from here on, and nothing is
+        // told: whoever calls this knows.
         public void Disconnect()
         {
-            if (manager != null && manager.IsListening) manager.Shutdown();
+            if (manager == null) return;
+            // Update tells of no fault once this is closing. One that came after this client had left is none of the race's.
+            if (predictor.Faulted && !LeftRace) HaltOnFault();
+            closing = true;
+            if (manager.IsListening) manager.Shutdown();
+        }
+
+        // The connection is closed, or could not be made. Netcode shuts the manager down right after this, so the reason is read
+        // here. What the server sent before it closed the connection has been taken already. A server that gives no reason
+        // leaves a text of Netcode's own there, and any other text is not this server's either: neither is repeated. How the
+        // transport saw it end is told instead (NetworkManager.DisconnectEvent, one of a few names).
+        private void OnDisconnected(ulong id)
+        {
+            if (closing) return;
+            string reason = manager.DisconnectReason;
+            if (RaceServer.IsDisconnectReason(reason)) Leave(reason);
+            else Leave(ConnectionLostReason, $" event={manager.DisconnectEvent}");
+        }
+
+        // Out of the race, and not by a fault: told once. A countdown is taken back, a run stands still (Hold). A prediction that
+        // broke before is what ended this client's race, so that is told, if it has not been yet, and this is not.
+        private void Leave(string reason, string detail = "")
+        {
+            if (LeftRace) return;
+            if (predictor.Faulted)
+            {
+                HaltOnFault();
+                return;
+            }
+            LeftRace = true;
+            LeftBecause = reason;
+            string line = $"RACE-CLIENT-LEFT reason={reason} connected={started} tick={game.Tick} finished={Finished}{detail}";
+            if (started) Debug.Log(line);
+            else Debug.LogWarning(line + ": there never was a connection to the server.", this);
+            Hold();
+            // Once Finished the process ends by that (Update), after its stay.
+            if (quitWhenDone && !Finished) QuitAfter(QuitSeconds);
+        }
+
+        // Runs between ticks. A paused run can be resumed from the keyboard (ChainRushGame.Update), so a client that is out of the
+        // race calls it every frame.
+        private void Hold()
+        {
+            if (goReceived && !runStarted && game.IsCountingDown) game.ReturnToStart();
+            else if (game.IsRunning) game.TogglePause();
         }
 
         // Connected: the run waits for the server's go (OnGo), which comes once every racer has a client. Meanwhile the server is
@@ -260,6 +331,7 @@ namespace ProtoHarness.Net
         // second go is a bug and throws (Netcode logs it).
         private void OnGo(ulong sender, FastBufferReader reader)
         {
+            if (LeftRace) return;
             byte[] payload = RaceNetwork.Read(reader);
             int racers;
             int slackTarget;
@@ -396,7 +468,7 @@ namespace ProtoHarness.Net
         {
             byte[] message = RaceNetwork.Read(reader);
             // Told once already (HaltOnFault); the server's states keep coming until this client leaves.
-            if (predictor.Faulted) return;
+            if (predictor.Faulted || LeftRace) return;
             if (!goReceived)
             {
                 // The go is reliable, so it is still on its way; the race can be joined at any state after it (StartLate).
@@ -459,6 +531,7 @@ namespace ProtoHarness.Net
         // one is a bug; both throw (Netcode logs it).
         private void OnCheckpoint(ulong sender, FastBufferReader reader)
         {
+            if (LeftRace) return;
             byte[] payload = RaceNetwork.Read(reader);
             int tick = SimSnapshotCodec.TickOf(payload);
             if (tick != targetTicks) throw new InvalidDataException($"RaceClient: a checkpoint for tick {tick}, but this client's last tick is {targetTicks}.");
@@ -480,6 +553,7 @@ namespace ProtoHarness.Net
         // Runs between ticks (the network update), never inside StepTick. It can overtake the last states, which come unreliably.
         private void OnEnd(ulong sender, FastBufferReader reader)
         {
+            if (LeftRace) return;
             byte[] payload = RaceNetwork.Read(reader);
             byte[] endedState;
             RaceWire.EndReason reason;
@@ -517,7 +591,8 @@ namespace ProtoHarness.Net
 
         // The server sends this racer's own end before any standings that hold it, on the same ordered queue. So an end
         // within the target ticks that the predictor did not take, or took differently, is a bug and throws (Netcode logs it).
-        // A broken predictor is not checked: its end may never have been taken.
+        // A broken predictor is not checked: its end may never have been taken. Standings that say this racer left are taken like
+        // any others, and then this client is out of the race, as when the connection closes.
         private void OnStandings(ulong sender, FastBufferReader reader)
         {
             byte[] payload = RaceNetwork.Read(reader);
@@ -549,6 +624,7 @@ namespace ProtoHarness.Net
                     Debug.Log($"RACE-CLIENT-GHOST hidden: racer {other} {RaceStandings.Describe(entries[other])}");
                 }
             }
+            if (own.Status == RaceStandings.Status.Left) Leave(LeftReason);
         }
 
         // The server sends the standings of a race before any order (a racer's start is in the standings first), so an order
@@ -582,6 +658,13 @@ namespace ProtoHarness.Net
         {
             // Begin has not been called.
             if (predictor == null) return;
+            // Out of the race: no tick, no message, no silence and no timeout any more. Its end may have come right before.
+            if (LeftRace || closing)
+            {
+                Hold();
+                if (Finished) ReportDone();
+                return;
+            }
             double now = Time.realtimeSinceStartupAsDouble;
             if (started) AskForTime(now);
             delayed.Pump(now);
@@ -609,22 +692,27 @@ namespace ProtoHarness.Net
                 }
             }
             CompareCheckpoint();
-            if (Finished && !reported)
-            {
-                reported = true;
-                ClientPredictor p = predictor;
-                // Always present, so a log without it is from a build that predates race.end.
-                string ended = p.ServerEnded ? $"{p.EndReason}@{p.EndTick}" : "none";
-                Debug.Log($"RACE-CLIENT-DONE compared={p.StatesCompared} corrections={p.Corrections} firstMismatch={p.FirstMismatchTick} replayed={p.ReplayedTicks} longest={p.LongestReplay} ms={p.ReplayMilliseconds:F3} jolt={p.LargestJolt:F4} remote={remoteSamples} ended={ended} catchUps={p.CatchUps} caughtUp={p.CaughtUpTicks} inputsLost={InputsLost} resyncs={p.Resyncs} skipped={p.ResyncSkippedTicks} resyncMs={p.ResyncMilliseconds:F3} statesIgnored={p.StatesIgnored} checkpoint={Checkpoint} dropped={DroppedTicks:F1}");
-                if (quitWhenDone) StartCoroutine(QuitSoon());
-            }
+            if (Finished) ReportDone();
             else if (started && quitWhenDone && timeoutSeconds > 0f && !Finished && !gaveUp && Time.realtimeSinceStartup - connectedAt > timeoutSeconds)
             {
                 gaveUp = true;
                 ClientPredictor p = predictor;
                 Debug.LogError($"RACE-CLIENT-TIMEOUT neither the server's end nor a comparison with its checkpoint for tick {targetTicks} after {timeoutSeconds:F0} s (checkpoint {(checkpoint == null ? "not received" : "received")}, the client at tick {game.Tick}, newest server state taken {p.LastComparedTick}, resyncs {p.Resyncs}, corrections {p.Corrections}, remote {remoteSamples}, dropped={DroppedTicks:F1}).", this);
-                StartCoroutine(QuitSoon());
+                QuitAfter(QuitSeconds);
             }
+        }
+
+        // Done, once: the numbers of the race. Not after this client has told of a fault or that it gave up (it still has a moment
+        // before the process ends): that is how its race went. With quitWhenDone the process stays connected a while (staySeconds) and ends.
+        private void ReportDone()
+        {
+            if (reported || gaveUp || faultReported) return;
+            reported = true;
+            ClientPredictor p = predictor;
+            // Always present, so a log without it is from a build that predates race.end.
+            string ended = p.ServerEnded ? $"{p.EndReason}@{p.EndTick}" : "none";
+            Debug.Log($"RACE-CLIENT-DONE compared={p.StatesCompared} corrections={p.Corrections} firstMismatch={p.FirstMismatchTick} replayed={p.ReplayedTicks} longest={p.LongestReplay} ms={p.ReplayMilliseconds:F3} jolt={p.LargestJolt:F4} remote={remoteSamples} ended={ended} catchUps={p.CatchUps} caughtUp={p.CaughtUpTicks} inputsLost={InputsLost} resyncs={p.Resyncs} skipped={p.ResyncSkippedTicks} resyncMs={p.ResyncMilliseconds:F3} statesIgnored={p.StatesIgnored} checkpoint={Checkpoint} dropped={DroppedTicks:F1}");
+            if (quitWhenDone) QuitAfter(staySeconds);
         }
 
         // Breaks the prediction when the server has said nothing for SilenceSeconds. Any state counts, also one past the target;
@@ -682,13 +770,21 @@ namespace ProtoHarness.Net
             if (faultReported) return;
             faultReported = true;
             Debug.LogError($"RACE-CLIENT-FAULT {predictor.FaultReason} dropped={DroppedTicks:F1}", this);
-            if (quitWhenDone) StartCoroutine(QuitSoon());
+            if (quitWhenDone) QuitAfter(QuitSeconds);
+        }
+
+        // The first to ask is the one that counts.
+        private void QuitAfter(float seconds)
+        {
+            if (quitting) return;
+            quitting = true;
+            StartCoroutine(QuitSoon(seconds));
         }
 
         // A moment for the last messages to leave before the process ends.
-        private System.Collections.IEnumerator QuitSoon()
+        private System.Collections.IEnumerator QuitSoon(float seconds)
         {
-            yield return new WaitForSecondsRealtime(1f);
+            yield return new WaitForSecondsRealtime(seconds);
             Disconnect();
             yield return null;
             Application.Quit();
@@ -696,6 +792,7 @@ namespace ProtoHarness.Net
 
         private void OnDestroy()
         {
+            closing = true;
             if (began) Application.runInBackground = ranInBackground;
             if (game != null)
             {
