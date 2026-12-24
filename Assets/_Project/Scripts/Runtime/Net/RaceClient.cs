@@ -255,27 +255,37 @@ namespace ProtoHarness.Net
         public void Disconnect()
         {
             if (manager == null) return;
+            // Update tells of no fault once this is closing. One that came after this client had left is none of the race's.
+            if (predictor.Faulted && !LeftRace) HaltOnFault();
             closing = true;
             if (manager.IsListening) manager.Shutdown();
         }
 
         // The connection is closed, or could not be made. Netcode shuts the manager down right after this, so the reason is read
         // here. What the server sent before it closed the connection has been taken already. A server that gives no reason
-        // leaves a text of Netcode's own there, and any other text is not this server's either: neither is repeated.
+        // leaves a text of Netcode's own there, and any other text is not this server's either: neither is repeated. How the
+        // transport saw it end is told instead (NetworkManager.DisconnectEvent, one of a few names).
         private void OnDisconnected(ulong id)
         {
             if (closing) return;
             string reason = manager.DisconnectReason;
-            Leave(RaceServer.IsDisconnectReason(reason) ? reason : ConnectionLostReason);
+            if (RaceServer.IsDisconnectReason(reason)) Leave(reason);
+            else Leave(ConnectionLostReason, $" event={manager.DisconnectEvent}");
         }
 
-        // Out of the race, and not by a fault: told once. A countdown is taken back, a run stands still (Hold).
-        private void Leave(string reason)
+        // Out of the race, and not by a fault: told once. A countdown is taken back, a run stands still (Hold). A prediction that
+        // broke before is what ended this client's race, so that is told, if it has not been yet, and this is not.
+        private void Leave(string reason, string detail = "")
         {
             if (LeftRace) return;
+            if (predictor.Faulted)
+            {
+                HaltOnFault();
+                return;
+            }
             LeftRace = true;
             LeftBecause = reason;
-            string line = $"RACE-CLIENT-LEFT reason={reason} connected={started} tick={game.Tick} finished={Finished}";
+            string line = $"RACE-CLIENT-LEFT reason={reason} connected={started} tick={game.Tick} finished={Finished}{detail}";
             if (started) Debug.Log(line);
             else Debug.LogWarning(line + ": there never was a connection to the server.", this);
             Hold();
@@ -652,7 +662,7 @@ namespace ProtoHarness.Net
             if (LeftRace || closing)
             {
                 Hold();
-                if (Finished && !reported) ReportDone();
+                if (Finished) ReportDone();
                 return;
             }
             double now = Time.realtimeSinceStartupAsDouble;
@@ -682,7 +692,7 @@ namespace ProtoHarness.Net
                 }
             }
             CompareCheckpoint();
-            if (Finished && !reported) ReportDone();
+            if (Finished) ReportDone();
             else if (started && quitWhenDone && timeoutSeconds > 0f && !Finished && !gaveUp && Time.realtimeSinceStartup - connectedAt > timeoutSeconds)
             {
                 gaveUp = true;
@@ -692,9 +702,11 @@ namespace ProtoHarness.Net
             }
         }
 
-        // Done, once: the numbers of the race. With quitWhenDone the process stays connected a while (staySeconds) and ends.
+        // Done, once: the numbers of the race. Not after this client has told of a fault or that it gave up (it still has a moment
+        // before the process ends): that is how its race went. With quitWhenDone the process stays connected a while (staySeconds) and ends.
         private void ReportDone()
         {
+            if (reported || gaveUp || faultReported) return;
             reported = true;
             ClientPredictor p = predictor;
             // Always present, so a log without it is from a build that predates race.end.

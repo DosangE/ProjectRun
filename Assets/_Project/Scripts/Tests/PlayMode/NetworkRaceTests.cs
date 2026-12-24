@@ -715,14 +715,15 @@ namespace ProtoHarness.Tests.PlayMode
             const string roomEmpty = "RACE-SERVER-ROOM empty";
             RequireBuild();
             yield return Load();
-            InputLog log = RecordBot(BotTicks);
-            string logFile = LogPath($"input-{port}.bin"), serverLog = FreshLog($"server-{port}.log");
-            InputLogFile.Save(logFile, log);
+            // Another run for each race, so that an input kept from the first would show in the second one's states.
+            InputLog[] logs = { RecordBot(BotTicks, 50, 250), RecordBot(BotTicks) };
+            string serverLog = FreshLog($"server-{port}.log");
+            var ends = new Vector3[logs.Length];
             // The clients stop sending at their last tick and stay a little.
             Process server = Start(ServerArguments(port, serverLog) + $" -raceCheckpointTick {ticks} -raceInputTimeout 60");
             yield return UntilListening(server, serverLog);
 
-            RaceClient early = EditorClient(port, log, ticks);
+            RaceClient early = EditorClient(port, logs[0], ticks);
             yield return Until(() => early.Connected && Regex.IsMatch(ReadShared(serverLog), @"RACE-SERVER client \d+ is racer 0\."), 20f);
             Assert.That(early.Connected, Is.True, "Premise: the first client is in the room. " + Tail(serverLog));
             early.Disconnect();
@@ -734,6 +735,9 @@ namespace ProtoHarness.Tests.PlayMode
 
             for (int race = 1; race <= 2; race++)
             {
+                InputLog log = logs[race - 1];
+                string logFile = LogPath($"input-{port}-{race}.bin");
+                InputLogFile.Save(logFile, log);
                 string clientLog = FreshLog($"client-{port}-{race}.log");
                 Process other = Start(ClientArguments(port, clientLog, logFile, ticks) + " -raceStaySeconds 3");
                 RaceClient client = EditorClient(port, log, ticks);
@@ -746,6 +750,8 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(client.Predictor.Faulted, Is.False, outcome);
                 Assert.That((client.Finished, client.LeftRace), Is.EqualTo((true, false)), outcome + " " + Tail(serverLog));
                 Assert.That(firstState, Is.EqualTo(0), "The race must start from its first tick. " + outcome);
+                Assert.That(client.Checkpoint, Is.EqualTo("match"), "The server must have run this race's inputs. " + outcome);
+                ends[race - 1] = game.Player.transform.position;
                 Assert.That(standings, Is.EqualTo("0=Running 1=Running"), "Nothing of an earlier race may be in the standings. " + outcome);
                 client.Disconnect();
                 yield return Until(() => other.HasExited, 25f);
@@ -753,6 +759,7 @@ namespace ProtoHarness.Tests.PlayMode
                 string done = ReadShared(clientLog);
                 Assert.That(done, Does.Contain("RACE-CLIENT-DONE"), outcome + " " + Tail(clientLog));
                 Assert.That(done, Does.Not.Contain("RACE-CLIENT-FAULT"), outcome + " " + Tail(clientLog));
+                Assert.That(done, Does.Contain(" checkpoint=match "), "The server must have run this race's inputs. " + outcome + " " + Tail(clientLog));
                 int emptied = race + 1;
                 yield return Until(() => LinesWith(serverLog, roomEmpty) >= emptied, 10f);
                 Assert.That(LinesWith(serverLog, roomEmpty), Is.EqualTo(emptied), "The room must be free again. " + outcome + " " + Tail(serverLog));
@@ -760,6 +767,7 @@ namespace ProtoHarness.Tests.PlayMode
                 yield return null;
             }
 
+            Assert.That(Vector3.Distance(ends[0], ends[1]), Is.GreaterThan(0.1f), "Premise: the two races were not the same run.");
             Assert.That(server.HasExited, Is.False, "The server must wait for the next clients. " + Tail(serverLog));
             string text = ReadShared(serverLog);
             Assert.That(Regex.Matches(text, "RACE-SERVER-GO ").Count, Is.EqualTo(2), Tail(serverLog));

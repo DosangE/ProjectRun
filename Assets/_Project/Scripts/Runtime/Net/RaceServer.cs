@@ -1,5 +1,4 @@
 using System;
-using ProtoHarness.ChainRush.Race;
 using System.Collections;
 using System.Collections.Generic;
 using ProtoHarness.ChainRush;
@@ -255,6 +254,8 @@ namespace ProtoHarness.Net
         {
             if (slots == null) throw new InvalidOperationException("RaceServer: call Configure before Begin.");
             PrepareRoom();
+            // Only this server starts a run (StartRacers): in a window, Enter would start any world that stands.
+            for (int i = 0; i < slots.Length; i++) slots[i].World.Game.ManualStart = false;
             manager = RaceNetwork.Create("127.0.0.1", port);
             manager.OnClientConnectedCallback += OnClientConnected;
             manager.OnClientDisconnectCallback += OnClientDisconnected;
@@ -485,11 +486,13 @@ namespace ProtoHarness.Net
 
         // Tells a client to go, and why; the caller logs it. With a reason DisconnectClient sends that first and closes the
         // connection at the end of this frame, which raises OnClientDisconnected like any other leaving, so the racer is
-        // given up there and only there. Until then the client still has it (SentAway).
+        // given up there and only there. Until then the client still has it (SentAway). What the delay still holds back for the
+        // client goes out first: its own end may be among it, and nothing can follow the closing.
         private void SendAway(Slot slot, string reason)
         {
             if (!slot.HasClient || slot.SentAway) return;
             slot.SentAway = true;
+            slot.ToOwner.Pump(double.MaxValue);
             manager.DisconnectClient(slot.ClientId, reason);
         }
 
@@ -660,6 +663,7 @@ namespace ProtoHarness.Net
             bool leaving = ClientsStaying() < connectedClients;
             if (!goSent)
             {
+                // A race that fills in the very frame its time to fill is over does start: nobody is waiting any more.
                 if (!leaving && connectedClients == slots.Length) SendGo(now);
                 else SendAwayTheWaiting(now);
             }
@@ -747,7 +751,11 @@ namespace ProtoHarness.Net
             if (began) Application.runInBackground = ranInBackground;
             if (strayMessages > 0) Debug.LogWarning($"RACE-SERVER-GUARD {strayMessages} messages in all came from clients with no racer.", this);
             if (slots != null)
-                for (int i = 0; i < slots.Length; i++) slots[i].Buffer?.Detach();
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    slots[i].Buffer?.Detach();
+                    if (began && slots[i].World.Game != null) slots[i].World.Game.ManualStart = true;
+                }
             RaceNetwork.Destroy(manager);
         }
     }
