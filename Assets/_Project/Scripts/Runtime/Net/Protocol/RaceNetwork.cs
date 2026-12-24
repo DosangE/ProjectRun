@@ -35,12 +35,12 @@ namespace ProtoHarness.Net.Protocol
         // The manager lives on its own root object (NetworkManager refuses to be nested), created inactive so its
         // settings are in place before its Awake and OnEnable run. It is kept across scene loads, so whoever calls
         // Create destroys manager.gameObject when done (Destroy).
-        public static NetworkManager Create(string address, ushort port)
+        public static NetworkManager Create(string address, ushort port, string listenAddress = null)
         {
             var host = new GameObject("RaceNetworkManager");
             host.SetActive(false);
             var transport = host.AddComponent<UnityTransport>();
-            transport.SetConnectionData(address, port, address);
+            transport.SetConnectionData(address, port, listenAddress ?? address);
             var manager = host.AddComponent<NetworkManager>();
             manager.NetworkConfig = new NetworkConfig
             {

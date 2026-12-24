@@ -13,6 +13,7 @@ namespace ProtoHarness.Net
     // Turns a standalone player into a race server (-raceServer) or a scripted client (-raceClient) from the command line;
     // the editor and every other player ignore this.
     //   server: -racePort, -raceRacers, -raceBuffer (the input slack the clients are to keep, in ticks), -raceDelayMs, -raceJitterMs, -raceSeed, -raceConnectTimeout (s, 0 = wait forever),
+    //           -raceListen (IP, default 127.0.0.1), -raceNoInteraction (no value: disable contact, draft and catch-up),
     //           -raceTrack Circuit_Stadium, -raceSpeed Fast, -raceRunners (comma-separated asset names, default RunnerProfile_Alpha for each),
     //           -raceGridSeed (random if absent, plus the round number), -raceReadyTimeout (30 seconds, 0 = unlimited),
     //           -raceLossPct (whole percent of the states, positions and time answers lost, for tests; 0 = none),
@@ -21,6 +22,7 @@ namespace ProtoHarness.Net
     //           a client past its -raceTicks sends none), -raceMaxSeconds (s from the start until everyone still there is sent away), each 0 = no limit,
     //           -raceQuitWhenEmpty (no value: end the process when the last client has left, instead of waiting for the next race)
     //   client: -racePort, -raceInputLog (a file written by InputLogFile), -raceTicks, -raceDelayMs, -raceJitterMs, -raceSeed, -raceTimeout (s, 0 = forever),
+    //           -raceAddress (server IP, default 127.0.0.1),
     //           -raceLossPct (whole percent of the input messages and time requests lost, for tests; 0 = none),
     //           -raceStaySeconds (for tests: s it stays connected after it is done), -raceNeverReady (for tests: withhold ready)
     //   both: -racePassword (optional, 1 to 32 UTF-8 bytes, not beginning with -race; visible on the command line and sent in clear text)
@@ -74,18 +76,22 @@ namespace ProtoHarness.Net
                 trackId: Option(args, "-raceTrack", "Circuit_Stadium"), speed: speed,
                 runnerIds: Option(args, "-raceRunners", null)?.Split(','),
                 gridSeed: Array.IndexOf(args, "-raceGridSeed") < 0 ? (int?)null : IntArg(args, "-raceGridSeed", 0),
-                readyTimeoutSeconds: IntArg(args, "-raceReadyTimeout", 30));
+                readyTimeoutSeconds: IntArg(args, "-raceReadyTimeout", 30),
+                interaction: Array.IndexOf(args, "-raceNoInteraction") < 0,
+                listenAddress: Option(args, "-raceListen", "127.0.0.1"));
         }
 
         private static void StartClient(string[] args)
         {
+            if (!System.Net.IPAddress.TryParse(Option(args, "-raceAddress", "127.0.0.1"), out var address))
+                throw new ArgumentException("Expected an IP address for -raceAddress.");
             string logPath = StringArg(args, "-raceInputLog");
             InputLog log = InputLogFile.Load(logPath);
             RaceCatalog catalog = CatalogOf(SceneManager.GetActiveScene());
             var host = new GameObject("RaceClient");
             host.SetActive(false);
             var client = host.AddComponent<RaceClient>();
-            client.Configure(catalog, new InputReplay(log), "127.0.0.1",
+            client.Configure(catalog, new InputReplay(log), address.ToString(),
                 (ushort)IntArg(args, "-racePort", 7790),
                 IntArg(args, "-raceDelayMs", 0) / 1000d,
                 IntArg(args, "-raceJitterMs", 0) / 1000d,

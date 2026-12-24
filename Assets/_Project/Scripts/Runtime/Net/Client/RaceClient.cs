@@ -26,8 +26,8 @@ namespace ProtoHarness.Net.Client
     // runs no further than ClientPredictor.MaxLead ticks past the newest server state. It sends every tick's controls to
     // the server through a DelayedSender (unreliably, with those of the ticks before them, so a lost message costs nothing),
     // and hands the server's states for this racer to ClientPredictor, which corrects the game when they
-    // disagree, or puts it on the server's tick when it has fallen behind (DESIGN.md P3). The other racers' positions go to a
-    // RemoteInterpolator and are drawn by a RemoteGhost. States and positions come unreliably: what is lost or late is done
+    // disagree, or puts it on the server's tick when it has fallen behind (DESIGN.md P3). Each other racer has its own
+    // RemoteInterpolator and optional RemoteGhost. States and positions come unreliably: what is lost or late is done
     // without. After `targetTicks` ticks it stops sending. It is Finished once the server has said that this racer's run
     // ended within those ticks (race.end), or once the server's checkpoint, its state for the last of them, sent reliably
     // (race.checkpoint), has been held against what was predicted; a server run without a checkpoint gives only the end.
@@ -38,7 +38,7 @@ namespace ProtoHarness.Net.Client
     // more, but what it had Finished before stays. The standings the
     // server sends (race.standings) are kept as they come (Standings, You), and so is the order of the racers still running
     // (race.order: Order, OrderTick); they only tell, the run never reads them. With showRemote they are drawn
-    // (RaceStandingsView), and the ghost is hidden once the standings say the other racer's run has ended or that it left.
+    // (RaceStandingsView), and the standings hide each ghost when that racer ends or leaves.
     // Its Update comes after the game's own, which reads the controls, and before the components that draw the runner.
     [DefaultExecutionOrder(50)]
     public sealed class RaceClient : MonoBehaviour
@@ -94,7 +94,8 @@ namespace ProtoHarness.Net.Client
         private NetworkManager manager;
         private ClientPredictor predictor;
         private DelayedSender delayed;
-        private RemoteInterpolator remote;
+        private RemoteInterpolator[] remotes;
+        private RemoteGhost[] ghosts;
         private readonly RaceClock clock = new RaceClock();
         private bool started;
         private double nextTimeRequestAt;
@@ -160,9 +161,24 @@ namespace ProtoHarness.Net.Client
         public IReadOnlyList<int> Order => order;
         public int OrderTick => orderTick;
         public int OrderReceived => orderReceived;
-        public RemoteInterpolator Remote => remote;
-        // The picture of the other racer, or null when the client was made without one.
-        public RemoteGhost Ghost { get; private set; }
+        // Before setup a protocol-valid number has no sample or ghost yet. The local slot stays empty.
+        private void CheckRacer(int racer)
+        {
+            if (racer < 0 || racer >= (Round == 0 ? RoundSetup.MaxRacers : setup.Count))
+                throw new ArgumentOutOfRangeException(nameof(racer));
+        }
+
+        public RemoteInterpolator RemoteOf(int racer)
+        {
+            CheckRacer(racer);
+            return remotes?[racer];
+        }
+
+        public RemoteGhost GhostOf(int racer)
+        {
+            CheckRacer(racer);
+            return ghosts?[racer];
+        }
         // The standings panel, or null when the client was made without one (as the ghost).
         public RaceStandingsView StandingsView { get; private set; }
         public bool Connected => started;
@@ -173,7 +189,7 @@ namespace ProtoHarness.Net.Client
         // Why, once LeftRace: one of the server's codes (RaceServer.NotFilledReason and the others there),
         // connection failure, lost connection, departure, unknown content, content mismatch or failed load.
         public string LeftBecause { get; private set; }
-        // How many positions of the other racer were taken (not those that came late or twice).
+        // How many positions of all other racers were taken (not those that came late or twice).
         public int RemoteSamples => remoteSamples;
         // How many input messages were lost on purpose (Configure's lossRate).
         public int InputsLost => inputsLost;
@@ -199,8 +215,8 @@ namespace ProtoHarness.Net.Client
             }
         }
 
-        // Raised for every position of another racer that is taken, with its tick (before it is drawn).
-        public event Action<int, Vector3> RemoteReceived;
+        // Raised for every position of another racer that is taken: the racer, the tick, the position (before it is drawn).
+        public event Action<int, int, Vector3> RemoteReceived;
 
         // Raised for every server state that comes, in the order they come, with its tick and the input slack the server then
         // had for this client (ServerInputBuffer.Slack).
@@ -278,15 +294,27 @@ namespace ProtoHarness.Net.Client
             // The server says when the run starts (race.go); the keyboard and the HUD may not start or restart it.
             game.ManualStart = false;
             steppedItself = game.SelfStepping;
-            remote = new RemoteInterpolator();
+        }
+
+        private void CreateRemotes()
+        {
+            remotes = new RemoteInterpolator[setup.Count];
+            RunnerTilt tilt = null;
             if (showRemote)
             {
-                RunnerTilt tilt = game.Player.GetComponent<RunnerTilt>();
-                if (tilt == null) throw new InvalidOperationException("RaceClient: the runner has no RunnerTilt, so there is no model to draw the other racer with.");
-                Ghost = gameObject.AddComponent<RemoteGhost>();
-                Ghost.Initialize(remote, tilt.Body);
+                tilt = game.Player.GetComponent<RunnerTilt>();
+                if (tilt == null) throw new InvalidOperationException("RaceClient: missing RunnerTilt for remote models.");
+                ghosts = new RemoteGhost[setup.Count];
                 StandingsView = gameObject.AddComponent<RaceStandingsView>();
                 StandingsView.Initialize(this);
+            }
+            for (int i = 0; i < setup.Count; i++)
+            {
+                if (i == setup.You) continue;
+                remotes[i] = new RemoteInterpolator();
+                if (!showRemote) continue;
+                ghosts[i] = gameObject.AddComponent<RemoteGhost>();
+                ghosts[i].Initialize(remotes[i], tilt.Body);
             }
         }
 
@@ -379,7 +407,7 @@ namespace ProtoHarness.Net.Client
             try
             {
                 if (predictor == null) BindGame();
-                if (Ghost != null && setup.Count != 2) throw new InvalidOperationException("The ghost requires two racers.");
+                CreateRemotes();
                 ApplyGhostStatus();
                 game.SetInputSource(predictor);
                 game.ReturnToStart();
@@ -789,9 +817,6 @@ namespace ProtoHarness.Net.Client
                 if (!predictor.ServerEnded || predictor.EndTick != own.EndTick || predictor.EndReason != reason)
                     throw new InvalidDataException($"RaceClient: the standings say racer {racer} ended {reason} at tick {own.EndTick}, but the end this client took was {(predictor.ServerEnded ? $"{predictor.EndReason} at tick {predictor.EndTick}" : "none")}.");
             }
-            // The remote positions carry no racer number: the ghost is "the other one", which only means something with two.
-            if (Ghost != null && entries.Length != 2)
-                throw new InvalidOperationException($"RaceClient: the ghost shows the one other racer, but the standings have {entries.Length} racers.");
             standings = entries;
             you = racer;
             standingsReceived++;
@@ -802,13 +827,17 @@ namespace ProtoHarness.Net.Client
 
         private void ApplyGhostStatus()
         {
-            if (Ghost == null || !Ghost.Visible || standings == null) return;
-            int other = 1 - you;
-            RaceStandings.Status status = standings[other].Status;
-            if (status == RaceStandings.Status.Finished || status == RaceStandings.Status.Failed || status == RaceStandings.Status.Left)
+            if (ghosts == null || standings == null) return;
+            for (int other = 0; other < ghosts.Length; other++)
             {
-                Ghost.Hide();
-                Debug.Log($"RACE-CLIENT-GHOST hidden: racer {other} {RaceStandings.Describe(standings[other])}");
+                RemoteGhost ghost = ghosts[other];
+                if (ghost == null || !ghost.Visible) continue;
+                RaceStandings.Status status = standings[other].Status;
+                if (status == RaceStandings.Status.Finished || status == RaceStandings.Status.Failed || status == RaceStandings.Status.Left)
+                {
+                    ghost.Hide();
+                    Debug.Log($"RACE-CLIENT-GHOST hidden: racer {other} {RaceStandings.Describe(standings[other])}");
+                }
             }
         }
 
@@ -832,11 +861,11 @@ namespace ProtoHarness.Net.Client
         {
             byte[] payload = RaceNetwork.Read(reader);
             if (!Current(payload) || !goReceived) return;
-            Vector3 position = RaceWire.DecodeRemote(payload, out _, out int tick);
-            // Late or repeated: the unreliable channel does that.
-            if (!remote.Add(tick, position)) return;
+            RemoteState state = RaceWire.DecodeRemote(payload, out _, out int racer, out int tick);
+            if (racer >= setup.Count || racer == setup.You) throw new InvalidDataException("Invalid remote racer.");
+            if (!remotes[racer].Add(tick, state)) return;
             remoteSamples++;
-            RemoteReceived?.Invoke(tick, position);
+            RemoteReceived?.Invoke(racer, tick, state.Position);
         }
 
         // One frame: what is due goes out, then the ticks this client owes, and only then the server state that is ahead of it,

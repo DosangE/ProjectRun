@@ -392,7 +392,9 @@ namespace ProtoHarness.Tests.PlayMode
 
             Check("race.time request", RaceWire.EncodeTimeRequest(1d), "000000000000F03F0000000000000000");
             Check("race.time answer", RaceWire.EncodeTimeAnswer(BitConverter.DoubleToInt64Bits(1d), 2d), "000000000000F03F0000000000000040");
-            Check("race.remote", RaceWire.EncodeRemote(1, 258, new Vector3(1f, -2f, 0.5f)), "01000000020100000000803F000000C00000003F");
+            Check("race.remote", RaceWire.EncodeRemote(1, 3, 258, new RemoteState(new Vector3(1f, -2f, 0.5f),
+                90f, 10f, -1f, -2f, RemoteState.Flags.Grounded | RemoteState.Flags.Boosting, 255)),
+                "0100000003020100000000803F000000C00000003F00402881FC09FF");
             Check("race.go", RaceWire.EncodeGo(1, 2, 3, 3, 2d), "010000000203030000000000000040");
         }
 
@@ -443,16 +445,70 @@ namespace ProtoHarness.Tests.PlayMode
         [Test]
         public void Wire_RemotePositionRoundTripsAndABadLengthThrows()
         {
-            byte[] bytes = RaceWire.EncodeRemote(1, 321, new Vector3(1.5f, -2.25f, 3000.125f));
-            Vector3 back = RaceWire.DecodeRemote(bytes, out _, out int tick);
+            byte[] bytes = RaceWire.EncodeRemote(1, 7, 321, new RemoteState(new Vector3(1.5f, -2.25f, 3000.125f),
+                359.99f, 80f, -1f, -100f, (RemoteState.Flags)63, 254));
+            RemoteState state = RaceWire.DecodeRemote(bytes, out uint round, out int racer, out int tick);
+            Assert.That((bytes.Length, round, racer), Is.EqualTo((28, 1u, 7)));
+            Assert.That(state.Heading, Is.EqualTo(65534 * (360f / 65536f)));
+            Assert.That((state.ForwardSpeed, state.Steer, state.VerticalSpeed), Is.EqualTo((63.75f, -1f, -64f)));
+            Assert.That((state.Status, state.Bump), Is.EqualTo(((RemoteState.Flags)63, (byte)254)));
+            Vector3 back = state.Position;
             Assert.That(tick, Is.EqualTo(321));
             Assert.That(back, Is.EqualTo(new Vector3(1.5f, -2.25f, 3000.125f)));
             var shortBytes = new byte[bytes.Length - 1];
             Array.Copy(bytes, shortBytes, shortBytes.Length);
-            Assert.Throws<EndOfStreamException>(() => RaceWire.DecodeRemote(shortBytes, out _, out _));
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeRemote(shortBytes, out _, out _, out _));
             var longBytes = new byte[bytes.Length + 1];
             Array.Copy(bytes, longBytes, bytes.Length);
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeRemote(longBytes, out _, out _));
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeRemote(longBytes, out _, out _, out _));
+        }
+
+        [Test]
+        public void Wire_RemoteWrapsHeadingAndRejectsMalformedSamples()
+        {
+            foreach (var pair in new[] { (-90f, 270f), (450f, 90f), (359.999f, 0f) })
+            {
+                var state = new RemoteState(Vector3.zero, pair.Item1, -1f, -0.25f, 90f, 0, 0);
+                byte[] bytes = RaceWire.EncodeRemote(1, 0, 0, state);
+                RemoteState result = RaceWire.DecodeRemote(bytes, out _, out _, out _);
+                Assert.That((result.Heading, result.ForwardSpeed, result.Steer, result.VerticalSpeed),
+                    Is.EqualTo((pair.Item2, 0f, -32f / 127f, 63.5f)));
+            }
+            foreach (float bad in new[] { float.NaN, float.NegativeInfinity, float.PositiveInfinity })
+            {
+                Assert.Throws<ArgumentException>(() => RaceWire.EncodeRemote(1, 0, 0,
+                    new RemoteState(Vector3.zero, bad, 0f, 0f, 0f, 0, 0)));
+                Assert.Throws<ArgumentException>(() => RaceWire.EncodeRemote(1, 0, 0,
+                    new RemoteState(new Vector3(0f, bad, 0f), 0f, 0f, 0f, 0f, 0, 0)));
+            }
+            foreach (var change in new[] { (0, 0), (4, 8), (8, 128), (26, 64), (26, 128) })
+            {
+                byte[] bytes = RaceWire.EncodeRemote(1, 0, 0, default);
+                bytes[change.Item1] = (byte)change.Item2;
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeRemote(bytes, out _, out _, out _));
+            }
+            foreach (int offset in new[] { 9, 13, 17 })
+            {
+                byte[] bytes = RaceWire.EncodeRemote(1, 0, 0, default);
+                bytes[offset + 2] = 128;
+                bytes[offset + 3] = 127;
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeRemote(bytes, out _, out _, out _));
+            }
+        }
+
+        [Test]
+        public void Remote_InterpolatesOnlyPosition_AndHoldsThePriorSampleUntilTheExactTick()
+        {
+            var remote = new RemoteInterpolator(0f);
+            remote.Add(1, new RemoteState(Vector3.zero, 0, 0, 0, 0, 0, 7));
+            remote.Advance(0f, 1f);
+            remote.Add(3, new RemoteState(Vector3.right, 90, 0, 0, 0, 0, 8));
+            remote.Advance(1f, 1f);
+            Assert.That(remote.TryEvaluate(out Vector3 p, out RemoteState a), Is.True);
+            Assert.That((p.x, a.Bump), Is.EqualTo((0.5f, (byte)7)));
+            remote.Advance(1f, 1f);
+            Assert.That(remote.TryEvaluate(out _, out RemoteState b), Is.True);
+            Assert.That(b.Bump, Is.EqualTo(8));
         }
 
         [Test]

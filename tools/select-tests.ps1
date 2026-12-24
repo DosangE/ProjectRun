@@ -93,7 +93,8 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Track/TrackDefinition\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushFlowTests') + $net; LapTracks = @('*'); Why = '서킷 정의 (RaceOrder·SimSnapshotCodec·ChainRushFlowTests 가 쓴다)' }
     # Circuit Maker core (docs/PROPOSAL_CIRCUIT_MAKER.md 2-1/2-2/2-4). Only TrackDefinition.FromData/TryFromData/ToData and
     # the maker's own files and tests use them; no race or sim code does (grep 2026-12-10). EditMode TrackMakerTests only.
-    @{ Pattern = '^' + $runtime + 'Track/(TrackData|TrackCodec|TrackHash|TrackClosureSolver|TrackReport)\.cs$'; Classes = @(); Fingerprint = $false; Why = '서킷 제작기 코어 (TrackDefinition.FromData·ToData 와 제작기만 쓴다, 시뮬 참조 없음, EditMode 만)' }
+    @{ Pattern = '^' + $runtime + 'Track/TrackHash\.cs$'; Classes = $net; Fingerprint = $false; Why = 'RaceServer·RaceClient 의 트랙 지문 비교' }
+    @{ Pattern = '^' + $runtime + 'Track/(TrackData|TrackCodec|TrackClosureSolver|TrackReport)\.cs$'; Classes = @(); Fingerprint = $false; Why = '서킷 제작기 코어 (TrackDefinition.FromData·ToData 와 제작기만 쓴다, 시뮬 참조 없음, EditMode 만)' }
     @{ Pattern = '^' + $runtime + 'Track/TrackTourMath\.cs$';        Classes = @(); Fingerprint = $false; Why = 'Track Tour 에디터 전용 순수 계산 (시뮬 참조 없음, EditMode 만)' }
     @{ Pattern = '^' + $runtime + 'Track/';                         Classes = $course + @('ChainRushPresentationTests', 'ChainRushReplayTests'); LapTracks = @('*'); Why = '노면·트랙 조각' }
     @{ Pattern = '^' + $runtime + 'Race/CircuitRace\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushWorldTests', 'ChainRushControllerCostTests', 'ChainRushReplayTests', 'ChainRushRollbackTests', 'ChainRushFlowTests') + $net; LapTracks = @('*'); Why = '서킷 구성·랩·앵커' }
@@ -108,6 +109,7 @@ $rules = @(
     # The in-game maker goes through all three: RaceAssembler enters the maker (TryTakeEditorEntry → EnterTrackMaker)
     # and returns from a test drive, the test drive builds a RaceSetup (TrackEditorSession) and every race, test drive
     # included, gets SpeedScale.Of. TrackMakerPlayTests has only Maker_ tests; one rule keeps one list (2026-12-21).
+    @{ Pattern = '^' + $runtime + 'Flow/(RaceWorldLoader|RaceCatalog)\.cs$'; Classes = @('ChainRushRaceFieldTests', 'ChainRushBotRaceTests', 'ChainRushFlowTests') + $net; Why = 'RaceAssembler 의 상대 월드와 서버·클라의 목록 및 월드 조립' }
     @{ Pattern = '^' + $runtime + 'Flow/(RaceAssembler|RaceSetup|SpeedScale)\.cs$'; Classes = @('ChainRushFlowTests', 'ChainRushProfileTests', 'ChainRushRaceFieldTests', 'ChainRushBotRaceTests'); Tests = @('TrackMakerPlayTests.Maker_'); LapTracks = @('*'); Why = '트랙 정의·속도·프로필을 러너에 전달, 상대 월드 조립, 제작기 진입·시주행 복귀 (표현만 바뀌면 영향 평가로 Lap 제외)' }
     # TitleScreen is read only by ChainRushFlowTests.Title_* (2026-12-09 grep). The lobby scene is opened by the Lobby_*
     # tests of four classes; Title_* opens it with Enter (docs/DECISIONS.md 2026-12-09 "테스트 범위 다시 좁히기").
@@ -120,7 +122,7 @@ $rules = @(
     # Its own EditMode CustomTrackFilesTests run with the EditMode set.
     @{ Pattern = '^' + $runtime + 'Flow/CustomTrackFiles\.cs$'; Tests = @('ChainRushFlowTests.Title_', 'ChainRushFlowTests.Lobby_', 'ChainRushBotRaceTests.Lobby_', 'ChainRushTutorialTests.Lobby_', 'RaceBotTests.Lobby_', 'TrackMakerPlayTests.Maker_'); Fingerprint = $false; Why = '커스텀 트랙 파일 (로비가 열릴 때마다 읽고 제작기 내보내기·제작기 저장/불러오기가 쓴다, 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/';                          Classes = @('ChainRushFlowTests', 'ChainRushProfileTests'); Why = '타이틀·로비·레이스 조립 (DECISIONS 2026-10-19 "M2 씬 구성")' }
-    @{ Pattern = '^' + $runtime + 'RunnerProfile\.cs$';             Classes = @('ChainRushProfileTests', 'ChainRushFlowTests', 'ChainRushReplayTests', 'ChainRushTutorialTests'); Tests = @('ChainRushCornerSwingTests.Swing_BoosterOnAShortenedRope_GoesAtTheHooksSpeed(\(|$)'); LapTracks = @('*'); Why = '러너 프로필 (DECISIONS 2026-10-19 "M2-b 러너 프로필", CreateInstance<RunnerProfile> 테스트 포함)' }
+    @{ Pattern = '^' + $runtime + 'RunnerProfile\.cs$';             Classes = @('ChainRushProfileTests', 'ChainRushFlowTests', 'ChainRushReplayTests', 'ChainRushTutorialTests') + $net; Tests = @('ChainRushCornerSwingTests.Swing_BoosterOnAShortenedRope_GoesAtTheHooksSpeed(\(|$)'); LapTracks = @('*'); Why = '러너 프로필·Net StatsHash (DECISIONS 2026-10-19 "M2-b 러너 프로필", CreateInstance<RunnerProfile> 테스트 포함)' }
     @{ Pattern = '^' + $runtime + 'Control/(KeyboardMouseInputSource|InputLatch)\.cs$'; Classes = @('ChainRushInputSourceTests'); LapTracks = @('*'); Why = '장치 입력 경로'; Note = '②에서 Run Device Input Tests 도 1회 (§9-2)' }
     @{ Pattern = '^' + $runtime + 'Control/(InputLog|InputLogFile|InputRecorder|InputReplay|TickInputCodec)\.cs$'; Classes = @('ChainRushReplayTests', 'ChainRushRollbackTests', 'ChainRushWorldTests') + $net; Why = '입력 기록·재생' }
     @{ Pattern = '^' + $runtime + 'Visuals/(NightUi|RunnerTilt|RunnerLook)\.cs$'; Classes = @('ChainRushPresentationTests', 'ChainRushInputSourceTests'); Fingerprint = $false; Why = '표현 (시뮬 참조는 RunnerProfile 의 RunnerLook 주석뿐)' }

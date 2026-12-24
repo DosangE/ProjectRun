@@ -237,6 +237,47 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         [UnityTest, Timeout(120000)]
+        public IEnumerator Core_ExcludesDeparturesButKeepsFinishersUntilReset()
+        {
+            yield return LoadRace(Setup(RaceMode.Bots).WithOpponents(Profile("Beta")));
+            Time.timeScale = 0f;
+            ChainRushGame leader = player.Game;
+            ChainRushGame other = assembler.Field.Opponents[0].Game;
+            var core = new RaceFieldCore(new[] { leader, other });
+            Assert.Throws<ArgumentOutOfRangeException>(() => core.Exclude(-1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => core.Exclude(2));
+            other.SetInputSource(new InputReplay(new InputLog()));
+            other.StartRun();
+            leader.StartRun();
+            SimSnapshot now = leader.CaptureSnapshot();
+            CircuitRace.Snapshot circuit = now.Circuit;
+            LapCounter.Snapshot laps = circuit.Laps;
+            laps.Completed = laps.LapEndTicks.Length;
+            laps.Progress = leader.Circuit.Definition.LapLength * laps.Completed;
+            circuit.Laps = laps;
+            leader.RestoreEnded(new SimSnapshot(now.Tick, now.Racer, now.Position, circuit), true);
+            core.UpdateProgress(0);
+            core.StepTick();
+            Assert.That(other.Player.AppliedCatchupShare, Is.GreaterThan(0f), "A finisher still leads.");
+            leader.ReturnToStart();
+            core.Exclude(0);
+            Assert.Throws<InvalidOperationException>(() => core.UpdateProgress(0));
+            core.StepTick();
+            Assert.That(other.Player.AppliedCatchupShare, Is.Zero);
+            other.ReturnToStart();
+            core.Exclude(1);
+            Assert.DoesNotThrow(core.StepTick);
+            core.Reset();
+            leader.StartRun();
+            other.StartRun();
+            core.StepTick();
+            Assert.That(other.Player.AppliedCatchupShare, Is.Zero);
+            Assert.That(core.UpdateProgress(0), Is.EqualTo(leader.Circuit.Laps.Progress));
+            leader.ReturnToStart();
+            other.ReturnToStart();
+        }
+
+        [UnityTest, Timeout(120000)]
         public IEnumerator Field_Initialize_RefusesUnsupportedCatchupSpeedClassScale()
         {
             yield return LoadRace(Setup(RaceMode.Bots).WithOpponents(Profile("Beta"), Profile("Theta")));

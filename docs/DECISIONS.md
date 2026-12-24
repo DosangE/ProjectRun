@@ -10,6 +10,30 @@
 
 ---
 
+## 2026-12-25 · M7 2단계 묶음 2-d-1 — 서버가 전원을 한 틱에 돌린다 (`feature/m7-net-field`)
+
+- **승인** (사용자 2026-12-25 "ㄱㄱ"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-12 와 권고 셋 — 2-d 를 둘로 나눔, 상호작용 기본 켜짐, 상대의 체인 줄은 5단계로.
+- **결정**: 서버가 `RaceFieldCore`(2-a) 하나로 모든 레이서를 한 틱에 함께 돌린다. 접촉·드래프트·견인이 네트워크 레이스에서도 난다. `-raceNoInteraction` 이면 셋을 모두 끈다.
+  - 나간 사람과 출발하지 못한 사람은 코어의 `Exclude` 로 견인 기준에서 빠진다. 결승한 사람은 남는다.
+  - 필드가 던지거나 틱이 어긋나면 그 판을 멈추고 전원을 새 이유 코드 `race.server-error` 로 내보낸 뒤 방을 새로 연다. `-raceQuitWhenEmpty` 서버는 이때 종료 코드 1로 끝난다.
+  - 순위·순서는 틱 끝에 한 번 보낸다. 같은 틱의 결승은 순위 메시지 하나로 나간다.
+  - `race.remote` 는 28바이트다(레이서 번호, 위치, 방향, 속력, 조향, 수직 속도, 플래그, 부딪힘 번호). `RaceWire.ProtocolVersion` 은 3. 클라는 상대를 번호로 여럿 다룬다. 받은 자세는 아직 그리지 않는다(2-d-2).
+  - 서버 `-raceListen`, 클라 `-raceAddress`(둘 다 기본 `127.0.0.1`). 루프백이 아닌 주소로 암호 없이 들으면 경고를 남긴다.
+- **구현**: Codex `gpt-6.3-astra` / medium 1회(`tools/codex-unity.ps1 -Write`, Unity MCP 없음)가 런타임 전부와 시험 일부를 썼고, 사용량 한도로 멈췄다(종료 코드 13, 원문 `Codex error: You've hit your usage limit. … try again at 4:17 AM.`). 사용자 승인("ㅇㅇ")을 받아 메인(claude)이 나머지 시험과 리뷰 반영을 했다.
+- **시험을 고친 것**: 형식 번호 단언 2 → 3(승인된 변경). `Connected_WhenTheRaceCannotBeSetUp_…` 은 이번에 없앤 "상대는 2명만" 예외로 조립 실패를 만들던 시험이라, 러너 모형의 `RunnerTilt` 가 없는 경우로 바꿨다. 단언은 그대로다.
+- **검증** (에디터 6000.3.25f1, UTC, 24일 실행):
+  - `tools/select-tests.ps1` 이 고른 PlayMode 와 `RaceBotTests`, 16개 클래스: 456건 중 통과 432·실패 3·건너뜀 21(Explicit)(16:50:18Z). 실패 3건은 모두 Net 시험 쪽 원인(위 둘과 새 시험의 격자 순서)이라 시험을 고쳤다. 봇전·접촉·드래프트·서킷·재생은 모두 통과했고 서킷 지문은 `0x1E5504DE6FBF58B6` 그대로다. 그 뒤 바뀐 것은 `Runtime/Net/` 의 `RaceServer`·`RaceClient`(주석)와 `NetReconcileTests` 뿐이다.
+  - Net 5개 클래스 다시: 209건 중 통과 207·실패 2(17:10:20Z). 새 시험 둘에서 러너가 제자리에 서 있어 전제가 서지 않았다. 봇이 달리게 고친 뒤 그 둘 `total="2" passed="2" failed="0"`(17:20:35Z).
+  - EditMode 전체 `total="651" passed="651" failed="0"`, `start-time="2026-12-24 17:21:24Z"`.
+  - 플레이어 재빌드 `result=Succeeded errors=0`(17:22:30Z). 빌드가 바꾼 설정 파일 5개는 빌드 전 내용으로 되돌렸다.
+  - 레이스 P(4명, 상호작용 켜짐) `total="1" passed="1" failed="0"`, `start-time="2026-12-24 17:23:39Z"`: 서버가 놓친 입력 0, 에디터 클라가 받은 상대 위치 12,479개·결승 틱·확정 순위가 미리 녹화한 `RaceFieldCore` 의 레이스와 같다. 녹화에는 접촉 146번, 드래프트 3,145틱, 견인 1,802틱이 있다.
+  - 레이스 A~O(`-raceNoInteraction`, 단언은 그대로) `total="15" passed="15" failed="0"`, `start-time="2026-12-24 17:26:29Z"`. B(버퍼 1틱에 큰 지터)의 체크포인트 `mismatch` 하나는 전에도 있던 것이고 시험이 실패로 보지 않는다.
+  - LAN 주소: 서버를 `-raceListen 0.0.0.0` 으로 켜고 클라 둘이 **같은 PC** 에서 이 PC 의 LAN 주소로 접속해 300틱을 달렸다. 접속·입장·상태 수신 정상, 암호는 로그 3개 어디에도 없다.
+- **알려진 현상**: 클라는 자기 러너만 예측하므로 상호작용을 켜면 보정이 잦다. 레이스 P 에서 클라마다 1,255~2,151회, 한 번에 가장 크게 튄 거리는 1.33~1.67 m 였다. 줄이는 일은 3~4단계다.
+- **리뷰** (Tier 1, 커밋 전 작업 트리의 패치): `unity-reviewer` NEEDS_FIX — 치명 0, 중대 1(형식 번호 단언), 제안 5. 고친 것: 중대 1건, 자세 값의 시험(`Connected_TheOthersPose_IsTheServersWorlds`), `Begin` 이 실패할 때 월드를 되돌리기, 고장 난 서버의 종료 코드, 주석. 남긴 것: `tools/select-tests.ps1` 의 `Race/` 규칙에 `RaceBotTests` 가 없다(전부터, HANDOFF).
+- **독립 검토** (혼합 구현 `codex, claude` 라 Antigravity `gemini-4-neon-high`, 읽기 전용, 리뷰 반영 뒤의 패치 2,135줄): `VERDICT: PASS`, 막을 지적 0건, 제안 4건. 코드는 고치지 않았다. 남긴 제안은 `docs/HANDOFF.md` 2절 9번에 있다.
+- **미확인**: 다른 PC 에서의 접속(사용자 확인), 유실이 있는 회선에서 상호작용을 켠 레이스, 5~8명, 포트를 이미 쓰는 중이라 `Begin` 이 실패하는 경우의 시험.
+
 ## 2026-12-25 · M7 2단계 묶음 2-c — 설정·준비·판 번호·출발 격자 (`feature/m7-net-setup`)
 
 - **승인** (사용자 2026-12-24 "ㄱㄱ"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-11.
