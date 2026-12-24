@@ -20,7 +20,9 @@
 - **구현**: Codex `gpt-6.3-astra` / medium, `tools/codex-unity.ps1 -Write` 1회(약 3분, 질문·재작업 없음), Unity MCP 없음.
 - **검증** (에디터 6000.3.25f1, UTC): 접촉·드래프트·필드·봇전·`RaceBotTests` 클래스와 `Replay_BotRace*`·서킷 지문 `testcasecount="88" result="Passed" passed="88" failed="0"`, `start-time="2026-12-24 12:27:59Z"`.
   - **동작 불변**: 봇전 재생 hash 가 고치기 전(10:54:10Z 실행)과 같다 — STADIUM `0x5F37C3E95926F8EF`(2864틱), SUMMIT DROP `0xE65A42F2E6D1200B`(3274틱). 서킷 지문도 `0x1E5504DE6FBF58B6` 그대로다. 재생 시험은 같은 코드끼리만 비교하므로 이 대조를 따로 했다.
-  - `Runtime/Net/` 은 `RaceField` 를 쓰지 않아 Net 시험은 돌리지 않았다.
+  - 병합 전에 `tools/select-tests.ps1` 이 고른 나머지도 돌렸다: 서킷·월드·`ControllerCost`·Flow·롤백·`NetReconcile`·`NetRemote`·순위 3개 클래스와 `Replay_OneTickChanged` `testcasecount="287" result="Passed" passed="287" failed="0"`, `start-time="2026-12-24 12:38:46Z"`. EditMode 전체 `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-24 12:48:39Z"`.
+  - `NetworkRaceTests`(플레이어 빌드 필요)는 돌리지 않았다. `Runtime/Net/` 은 `RaceField` 를 쓰지 않는다.
+- **리뷰** (Tier 1, 커밋 `d5c36c7`, 구현이 Codex 라 독립 검토자는 Claude): `unity-reviewer` 막을 지적 0건, 제안 3건. 셋 다 맞지만 코드는 고치지 않았다 — 둘(코어 생성 순서, `ResolveContact` 주석)은 2-d 에서 고치고(`docs/PROPOSAL_M7_MULTIPLAYER.md` 8-9 끝), 하나(`BotLapBenchTests` 의 옛 줄 번호)는 이 브랜치 전부터 있던 것이라 HANDOFF 에 적었다.
 - **NGO 메시지 조사** (소스만 읽음): 구멍 둘을 찾았다. `ServerLogMessage` 는 2-b 에서 설정으로 끄고, `ProxyMessage` 는 S-3 의 공개 조건으로 권고한다. 근거는 `docs/PROPOSAL_M7_SECURITY.md` 9절.
 
 ## 2026-12-24 · `Runtime/Net/` 폴더 분리 (`refactor/m7-net-folders`)

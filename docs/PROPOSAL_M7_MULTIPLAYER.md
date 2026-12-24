@@ -611,6 +611,14 @@ B 는 내 러너 기준으로 1~5 를 지키고 6 을 사용자가 받아들여�
 - `Runtime/Net/` 은 `RaceField` 를 쓰지 않으므로 Net 시험은 돌리지 않는다.
 - 유사 자산: `RaceOrder`(같은 폴더의 순수 class, 로컬·서버 공용)와 같은 형식으로 맞춘다.
 - 8-8·8-9 는 코드를 읽어 썼다. 위 줄 번호는 고치기 전(`3e52dc5`) 기준이다. 실행 결과는 `DECISIONS.md` 2026-12-24 "M7 2단계 묶음 2-a".
+- **2-d 요청서에 넣을 것** (2-a 리뷰에서 나옴). 서버가 코어를 쓸 때 앞의 넷은 빠뜨려도 오류가 나지 않는다:
+  - 게임마다 `SelfStepping` 을 끈다. 켜 두면 `FixedUpdate` 한 번에 두 틱이 돌고, 전원이 똑같이 두 배라 서로 비교하는 틱 어긋남 검사로는 못 잡는다. 지금 `Runtime/Net/Server/` 에는 끄는 코드가 없다.
+  - 틱마다 레이서별로 `UpdateProgress` 를 부른다(안 부르면 견인이 꺼진다). 새 판에서는 `Reset` 을 부른다(안 부르면 지난 판의 거리로 견인한다).
+  - 전원의 트랙이 같은지 확인한다. 코어는 0번의 한 바퀴 길이를 모두에게 쓴다.
+  - `ResolveContact` 를 따로 부르지 않는다. `StepTick` 이 이미 부른다(public 인 것은 시험 때문이다). 주석을 단다.
+  - `StepTick` 이 던지면 월드들이 단계 중간에 남는다. `RaceField` 처럼 그 판을 멈춘다.
+  - `Progress`·`ContactSequence`·`CatchupShare`·`Observed*` 는 `internal` 이라 `ProtoHarness.Net` 에서 읽을 수 없다. 필요한 것만 연다.
+  - `RaceField.Initialize` 는 코어를 지역 변수로 먼저 만든 뒤 필드에 넣는다. 지금은 코어 생성이 던지면 반쯤 설정된 필드가 남는다(닿는 길은 찾지 못했다).
 
 ## 9. 리뷰 기록 (Codex, 2026-12-23, 1차·2차 모두 판정 `needs-attention`)
 
