@@ -1,0 +1,31 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5c8f75760e97cbb4eb7853a3ba1275aa, type: 3}
+  m_Name: RaceCatalog
+  m_EditorClassIdentifier: ProtoHarness.Runtime::ProtoHarness.ChainRush.Flow.RaceCatalog
+  tracks:
+  - title: STADIUM
+    definition: {fileID: 11400000, guid: 702ef438f9e269f4ea3bc55c61e1d4f5, type: 2}
+  - title: SKYWAY LOOP
+    definition: {fileID: 11400000, guid: 1b518dfd3292dce47904e7b029d0c925, type: 2}
+  - title: FINGER LANES
+    definition: {fileID: 11400000, guid: b7b22479ac1b36b4380d58c44abcb726, type: 2}
+  - title: PALM COAST
+    definition: {fileID: 11400000, guid: 2c1535d5a14c1ce4482711f1d89f08cd, type: 2}
+  - title: SUMMIT DROP
+    definition: {fileID: 11400000, guid: a242f02309cfc9044b45f2f76e1904ef, type: 2}
+  runners:
+  - {fileID: 11400000, guid: 70e8d84855df5114182dddd9a937357d, type: 2}
+  - {fileID: 11400000, guid: 25ffae7fda0824f4ebdf655e4c2a5fd0, type: 2}
+  - {fileID: 11400000, guid: 939024b43794adc4d90581ddd9e087eb, type: 2}
+  - {fileID: 11400000, guid: 7822bc817583d674d8f1c8436dbc12ea, type: 2}
+  - {fileID: 11400000, guid: 731d18b39cbc9464493a5143c24ad3bf, type: 2}

@@ -1087,16 +1087,271 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator Race_Multi_IsRefusedLoudlyAndDoesNotRun()
+        public IEnumerator Race_Multi_AssemblesAndWaitsForTheNetworkStart()
         {
-            RaceLaunch.Request(new RaceSetup(Stadium(), "STADIUM", "", RaceMode.Multi, SpeedClass.Fast, runner));
-            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("cannot be raced yet"));
+            var setup = new RaceSetup(Stadium(), "STADIUM", "", RaceMode.Multi, SpeedClass.Fast, runner);
+            ghosts.Save(setup.Track.name, setup.Speed, StraightTrace(3970));
+            var loader = new RaceWorldLoader();
+            yield return loader.Load(setup, new LoadSceneParameters(LoadSceneMode.Single));
+            Assert.That(loader.Succeeded, Is.True, loader.Error);
+            RaceAssembler assembler = Find<RaceAssembler>(loader.Scene);
+            ChainRushGame game = loader.World.Game;
+            Assert.That(assembler.IsLaunched, Is.True);
+            float deadline = Time.realtimeSinceStartup + 20f;
+            while (assembler.IsAssembling && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(assembler.IsAssembling, Is.False);
+            Assert.That(loader.World.Player.Profile, Is.SameAs(runner));
+            for (int frame = 0; frame < 5; frame++)
+            {
+                Assert.That(game.enabled, Is.True);
+                Assert.That(game.ManualStart, Is.False);
+                Assert.That(game.IsCountingDown, Is.False);
+                Assert.That(game.IsRunning, Is.False);
+                Assert.That(assembler.HasGhost, Is.False);
+                yield return null;
+            }
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Race_MultiFinish_KeepsNoRecordOrGhost()
+        {
+            BestRecords store = TestRecords();
+            var setup = new RaceSetup(Stadium(), "STADIUM", "", RaceMode.Multi, SpeedClass.Fast, runner);
+            RaceLaunch.Request(setup);
             RaceAssembler assembler = null;
             yield return Load(RacePath, scene => assembler = Find<RaceAssembler>(scene));
-            ChainRushGame game = Find<ChainRushGame>(assembler.gameObject.scene);
-            Assert.That(assembler.IsLaunched, Is.False);
-            Assert.That(game.enabled, Is.False);
-            Assert.That(game.IsCountingDown, Is.False);
+            assembler.Records = store;
+            assembler.Ghosts = ghosts;
+            RaceWorld world = RaceWorld.FromScene(assembler.gameObject.scene);
+            ChainRushGame game = world.Game;
+            game.SetInputSource(new CircuitBot(game, world.Player, world.Grapple, world.Circuit));
+            float scale = Time.timeScale;
+            try
+            {
+                Time.timeScale = 6f;
+                game.StartRun();
+                float deadline = Time.realtimeSinceStartup + 90f;
+                while (!game.HasFinished && !game.HasFailed && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.That(game.HasFinished, Is.True, "The bot did not finish three laps.");
+                yield return null;
+                Assert.That(assembler.HasLastFinish, Is.False);
+                Assert.That(store.Read(setup.Track.name, setup.Speed, out _, out _), Is.EqualTo(BestRecords.ReadStatus.Missing));
+                Assert.That(ghosts.TryLoad(setup.Track.name, setup.Speed, out _), Is.False);
+            }
+            finally
+            {
+                Time.timeScale = scale;
+            }
+        }
+
+        private static void SetField(object target, string name, object value)
+        {
+            var field = target.GetType().GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            Assert.That(field, Is.Not.Null, name);
+            field.SetValue(target, value);
+        }
+
+        [Test]
+        public void RunnerProfile_StatsHash_UsesEachStatAndIgnoresPresentation()
+        {
+            ulong original = runner.StatsHash();
+            var hashes = new System.Collections.Generic.HashSet<ulong> { original };
+            foreach (string field in new[] { "topSpeedScale", "accelerationScale", "gaugeChargeScale", "weight" })
+            {
+                SetField(runner, field, 1.25f);
+                Assert.That(hashes.Add(runner.StatsHash()), Is.True, field);
+                SetField(runner, field, 1f);
+            }
+            runner.name = "Renamed";
+            SetField(runner, "displayName", "OTHER");
+            SetField(runner, "lobbyColor", Color.red);
+            SetField(runner, "lobbyStripeColor", Color.green);
+            SetField(runner, "lobbyAccentColor", Color.blue);
+            Assert.That(runner.StatsHash(), Is.EqualTo(original));
+        }
+
+        // Set invalid entries without applying them through the inspector (which would run OnValidate).
+        private static void SetTracks(RaceCatalog catalog, params TrackDefinition[] definitions)
+        {
+            Type entry = typeof(RaceCatalog).GetNestedType("TrackEntry", System.Reflection.BindingFlags.NonPublic);
+            Array tracks = Array.CreateInstance(entry, definitions.Length);
+            for (int i = 0; i < definitions.Length; i++)
+            {
+                object item = Activator.CreateInstance(entry);
+                SetField(item, "title", TestTitle);
+                SetField(item, "definition", definitions[i]);
+                tracks.SetValue(item, i);
+            }
+            SetField(catalog, "tracks", tracks);
+        }
+
+        [Test]
+        public void RaceCatalog_InvalidLists_AreRefusedAndUnknownIdsAreNotFound()
+        {
+            var catalog = ScriptableObject.CreateInstance<RaceCatalog>();
+            try
+            {
+                TrackDefinition track = Stadium();
+                SetField(catalog, "runners", new[] { runner });
+                SetTracks(catalog);
+                Assert.That(catalog.TryValidate(out _), Is.False);
+                SetTracks(catalog, (TrackDefinition)null);
+                Assert.That(catalog.TryValidate(out _), Is.False);
+                SetTracks(catalog, track, track);
+                Assert.That(catalog.TryValidate(out _), Is.False);
+                SetTracks(catalog, track);
+                SetField(catalog, "runners", Array.Empty<RunnerProfile>());
+                Assert.That(catalog.TryValidate(out _), Is.False);
+                SetField(catalog, "runners", new RunnerProfile[] { null });
+                Assert.That(catalog.TryValidate(out _), Is.False);
+                SetField(catalog, "runners", new[] { runner, runner });
+                Assert.That(catalog.TryValidate(out _), Is.False);
+                SetField(catalog, "runners", new[] { runner });
+                runner.name = new string('가', 13) + "AB";
+                Assert.That(catalog.TryValidate(out _), Is.False, "41 UTF-8 bytes");
+                runner.name = new string('가', 13) + "A";
+                Assert.That(catalog.TryValidate(out string error), Is.True, error);
+                Assert.That(catalog.TryFindTrack(track.name.ToLowerInvariant(), out _, out _), Is.False);
+                Assert.That(catalog.TryFindRunner(runner.name.ToLowerInvariant(), out _), Is.False);
+                Assert.That(catalog.TryFindTrack(track.name, out TrackDefinition found, out string title), Is.True);
+                Assert.That(found, Is.SameAs(track));
+                Assert.That(title, Is.EqualTo(TestTitle));
+                Assert.That(catalog.TryFindRunner(runner.name, out RunnerProfile profile), Is.True);
+                Assert.That(profile, Is.SameAs(runner));
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(catalog);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RaceCatalog_RaceScene_MatchesLobbyTracksAndRunnersInOrder()
+        {
+#if UNITY_EDITOR
+            RaceCatalog catalog = null;
+            yield return Load(RacePath, scene => catalog = Find<RaceAssembler>(scene).Catalog);
+            Assert.That(catalog, Is.Not.Null, "Connect RaceAssembler.catalog in the race scene.");
+            Assert.That(catalog.TryValidate(out string error), Is.True, error);
+            LobbyMenu menu = null;
+            yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+            SerializedProperty tracks = new SerializedObject(menu).FindProperty("tracks");
+            Assert.That(catalog.TrackCount, Is.EqualTo(tracks.arraySize));
+            for (int i = 0; i < tracks.arraySize; i++)
+            {
+                SerializedProperty entry = tracks.GetArrayElementAtIndex(i);
+                Assert.That(catalog.TitleAt(i), Is.EqualTo(entry.FindPropertyRelative("title").stringValue));
+                Assert.That(catalog.TrackAt(i), Is.SameAs(entry.FindPropertyRelative("definition").objectReferenceValue));
+            }
+            RunnerProfile[] profiles = SerializedRunners(menu);
+            Assert.That(catalog.RunnerCount, Is.EqualTo(profiles.Length));
+            for (int i = 0; i < profiles.Length; i++) Assert.That(catalog.RunnerAt(i), Is.SameAs(profiles[i]));
+#else
+            Assert.Fail("Flow tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator RaceWorldLoader_TwoOpponentCopies_HaveSeparatePhysicsScenes()
+        {
+            yield return Load(RacePath, scene => Assert.That(scene.isLoaded, Is.True));
+            var race = new RaceSetup(Stadium(), "STADIUM", "", RaceMode.Bots, SpeedClass.Fast, runner).WithOpponents(runner, Beta());
+            var first = new RaceWorldLoader();
+            var second = new RaceWorldLoader();
+            try
+            {
+                yield return first.Load(race.ForOpponent(0), RaceWorld.IsolatedLoad);
+                Assert.That(first.Succeeded, Is.True, first.Error);
+                yield return second.Load(race.ForOpponent(1), RaceWorld.IsolatedLoad);
+                Assert.That(second.Succeeded, Is.True, second.Error);
+                Assert.That(first.World.PhysicsWorld, Is.Not.EqualTo(second.World.PhysicsWorld));
+                Assert.That(first.World.PhysicsWorld, Is.Not.EqualTo(Physics.defaultPhysicsScene));
+                Assert.That(second.World.PhysicsWorld, Is.Not.EqualTo(Physics.defaultPhysicsScene));
+                Assert.That(first.World.Player.Profile, Is.SameAs(runner));
+                Assert.That(second.World.Player.Profile, Is.SameAs(Beta()));
+                Assert.That(RaceLaunch.HasPending, Is.False);
+            }
+            finally
+            {
+                UnloadCopy(second);
+                UnloadCopy(first);
+            }
+            while (first.Scene.isLoaded || second.Scene.isLoaded) yield return null;
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator RaceWorldLoader_MisfitRunner_ReportsFailureAndLeavesNoRequest()
+        {
+#if UNITY_EDITOR
+            yield return Load(RacePath, scene => Assert.That(scene.isLoaded, Is.True));
+            var misfit = UnityEngine.Object.Instantiate(Beta());
+            var loader = new RaceWorldLoader();
+            try
+            {
+                var sign = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Models/ShortcutSign.fbx");
+                Assert.That(sign, Is.Not.Null);
+                SetField(misfit, "look", sign);
+                var race = new RaceSetup(Stadium(), "STADIUM", "", RaceMode.Bots, SpeedClass.Fast, runner).WithOpponents(misfit);
+                LogAssert.Expect(LogType.Exception, new Regex("ArgumentException: .*has no RunnerVisual"));
+                yield return loader.Load(race.ForOpponent(0), RaceWorld.IsolatedLoad);
+                Assert.That(loader.Succeeded, Is.False);
+                Assert.That(loader.Error, Does.Contain("did not assemble"));
+                Assert.That(loader.Scene.isLoaded, Is.True);
+                Assert.That(RaceLaunch.HasPending, Is.False);
+            }
+            finally
+            {
+                UnloadCopy(loader);
+                UnityEngine.Object.Destroy(misfit);
+            }
+            while (loader.Scene.isLoaded) yield return null;
+#else
+            Assert.Fail("Flow tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator RaceWorldLoader_CancelAfterAwake_LeavesTheNextRequestAlone()
+        {
+            yield return Load(RacePath, scene => Assert.That(scene.isLoaded, Is.True));
+            var race = new RaceSetup(Stadium(), "STADIUM", "", RaceMode.Bots, SpeedClass.Fast, runner).WithOpponents(runner);
+            var loader = new RaceWorldLoader();
+            Scene copy = default;
+            void CancelAfterAwake(Scene scene, LoadSceneMode mode)
+            {
+                if (mode != LoadSceneMode.Additive || scene.name != RaceLaunch.RaceScene) return;
+                copy = scene;
+                RaceLaunch.Request(race);
+                loader.Cancel();
+                loader.Cancel();
+            }
+
+            // Subscribe first: the copy has taken its setup, but the loader has not seen sceneLoaded yet.
+            SceneManager.sceneLoaded += CancelAfterAwake;
+            try
+            {
+                yield return loader.Load(race.ForOpponent(0), RaceWorld.IsolatedLoad);
+                Assert.That(copy.isLoaded, Is.True);
+                Assert.That(loader.Succeeded, Is.False);
+                Assert.That(loader.Error, Does.Contain("cancelled"));
+                Assert.That(RaceLaunch.TryTake(out RaceSetup next), Is.True);
+                Assert.That(next.OpponentCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                SceneManager.sceneLoaded -= CancelAfterAwake;
+                loader.Cancel();
+                if (copy.isLoaded) SceneManager.UnloadSceneAsync(copy);
+            }
+            while (copy.isLoaded) yield return null;
+        }
+
+        private static void UnloadCopy(RaceWorldLoader loader)
+        {
+            loader.Cancel();
+            if (loader.Scene.IsValid() && loader.Scene.isLoaded) SceneManager.UnloadSceneAsync(loader.Scene);
         }
 
         // The lobby's speed class reaches the runner (SpeedScale, DECISIONS 2026-10-25 "M3 속도 단계").

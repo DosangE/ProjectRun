@@ -20,6 +20,7 @@ namespace ProtoHarness.Net.Server
             BeforeGo,
             // An input for a tick too far ahead (ServerInputBuffer.Window).
             OutsideWindow,
+            UnexpectedReady,
         }
 
         // Messages a second, and how many may come at once. An honest client sends 50 inputs and 4 time requests a second. The
@@ -34,7 +35,7 @@ namespace ProtoHarness.Net.Server
 
         // When the last Limit points were given, in turn: more of them could not change the answer.
         private readonly double[] pointTimes = new double[Limit];
-        private readonly long[] seen = new long[3];
+        private readonly long[] seen = new long[4];
         private int points;
         private double lastPointAt;
         private double tokens = Burst;
@@ -106,6 +107,6 @@ namespace ProtoHarness.Net.Server
 
         // What was counted, for the line the caller logs when the client is sent away.
         public string Summary() =>
-            $"{Violations} violations; messages too fast {Seen(Violation.TooFast)}, before the go {Seen(Violation.BeforeGo)}, outside the input window {Seen(Violation.OutsideWindow)}";
+            $"{Violations} violations; messages too fast {Seen(Violation.TooFast)}, before the go {Seen(Violation.BeforeGo)}, outside the input window {Seen(Violation.OutsideWindow)}, unexpected ready {Seen(Violation.UnexpectedReady)}";
     }
 }

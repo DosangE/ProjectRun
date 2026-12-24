@@ -19,18 +19,65 @@ namespace ProtoHarness.Net.Protocol
     // did. Remote (server to the other racer): where a racer was after a tick, for drawing it. Standings (server to every
     // racer, each time they change): every racer's line in the race (RaceStandings) and which of them the message is for.
     // Order (server to every racer, each time it changes): each running racer's place among those running (RaceOrder).
-    // Go (server to every racer, once, when every racer has a client): the number of racers, the input slack the clients are
-    // to keep, and when the race starts by the server's clock; the client counts down to that and starts.
-    // Decoding is strict: a short or long message, an end reason or status this build does not know, or a standings line
-    // RaceStandings or an order RaceOrder cannot make, throws. Hello, inputs and time requests are all the server takes from
-    // clients, so they are refused with a reason instead (TryDecodeHello, TryDecodeInputs, TryDecodeTimeRequest): no bytes a client sends
-    // make it throw. Inputs delegate flags to TickInputCodec (bit 2 reserved,
-    // incompatible with older builds that set the retired attack bit).
+    // Setup locks the roster. Ready acknowledges assembly. Go selects the ready racers and gives their start time.
+    // Every message except hello and time begins with a nonzero little-endian round number.
+    // Client requests are decoded into caller-owned storage and refused with a constant reason on malformed input.
     public static class RaceWire
     {
         // Raise this when a message format changes (the fixed bytes tests catch that), or the simulation rules change
         // (a change in the circuit fingerprint is the signal). Netcode compares it before either side sends race messages.
-        public const ushort ProtocolVersion = 1;
+        public const ushort ProtocolVersion = 2;
+        public const int ReadyBytes = 4;
+
+        private static void WriteRound(byte[] bytes, uint round)
+        {
+            if (round == 0) throw new ArgumentOutOfRangeException(nameof(round));
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes, round);
+        }
+
+        public static uint RoundOf(byte[] bytes)
+        {
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if (bytes.Length < 4) throw new InvalidDataException("Missing round number.");
+            uint round = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+            if (round == 0) throw new InvalidDataException("Invalid round number.");
+            return round;
+        }
+
+        public static byte[] EncodeReady(uint round)
+        {
+            var bytes = new byte[ReadyBytes];
+            WriteRound(bytes, round);
+            return bytes;
+        }
+
+        public static bool TryDecodeReady(byte[] bytes, int length, out uint round, out string problem)
+        {
+            round = 0;
+            CheckStorage(bytes, length);
+            if (length != ReadyBytes) problem = "invalid ready size";
+            else if ((round = BinaryPrimitives.ReadUInt32LittleEndian(bytes)) == 0) problem = "invalid round";
+            else problem = null;
+            return problem == null;
+        }
+
+        public static byte[] EncodeCheckpoint(uint round, byte[] snapshot)
+        {
+            if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+            var bytes = new byte[4 + snapshot.Length];
+            WriteRound(bytes, round);
+            snapshot.CopyTo(bytes, 4);
+            return bytes;
+        }
+
+        public static byte[] DecodeCheckpoint(byte[] bytes, out uint round)
+        {
+            round = RoundOf(bytes);
+            byte[] snapshot = bytes.AsSpan(4).ToArray();
+            SimSnapshotCodec.Decode(snapshot);
+            return snapshot;
+        }
+
         private const byte HelloFormat = 1;
         private const int HelloHeaderBytes = 2;
         public const int MaxHelloBytes = HelloHeaderBytes + 32;
@@ -70,18 +117,18 @@ namespace ProtoHarness.Net.Protocol
         // checks that in debug builds only (CustomMessageManager), so RaceServer checks this at the start of every race. A
         // snapshot is 181 + 4 x laps x (1 + checkpoints) bytes and does not grow during a run.
         public const int MaxStateBytes = 1200;
-        private const int StateHeaderBytes = 1;
+        private const int StateHeaderBytes = 5;
 
         // A time message, either way. The request is as long as the answer, so that nobody gets more out of the server than
         // it was sent.
         public const int TimeBytes = 16;
 
-        private const int GoBytes = 10;
+        private const int GoBytes = 15;
 
         // The most ticks one input message carries. The channel is unreliable, so a client sends its newest ticks again with
         // every new one, and a tick is lost only when this many messages in a row are.
         public const int MaxInputs = 8;
-        private const int InputHeaderBytes = 5;
+        private const int InputHeaderBytes = 9;
         private const int InputBytes = 5;
         public const int MaxInputBytes = InputHeaderBytes + MaxInputs * InputBytes;
         // The flag bit TickInputCodec refuses with an exception (the retired attack button); looked at here before it is asked.
@@ -89,14 +136,15 @@ namespace ProtoHarness.Net.Protocol
 
         // Inputs: the newest tick (4 bytes), how many ticks there are (1 byte, 1 to MaxInputs), then each tick's steer and
         // buttons (5 bytes). The ticks follow one another, the oldest first: inputs[i] is for newestTick - count + 1 + i.
-        public static byte[] EncodeInputs(int newestTick, TickInput[] inputs, int count)
+        public static byte[] EncodeInputs(uint round, int newestTick, TickInput[] inputs, int count)
         {
             if (inputs == null) throw new ArgumentNullException(nameof(inputs));
             if (count < 1 || count > MaxInputs || count > inputs.Length) throw new ArgumentOutOfRangeException(nameof(count), count, $"RaceWire: 1 to {MaxInputs} inputs, of the {inputs.Length} given.");
             if (newestTick < count) throw new ArgumentOutOfRangeException(nameof(newestTick), newestTick, $"RaceWire: ticks count from 1, so {count} inputs cannot end on this one.");
             var bytes = new byte[InputHeaderBytes + count * InputBytes];
-            BinaryPrimitives.WriteInt32LittleEndian(bytes, newestTick);
-            bytes[4] = (byte)count;
+            WriteRound(bytes, round);
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), newestTick);
+            bytes[8] = (byte)count;
             for (int i = 0; i < count; i++)
             {
                 int at = InputHeaderBytes + i * InputBytes;
@@ -110,36 +158,42 @@ namespace ProtoHarness.Net.Protocol
         // so an ordinary message allocates nothing. No bytes make it throw: when they are not a message EncodeInputs could
         // have made it returns false and says why, and `inputs` holds nothing to use. A tick far in the future is not a fault
         // of the message; ServerInputBuffer.Receive refuses it.
-        public static bool TryDecodeInputs(byte[] bytes, int length, TickInput[] inputs, out int newestTick, out int count, out string problem)
+        public static bool TryDecodeInputs(byte[] bytes, int length, TickInput[] inputs, out uint round, out int newestTick, out int count, out string problem)
         {
-            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
-            if (length < 0 || length > bytes.Length) throw new ArgumentOutOfRangeException(nameof(length), length, $"RaceWire: there are {bytes.Length} bytes.");
-            if (inputs == null) throw new ArgumentNullException(nameof(inputs));
-            if (inputs.Length < MaxInputs) throw new ArgumentException($"RaceWire: room for {MaxInputs} inputs is needed, not {inputs.Length}.", nameof(inputs));
+            round = 0;
             newestTick = 0;
             count = 0;
+            CheckStorage(bytes, length);
+            if (inputs == null) throw new ArgumentNullException(nameof(inputs));
+            if (inputs.Length < MaxInputs) throw new ArgumentException($"RaceWire: room for {MaxInputs} inputs is needed, not {inputs.Length}.", nameof(inputs));
             if (length < InputHeaderBytes)
             {
-                problem = $"{length} bytes are too few for inputs";
+                problem = "invalid input size";
                 return false;
             }
-            int tick = BinaryPrimitives.ReadInt32LittleEndian(bytes);
-            int said = bytes[4];
+            uint number = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+            if (number == 0)
+            {
+                problem = "invalid round";
+                return false;
+            }
+            int tick = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
+            int said = bytes[8];
             if (said < 1 || said > MaxInputs)
             {
-                problem = $"it says it has {said} inputs, not 1 to {MaxInputs}";
+                problem = "invalid input count";
                 return false;
             }
             if (length != InputHeaderBytes + said * InputBytes)
             {
-                problem = $"{length} bytes are not {said} inputs";
+                problem = "wrong input length";
                 return false;
             }
             // As long: int.MinValue must not wrap around to a large tick.
             long oldest = (long)tick - said + 1;
             if (oldest < 1)
             {
-                problem = $"{said} inputs up to tick {tick} start before tick 1";
+                problem = "inputs start before tick 1";
                 return false;
             }
             for (int i = 0; i < said; i++)
@@ -149,21 +203,29 @@ namespace ProtoHarness.Net.Protocol
                 byte flags = bytes[at + 4];
                 if ((flags & ReservedInputFlag) != 0)
                 {
-                    problem = $"tick {oldest + i} has the unknown input flags 0x{flags:X2}";
+                    problem = "unknown input flags";
                     return false;
                 }
                 // NaN fails both comparisons.
                 if (!(steer >= -1f && steer <= 1f))
                 {
-                    problem = $"tick {oldest + i} has the steer {steer}, not within [-1, 1]";
+                    problem = "invalid steer";
                     return false;
                 }
                 inputs[i] = TickInputCodec.FromFlags(steer, flags);
             }
+            round = number;
             newestTick = tick;
             count = said;
             problem = null;
             return true;
+        }
+
+        // The caller's own storage, not what a client sent: getting it wrong is a bug here and throws.
+        private static void CheckStorage(byte[] bytes, int length)
+        {
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if (length < 0 || length > bytes.Length) throw new ArgumentOutOfRangeException(nameof(length), length, $"RaceWire: there are {bytes.Length} bytes.");
         }
 
         // Time request: the client's clock (8 bytes), then zeros up to the answer's length.
@@ -180,12 +242,11 @@ namespace ProtoHarness.Net.Protocol
         // bytes make it throw: anything else returns false and says why.
         public static bool TryDecodeTimeRequest(byte[] bytes, int length, out long echo, out string problem)
         {
-            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
-            if (length < 0 || length > bytes.Length) throw new ArgumentOutOfRangeException(nameof(length), length, $"RaceWire: there are {bytes.Length} bytes.");
+            CheckStorage(bytes, length);
             if (length != TimeBytes)
             {
                 echo = 0L;
-                problem = $"{length} bytes are not a time request of {TimeBytes}";
+                problem = "invalid time request size";
                 return false;
             }
             echo = BinaryPrimitives.ReadInt64LittleEndian(bytes);
@@ -213,46 +274,50 @@ namespace ProtoHarness.Net.Protocol
         }
 
         // State: the slack (1 byte; 255 stands for that many or more), then the encoded snapshot.
-        public static byte[] EncodeState(int slack, byte[] snapshot)
+        public static byte[] EncodeState(uint round, int slack, byte[] snapshot)
         {
             if (slack < 0) throw new ArgumentOutOfRangeException(nameof(slack), slack, "RaceWire: a slack is a number of inputs.");
             if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
             var bytes = new byte[StateHeaderBytes + snapshot.Length];
-            bytes[0] = (byte)Math.Min(slack, byte.MaxValue);
+            WriteRound(bytes, round);
+            bytes[4] = (byte)Math.Min(slack, byte.MaxValue);
             snapshot.CopyTo(bytes, StateHeaderBytes);
             return bytes;
         }
 
         // Returns the encoded snapshot. It is decoded here too, so that a short or long state throws here and not later.
-        public static byte[] DecodeState(byte[] bytes, out int slack)
+        public static byte[] DecodeState(byte[] bytes, out uint round, out int slack)
         {
             if (bytes == null) throw new ArgumentNullException(nameof(bytes));
             if (bytes.Length < StateHeaderBytes) throw new InvalidDataException("RaceWire: an empty state.");
-            slack = bytes[0];
+            round = RoundOf(bytes);
+            slack = bytes[4];
             byte[] snapshot = bytes.AsSpan(StateHeaderBytes).ToArray();
             SimSnapshotCodec.Decode(snapshot);
             return snapshot;
         }
 
         // End: the reason (1 byte), then the encoded state the run's last tick left (SimSnapshotCodec), which has the tick.
-        public static byte[] EncodeEnd(EndReason reason, byte[] endedState)
+        public static byte[] EncodeEnd(uint round, EndReason reason, byte[] endedState)
         {
             if (!IsKnown(reason)) throw new ArgumentOutOfRangeException(nameof(reason), reason, "RaceWire: not an end reason.");
             if (endedState == null) throw new ArgumentNullException(nameof(endedState));
-            var bytes = new byte[1 + endedState.Length];
-            bytes[0] = (byte)reason;
-            endedState.CopyTo(bytes, 1);
+            var bytes = new byte[StateHeaderBytes + endedState.Length];
+            WriteRound(bytes, round);
+            bytes[4] = (byte)reason;
+            endedState.CopyTo(bytes, StateHeaderBytes);
             return bytes;
         }
 
         // Returns the encoded state. It is decoded here too, so that a short or long end throws here and not later.
-        public static byte[] DecodeEnd(byte[] bytes, out EndReason reason)
+        public static byte[] DecodeEnd(byte[] bytes, out uint round, out EndReason reason)
         {
             if (bytes == null) throw new ArgumentNullException(nameof(bytes));
-            if (bytes.Length < 1) throw new InvalidDataException("RaceWire: an empty end.");
-            reason = (EndReason)bytes[0];
-            if (!IsKnown(reason)) throw new InvalidDataException($"RaceWire: unknown end reason {bytes[0]}.");
-            byte[] state = bytes.AsSpan(1).ToArray();
+            if (bytes.Length < StateHeaderBytes) throw new InvalidDataException("RaceWire: an empty end.");
+            round = RoundOf(bytes);
+            reason = (EndReason)bytes[4];
+            if (!IsKnown(reason)) throw new InvalidDataException($"RaceWire: unknown end reason {bytes[4]}.");
+            byte[] state = bytes.AsSpan(StateHeaderBytes).ToArray();
             SimSnapshotCodec.Decode(state);
             return state;
         }
@@ -260,10 +325,12 @@ namespace ProtoHarness.Net.Protocol
         // Whether this build knows the end reason (ClientPredictor checks with it too).
         internal static bool IsKnown(EndReason reason) => reason == EndReason.Failed || reason == EndReason.Finished;
 
-        public static byte[] EncodeRemote(int tick, Vector3 position)
+        public static byte[] EncodeRemote(uint round, int tick, Vector3 position)
         {
-            using var stream = new MemoryStream(16);
+            using var stream = new MemoryStream(20);
             using var writer = new BinaryWriter(stream);
+            if (round == 0) throw new ArgumentOutOfRangeException(nameof(round));
+            writer.Write(round);
             writer.Write(tick);
             writer.Write(position.x);
             writer.Write(position.y);
@@ -272,10 +339,10 @@ namespace ProtoHarness.Net.Protocol
             return stream.ToArray();
         }
 
-        public static Vector3 DecodeRemote(byte[] bytes, out int tick)
+        public static Vector3 DecodeRemote(byte[] bytes, out uint round, out int tick)
         {
-            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
-            using var stream = new MemoryStream(bytes, false);
+            round = RoundOf(bytes);
+            using var stream = new MemoryStream(bytes, 4, bytes.Length - 4, false);
             using var reader = new BinaryReader(stream);
             tick = reader.ReadInt32();
             var position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -285,13 +352,15 @@ namespace ProtoHarness.Net.Protocol
 
         // Standings: the racer the message is for, the number of racers, then for each racer its status, end tick, place and
         // whether the place is final (7 bytes).
-        public static byte[] EncodeStandings(int you, IReadOnlyList<RaceStandings.Entry> entries)
+        public static byte[] EncodeStandings(uint round, int you, IReadOnlyList<RaceStandings.Entry> entries)
         {
             if (entries == null) throw new ArgumentNullException(nameof(entries));
-            if (entries.Count < 1 || entries.Count > byte.MaxValue) throw new ArgumentOutOfRangeException(nameof(entries), entries.Count, "RaceWire: 1 to 255 racers.");
+            if (entries.Count < 1 || entries.Count > RoundSetup.MaxRacers) throw new ArgumentOutOfRangeException(nameof(entries), entries.Count, "RaceWire: 1 to 8 racers.");
             if (you < 0 || you >= entries.Count) throw new ArgumentOutOfRangeException(nameof(you), you, $"RaceWire: there are {entries.Count} racers.");
-            using var stream = new MemoryStream(5 + entries.Count * 7);
+            using var stream = new MemoryStream(9 + entries.Count * 7);
             using var writer = new BinaryWriter(stream);
+            if (round == 0) throw new ArgumentOutOfRangeException(nameof(round));
+            writer.Write(round);
             writer.Write(you);
             writer.Write((byte)entries.Count);
             for (int i = 0; i < entries.Count; i++)
@@ -308,14 +377,15 @@ namespace ProtoHarness.Net.Protocol
             return stream.ToArray();
         }
 
-        public static RaceStandings.Entry[] DecodeStandings(byte[] bytes, out int you)
+        public static RaceStandings.Entry[] DecodeStandings(byte[] bytes, out uint round, out int you)
         {
-            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
-            using var stream = new MemoryStream(bytes, false);
+            round = RoundOf(bytes);
+            using var stream = new MemoryStream(bytes, 4, bytes.Length - 4, false);
             using var reader = new BinaryReader(stream);
             you = reader.ReadInt32();
             int count = reader.ReadByte();
-            if (count < 1) throw new InvalidDataException("RaceWire: standings with no racers.");
+            if (count < 1 || count > RoundSetup.MaxRacers) throw new InvalidDataException("RaceWire: standings with invalid racer count.");
+            if (stream.Length - stream.Position < count * 7) throw new EndOfStreamException();
             if (you < 0 || you >= count) throw new InvalidDataException($"RaceWire: standings for racer {you} of {count}.");
             var entries = new RaceStandings.Entry[count];
             for (int i = 0; i < count; i++)
@@ -335,14 +405,16 @@ namespace ProtoHarness.Net.Protocol
 
         // Order: the tick of their own runs the running racers were compared on (-1 for none), the number of racers, then each
         // racer's place among those running (RaceOrder, 0 = none; 1 byte).
-        public static byte[] EncodeOrder(int tick, IReadOnlyList<int> places)
+        public static byte[] EncodeOrder(uint round, int tick, IReadOnlyList<int> places)
         {
             if (places == null) throw new ArgumentNullException(nameof(places));
-            if (places.Count < 1 || places.Count > byte.MaxValue) throw new ArgumentOutOfRangeException(nameof(places), places.Count, "RaceWire: 1 to 255 racers.");
+            if (places.Count < 1 || places.Count > RoundSetup.MaxRacers) throw new ArgumentOutOfRangeException(nameof(places), places.Count, "RaceWire: 1 to 8 racers.");
             string problem = OrderProblem(tick, places);
             if (problem != null) throw new ArgumentException(problem, nameof(places));
-            using var stream = new MemoryStream(5 + places.Count);
+            using var stream = new MemoryStream(9 + places.Count);
             using var writer = new BinaryWriter(stream);
+            if (round == 0) throw new ArgumentOutOfRangeException(nameof(round));
+            writer.Write(round);
             writer.Write(tick);
             writer.Write((byte)places.Count);
             for (int i = 0; i < places.Count; i++) writer.Write((byte)places[i]);
@@ -350,14 +422,15 @@ namespace ProtoHarness.Net.Protocol
             return stream.ToArray();
         }
 
-        public static int[] DecodeOrder(byte[] bytes, out int tick)
+        public static int[] DecodeOrder(byte[] bytes, out uint round, out int tick)
         {
-            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
-            using var stream = new MemoryStream(bytes, false);
+            round = RoundOf(bytes);
+            using var stream = new MemoryStream(bytes, 4, bytes.Length - 4, false);
             using var reader = new BinaryReader(stream);
             tick = reader.ReadInt32();
             int count = reader.ReadByte();
-            if (count < 1) throw new InvalidDataException("RaceWire: an order with no racers.");
+            if (count < 1 || count > RoundSetup.MaxRacers) throw new InvalidDataException("RaceWire: an order with invalid racer count.");
+            if (stream.Length - stream.Position < count) throw new EndOfStreamException();
             var places = new int[count];
             for (int i = 0; i < count; i++) places[i] = reader.ReadByte();
             if (stream.Position != stream.Length) throw new InvalidDataException("RaceWire: unread bytes after an order.");
@@ -366,31 +439,37 @@ namespace ProtoHarness.Net.Protocol
             return places;
         }
 
-        // Go: the number of racers in the race (1 byte), the input slack to keep in ticks (1 byte, 1 to ClientPredictor.MaxLead),
+        // Go: the number of racers in the race (1 byte), the running mask (1 byte), the input slack to keep in ticks (1 byte, 1 to ClientPredictor.MaxLead),
         // and when the race starts, by the server's clock (8 bytes).
-        public static byte[] EncodeGo(int racers, int slackTarget, double startsAt)
+        public static byte[] EncodeGo(uint round, int racers, int mask, int slackTarget, double startsAt)
         {
-            if (racers < 1 || racers > byte.MaxValue) throw new ArgumentOutOfRangeException(nameof(racers), racers, "RaceWire: 1 to 255 racers.");
+            if (racers < 1 || racers > RoundSetup.MaxRacers) throw new ArgumentOutOfRangeException(nameof(racers), racers, "RaceWire: 1 to 8 racers.");
             if (slackTarget < 1 || slackTarget > ClientPredictor.MaxLead) throw new ArgumentOutOfRangeException(nameof(slackTarget), slackTarget, $"RaceWire: an input slack of 1 to {ClientPredictor.MaxLead} ticks.");
             if (!IsFinite(startsAt)) throw new ArgumentOutOfRangeException(nameof(startsAt), startsAt, "RaceWire: a race starts at a finite time.");
+            if (mask <= 0 || (mask >> racers) != 0) throw new ArgumentOutOfRangeException(nameof(mask));
             var bytes = new byte[GoBytes];
-            bytes[0] = (byte)racers;
-            bytes[1] = (byte)slackTarget;
-            BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(2), BitConverter.DoubleToInt64Bits(startsAt));
+            WriteRound(bytes, round);
+            bytes[4] = (byte)racers;
+            bytes[5] = (byte)mask;
+            bytes[6] = (byte)slackTarget;
+            BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(7), BitConverter.DoubleToInt64Bits(startsAt));
             return bytes;
         }
 
         // Returns the number of racers.
-        public static int DecodeGo(byte[] bytes, out int slackTarget, out double startsAt)
+        public static int DecodeGo(byte[] bytes, out uint round, out int mask, out int slackTarget, out double startsAt)
         {
             if (bytes == null) throw new ArgumentNullException(nameof(bytes));
             if (bytes.Length != GoBytes) throw new InvalidDataException($"RaceWire: a go is {GoBytes} bytes, not {bytes.Length}.");
-            if (bytes[0] < 1) throw new InvalidDataException("RaceWire: a go for no racers.");
-            slackTarget = bytes[1];
+            round = RoundOf(bytes);
+            if (bytes[4] < 1 || bytes[4] > RoundSetup.MaxRacers) throw new InvalidDataException("RaceWire: invalid go count.");
+            mask = bytes[5];
+            if (mask == 0 || (mask >> bytes[4]) != 0) throw new InvalidDataException("RaceWire: invalid go mask.");
+            slackTarget = bytes[6];
             if (slackTarget < 1 || slackTarget > ClientPredictor.MaxLead) throw new InvalidDataException($"RaceWire: a go with an input slack of {slackTarget} ticks, not 1 to {ClientPredictor.MaxLead}.");
-            startsAt = BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(2)));
+            startsAt = BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(7)));
             if (!IsFinite(startsAt)) throw new InvalidDataException($"RaceWire: a go for the time {startsAt}.");
-            return bytes[0];
+            return bytes[4];
         }
 
         private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);

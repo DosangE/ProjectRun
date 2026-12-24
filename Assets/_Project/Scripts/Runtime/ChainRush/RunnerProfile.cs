@@ -1,3 +1,4 @@
+using ProtoHarness.ChainRush.Track;
 using UnityEngine;
 
 namespace ProtoHarness.ChainRush
@@ -37,6 +38,23 @@ namespace ProtoHarness.ChainRush
         public Color LobbyColor => lobbyColor;
         public Color LobbyStripeColor => lobbyStripeColor;
         public Color LobbyAccentColor => lobbyAccentColor;
+
+        // Names, the model and lobby colors are presentation only and cannot change the simulation.
+        public ulong StatsHash()
+        {
+            const ulong Domain = 0x317652454E4E5552UL; // "RUNNERv1"
+            ulong hash = SeedHash.SplitMix64(Domain);
+            hash = Mix(hash, topSpeedScale);
+            hash = Mix(hash, accelerationScale);
+            hash = Mix(hash, gaugeChargeScale);
+            return Mix(hash, weight);
+        }
+
+        private static ulong Mix(ulong hash, float value)
+        {
+            if (value == 0f) value = 0f; // Normalize -0 as in TrackHash.
+            return SeedHash.SplitMix64(hash ^ (uint)System.BitConverter.SingleToInt32Bits(value));
+        }
 
         // Validates the display name and race values read by RunnerMotor.Configure.
         public bool TryValidate(out string error)

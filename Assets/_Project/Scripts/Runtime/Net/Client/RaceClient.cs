@@ -1,4 +1,8 @@
 using System;
+using System.Collections;
+using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Track;
+using UnityEngine.SceneManagement;
 using ProtoHarness.ChainRush.Race;
 using System.Collections.Generic;
 using System.IO;
@@ -13,7 +17,8 @@ using UnityEngine;
 namespace ProtoHarness.Net.Client
 {
     // The predicting side: on connection it queues a reliable race.hello for a place, then asks for time.
-    // Once the server says every racer is here and when the race starts (race.go) it counts down and
+    // The server says what the race is (race.setup): it assembles that and answers race.ready. Once the server says who runs and
+    // when the race starts (race.go) it counts down and
     // runs the game on its own controls (the keyboard cannot start or restart it: ManualStart off). It runs the ticks itself,
     // by the clock on the wall and not by FixedUpdate (SelfStepping off): it asks the server for its time all along
     // (race.time), and RaceClock says when to start for the inputs to arrive in time, how many ticks are owed after a frame
@@ -53,6 +58,17 @@ namespace ProtoHarness.Net.Client
         public const string ConnectFailedReason = "race.connect-failed";
         public const string ConnectionLostReason = "race.connection-lost";
         public const string LeftReason = "race.left";
+        public const string UnknownContentReason = "race.unknown-content";
+        public const string ContentMismatchReason = "race.content-mismatch";
+        public const string LoadFailedReason = "race.load-failed";
+
+        private RaceCatalog catalog;
+        private RaceWorldLoader loader;
+        private RoundSetup setup;
+        private bool ready;
+        internal bool NeverReady { get; set; }
+        public uint Round => setup.Round;
+        public int RunningMask { get; private set; }
 
         private ChainRushGame game;
         private IInputSource live;
@@ -132,7 +148,7 @@ namespace ProtoHarness.Net.Client
         private int inputsLost;
 
         public ClientPredictor Predictor => predictor;
-        // True once the server has said every racer has a client (race.go) and the countdown has begun.
+        // True once this client is in the running mask and the countdown has begun.
         public bool GoReceived => goReceived;
         // The newest standings from the server, by racer, or null before the first arrive.
         public IReadOnlyList<RaceStandings.Entry> Standings => standings;
@@ -155,7 +171,7 @@ namespace ProtoHarness.Net.Client
         // and the result stands.
         public bool LeftRace { get; private set; }
         // Why, once LeftRace: one of the server's codes (RaceServer.NotFilledReason and the others there),
-        // ConnectFailedReason, ConnectionLostReason or LeftReason; the first that was given. Null until then.
+        // connection failure, lost connection, departure, unknown content, content mismatch or failed load.
         public string LeftBecause { get; private set; }
         // How many positions of the other racer were taken (not those that came late or twice).
         public int RemoteSamples => remoteSamples;
@@ -197,8 +213,21 @@ namespace ProtoHarness.Net.Client
         // staySeconds: with quitWhenDone, how long the process stays connected after it is done (RACE-CLIENT-DONE).
         public void Configure(ChainRushGame game, IInputSource live, string address, ushort port, double delaySeconds, double jitterSeconds, int seed, int targetTicks, bool showRemote, bool quitWhenDone, float timeoutSeconds = 0f, double lossRate = 0d, float staySeconds = 1f, string password = null)
         {
-            hello = RaceWire.EncodeHello(password);
             this.game = game != null ? game : throw new ArgumentNullException(nameof(game));
+            ConfigureConnection(live, address, port, delaySeconds, jitterSeconds, seed, targetTicks, showRemote, quitWhenDone, timeoutSeconds, lossRate, staySeconds, password);
+        }
+
+        public void Configure(RaceCatalog catalog, IInputSource live, string address, ushort port, double delaySeconds, double jitterSeconds, int seed, int targetTicks, bool showRemote, bool quitWhenDone, float timeoutSeconds = 0f, double lossRate = 0d, float staySeconds = 1f, string password = null)
+        {
+            if (catalog == null) throw new ArgumentNullException(nameof(catalog));
+            if (!catalog.TryValidate(out string error)) throw new ArgumentException(error, nameof(catalog));
+            this.catalog = catalog;
+            ConfigureConnection(live, address, port, delaySeconds, jitterSeconds, seed, targetTicks, showRemote, quitWhenDone, timeoutSeconds, lossRate, staySeconds, password);
+        }
+
+        private void ConfigureConnection(IInputSource live, string address, ushort port, double delaySeconds, double jitterSeconds, int seed, int targetTicks, bool showRemote, bool quitWhenDone, float timeoutSeconds, double lossRate, float staySeconds, string password)
+        {
+            hello = RaceWire.EncodeHello(password);
             this.live = live ?? throw new ArgumentNullException(nameof(live));
             if (string.IsNullOrEmpty(address)) throw new ArgumentException("An address is needed.", nameof(address));
             if (targetTicks < 1) throw new ArgumentOutOfRangeException(nameof(targetTicks), targetTicks, "The client has to run at least one tick.");
@@ -220,32 +249,18 @@ namespace ProtoHarness.Net.Client
 
         public void Begin()
         {
-            if (game == null) throw new InvalidOperationException("RaceClient: call Configure before Begin.");
-            // Controls past the target are not sent (OnInputConsumed), so neither a catch-up nor a resynchronization runs past it.
-            predictor = new ClientPredictor(game, live, targetTicks);
+            if (game == null && catalog == null) throw new InvalidOperationException("RaceClient: call Configure before Begin.");
+            if (catalog != null) DontDestroyOnLoad(gameObject);
+            else BindGame();
             delayed = new DelayedSender(SendToServer, delaySeconds, jitterSeconds, lossRate, seed);
-            predictor.InputConsumed += OnInputConsumed;
-            // The server says when the run starts (race.go); the keyboard and the HUD may not start or restart it.
-            game.ManualStart = false;
             began = true;
-            steppedItself = game.SelfStepping;
-            // The race goes on without a window that stands still in the background.
             ranInBackground = Application.runInBackground;
             Application.runInBackground = true;
-            remote = new RemoteInterpolator();
-            if (showRemote)
-            {
-                RunnerTilt tilt = game.Player.GetComponent<RunnerTilt>();
-                if (tilt == null) throw new InvalidOperationException("RaceClient: the runner has no RunnerTilt, so there is no model to draw the other racer with.");
-                Ghost = gameObject.AddComponent<RemoteGhost>();
-                Ghost.Initialize(remote, tilt.Body);
-                StandingsView = gameObject.AddComponent<RaceStandingsView>();
-                StandingsView.Initialize(this);
-            }
             manager = RaceNetwork.Create(address, port);
             manager.OnClientConnectedCallback += OnConnected;
             manager.OnClientDisconnectCallback += OnDisconnected;
             if (!manager.StartClient()) throw new InvalidOperationException($"RaceClient: could not start a client for {address}:{port}.");
+            manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.SetupMessage, OnSetup);
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.TimeMessage, OnTime);
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.StateMessage, OnState);
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.EndMessage, OnEnd);
@@ -256,13 +271,151 @@ namespace ProtoHarness.Net.Client
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.CheckpointMessage, OnCheckpoint);
         }
 
+        private void BindGame()
+        {
+            predictor = new ClientPredictor(game, live, targetTicks);
+            predictor.InputConsumed += OnInputConsumed;
+            // The server says when the run starts (race.go); the keyboard and the HUD may not start or restart it.
+            game.ManualStart = false;
+            steppedItself = game.SelfStepping;
+            remote = new RemoteInterpolator();
+            if (showRemote)
+            {
+                RunnerTilt tilt = game.Player.GetComponent<RunnerTilt>();
+                if (tilt == null) throw new InvalidOperationException("RaceClient: the runner has no RunnerTilt, so there is no model to draw the other racer with.");
+                Ghost = gameObject.AddComponent<RemoteGhost>();
+                Ghost.Initialize(remote, tilt.Body);
+                StandingsView = gameObject.AddComponent<RaceStandingsView>();
+                StandingsView.Initialize(this);
+            }
+        }
+
+        private void CancelLoad()
+        {
+            loader?.Cancel();
+            loader = null;
+        }
+
+        private void Reject(string reason)
+        {
+            Leave(reason);
+            Disconnect();
+        }
+
+        private void OnSetup(ulong sender, FastBufferReader reader)
+        {
+            if (closing || LeftRace || faultReported) return;
+            if (Round != 0) throw new InvalidDataException("RaceClient: a second setup.");
+            try
+            {
+                if (reader.Length - reader.Position > RoundSetup.MaxBytes) throw new InvalidDataException("Oversized setup.");
+                setup = RoundSetup.Decode(RaceNetwork.Read(reader));
+            }
+            catch (Exception e)
+            {
+                ProtocolFault($"the server's setup could not be read: {e.GetType().Name}");
+                throw;
+            }
+
+            if (catalog == null)
+            {
+                var runner = setup.Runner(setup.You);
+                var profile = game.Player.Profile;
+                if (game.Circuit.Definition.name != setup.TrackId || profile == null || profile.name != runner.Id)
+                    Reject(UnknownContentReason);
+                else if (TrackHash.Compute(game.Circuit.Definition) != setup.TrackHash || profile.StatsHash() != runner.StatsHash
+                    || game.Player.SpeedClassScale != SpeedScale.Of(setup.Speed)) Reject(ContentMismatchReason);
+                else TakeGrid();
+                return;
+            }
+            if (!catalog.TryFindTrack(setup.TrackId, out var track, out string title))
+            {
+                Reject(UnknownContentReason);
+                return;
+            }
+            if (TrackHash.Compute(track) != setup.TrackHash)
+            {
+                Reject(ContentMismatchReason);
+                return;
+            }
+            RunnerProfile own = null;
+            for (int i = 0; i < setup.Count; i++)
+            {
+                var runner = setup.Runner(i);
+                if (!catalog.TryFindRunner(runner.Id, out var profile))
+                {
+                    Reject(UnknownContentReason);
+                    return;
+                }
+                if (profile.StatsHash() != runner.StatsHash)
+                {
+                    Reject(ContentMismatchReason);
+                    return;
+                }
+                if (i == setup.You) own = profile;
+            }
+            loader = new RaceWorldLoader();
+            StartCoroutine(LoadWorld(loader, new RaceSetup(track, title, "", RaceMode.Multi, setup.Speed, own, keepRecord: false)));
+        }
+
+        private IEnumerator LoadWorld(RaceWorldLoader current, RaceSetup race)
+        {
+            RaceWorld assembled = null;
+            yield return RaceBootstrap.Assemble(current, race, new LoadSceneParameters(LoadSceneMode.Single), this, world => assembled = world,
+                () => loader != current);
+            if (current != loader || closing || LeftRace) yield break;
+            loader = null;
+            if (assembled == null)
+            {
+                Reject(LoadFailedReason);
+                yield break;
+            }
+            game = assembled.Game;
+            TakeGrid();
+        }
+
+        private void TakeGrid()
+        {
+            try
+            {
+                if (predictor == null) BindGame();
+                if (Ghost != null && setup.Count != 2) throw new InvalidOperationException("The ghost requires two racers.");
+                ApplyGhostStatus();
+                game.SetInputSource(predictor);
+                game.ReturnToStart();
+                int slot = StartGrid.Assign(setup.Count, setup.GridSeed)[setup.You];
+                game.Circuit.UseStartSlot(setup.Count, slot);
+                game.ReturnToStart();
+                Debug.Log($"RACE-CLIENT-SETUP round={Round} racer={setup.You} track={game.Circuit.Definition.name} speed={setup.Speed} runner={game.Player.Profile.name} slot={slot}");
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e, this);
+                Reject(LoadFailedReason);
+                return;
+            }
+            if (NeverReady) return;
+            ready = true;
+            delayed.Send(RaceNetwork.ReadyMessage, true, RaceWire.EncodeReady(Round), Time.realtimeSinceStartupAsDouble);
+        }
+
+        private void ProtocolFault(string reason)
+        {
+            predictor?.Break(reason);
+            HaltOnFault(reason);
+            Disconnect();
+        }
+
+        private bool Current(byte[] bytes) => !closing && !LeftRace && Round != 0 && RaceWire.RoundOf(bytes) == Round;
+
         // Closes the connection (the server notices when its client leaves). The run stands still from here on, and nothing is
         // told: whoever calls this knows.
         public void Disconnect()
         {
+            CancelLoad();
             if (manager == null) return;
             // Update tells of no fault once this is closing. One that came after this client had left is none of the race's.
-            if (predictor.Faulted && !LeftRace) HaltOnFault();
+            if (predictor != null && predictor.Faulted && !LeftRace) HaltOnFault();
             closing = true;
             if (manager.IsListening) manager.Shutdown();
         }
@@ -284,14 +437,15 @@ namespace ProtoHarness.Net.Client
         private void Leave(string reason, string detail = "")
         {
             if (LeftRace) return;
-            if (predictor.Faulted)
+            if (predictor != null && predictor.Faulted)
             {
                 HaltOnFault();
                 return;
             }
+            CancelLoad();
             LeftRace = true;
             LeftBecause = reason;
-            string line = $"RACE-CLIENT-LEFT reason={reason} connected={started} tick={game.Tick} finished={Finished}{detail}";
+            string line = $"RACE-CLIENT-LEFT reason={reason} connected={started} tick={(game != null ? game.Tick : 0)} finished={Finished}{detail}";
             if (started) Debug.Log(line);
             else Debug.LogWarning(line + ": there never was a connection to the server.", this);
             Hold();
@@ -303,19 +457,20 @@ namespace ProtoHarness.Net.Client
         // race calls it every frame.
         private void Hold()
         {
+            if (game == null) return;
             if (goReceived && !runStarted && game.IsCountingDown) game.ReturnToStart();
             else if (game.IsRunning) game.TogglePause();
         }
 
-        // Connected: the run waits for the server's go (OnGo), which comes once every racer has a client. Meanwhile the server is
-        // asked for its clock (AskForTime).
+        // Connected: the hello goes out, and the run waits for the setup, the assembly and the go. Meanwhile the server is asked
+        // for its clock (AskForTime).
         private void OnConnected(ulong id)
         {
             if (started) return;
             delayed.Send(RaceNetwork.HelloMessage, true, hello, Time.realtimeSinceStartupAsDouble);
             started = true;
             connectedAt = Time.realtimeSinceStartup;
-            Debug.Log($"RACE-CLIENT connected as {id}; waiting for the go.");
+            Debug.Log($"RACE-CLIENT connected as {id}; waiting for setup.");
         }
 
         // Asks the server for its clock, unreliably: a lost request is made up for by the next. After a standstill one is sent,
@@ -333,33 +488,41 @@ namespace ProtoHarness.Net.Client
             clock.AddSample(sentAt, serverTime, Time.realtimeSinceStartupAsDouble);
         }
 
-        // Every racer has a client: count down to the start the go names (WaitForStart), a time by the server's clock, so that a
+        // Every racer that will run is ready: count down to the start the go names (WaitForStart), a time by the server's clock, so that a
         // go that took long does not make this client late. The server starts then, with or without this client's inputs. A
         // second go is a bug and throws (Netcode logs it).
         private void OnGo(ulong sender, FastBufferReader reader)
         {
-            if (LeftRace) return;
+            if (LeftRace || closing) return;
             byte[] payload = RaceNetwork.Read(reader);
             int racers;
+            int mask;
             int slackTarget;
             double startsAt;
             try
             {
-                racers = RaceWire.DecodeGo(payload, out slackTarget, out startsAt);
+                if (!Current(payload)) return;
+                racers = RaceWire.DecodeGo(payload, out _, out mask, out slackTarget, out startsAt);
+                if (racers != setup.Count) throw new InvalidDataException("Go and setup disagree on racer count.");
+                if ((mask & (1 << setup.You)) == 0)
+                {
+                    Reject(RaceServer.NotReadyReason);
+                    return;
+                }
+                if (!ready) throw new InvalidDataException("Go before ready.");
             }
             catch (Exception e)
             {
                 // As in OnEnd: it comes once, and without it this client never starts. The exception goes on to Netcode.
-                predictor.Break($"the server's go could not be read: {e.GetType().Name}: {e.Message}");
-                HaltOnFault();
+                ProtocolFault($"the server's go could not be read: {e.GetType().Name}: {e.Message}");
                 throw;
             }
             if (goReceived) throw new InvalidDataException($"RaceClient: a second go (for {racers} racers).");
+            RunningMask = mask;
             goReceived = true;
             goAt = Time.realtimeSinceStartupAsDouble;
             serverStartsAt = startsAt;
             clock.SlackTarget = slackTarget;
-            game.SetInputSource(predictor);
             game.SelfStepping = false;
             game.ShowCountdown(ChainRushGame.CountdownSeconds);
             Debug.Log($"RACE-CLIENT-GO {racers} racers; counting down to {startsAt:F3} s by the server's clock, input slack {slackTarget} ticks.");
@@ -423,7 +586,7 @@ namespace ProtoHarness.Net.Client
             }
             recentInputs[recentCount++] = input;
             recentNewest = tick;
-            lastInputs = RaceWire.EncodeInputs(tick, recentInputs, recentCount);
+            lastInputs = RaceWire.EncodeInputs(Round, tick, recentInputs, recentCount);
             lastInputsAt = driverTicks;
             // This message repeats what an earlier one was being sent again for (a correction put an ended run back to going).
             resendsLeft = 0;
@@ -475,7 +638,7 @@ namespace ProtoHarness.Net.Client
         {
             byte[] message = RaceNetwork.Read(reader);
             // Told once already (HaltOnFault); the server's states keep coming until this client leaves.
-            if (predictor.Faulted || LeftRace) return;
+            if (predictor == null || predictor.Faulted || LeftRace || closing) return;
             if (!goReceived)
             {
                 // The go is reliable, so it is still on its way; the race can be joined at any state after it (StartLate).
@@ -488,7 +651,8 @@ namespace ProtoHarness.Net.Client
             int serverTick;
             try
             {
-                payload = RaceWire.DecodeState(message, out slack);
+                if (!Current(message)) return;
+                payload = RaceWire.DecodeState(message, out _, out slack);
                 serverTick = SimSnapshotCodec.TickOf(payload);
             }
             catch (Exception e)
@@ -539,7 +703,9 @@ namespace ProtoHarness.Net.Client
         private void OnCheckpoint(ulong sender, FastBufferReader reader)
         {
             if (LeftRace) return;
-            byte[] payload = RaceNetwork.Read(reader);
+            byte[] message = RaceNetwork.Read(reader);
+            if (!Current(message) || !goReceived) return;
+            byte[] payload = RaceWire.DecodeCheckpoint(message, out _);
             int tick = SimSnapshotCodec.TickOf(payload);
             if (tick != targetTicks) throw new InvalidDataException($"RaceClient: a checkpoint for tick {tick}, but this client's last tick is {targetTicks}.");
             if (checkpoint != null) throw new InvalidDataException($"RaceClient: a second checkpoint for tick {tick}.");
@@ -567,12 +733,19 @@ namespace ProtoHarness.Net.Client
             int tick;
             try
             {
-                endedState = RaceWire.DecodeEnd(payload, out reason);
+                if (!Current(payload) || !goReceived) return;
+                endedState = RaceWire.DecodeEnd(payload, out _, out reason);
                 tick = SimSnapshotCodec.TickOf(endedState);
             }
             catch (Exception e)
             {
                 // It comes once: without it this client would run on after the server's run is over. The exception goes on to Netcode.
+                // While the race is still being assembled there is neither a game nor a prediction to break.
+                if (predictor == null)
+                {
+                    ProtocolFault($"the server's end could not be read (before the race was assembled): {e.GetType().Name}: {e.Message}");
+                    throw;
+                }
                 predictor.Break($"the server's end could not be read (the client at tick {game.Tick}): {e.GetType().Name}: {e.Message}");
                 HaltOnFault();
                 throw;
@@ -603,12 +776,14 @@ namespace ProtoHarness.Net.Client
         private void OnStandings(ulong sender, FastBufferReader reader)
         {
             byte[] payload = RaceNetwork.Read(reader);
-            RaceStandings.Entry[] entries = RaceWire.DecodeStandings(payload, out int racer);
+            if (!Current(payload)) return;
+            RaceStandings.Entry[] entries = RaceWire.DecodeStandings(payload, out _, out int racer);
+            if (racer != setup.You || entries.Length != setup.Count) throw new InvalidDataException("Standings disagree with setup.");
             if (you >= 0 && (racer != you || entries.Length != standings.Length))
                 throw new InvalidDataException($"RaceClient: standings for racer {racer} of {entries.Length}, but earlier ones were for racer {you} of {standings.Length}.");
             RaceStandings.Entry own = entries[racer];
             bool ended = own.Status == RaceStandings.Status.Finished || own.Status == RaceStandings.Status.Failed;
-            if (ended && own.EndTick <= targetTicks && !predictor.Faulted)
+            if (ended && own.EndTick <= targetTicks && predictor != null && !predictor.Faulted)
             {
                 RaceWire.EndReason reason = own.Status == RaceStandings.Status.Finished ? RaceWire.EndReason.Finished : RaceWire.EndReason.Failed;
                 if (!predictor.ServerEnded || predictor.EndTick != own.EndTick || predictor.EndReason != reason)
@@ -621,17 +796,20 @@ namespace ProtoHarness.Net.Client
             you = racer;
             standingsReceived++;
             Debug.Log($"RACE-CLIENT-STANDINGS you={racer} {RaceStandings.Describe(entries)}");
-            if (Ghost != null && Ghost.Visible)
-            {
-                int other = 1 - racer;
-                RaceStandings.Status status = entries[other].Status;
-                if (status == RaceStandings.Status.Finished || status == RaceStandings.Status.Failed || status == RaceStandings.Status.Left)
-                {
-                    Ghost.Hide();
-                    Debug.Log($"RACE-CLIENT-GHOST hidden: racer {other} {RaceStandings.Describe(entries[other])}");
-                }
-            }
+            ApplyGhostStatus();
             if (own.Status == RaceStandings.Status.Left) Leave(LeftReason);
+        }
+
+        private void ApplyGhostStatus()
+        {
+            if (Ghost == null || !Ghost.Visible || standings == null) return;
+            int other = 1 - you;
+            RaceStandings.Status status = standings[other].Status;
+            if (status == RaceStandings.Status.Finished || status == RaceStandings.Status.Failed || status == RaceStandings.Status.Left)
+            {
+                Ghost.Hide();
+                Debug.Log($"RACE-CLIENT-GHOST hidden: racer {other} {RaceStandings.Describe(standings[other])}");
+            }
         }
 
         // The server sends the standings of a race before any order (a racer's start is in the standings first), so an order
@@ -639,8 +817,9 @@ namespace ProtoHarness.Net.Client
         private void OnOrder(ulong sender, FastBufferReader reader)
         {
             byte[] payload = RaceNetwork.Read(reader);
-            int[] places = RaceWire.DecodeOrder(payload, out int tick);
-            int expected = standings != null ? standings.Length : order != null ? order.Length : places.Length;
+            if (!Current(payload)) return;
+            int[] places = RaceWire.DecodeOrder(payload, out _, out int tick);
+            int expected = setup.Count;
             if (places.Length != expected)
                 throw new InvalidDataException($"RaceClient: an order for {places.Length} racers, but the race has {expected}.");
             order = places;
@@ -652,7 +831,8 @@ namespace ProtoHarness.Net.Client
         private void OnRemote(ulong sender, FastBufferReader reader)
         {
             byte[] payload = RaceNetwork.Read(reader);
-            Vector3 position = RaceWire.DecodeRemote(payload, out int tick);
+            if (!Current(payload) || !goReceived) return;
+            Vector3 position = RaceWire.DecodeRemote(payload, out _, out int tick);
             // Late or repeated: the unreliable channel does that.
             if (!remote.Add(tick, position)) return;
             remoteSamples++;
@@ -664,7 +844,7 @@ namespace ProtoHarness.Net.Client
         private void Update()
         {
             // Begin has not been called.
-            if (predictor == null) return;
+            if (!began) return;
             // Out of the race: no tick, no message, no silence and no timeout any more. Its end may have come right before.
             if (LeftRace || closing)
             {
@@ -675,7 +855,16 @@ namespace ProtoHarness.Net.Client
             double now = Time.realtimeSinceStartupAsDouble;
             if (started) AskForTime(now);
             delayed.Pump(now);
-            // A paused run can be resumed from the keyboard (ChainRushGame.Update), so a broken one is held every frame.
+            if (predictor == null)
+            {
+                if (started && quitWhenDone && timeoutSeconds > 0f && !gaveUp && Time.realtimeSinceStartup - connectedAt > timeoutSeconds)
+                {
+                    gaveUp = true;
+                    Debug.LogError("RACE-CLIENT-TIMEOUT waiting for setup or assembly.", this);
+                    QuitAfter(QuitSeconds);
+                }
+                return;
+            }
             if (predictor.Faulted)
             {
                 HaltOnFault();
@@ -771,12 +960,12 @@ namespace ProtoHarness.Net.Client
         // restarted). No tick may run on it
         // again: each would throw, and an input for a tick the server already has would be sent a second time. So the run is
         // held paused, the fault is told once, and with quitWhenDone the process ends as on a timeout. Safe to call every frame.
-        private void HaltOnFault()
+        private void HaltOnFault(string reason = null)
         {
-            if (game.IsRunning) game.TogglePause();
+            if (game != null && game.IsRunning) game.TogglePause();
             if (faultReported) return;
             faultReported = true;
-            Debug.LogError($"RACE-CLIENT-FAULT {predictor.FaultReason} dropped={DroppedTicks:F1}", this);
+            Debug.LogError($"RACE-CLIENT-FAULT {reason ?? predictor.FaultReason} dropped={DroppedTicks:F1}", this);
             if (quitWhenDone) QuitAfter(QuitSeconds);
         }
 
@@ -799,6 +988,7 @@ namespace ProtoHarness.Net.Client
 
         private void OnDestroy()
         {
+            CancelLoad();
             closing = true;
             if (began) Application.runInBackground = ranInBackground;
             if (game != null)

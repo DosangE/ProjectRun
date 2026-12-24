@@ -197,6 +197,9 @@ B 는 내 러너 기준으로 1~5 를 지키고 6 을 사용자가 받아들여�
 ### 4-6. 표현
 
 - 상대는 C 안이면 자기 월드의 러너를 그대로 그린다. B 안이면 레이서별 보간기로 그린다. 봇전이 하는 방식이라 `RemoteGhost`·`RemoteInterpolator` 는 C 확정 뒤 쓰임이 없어진다(삭제는 별도 승인).
+- **다른 유저의 달리는 모션** (사용자 2026-12-24 "다른 유저 달리는 모션도 넣어야한다. 현재는 유령처럼 쓱 미끄러져오는 듯 보인다"): 지금 `RemoteGhost` 는 모형을 복사해 위치와 방향만 옮기고 자세는 복사한 때 그대로다(`N/Client/RemoteGhost.cs:9-12`). `race.remote` 에도 위치뿐이다(`N/Protocol/RaceWire.cs:263`).
+  - 달리기·서기는 받은 위치의 속력으로 정할 수 있다. 공중·착지·스윙·부스터는 위치만으로 가를 수 없어 메시지에 자세가 있어야 한다.
+  - **2-d 의 목표로 정함** (사용자 2026-12-24 "2-d에서 상대위치뿐만아닌 자세 정보도 담는것을 목표로하자"): 상대 위치 메시지에 레이서 번호를 넣을 때(G7) 자세 정보를 함께 싣는다. 형식을 한 번만 바꾼다. 봇전이 쓰는 자세(`RunnerAnimation.Pose`)와 애니메이터를 쓰는 것을 권고한다. 무엇을 몇 바이트로 실을지는 2-d 요청서에서 승인받는다.
 - 보정된 위치는 시뮬에 바로 반영하고, **모형만** 짧게(약 0.1 s) 따라가게 한다.
 - 재실행 중에는 효과음·이펙트를 막는다(G11). 이미 낸 소리는 취소하지 않는다. 예측이 틀려 소리가 빠지거나 한 번 더 나는 것은 허용한다.
 - HUD 순위·미니맵은 필드 값을 읽는 기존 봇전 화면을 쓴다. 다른 러너 모형·이름은 `race.setup` 의 러너 id 로 정한다.
@@ -569,8 +572,8 @@ B 는 내 러너 기준으로 1~5 를 지키고 6 을 사용자가 받아들여�
 |---|---|---|
 | **2-a 필드 코어** (8-9) | `RaceField` 의 틱 본문을 플레이어를 모르는 코어로 떼어 낸다(4-4). **동작은 바뀌지 않는다** | — |
 | **2-b 입장** (8-10) | `race.hello`, 프로토콜 번호, 거절 이유 코드, `hello` 전 연결의 시간·수 상한(보안 5절). NGO 로그 전달 끄기(보안 9절) | 1단계 |
-| **2-c 설정·준비** | `race.setup`·`race.ready`, 판 번호, 서버·클라가 `RaceSetup` → `RaceAssembler` 로 조립, 출발 격자, 달리는 번호 목록(4-2·4-5). 상호작용은 아직 끈다 | 2-b |
-| **2-d 서버 필드** | 서버가 2-a 의 코어로 전원을 한 틱에 돌린다. 접촉·드래프트·견인 켜기, 이탈자 규칙, 상대 위치에 레이서 번호(G7), 클라 4개, 동시 결승 | 2-a, 2-c |
+| **2-c 설정·준비** (8-11) | `race.setup`·`race.ready`, 판 번호, 서버·클라가 `RaceSetup` → `RaceAssembler` 로 조립, 출발 격자, 달리는 번호 목록(4-2·4-5). 상호작용은 아직 끈다 | 2-b |
+| **2-d 서버 필드** | 서버가 2-a 의 코어로 전원을 한 틱에 돌린다. 접촉·드래프트·견인 켜기, 이탈자 규칙, 상대 위치에 레이서 번호(G7)와 **자세 정보**(4-6), 클라 4개, 동시 결승 | 2-a, 2-c |
 
 - **2-d 가 2-c 뒤인 이유**: 지금 서버는 조립을 거치지 않아(G6) 러너에 프로필이 없고 전원이 같은 출발점에 선다. 접촉은 프로필의 무게를 읽고(`R/Race/RaceField.cs:113`, `:315`), 격자가 없으면 겹친 채 출발해 서로 밀어낸다.
 - 2-d 뒤에도 클라는 상호작용을 예측하지 않는다(4단계). 그때까지 8 m 넘게 뒤처진 클라는 거의 매 틱 보정된다(3절). 고장이 아니다.
@@ -693,6 +696,270 @@ B 는 내 러너 기준으로 1~5 를 지키고 6 을 사용자가 받아들여�
 - 플레이어의 서버·클라 로그에 암호가 없다(레이스 M).
 - "바뀌는 기존 시험" 에서 하나를 빠뜨렸다: `Connected_WhenARaceDoesNotFill_…` 도 `Connected` 직후에 자리를 단언했다. 실패를 보고하고 사용자 승인을 받아 대기 조건만 고쳤다.
 - 재지 않은 것: 다른 PC, 유실이 있는 회선에서의 입장.
+
+### 8-11. 묶음 2-c 요청서 (2026-12-24 사용자 승인 "ㄱㄱ")
+
+> 줄 번호는 `dev` `b65be77` 기준이다. 4-2·4-5 와 보안 5·6절을 구체로 옮긴 것이고, 다른 점은 아래 "앞선 설계와 다른 점" 에 모았다.
+
+```
+목표:      서버가 정한 설정(race.setup)대로 서버와 클라가 같은 트랙·러너·출발 격자를 조립하고, 준비한 사람만으로 출발한다
+건드릴 것:  ① 조립 (Net 밖)
+           R/Flow/RaceAssembler.cs:168-174, :205, :314-417, :515, :556-563, :574 — RaceMode.Multi 를 연다: 기록·고스트 없음,
+             스스로 카운트다운하지 않음, Enter 출발 없음. 복사본 한 벌 읽기를 RaceWorldLoader 로 옮긴다(봇전 동작 불변)
+           R/RunnerProfile.cs — 능력치 해시(배율 셋 + 무게. 이름·모형·색은 뺀다)
+           ChainRushCircuit.unity — RaceAssembler 의 목록 참조 한 줄
+           ② 전송·상태
+           N/Protocol/RaceNetwork.cs, N/Protocol/RaceWire.cs — race.setup·race.ready, 판 번호, race.go 형식, ProtocolVersion 2
+           N/Server/RaceServer.cs:151-240, :300-342, :409-480, :489-492, :567-600, :649, :693, :763-860 — 읽는 중·준비됨 상태, 격자, 달리는 번호
+           N/Client/RaceClient.cs:198-262, :312, :339-370, :415-455, :474-690 — 설정을 받아 조립한 뒤에 예측기를 만든다
+           N/RaceBootstrap.cs — 서버 인자 넷(아래)
+           T/NetReconcileTests.cs, T/NetRemoteTests.cs, T/NetworkRaceTests.cs, T/RaceOrderTests.cs, T/RaceStandingsTests.cs,
+             T/ChainRushFlowTests.cs:1092 — 새 시험 + 아래 "바뀌는 기존 시험"
+새로 만들 것: 1. 목적: 멀티에서 고를 수 있는 내장 트랙·러너를 id 로 찾기 위해
+              경로: Assets/_Project/Scripts/Runtime/ChainRush/Flow/RaceCatalog.cs / 형태: ScriptableObject
+           2. 목적: 위 목록의 값 (트랙 5, 러너 5)
+              경로: Assets/_Project/Data/RaceCatalog.asset / 형태: 에셋 (에디터에서 만든다)
+           3. 목적: 설정 하나로 레이스 씬 한 벌을 읽고, 조립에 성공했는지 확인하기 위해 (봇전·서버·클라가 함께 쓴다)
+              경로: Assets/_Project/Scripts/Runtime/ChainRush/Flow/RaceWorldLoader.cs / 형태: 순수 class (코루틴을 돌려준다)
+           4. 목적: 한 판의 설정(판 번호·트랙·속도·격자 시드·러너들)을 담고 바이트로 옮기기 위해
+              경로: Assets/_Project/Scripts/Runtime/Net/Protocol/RoundSetup.cs / 형태: readonly struct
+공개 API:   RaceServer.Launch 에 트랙·속도·러너·격자 시드·준비 제한 시간, RaceClient.Configure 에 목록을 받는 형태 추가.
+           월드를 직접 넘기는 지금의 Configure 둘은 남긴다(시험용 이음매). RaceWire 의 Encode/Decode 대부분에 판 번호 인자
+검증 방법:  ① 조립만 바꾼 뒤 1차: 봇전 필드·흐름 시험(ChainRushRaceFieldTests, ChainRushFlowTests, ChainRushBotRaceTests)
+             + 서킷 지문 0x1E5504DE6FBF58B6. 여기서 멈춰 결과를 보고, 실패하면 ② 로 가지 않는다
+           ② 목록: 로비 씬의 트랙·러너와 내용이 같은지(EditMode), id 중복·빈 칸 거절, 해시가 값마다 달라짐
+           ③ 해독: ready 와 판 번호가 든 입력 — 짧음·김·무작위 10만 건, 예외 없음. setup·go 의 잘못된 값은 클라가 거절. 고정 바이트 갱신
+           ④ 한 프로세스 연결 시험: 준비 안 함·읽는 중 나감·전원 나감, 앞 판 번호의 입력·준비 재주입, 준비 두 번, setup 뒤에 온 사람,
+             트랙·러너 해시 다름, go 에 없는 번호의 처리, 자리 있는 클라의 서버 전용·이름 없는 메시지, 두 판 연속에서 판 번호·격자가 바뀜
+           ⑤ PlayMode Net 5개 클래스 + select-tests.ps1 이 고른 나머지, EditMode 전체
+           ⑥ 플레이어 재빌드 뒤 NetworkRaceTests A~M + 새 N(서버 인자로 팜 코스트·VERY FAST·서로 다른 러너: 양쪽이 조립해 출발,
+             보정 0) + 새 O(준비하지 않는 클라 하나: 나머지가 완주하고 확정 순위를 받음)
+안 하는 것:  상호작용(접촉·드래프트·견인)과 필드(2-d), 상대 위치의 레이서 번호·3명 이상의 그림(G7, 2-d), 서버를 LAN 에 여는 것(2-d),
+           로비 화면·클라가 러너를 고르기·다시 하기(6단계), 외부 환경 씬·트랙 전용 재질과 소리(5·6단계), 커스텀 트랙,
+           LobbyMenu 의 목록을 RaceCatalog 로 옮기기(6단계), 패키지·ProjectSettings·asmdef 변경, 로비 씬 수정
+배정:      구현 Codex gpt-6.3-astra / medium (tools/codex-unity.ps1 -Write, Unity MCP 없음), ①·② 두 번으로 나눠 파견 /
+             feature/m7-net-setup / 위 Assets 스크립트만 / 커밋 금지.
+           에셋·씬·컴파일·시험·빌드·문서는 메인 직접. 병합 전 unity-reviewer 1회 + 메인이 코드를 고쳤으면 Antigravity 1회(2-b 와 같다)
+```
+
+빌드가 다시 쓰는 설정 파일 5개는 2-b 와 같이 빌드 전 내용으로 되돌리고 커밋하지 않는다.
+
+**트랙·러너 목록을 서버가 읽는 곳 — 권고 (a)**
+
+| 안 | 좋은 점 | 나쁜 점 |
+|---|---|---|
+| **(a) `RaceCatalog` 에셋을 레이스 씬의 `RaceAssembler` 가 참조** | 레이스 플레이어 빌드는 지금처럼 서킷 씬 하나면 된다. 서버·클라가 같은 길로 읽는다 | 씬에 참조 한 줄. 6단계까지 로비와 목록이 둘이다 → ② 의 대조 시험이 어긋남을 잡는다 |
+| (b) 서버도 로비 씬을 읽어 `LobbyMenu` 의 목록을 꺼냄 | 목록이 하나 | 화면 없는 서버가 로비 화면·미리보기를 띄운다. 빌드에 로비 씬이 필요하다 |
+| (c) 목록을 코드에 적음 | 에셋이 없다 | 에셋을 가리킬 방법이 없다(`Resources/` 신규 사용 금지, `CLAUDE.md` §0) |
+
+- 서킷 씬에 러너 모형 다섯이 딸려 와 레이스 빌드가 커진다. 크기와 읽는 시간은 재지 않았고 ⑥ 에서 적는다.
+- **씬 저장**: 에셋을 만들고 참조를 꽂아 `ChainRushCircuit` 을 저장하는 `Unity_RunCommand` 코드는 전문을 먼저 보이고 따로 승인받는다(`CLAUDE.md` §0 의 씬 저장 금지. 앞선 예: `DECISIONS.md` 의 효과음 참조 3줄). 저장 뒤 diff 가 참조 한 줄보다 많으면 멈추고 보고한다. 사용자가 직접 저장해도 된다.
+
+**메시지** — 판 번호는 4바이트이고 맨 앞에 둔다. `hello`·`time` 에는 없다
+
+| 메시지 | 방향 | 내용 |
+|---|---|---|
+| `race.setup` (신뢰, 새로) | 서버 → 자리마다 | 판 번호, 트랙 id(UTF-8, 1~40바이트) + 내용 해시(8), 속도 단계(1), 격자 시드(4), 인원(1, 최대 8), 레이서마다 러너 id(1~40바이트) + 능력치 해시(8), 내 번호(1) |
+| `race.ready` (신뢰, 새로) | 클라 → 서버 | 판 번호만. 정확히 4바이트 |
+| `race.go` | 서버 → 전원 | 판 번호, 인원(1), **달리는 번호(1, 번호마다 한 비트)**, 입력 여유(1), 출발 시각(8). 15바이트 |
+| `race.input` | 클라 → 서버 | 판 번호 + 지금 형식. 최대 49바이트(보안 4절과 같다) |
+| 상태·종료·상대 위치·순위·등수·`race.checkpoint` | 서버 → 클라 | 판 번호 + 지금 형식 |
+
+- 트랙 해시는 있는 것(`TrackHash.Compute(TrackDefinition)`, `R/Track/TrackHash.cs`)을 쓴다. id 는 정의 에셋 이름이다(기록도 이 이름을 쓴다).
+- 프로토콜 번호는 `race.setup` 에 싣지 않는다. NGO 가 연결할 때 이미 비교한다(2-b).
+- 해시는 트랙과 러너만 본다. 속도 배율(`SpeedScale`)과 씬에 저장된 러너 기본값은 `ProtocolVersion` 이 가른다(시뮬 규칙이 바뀌면 올린다, 8-10).
+
+**상태**
+
+| 때 | 서버 | 클라 |
+|---|---|---|
+| 자리가 다 참 | 판 번호를 올리고 격자를 정한다(`StartGrid.Assign(인원, 시드)`). `race.setup` 을 보낸다. 이제 자리 주인은 바뀌지 않는다 | 목록에서 찾고 해시를 비교한다 → 씬을 읽는다 → 격자에 선다 → `race.ready` |
+| 읽는 중 | 제한 시간 30초(초안, `-raceReadyTimeout`, 0 = 없음). 서버가 멈춘 프레임은 0.5초까지만 센다 | 시각을 계속 묻는다 |
+| 새로 온 사람 | `race.already-started` 로 거절 | — |
+| 전원 준비 | `race.go` 를 보낸다. 3초 뒤 출발 | 카운트다운 |
+| 시간이 다 됨 | 준비한 사람만 번호 목록에 넣어 `go` 를 보내고, 나머지는 `race.not-ready`(새로) 로 끊는다. **준비한 사람이 한 명뿐이어도 출발한다** | — |
+| 읽는 중 나감 | 번호·격자는 그대로 두고 그 자리를 비운다. 아무도 없으면 방을 비운다 | — |
+| 목록에 없는 번호 | `go` 때 순위에서 `Left` 로 둔다. 월드는 돌리지 않는다 | 순위로 듣는다 |
+
+- **클라가 스스로 나가는 이유 셋(새로)**: `race.unknown-content`(목록에 없는 트랙·러너), `race.content-mismatch`(해시가 다름), `race.load-failed`(씬 조립 실패). 서버에는 그냥 나간 것으로 보이고 나머지는 달린다.
+- **판 번호가 다른 메시지**: 서버는 버리고 세지 않는다. 길이나 값이 틀린 것은 지금처럼 형식 위반이다. 클라도 다른 판의 메시지는 버린다.
+- **상태에 맞지 않는 메시지**(준비 두 번, `go` 전 입력)는 버리고 1점이다(보안 102).
+- **2-b 에서 넘어온 것**: 자리를 받은 클라가 서버 전용 메시지나 이름 없는 메시지를 보내면 형식 위반으로 끊는다. 시험 어셈블리는 NGO 를 참조하지 않으므로 이름 없는 메시지는 리플렉션으로 보낸다(asmdef 는 바꾸지 않는다).
+
+**서버 인자** — 첫 범위는 서버가 다 정한다(4-7)
+- `-raceTrack`(기본 `Circuit_Stadium`, 지금 씬이 쓰는 트랙), `-raceSpeed`(기본 `Fast`), `-raceRunners`(쉼표로 자리 순서대로, 기본 전원 `RunnerProfile_Alpha`), `-raceGridSeed`(기본은 켤 때 뽑아 로그에 적는다). 모르는 id, 자리 수와 다른 러너 수는 시작하지 않고 예외를 던진다.
+- 판마다 격자 시드에 판 번호를 더한다. 같은 서버에서 매 판 자리가 바뀌고, 시드를 주면 되풀이할 수 있다.
+- 플레이어가 처음 연 서킷 씬은 설정 없이 이미 도로를 깔았으므로 쓰지 않는다. 서버는 사람 수만큼 새로 읽고 첫 씬을 내린다. 클라는 레이스 씬을 새로 읽어 갈아 끼운다.
+
+**앞선 설계와 다른 점** — 승인에 포함된다
+1. **러너는 이번에 서버가 정한다.** 4-5 는 러너 id 를 `setup` 에 싣는다고만 했고 누가 고르는지는 없었다. 사람이 고르려면 `hello` 에 원하는 러너를 실어야 하고 고르는 화면은 6단계다. 그때 `hello` 형식 번호를 2로 올린다.
+2. **달리는 번호 목록은 1바이트 비트로 싣는다.** 최대 8명이라 길이가 고정되고 순서·중복 검사가 필요 없다.
+3. **`race.setup` 에 프로토콜 번호를 넣지 않는다**(위).
+
+**바뀌는 기존 시험** — 단언의 뜻은 그대로 둔다
+- `T/ChainRushFlowTests.cs:1092` 는 `Multi` 가 거절되는 것을 단언한다. 이 묶음이 그 문을 열므로 "조립하고 출발을 기다린다" 로 바꾼다.
+- **격자 때문에 출발 위치가 달라진다.** 레이스 A~M 은 가운데 출발점에서 녹화한 입력을 두 클라가 함께 쓰고, 상대 위치가 **자기 것과 같다**고 단언한다(`T/NetworkRaceTests.cs:291`, `:1096`). 이제 각자의 격자 자리에서 녹화한 입력 둘을 쓰고, 상대 위치는 **상대 자리에서 녹화한 경로와 비트로 같다**고 본다. 허용 오차는 넣지 않는다.
+- 한 프로세스 시험(`Connected_*`)의 월드에는 러너 프로필이 없다. 준비 함수에서 모든 배율이 1인 `Alpha` 를 준다. 배율이 1이면 씬 그대로 달린다(`R/RunnerProfile.cs:6-7`).
+- 형식이 바뀌는 고정 바이트와 `Encode*`·`Decode*` 호출을 새 형식에 맞춘다.
+- 그 밖에 더 나오면 고치기 전에 보고한다.
+
+**확인 못 한 것**
+- 플레이어가 씬을 읽는 데 걸리는 시간. 제한 시간 30초는 근거가 측정이 아니라 초안이다. ⑥ 에서 재고 적는다.
+- 씬을 읽는 동안 프레임이 멈춰도 연결과 시각 표본이 괜찮은지. ⑥ 에서 준비 뒤 첫 1초의 입력 여유로 본다.
+- 격자 자리에서 출발한 봇이 A~M 의 녹화 길이까지 떨어지지 않고 달리는지. 떨어지면 시드를 바꾸지 않고 먼저 보고한다.
+- 한 프로세스 시험에 같은 월드를 두 자리에 넣은 것이 있다(`T/NetReconcileTests.cs:2252`). 격자를 두 번 놓게 되는데, 이런 시험이 몇인지는 세지 않았다.
+
+**결과** (2026-12-25, 상세는 `docs/DECISIONS.md` "묶음 2-c")
+- 구현·검증을 마쳤다. Net 197/197, 네트워크 레이스 A~O 15/15.
+- 씬을 읽고 준비하는 데 이 PC 에서 1초 미만이다(가장 긴 것 0.973초). 다른 PC 는 재지 않았다.
+- 격자 자리의 봇은 녹화 길이까지 떨어지지 않고 달렸다. 시드는 바꾸지 않았다.
+- 한 월드를 두 자리에 넣던 시험은 여섯이었고, 자리마다 월드를 주도록 바꿨다.
+- 다른 점: 로비 목록 대조는 PlayMode 시험이다. 레이스 A 의 순위는 녹화에서 따로 계산한 순서와 대조한다.
+
+### 8-12. 묶음 2-d 요청서 초안 (**승인 전**)
+
+> 2026-12-24 Antigravity 가 `b65be77`(2-c 반영 전)을 읽고 썼고 메인이 코드와 대조했다. 구현을 승인한 문서가 아니다. 2-c 가 끝나면 줄 번호와 접속 지점을 다시 맞춰 승인을 받는다.
+> 안에서 "2-1" 처럼 적은 절은 아래 (2-1) 이다.
+
+**메인이 대조하며 보탠 것** — 아래 본문과 다르면 이쪽이 맞다
+- **상대 모형**: `RemoteGhost` 는 지금 내 러너의 모형을 복사한다(`N/Client/RemoteGhost.cs`). 2-c 부터 러너가 서로 다를 수 있으므로 `race.setup` 의 러너 id 로 찾은 `RunnerProfile` 의 모형을 써야 한다(4-6). 초안에 빠져 있었다.
+- **듣기 주소**: `UnityTransport.SetConnectionData(address, port, listenAddress)` 는 접속 주소와 듣기 주소를 따로 받는다(NGO 2.13.3 `UnityTransport.cs:907`, `:936`). 듣기 주소는 IP 여야 한다(`:290`). `0.0.0.0` 으로 실제 LAN 접속이 되는지는 돌려 보지 않았다. 전송 계층은 명령줄의 `-ip`·`-port` 로 넘긴 주소와 포트를 덮어쓴다(`:922-927`).
+- **`AfterTick` 을 필드가 부르게 바꾸는 것**: 시험이 직접 만드는 `ServerInputBuffer` 는 기본값(자동)을 쓰므로 그대로다. `RaceServer` 를 거치는 시험은 상태와 순위가 오는 순서가 바뀔 수 있어 구현 뒤 Net 시험 전체로 확인한다.
+- **권고**: 자세는 안 B, 묶음은 둘로 나누기(필드·번호·LAN 먼저, 자세 다음), 상호작용은 기본 켜짐, 상대 체인 줄은 미룬다. 결정은 사용자가 한다.
+
+#### (1) §3-2 요청서 초안
+
+```
+목표:      서버가 RaceFieldCore 로 전원을 한 틱에 돌려 접촉·드래프트·견인을 켜고, 3명 이상의 상대 위치와
+           자세·기울기를 보내며, 서버·클라가 LAN 주소를 인자로 받게 한다
+건드릴 것:  R/Race/RaceFieldCore.cs:12-106, :164-174 — 이탈자 견인 제외(Exclude), ContactSequence·Progress 공개,
+             ResolveContact 주석 보강, 생성자에서 전원 트랙 일치 확인
+           R/Race/RaceField.cs:143-153 — core 를 지역 변수로 먼저 만든 뒤 필드에 대입
+           N/Protocol/RaceWire.cs:33, :263-284 — ProtocolVersion 올림(2-c 뒤 +1), race.remote 에 racer 번호와
+             자세 원재료·bumpSeq 추가
+           N/Protocol/RaceNetwork.cs:34-39 — 서버 듣기 주소와 클라 접속 주소를 구분해 SetConnectionData 호출
+           N/Server/ServerInputBuffer.cs:35-45, :121-133 — TickCompleted 자동 호출 선택 인자(기본 true) 추가
+           N/Server/RaceServer.cs:65-84, :151-203, :267-343, :459-474, :693-857 — RaceFieldCore 구동(FixedUpdate),
+             SelfStepping 끄기/복구, 상호작용 스위치, 이탈자 Exclude, GuardHit/ContactSequence 추적, listenAddress 인자
+           N/Client/RemoteInterpolator.cs:14-91 — 샘플에 자세 원재료·각도 보간 추가
+           N/Client/RemoteGhost.cs:12-67 — 복사한 RunnerVisual.Animator 구동(Pose·Speed), Heading·Tilt·SwingLook·리스폰 깜빡임
+           N/Client/RaceClient.cs:81, :147-149, :235-244, :617-635, :652-660 — 레이서별 보간기·고스트 배열(최대 8명),
+             OnStandings 2인 제한 제거, OnRemote 레이서 번호·자세 전달
+           N/RaceBootstrap.cs:48-90 — 서버 -raceListen(기본 127.0.0.1)·-raceNoInteraction, 클라 -raceAddress(기본 127.0.0.1)
+           T/NetRemoteTests.cs, T/NetReconcileTests.cs, T/NetworkRaceTests.cs — 새 와이어·자세·이탈자 견인·동시 결승·4인 시험
+새로 만들 것: 없음 (자세 선택 로직이 커지면 N/Client/RemotePose.cs 순수 class 로 분리 검토)
+공개 API:   추가 — RaceFieldCore.Exclude(int), ContactSequence(int), Progress(int); RaceServer/RaceBootstrap 주소·상호작용 인자.
+           변경 — RaceWire.EncodeRemote/DecodeRemote, RemoteInterpolator.Add/TryEvaluate, RaceClient.Remote/Ghost(복수)
+검증 방법:  ① RaceFieldCore 단위: 이탈자가 선두여도 견인 0, 결승자는 선두 유지, 트랙 불일치 거부
+           ② 와이어·고정 바이트: 새 race.remote 왕복·깨진 입력 거절, ProtocolVersion 고정 바이트 갱신
+           ③ RemoteInterpolator/RemoteGhost: 3~4명 독립 보간, 유실 시에도 Land·Bump 1회 재생, 리스폰 깜빡임
+           ④ PlayMode: Net 전체 + RaceField/Contact/Draft/BotRace + 서킷 지문(불변)
+           ⑤ 플레이어 재빌드 뒤 NetworkRaceTests 기존 A~M(상호작용 끔, 기존 단언 불변) + 새 4인 상호작용·동시 결승·이탈자 견인
+안 하는 것:  클라의 상호작용 예측·필드 롤백(3~4단계), 상대 체인 줄(MetalChain) 그리기, 로비 UI(6단계),
+           패키지·ProjectSettings·씬·asmdef 변경
+배정:      2-c 병합 뒤 메인과 범위 확정. 구현 Codex gpt-6.3-astra / medium 또는 unity-implementer (Tier 1),
+           검증·빌드는 메인 직접, 병합 전 독립 리뷰 1회
+```
+
+#### (2) 서버 필드 (`RaceFieldCore` × `RaceServer`)
+
+##### (2-1) 구동 구조와 틱 실행 순서
+지금 `RaceServer` 는 각 월드가 `ChainRushGame.FixedUpdate` (`R/ChainRushGame.cs:171-174`, `SelfStepping = true`) 로 각자 틱을 돌린다(`N/Server/RaceServer.cs:34`). 2-d 에서는 `RaceServer` 가 `SelfStepping = false` 를 걸고 `RaceServer.FixedUpdate` 에서 `core.StepTick()` 한 번으로 전원을 같이 돌린다.
+
+**`StepTick()` 과 `ServerInputBuffer` 이벤트 순서 (`b65be77` 확인)**:
+1. `RaceFieldCore.StepTick()` (`R/Race/RaceFieldCore.cs:116-131`): 관측 캡처(`:118-124`) → `FindDrafts()`(`:125`) → `FindCatchups()`(`:126`) → 전원 `InputTick()`(`:127`, 각 `ServerInputBuffer.Consume()` 호출, `R/ChainRushGame.cs:220`) → 전원 `MoveTick()`(`:128`) → `ResolveContact()`(`:129`, `contactSequences` 갱신 `:208-213`) → 전원 `JudgeTick()`(`:130`).
+2. 지금 `ServerInputBuffer` 는 생성자에서 `game.TickCompleted` 를 구독해(`N/Server/ServerInputBuffer.cs:39`) `JudgeTick()` 끝(`R/ChainRushGame.cs:238`)에 곧바로 `AfterTick()` → `StateReady`/`RunEnded` 를 부른다(`N/Server/ServerInputBuffer.cs:121-133`).
+3. **문제 둘**: ① `JudgeTick()` 루프에서 0번의 `OnState`/`OnRunEnded` 가 1~3번의 `JudgeTick()` 전에 불려, 틱 하나에 순위 메시지가 여러 번 나가고 `UpdateProgress` 도 아직 안 돌았다. ② 1번의 `JudgeTick()` 이 예외를 던지면 0번의 상태는 이미 `ToOwner` 에 들어간 뒤다.
+4. **해결**: `ServerInputBuffer` 생성자에 `bool autoAfterTick = true` 를 두고(기존 테스트 호환), `RaceServer` 는 `false` 로 만든다. `RaceServer.FixedUpdate` 순서:
+   `core.StepTick()` → 틱 어긋남 검사(`RaceField.cs:214-222` 와 동일) → 달리는/방금 끝난 슬롯마다 `core.UpdateProgress(i)` → 슬롯마다 `slot.Buffer.AfterTick()`(상태·종료·상대 자세 송신, `standings`/`order` 갱신) → 루프 끝에서 `SendStandingsIfChanged`·`SendOrderIfChanged` 한 번만 호출.
+   `ResolveContact()` 는 `JudgeTick()` 전에 끝나므로(`R/Race/RaceFieldCore.cs:129-130`) `AfterTick()` 시점에 접촉 후 위치·속도와 `ContactSequence` 가 모두 확정돼 있다.
+
+##### (2-2) 8-9 끝 주의점 7건 대응표
+
+| # | 주의점 (`PROPOSAL_M7_MULTIPLAYER.md` 8-9) | 지키는 곳과 방법 |
+|---|---|---|
+| 1 | 게임마다 `SelfStepping` 끄기 | `RaceServer.Begin()`(`N/Server/RaceServer.cs:272` 근처)에서 전원 `false`, `OnDestroy()`(`:881`)에서 `true` 복구 |
+| 2 | 틱마다 `UpdateProgress`, 새 판 `Reset` | `FixedUpdate` 의 틱 검사 뒤 `core.UpdateProgress(i)`. `PrepareRoom()`(`:300`) 또는 `StartRacers()`(`:826`)에서 `core.Reset()` |
+| 3 | 전원 트랙 일치 확인 | `RaceFieldCore` 생성자(`R/Race/RaceFieldCore.cs:44-56`)에서 0번과 `Track.IsLoop`·`Circuit.Definition.LapLength` 대조, 다르면 `ArgumentException` |
+| 4 | `ResolveContact` 따로 호출 금지 | `StepTick()`(`:129`)만 호출. `RaceFieldCore.ResolveContact`(`:174`)에 "테스트 전용 public" 주석 추가 |
+| 5 | `StepTick` 예외 시 판 중지 | `RaceServer.FixedUpdate` 에서 `try/catch` 로 `fieldStopped = true`, `Debug.LogException`, 이후 틱 중단 후 남은 클라 정리 |
+| 6 | `internal` 멤버 필요한 것만 공개 | `RaceFieldCore.cs:88-95` 중 `ContactSequence(int)`·`Progress(int)` 만 `public` 으로 연다(`Observed*`·`CatchupShare` 는 유지) |
+| 7 | `RaceField.Initialize` 원자성 | `R/Race/RaceField.cs:143-153` 에서 `var created = new RaceFieldCore(games)` 를 먼저 만들고 필드에 대입 |
+
+#### (3) 이탈자 · 끝난 사람 · 동시 결승
+
+- **접촉·드래프트**: `LeaveRace()`(`N/Server/RaceServer.cs:467`)가 `ReturnToStart()` 를 불러 `IsRunning` 이 `false` 가 된다(`R/ChainRushGame.cs:356`). `RaceFieldCore.CanDraft`(`:159`)와 `ResolveContact`(`:185`)는 `IsRunning` 을 보므로 이탈자·결승자·실패자 모두 자동으로 빠진다.
+- **견인의 선두 계산 (수정 필요)**: `RaceFieldCore.FindCatchups()`(`R/Race/RaceFieldCore.cs:164-172`)는 모든 `r` 의 `progress[r]` 중 최댓값으로 `leader` 를 정한다. 이탈자가 선두였으면 그 `progress` 가 남아 뒤사람을 계속 끌어당긴다(4-2 위반).
+  - **수정**: `RaceFieldCore` 에 `bool[] excluded` 와 `public void Exclude(int racer)` 를 두고 `Reset()` 에서 비운다. `FindCatchups()` 는 `excluded[r]` 인 레이서를 `leader` 계산에서 뺀다(전원 제외면 `leader = 0d`).
+  - **언제 부르나**: ① 2-c `race.go` 의 달리는 번호 비트마스크에 없는 번호는 출발 시 `Exclude(i)` ② 달리는 중 `LeaveRace(i)` 에서 `Exclude(i)`. **결승자(`HasFinished`)는 `Exclude` 하지 않아** 4-2 대로 견인 기준에 남는다.
+- **동시 결승**: `RaceStandings.Recompute()`(`N/Protocol/RaceStandings.cs:115-137`)는 `other.EndTick < e.EndTick` 만 앞선 것으로 세므로 같은 틱에 끝난 두 사람은 같은 등수(`1, 1, 3`)를 받는다(`:10`). 위 2-1 대로 `AfterTick()` 루프 뒤에 `SendStandingsIfChanged` 를 한 번 부르면 동시 결승이 한 순위 메시지로 나간다.
+
+#### (4) 자세 정보 (2026-12-24 사용자 결정)
+
+##### (4-1) `RunnerAnimation.Pose` 조건과 서버 가용성 (`b65be77` 확인)
+`R/Visuals/RunnerAnimation.cs:17` 의 9개 자세 중 `PoleSwingEdge(8)` 는 코드에서 고르지 않는다. 나머지 8개의 조건(`:125-161`):
+
+| 우선순위 | Pose | 조건 (`RunnerAnimation.cs`) | 서버 보유 여부 (시뮬·코어) |
+|---|---|---|---|
+| 1 | `Idle(0)` | 준비/카운트다운(`:128-130`) 또는 `IsRespawning`(`:150`) | `Racer.RespawnHoldTicks > 0` (`R/RunnerMotor.cs:184`) |
+| 2 | `Bump(7)` | `GuardHit` 큐(`:88-91`, `R/RunnerMotor.cs:388`) 또는 `ContactSequence` 증가(`:108-114`) 후 `7/24 s` | `game.CuePlayed` + `core.ContactSequence(i)` |
+| 3 | `PoleSwing(5)` | `player.IsSwinging`(`:152`) | `Racer.SwingTicks > 0` (`R/RunnerMotor.cs:182`) |
+| 4 | `GrappleHang(4)` | `grapple.IsAttached`(`:153`) | `Racer.HasAnchor` (`R/GrappleController.cs:35`) |
+| 5 | `Air(2)` | `!player.IsGrounded`(`:154`) | `!Racer.Grounded` (`R/RunnerMotor.cs:174`) |
+| 6 | `Land(3)` | `ground && !wasGrounded && Elapsed > 0.2f`(`:137`) 후 `5/24 s` | `Racer.Grounded` 변화로 산출 |
+| 7 | `Boost(6)` | `SlingTicks > 0 \|\| GrappleEmpowered \|\| PadShare > 0`(`:145-146`) | 모두 `Racer` + `Motor.RunSpeed`/`BoostZoneSpeed` 에 있음 |
+| 8 | `Run(1)` / `Idle(0)` | `ForwardSpeed > 0.1f`(`:139, :157`), 재생 속도는 `ForwardSpeed` 비례(`:160-161`) | `Dot(Velocity, RunDrive.FacingOf(Heading))` (`R/RunnerMotor.cs:160-161`) |
+
+몸 방향·기울기(`R/Visuals/RunnerTilt.cs:58-68, :84-85`)도 `Heading`, `Velocity.y`, `Steer`, `IsSwinging`, `SwingLook.InsideSign(pos, Heading, SwingAnchor)`, `IsRespawning` 으로 전부 시뮬 값이다. **서버(`-nographics`)에 `Animator` 나 애니메이션 평가가 전혀 필요 없다.**
+
+##### (4-2) 전송 안 비교 (2-c 판 번호 4B 제외 페이로드 기준)
+
+| 항목 | 안 A: 서버가 Pose 1B 결정 | 안 B: 원재료 플래그 + 양자화 (권고) | 안 C: 원재료 비양자화 |
+|---|---|---|---|
+| 형식 | `racer(1)+tick(4)+pos(12)+heading(2)+pose(1)+speed(1)+steer(1)+vy(1)+flags(1)` | `racer(1)+tick(4)+pos(12)+heading(2)+speed(1)+steer(1)+vy(1)+flags(1)+bumpSeq(1)` | `racer(1)+tick(4)+pos(12)+heading(4)+speed(4)+steer(4)+vy(4)+flags(1)+bumpSeq(1)` |
+| 크기 | 24 B (판 번호 포함 28 B) | **24 B** (판 번호 포함 28 B; 4명 클라당 4.2 KB/s) | 35 B (판 번호 포함 39 B; 4명 클라당 5.85 KB/s) |
+| 유실 시 `Land`·`Bump` | 서버가 1틱만 보내면 유실 시 누락. 서버에 타이머를 두면 로직 중복 | `Land` 는 `Grounded` 0→1 전이로, `Bump` 는 `bumpSeq` 변화로 감지 → **유실돼도 다음 패킷에서 재생** | 안 B 와 같음 |
+| 기울기·회전 | 별도 필드 없으면 이동 방향만 | `Heading`(2B `ushort`, 0.005°), `Steer`(1B), `vy`(1B), `SwingInsideRight`(플래그) 로 `RunnerTilt.Evaluate`·`SwingLook.Blend` 재사용 | `float` 그대로라 양자화 코드 없음 |
+| 단점 | 서버에 `RunnerAnimation` 타이머 복제 | 양자화 경계(`speed` 상한 63.75 m/s 등) 관리 필요 | 패킷당 +11 B |
+
+**권고: 안 B** (양자화 코드마저 줄이고 싶으면 안 C 도 LAN 4~8명 대역폭에서 무리 없다).
+- **받는 쪽 `Animator` 구동**: `RemoteGhost.Initialize`(`N/Client/RemoteGhost.cs:26-45`)는 `RunnerTilt.Body` 를 복사하므로 복사본 안에 `RunnerVisual.Animator` 가 이미 있다(`R/Visuals/RunnerVisual.cs:20`). `RemoteGhost` 가 그 `Animator` 를 캐시(`applyRootMotion = false`)하고 `Update` 에서 `State`·`Speed` 파라미터(`R/Visuals/RunnerAnimation.cs:29-30`)를 세팅한다.
+- **몸 방향·기울기**: 지금 `RemoteGhost.Update`(`:60-62`)의 이동 차분 `LookRotation` 을 없애고, 보간된 `Heading` (`Mathf.LerpAngle`) + `SwingLook.Blend` (`R/Visuals/SwingLook.cs:55-56`) + `RunnerTilt.Evaluate` (`R/Visuals/RunnerTilt.cs:84-85`)를 적용한다. `Respawning` 비트로 `RespawnLook.Shown` 깜빡임도 맞춘다.
+- **4단계(C 안 확정 시) 버려지는 것**: C 안은 클라가 전원 월드를 직접 돌려 각 월드의 `RunnerAnimation`·`RunnerTilt` 를 그대로 쓴다(`PROPOSAL_M7_MULTIPLAYER.md` 4-6). 따라서 `race.remote` 와이어, `RemoteInterpolator`, `RemoteGhost`(자세 구동 포함), 서버의 `ToOthers` 원격 송신은 4단계에서 쓰임이 없어진다. (반대로 3단계에서 B 안을 고르면 그대로 유지된다.)
+
+#### (5) 상대 위치의 레이서 번호 (G7)
+
+- **지금**: `RaceWire.EncodeRemote(tick, position)` (`N/Protocol/RaceWire.cs:263-284`)에 번호가 없고, `RaceClient` 는 `RemoteInterpolator`·`RemoteGhost` 를 하나씩만 두며(`N/Client/RaceClient.cs:81, :149`) `entries.Length != 2` 이면 예외를 던진다(`:618-619`).
+- **2-d**: `race.remote` 맨 앞(2-c 판 번호 뒤)에 `racer(1B)` 를 둔다. `RaceClient` 는 `racerCount`(2-c `race.setup` 기준, 최대 8) 크기의 `RemoteInterpolator[]`·`RemoteGhost[]` 배열을 만들고 `you` 칸은 비운다.
+- `OnRemote`(`N/Client/RaceClient.cs:652-660`)는 `racer` 범위와 `racer != you` 를 확인해 해당 보간기에 넣는다. `OnStandings`(`:624-633`)는 `entries.Length != 2` 예외를 지우고, `r != you` 마다 `Finished`/`Failed`/`Left` 면 해당 고스트를 숨긴다. 2-c `race.go` 목록에 없는 번호는 처음부터 숨긴다.
+
+#### (6) 8-8 경고 대응 (상호작용 미예측으로 인한 보정)
+
+2-d 뒤에도 클라는 자기 월드만 예측하므로 8 m 넘게 뒤처진 클라는 견인 때문에 거의 매 틱 보정된다(`PROPOSAL_M7_MULTIPLAYER.md` 8-8). 지금 `NetworkRaceTests` 의 A·C 는 `Corrections == 0`(`T/NetworkRaceTests.cs:267, :434`), B 는 `Corrections <= Missed`(`:369`)를 단언한다.
+- **방법**: `RaceServer` 에 상호작용 스위치(`interactionEnabled`, `RaceFieldCore` 의 3개 스위치 일괄 제어)와 `-raceNoInteraction` 인자를 둔다.
+  - 기존 A~M 시험은 `-raceNoInteraction` 으로 돌려 **기존 단언을 한 줄도 약화하지 않는다**(`CLAUDE.md` §0).
+  - 새 2-d 4인 상호작용 시험은 상호작용을 켜고 **고장 0 · 수신 오류 0 · 전원 종료 · 확정 순위 일치 · 위반 0** 을 단언하며, `Corrections`·`LargestJolt` 는 기록만 한다(실패 조건으로 삼지 않는다).
+
+#### (7) 묶음 나누기 안
+
+2-d 가 한 번에 크면 둘로 나눌 수 있다:
+- **2-d-1 (서버 필드 · G7 · LAN 주소)**: `RaceFieldCore` 연동, 이탈자 견인 제외, 동시 결승, `race.remote` 에 `racer` 번호 추가(위치만), `-raceListen`/`-raceAddress`, 4인 상호작용 시험.
+- **2-d-2 (원격 자세·기울기)**: `race.remote` 에 자세 원재료·`bumpSeq` 추가, `RemoteInterpolator`·`RemoteGhost` 애니메이션·기울기·깜빡임 구동.
+- **트레이드오프**: 나누면 리뷰·디버깅이 쉬우나 `race.remote` 와 `ProtocolVersion` 을 두 번 고친다. 한 번에 가면 와이어 변경이 한 번으로 끝난다.
+
+#### (8) 사용자가 정해야 할 것 · 확인 못 한 것
+
+**사용자가 정해야 할 것**
+1. **자세 전송 안**: 안 B (원재료 양자화 24 B, 권고) vs 안 C (비양자화 35 B) vs 안 A (서버 Pose 결정).
+2. **묶음 분할**: 2-d 한 묶음(`ProtocolVersion` 1회) vs `2-d-1`(필드·G7·LAN) + `2-d-2`(자세).
+3. **상호작용 기본값**: `RaceServer` 기본값을 켜짐으로 두고 기존 A~M 시험에 `-raceNoInteraction` 을 줄지, 기본 꺼짐으로 둘지(권고: 기본 켜짐).
+4. **상대 체인 줄(`MetalChain`)**: 2-d 에서는 러너 자세(`GrappleHang`·`PoleSwing`)만 보이고 밧줄은 4~5단계로 미룰지(권고: 미룬다).
+
+**확인 못 한 것**
+1. 메인 트리에서 구현 중인 2-c(`race.setup`·`race.ready`·판 번호 4B·`race.go` 비트마스크·`RaceAssembler` 조립·러너별 외형 적용)의 실제 코드와 줄 번호는 `b65be77` 에 없어 확인 못 했다.
+2. `UnityTransport.SetConnectionData(address, port, address)` (`N/Protocol/RaceNetwork.cs:39`)에 `"0.0.0.0"` 을 넣었을 때의 동작은 이 sparse 트리에 `Library/PackageCache/` 가 없어 확인 못 했다.
+3. `Art/Animations/Runner.controller` 의 실제 전이·루프 설정은 sparse 트리에 `Assets/` 가 없어 확인 못 했다(`R/Visuals/RunnerAnimation.cs:16-24` 주석만 확인).
+4. `T/NetReconcileTests.cs` 에서 `RaceClient.Remote`·`Ghost` 를 참조하는 줄은 전수 확인 못 했다(2-d 본 요청서 작성 시 대조 필요).
 
 ## 9. 리뷰 기록 (Codex, 2026-12-23, 1차·2차 모두 판정 `needs-attention`)
 
