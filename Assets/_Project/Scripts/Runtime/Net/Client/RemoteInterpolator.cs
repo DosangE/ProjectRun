@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Client
 {
     // Draws another racer smoothly from the server's positions, which arrive late and unevenly. A display clock counts
     // in ticks and runs at the tick rate, but never closer than `delayTicks` to the newest position received and never

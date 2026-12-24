@@ -2,9 +2,10 @@ using System;
 using System.Diagnostics;
 using UnityEngine;
 using ProtoHarness.ChainRush.Visuals;
+using ProtoHarness.Net.Protocol;
 using Debug = UnityEngine.Debug;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Client
 {
     // Draws the standings a RaceClient holds as a panel under the HUD's header, on the left where the HUD draws nothing while
     // a run goes. Added by the client at run time, like RemoteGhost, so the scene needs no edit. Nothing is drawn before the

@@ -3,9 +3,10 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using ProtoHarness.ChainRush.Control;
+using ProtoHarness.Net.Client;
 using UnityEngine;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Protocol
 {
     // What goes over the wire. Input (client to server): the controls of the client's newest ticks. Time (client to server
     // and back): what the client's clock said, and in the answer what the server's says (RaceClock). State (server to

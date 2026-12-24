@@ -5,7 +5,7 @@ using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using UnityEngine;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Protocol
 {
     // A SimSnapshot as bytes: every field's exact bits, in a fixed order, tick first. Two snapshots are the
     // same state exactly when their bytes are equal, so the client compares what it predicted with what the

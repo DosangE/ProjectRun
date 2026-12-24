@@ -2,8 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using ProtoHarness.ChainRush;
+using ProtoHarness.Net.Protocol;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Client
 {
     // The standings a client holds (RaceClient.Standings, You) as the lines RaceStandingsView draws, kept apart so they can be
     // checked without a screen. Finishers come first by place, then racers still running, then waiting, then fallen,

@@ -7,7 +7,7 @@ using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Race;
-using ProtoHarness.Net;
+using ProtoHarness.Net.Protocol;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;

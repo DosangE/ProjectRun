@@ -5,10 +5,12 @@ using System.IO;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Visuals;
+using ProtoHarness.Net.Protocol;
+using ProtoHarness.Net.Server;
 using Unity.Netcode;
 using UnityEngine;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Client
 {
     // The predicting side: once the server says every racer is here and when the race starts (race.go) it counts down and
     // runs the game on its own controls (the keyboard cannot start or restart it: ManualStart off). It runs the ticks itself,

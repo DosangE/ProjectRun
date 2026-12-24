@@ -4,7 +4,7 @@ using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using UnityEngine;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Protocol
 {
     // Builds the one NetworkManager a process uses, from code: no prefabs, no scene objects, no scene changes. The nine
     // message names are the whole protocol: a client asks the server for its clock all along, and is answered; once every

@@ -1,6 +1,6 @@
 using System;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Server
 {
     // How one client behaves toward the server: how fast its messages come, and what it sent that an honest client would
     // not. The server asks TryTake before it reads a message, tells the guard of every violation, and sends the client away

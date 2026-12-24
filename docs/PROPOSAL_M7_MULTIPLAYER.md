@@ -5,7 +5,7 @@
 > 짝 문서: 보안은 `docs/PROPOSAL_M7_SECURITY.md`. 두 문서가 만나는 곳은 6절에만 적는다.
 > Codex 반박 리뷰를 두 번 받았다(2026-12-23, 1차 10건·2차 7건, 둘 다 `needs-attention`). 코드와 대조해 모두 반영했다 → 9절. **2차 반영 뒤의 판은 다시 리뷰받지 않았다.**
 > 코드를 읽어 쓴 설계다. **이번에 실행·측정한 것은 없다.** 수치는 모두 과거 기록의 인용이거나 "계산" 으로 표시했다.
-> 접두사: `N/` = `Assets/_Project/Scripts/Runtime/Net/`, `R/` = `Assets/_Project/Scripts/Runtime/ChainRush/`, `T/` = `Assets/_Project/Scripts/Tests/PlayMode/`, `OCT` = `docs/archive/DECISIONS-2026-10.md`.
+> 접두사: `N/` = `Assets/_Project/Scripts/Runtime/Net/`(2026-12-24 부터 `RaceBootstrap.cs` 말고는 그 아래 `Protocol/`·`Server/`·`Client/` 에 있다. 이 문서의 `N/파일명` 은 나누기 전 경로), `R/` = `Assets/_Project/Scripts/Runtime/ChainRush/`, `T/` = `Assets/_Project/Scripts/Tests/PlayMode/`, `OCT` = `docs/archive/DECISIONS-2026-10.md`.
 
 ## 0. 요약
 

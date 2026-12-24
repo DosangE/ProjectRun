@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 using NUnit.Framework;
-using ProtoHarness.Net;
+using ProtoHarness.Net.Protocol;
 
 namespace ProtoHarness.Tests.PlayMode
 {

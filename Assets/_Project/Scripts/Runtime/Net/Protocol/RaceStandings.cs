@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Protocol
 {
     // Who is where in the race, as the server sees it (DESIGN.md P3: the race's standings are the server's). Each racer is
     // waiting, running, finished, failed or left (gone from the race with its run not over). Finishers are placed by how

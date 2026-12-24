@@ -10,6 +10,20 @@
 
 ---
 
+## 2026-12-24 · `Runtime/Net/` 폴더 분리 (`refactor/m7-net-folders`)
+
+- **승인** (사용자 2026-12-24): 폴더 분리 계획에 "계획대로 폴더 분리하고 테스트까지 ㄱㄱ". 파일이 16개로 기준 15개를 넘었다(CONVENTIONS §1-2).
+- **결정**: 역할로 셋으로 나누고 네임스페이스도 폴더를 따른다(`ProtoHarness.Net.Protocol`·`.Server`·`.Client`). 동작은 바꾸지 않았다. 코드에서 바뀐 줄은 `namespace` 와 `using` 뿐이다.
+  - `Protocol/`: `RaceWire`, `SimSnapshotCodec`, `DelayedSender`, `RaceNetwork`, `RaceStandings`(서버가 만들고 클라가 받아 쓰는 순위 줄을 `RaceWire` 가 싣는다). `Server/`: `RaceServer`, `ServerInputBuffer`, `ClientGuard`. `Client/`: `RaceClient`, `ClientPredictor`, `RaceClock`, `RaceStandingsText`, `RaceStandingsView`, `RemoteGhost`, `RemoteInterpolator`.
+  - `RaceBootstrap` 은 둘 다 띄우므로 `Net/` 바로 아래에 남겼다. asmdef 는 `ProtoHarness.Net` 하나 그대로다.
+  - `.meta` 를 함께 옮겨 GUID 15개가 전과 같다(대조함). 폴더 `.meta` 3개는 Unity 가 만들었다. 이 스크립트를 참조하는 씬·프리팹·에셋은 없다.
+- **남긴 흠**: 폴더 사이의 참조가 한 방향이 아니다. `RaceWire`·`RaceServer` → `ClientPredictor.MaxLead`, `RaceClient` → `RaceServer.IsDisconnectReason`. 상수·함수를 옮기는 것은 로직 정리라 이번 범위 밖이다.
+- **버린 대안**: 폴더만 나누고 네임스페이스는 그대로 두기 — CONVENTIONS §1-3 과 `ChainRush/` 하위 폴더의 관례에 어긋난다. 폴더마다 asmdef — 위의 서로 참조 때문에 순환이 된다.
+- **검증** (에디터 6000.3.25f1, UTC): Net 5개 클래스 + `ChainRushRollbackTests` + `ChainRushReplayTests` `testcasecount="173" result="Passed" passed="173" failed="0"`, `start-time="2026-12-24 10:54:10Z"`. 플레이어 재빌드(11:00:55Z, 에러 0·경고 485) 뒤 `NetworkRaceTests` A~L `testcasecount="12" result="Passed" passed="12" failed="0"`, `start-time="2026-12-24 11:01:42Z"`. EditMode 전체 `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-24 11:12:15Z"`.
+  - 빌드가 다시 쓴 설정 파일 5개(`Assets/Settings/` 3개, `ProjectSettings/` 2개)는 `HEAD` 와 같은 내용으로 되돌렸다.
+- **리뷰** (Tier 1, 커밋 `b8155d7`): Codex `adversarial-review` approve, `unity-reviewer` 막을 지적 0건·문서 제안 5건. 모두 반영했다: 제안서 2개의 경로 안내에 `RaceBootstrap` 예외, 이번 이동으로 끊긴 `PROPOSAL_RUNNER_UNITY.md` 의 링크, `ARCHITECTURE.md`·`HANDOFF.md` 의 낡은 "동결" 문구. 문서만 바뀌어 시험은 다시 돌리지 않았다.
+- `docs/ARCHITECTURE.md` 의 파일 수가 낡아 있어 다시 셌다: `ChainRush/` 82 → 108(런타임 합 124), 에디터 11 → 20, EditMode 24 → 38, PlayMode 30 → 37.
+
 ## 2026-12-24 · M7 1단계 닫음 — 레이스 G 의 회복 기준 강화 (`test/m7-race-g-recovery`)
 
 - **승인** (사용자 2026-12-24): "레이스 G 고쳐서 1단계 닫기 ㄱㄱ". 시험만 바꿨고 런타임 코드는 그대로다.
