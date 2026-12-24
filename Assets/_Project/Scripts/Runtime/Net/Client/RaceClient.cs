@@ -12,7 +12,8 @@ using UnityEngine;
 
 namespace ProtoHarness.Net.Client
 {
-    // The predicting side: once the server says every racer is here and when the race starts (race.go) it counts down and
+    // The predicting side: on connection it queues a reliable race.hello for a place, then asks for time.
+    // Once the server says every racer is here and when the race starts (race.go) it counts down and
     // runs the game on its own controls (the keyboard cannot start or restart it: ManualStart off). It runs the ticks itself,
     // by the clock on the wall and not by FixedUpdate (SelfStepping off): it asks the server for its time all along
     // (race.time), and RaceClock says when to start for the inputs to arrive in time, how many ticks are owed after a frame
@@ -49,11 +50,13 @@ namespace ProtoHarness.Net.Client
 
         // Why this client is out of the race when the server gave none of its reasons (RaceServer.IsDisconnectReason): the
         // connection closed, or was never made; or the server's standings say that this racer left.
+        public const string ConnectFailedReason = "race.connect-failed";
         public const string ConnectionLostReason = "race.connection-lost";
         public const string LeftReason = "race.left";
 
         private ChainRushGame game;
         private IInputSource live;
+        private byte[] hello;
         private string address;
         private ushort port;
         private double delaySeconds;
@@ -152,7 +155,7 @@ namespace ProtoHarness.Net.Client
         // and the result stands.
         public bool LeftRace { get; private set; }
         // Why, once LeftRace: one of the server's codes (RaceServer.NotFilledReason and the others there),
-        // ConnectionLostReason or LeftReason; the first that was given. Null until then.
+        // ConnectFailedReason, ConnectionLostReason or LeftReason; the first that was given. Null until then.
         public string LeftBecause { get; private set; }
         // How many positions of the other racer were taken (not those that came late or twice).
         public int RemoteSamples => remoteSamples;
@@ -192,8 +195,9 @@ namespace ProtoHarness.Net.Client
         // arrive, or that the server was not told to send a checkpoint for tick `targetTicks`.
         // lossRate: for tests, the share of the input messages and time requests that is lost (0 to 1).
         // staySeconds: with quitWhenDone, how long the process stays connected after it is done (RACE-CLIENT-DONE).
-        public void Configure(ChainRushGame game, IInputSource live, string address, ushort port, double delaySeconds, double jitterSeconds, int seed, int targetTicks, bool showRemote, bool quitWhenDone, float timeoutSeconds = 0f, double lossRate = 0d, float staySeconds = 1f)
+        public void Configure(ChainRushGame game, IInputSource live, string address, ushort port, double delaySeconds, double jitterSeconds, int seed, int targetTicks, bool showRemote, bool quitWhenDone, float timeoutSeconds = 0f, double lossRate = 0d, float staySeconds = 1f, string password = null)
         {
+            hello = RaceWire.EncodeHello(password);
             this.game = game != null ? game : throw new ArgumentNullException(nameof(game));
             this.live = live ?? throw new ArgumentNullException(nameof(live));
             if (string.IsNullOrEmpty(address)) throw new ArgumentException("An address is needed.", nameof(address));
@@ -272,7 +276,7 @@ namespace ProtoHarness.Net.Client
             if (closing) return;
             string reason = manager.DisconnectReason;
             if (RaceServer.IsDisconnectReason(reason)) Leave(reason);
-            else Leave(ConnectionLostReason, $" event={manager.DisconnectEvent}");
+            else Leave(started ? ConnectionLostReason : ConnectFailedReason, $" event={manager.DisconnectEvent}");
         }
 
         // Out of the race, and not by a fault: told once. A countdown is taken back, a run stands still (Hold). A prediction that
@@ -308,6 +312,7 @@ namespace ProtoHarness.Net.Client
         private void OnConnected(ulong id)
         {
             if (started) return;
+            delayed.Send(RaceNetwork.HelloMessage, true, hello, Time.realtimeSinceStartupAsDouble);
             started = true;
             connectedAt = Time.realtimeSinceStartup;
             Debug.Log($"RACE-CLIENT connected as {id}; waiting for the go.");
