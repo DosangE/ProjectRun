@@ -563,8 +563,8 @@ namespace ProtoHarness.Tests.PlayMode
         // All of what the race has to stand at once (PROPOSAL_M7 5, step 1): the jitter and the loss of E and the standstill of F.
         // The input slack is what tells whether the inputs come in time: it must be there from the start, be back within two
         // seconds of the standstill and stay, and then hardly an input may be missed. A lost message makes a gap, and the slack
-        // at that moment 0, so it is judged by medians, that of the recovery over the last half second before the two are over;
-        // the smallest values are recorded.
+        // at that moment 0, so it is judged by medians of half a second: the one that ends when the two seconds are over, and
+        // every one after it up to the end. The smallest values are recorded. The slack is the editor client's, which stood still.
         [UnityTest, Timeout(300000)]
         public IEnumerator TwoClients_WithJitterLossAndAStandstill_KeepTheirInputSlack()
         {
@@ -586,12 +586,23 @@ namespace ProtoHarness.Tests.PlayMode
             List<int> afterTwoSeconds = later.GetRange(0, Math.Min(medianOf, later.Count)).ConvertAll(s => s.Slack);
             // The newest tick the editor client had heard of is a little behind the server's own, so the deadline is, if anything, early.
             List<int> byTheDeadline = slacks.FindAll(s => s.Tick > recovered - medianOf && s.Tick <= recovered).ConvertAll(s => s.Slack);
+            // Every half second from that one on, one state further each time: two medians alone would not see it leave between them.
+            List<int> fromTheDeadline = slacks.FindAll(s => s.Tick > recovered - medianOf && s.Tick <= ticks).ConvertAll(s => s.Slack);
+            double lowest = double.PositiveInfinity, highest = double.NegativeInfinity;
+            for (int i = 0; i + medianOf <= fromTheDeadline.Count; i++)
+            {
+                double median = Median(fromTheDeadline.GetRange(i, medianOf));
+                lowest = Math.Min(lowest, median);
+                highest = Math.Max(highest, median);
+            }
             int editorRacer = RacerOf(o, o.EditorId);
             // The server's counts come every 100 ticks: from the last one within those two seconds, so that no tick after them
             // goes uncounted. It is after the standstill, and what is missed between it and the deadline counts as well.
             int countedFrom = recovered / 100 * 100;
+            // And from the first one after them, by its own number of ticks: the longer count alone would allow more in this part.
+            int countedFromAfter = (recovered + 99) / 100 * 100;
             string slack = $"slack in the first {firstSecond} ticks: {atFirst.Count} states, median {Median(atFirst)}, smallest {Smallest(atFirst)}; " +
-                           $"the server was at tick {o.ServerTickAfterStall} after the standstill; the {medianOf} ticks up to tick {recovered}: median of {byTheDeadline.Count} states {Median(byTheDeadline)}, smallest {Smallest(byTheDeadline)}; from there on: median of {afterTwoSeconds.Count} states {Median(afterTwoSeconds)}, smallest {Smallest(afterTwoSeconds)}, smallest up to tick {ticks} {Smallest(later.ConvertAll(s => s.Slack))}; " +
+                           $"the server was at tick {o.ServerTickAfterStall} after the standstill; the {medianOf} ticks up to tick {recovered}: median of {byTheDeadline.Count} states {Median(byTheDeadline)}, smallest {Smallest(byTheDeadline)}; from there on: median of {afterTwoSeconds.Count} states {Median(afterTwoSeconds)}, smallest {Smallest(afterTwoSeconds)}, smallest up to tick {ticks} {Smallest(later.ConvertAll(s => s.Slack))}, medians of every {medianOf} states up to there {lowest}..{highest}; " +
                            $"the editor client is racer {editorRacer}.";
             TestContext.WriteLine("Net race G slack: " + slack);
 
@@ -606,19 +617,23 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(Median(byTheDeadline), Is.InRange(1d, 6d), "The slack must be back within two seconds of the standstill. " + slack);
             Assert.That(afterTwoSeconds.Count, Is.EqualTo(medianOf), "Too few states after the standstill to judge. " + slack);
             Assert.That(Median(afterTwoSeconds), Is.InRange(1d, 6d), "The slack must stay once it is back. " + slack);
+            Assert.That(lowest, Is.InRange(1d, 6d), "The slack must stay to the end, not run out again. " + slack);
+            Assert.That(highest, Is.InRange(1d, 6d), "The slack must stay to the end, not grow again. " + slack);
 
             Assert.That(editorRacer, Is.GreaterThanOrEqualTo(0), "The server made no racer of the editor client. " + slack + " " + o.ServerLog);
-            Assert.That(countedFrom, Is.GreaterThan(o.ServerTickAfterStall).And.LessThan(ticks), "Premise: the count starts after the standstill and before the end. " + slack);
+            Assert.That(countedFromAfter, Is.LessThan(ticks), "The standstill came too late to judge what follows it. " + slack);
             // The other client's too, which never stood still.
             for (int i = 0; i < 2; i++)
             {
                 Dictionary<int, int> missedBy = o.MissedByTick[i];
-                Assert.That(missedBy.ContainsKey(countedFrom) && missedBy.ContainsKey(ticks), Is.True, $"The server logged no count of racer {i}'s missed inputs at ticks {countedFrom} and {ticks} (the race build may be too old, rebuild it). " + slack + " " + o.ServerLog);
+                Assert.That(missedBy.ContainsKey(countedFrom) && missedBy.ContainsKey(countedFromAfter) && missedBy.ContainsKey(ticks), Is.True, $"The server logged no count of racer {i}'s missed inputs at ticks {countedFrom}, {countedFromAfter} and {ticks} (the race build may be too old, rebuild it). " + slack + " " + o.ServerLog);
                 int missed = missedBy[ticks] - missedBy[countedFrom];
-                string missedText = $"racer {i}'s inputs ({(i == editorRacer ? "editor" : "player")} client) missed from tick {countedFrom} to {ticks}: {missed} (before: {missedBy[countedFrom]}).";
+                int missedAfter = missedBy[ticks] - missedBy[countedFromAfter];
+                string missedText = $"racer {i}'s inputs ({(i == editorRacer ? "editor" : "player")} client) missed from tick {countedFrom} to {ticks}: {missed} (before: {missedBy[countedFrom]}), from tick {countedFromAfter}: {missedAfter}.";
                 TestContext.WriteLine("Net race G missed: " + missedText);
+                Assert.That(missedAfter, Is.LessThan((ticks - countedFromAfter) * 0.01d), "Fewer than 1 % of the inputs may be missed once the slack is back. " + missedText + " " + slack);
                 // Of the ticks after the deadline, though those before it are counted too.
-                Assert.That(missed, Is.LessThan((ticks - recovered) * 0.01d), "Fewer than 1 % of the inputs may be missed once the slack is back. " + missedText + " " + slack);
+                Assert.That(missed, Is.LessThan((ticks - recovered) * 0.01d), "Fewer than 1 % of the inputs may be missed from the two seconds on. " + missedText + " " + slack);
             }
         }
 
