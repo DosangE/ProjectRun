@@ -10,6 +10,24 @@
 
 ---
 
+## 2026-12-25 · M7 2단계 묶음 2-d-2 — 상대가 자기 모습으로 달린다 (`feature/m7-remote-pose`)
+
+- **승인** (사용자 2026-12-25): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-12 (7) "ㄱㄱ", "푸시되면 2-d-2 진행". 구현은 배정(Codex) 대신 "antigravity로 구현하라".
+- **결정**: `RemoteGhost` 가 상대의 `RunnerProfile.Look` 을 입고, 서버가 보낸 자세 재료(`RemoteState`)로 달리기·점프·착지·스윙·부딪힘 자세, 기울기, 복귀 깜빡임을 그린다. 첫 메시지 전에는 출발 격자에 서 있는다. 시뮬·메시지 형식·서버는 바뀌지 않았다.
+  - 자세 우선순위와 재생 속도는 `RunnerAnimation.SelectPose`·`PlaybackSpeed` 한 곳에 두고 내 러너와 상대가 함께 쓴다.
+  - 복귀하는 순간은 위치도 방향도 보간하지 않는다. 트랙을 가로질러 미끄러지지 않게 하려는 것이다.
+  - 새 메시지가 0.25초 넘게 없으면 상대의 애니메이션도 멈춘다. 제자리에서 다리만 움직이는 모습을 막는다.
+  - 출발 전 높이는 내 러너가 격자에서 내려앉은 만큼 상대도 내린다. `CircuitRace.StartPose` 는 러너를 떨어뜨리는 높이(노면 + 1.05 m)라 그대로 쓰면 약 0.11 m 떠 있다.
+- **구현**: Antigravity `gemini-4-neon-high` 1회(`tools/agy-run.ps1 -Role fix`, 파일 8개, 셸·MCP 없음). 메인(claude)이 `CircuitRace.StartPose` 분리(시뮬 코드는 Antigravity 에 맡기지 않는다, `docs/RULES/CROSS-REVIEW.md` §7-6), 출발 높이, 리뷰 반영을 했다.
+- **검증** (에디터 6000.3.25f1, UTC, 24일 실행):
+  - 영향 범위 PlayMode 16개 클래스(`select-tests.ps1` 이 고른 것과 접촉·필드·봇전): 462건 중 통과 441·실패 0·건너뜀 21(Explicit), `start-time="2026-12-24 18:11:13Z"`. 서킷 지문 `0x1E5504DE6FBF58B6` 그대로.
+  - 그 뒤 리뷰를 반영해 바뀐 것은 `RemoteGhost`·`RaceClient`(로그)·`GhostRunner`(주석)와 시험뿐이다. 고스트 시험과 상대 셋 시험 `total="15" passed="15" failed="0"`(18:30:24Z), EditMode 전체 `total="651" passed="651" failed="0"`(18:30:53Z). Net 5개 클래스 전체도 다시 돌려 `total="216" passed="216" failed="0"`, `start-time="2026-12-24 18:50:08Z"`.
+  - `Lap` 은 돌리지 않았다. `CircuitRace` 의 변경은 결과가 같은 분리이고 지문이 그대로다.
+- 플레이어 재빌드 `result=Succeeded errors=0`(18:31:29Z). 빌드가 바꾼 설정 파일 5개는 빌드 전 내용으로 되돌렸다. 네트워크 레이스 A~P `total="16" passed="16" failed="0"`, `start-time="2026-12-24 18:32:41Z"`. 레이스 P 의 상대 위치·결승 틱·확정 순위는 2-d-1 과 똑같이 녹화와 같다. 레이스 N 은 플레이어 둘이 서로를 상대의 러너로 그렸는지도 본다. 레이스 B 의 체크포인트 `mismatch` 하나는 전부터 있던 것이고 시험이 실패로 보지 않는다.
+- **리뷰**: `unity-reviewer`(커밋 전 작업 트리의 패치) PASS — 치명 0, 중대 0, 보통 3, 제안 5. 고친 것: 메시지가 끊긴 상대의 다리가 계속 움직이던 것, 목록 없이 만든 클라가 모르는 러너를 말없이 내 외형으로 그리던 것(경고를 남긴다), 상대의 러너를 확인하는 시험(레이스 N), 깜빡임 시험의 빈 곳, `GhostRunner` 의 낡은 주석. 남긴 것은 `docs/HANDOFF.md` 2절 9번.
+- **독립 검토 없음** (사용자 "검토도 antigravity 다시 보내서 진행해"): 구현이 `antigravity, claude` 라 규칙상 독립 검토자는 Codex 뿐인데, Codex 는 사용량 한도였다(원문은 아래 2-d-1). 사용자 지시로 구현한 대화를 잇지 않은 새 Antigravity 대화(`gemini-4-neon-high`, 읽기 전용, 리뷰 반영 뒤의 패치 1,248줄)가 봤고 `VERDICT: PASS`, 막을 지적 0건, 제안 2건이다. 같은 모델 계열이라 `검토:` 로 세지 않는다.
+- **미확인**: 상대가 자연스러워 보이는지(사용자 플레이 확인).
+
 ## 2026-12-25 · M7 2단계 묶음 2-d-1 — 서버가 전원을 한 틱에 돌린다 (`feature/m7-net-field`)
 
 - **승인** (사용자 2026-12-25 "ㄱㄱ"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-12 와 권고 셋 — 2-d 를 둘로 나눔, 상호작용 기본 켜짐, 상대의 체인 줄은 5단계로.

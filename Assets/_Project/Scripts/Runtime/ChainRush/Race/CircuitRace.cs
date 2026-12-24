@@ -158,9 +158,18 @@ namespace ProtoHarness.ChainRush.Race
         public void UseStartSlot(int count, int slot)
         {
             if (game.IsRunning || game.IsPaused) throw new InvalidOperationException("CircuitRace: set the start slot before the run.");
+            startBack = StartGrid.Slot(definition, count, slot).x;
+            player.UseStartPosition(StartPose(count, slot).position);
+        }
+
+        // Where slot `slot` of a grid of `count` is and which way it faces; it changes nothing. A network race stands the other
+        // racers there before their first message.
+        public Pose StartPose(int count, int slot)
+        {
             Vector2 offset = StartGrid.Slot(definition, count, slot);
-            startBack = offset.x;
-            player.UseStartPosition(track.FrameAt(-offset.x).TransformPoint(new Vector3(offset.y, 1.05f, 0f)));
+            TrackFrame frame = track.FrameAt(-offset.x);
+            return new Pose(frame.TransformPoint(new Vector3(offset.y, 1.05f, 0f)),
+                Quaternion.Euler(0f, Mathf.Atan2(frame.Forward.x, frame.Forward.z) * Mathf.Rad2Deg, 0f));
         }
 
         public void Restore(in Snapshot snapshot)

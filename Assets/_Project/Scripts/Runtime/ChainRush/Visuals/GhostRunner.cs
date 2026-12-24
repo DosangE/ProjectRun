@@ -10,7 +10,7 @@ namespace ProtoHarness.ChainRush.Visuals
     // exactly as the runner does (both step on ticks, neither is interpolated). Before the start it waits on the first
     // entry; past the trace's end (the ghost has finished) it is hidden, and a restart brings it back from tick 1.
     // Presentation only: the simulation never reads it, and the copy has no colliders. Its pose stays as copied
-    // (RunnerAnimation does not drive it and its Animator is off), as RemoteGhost's does, and it wears the runner's face.
+    // (RunnerAnimation does not drive it and its Animator is off), and it wears the runner's face.
     public sealed class GhostRunner : MonoBehaviour
     {
         // Mint (NightUi.Accent) at a third: the runner's shape, plainly not the runner.

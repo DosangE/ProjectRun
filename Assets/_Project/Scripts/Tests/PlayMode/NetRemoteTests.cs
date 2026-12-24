@@ -1,12 +1,18 @@
 using System;
 using System.Collections;
 using System.IO;
+using System.Reflection;
 using NUnit.Framework;
+using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
+using ProtoHarness.ChainRush.Visuals;
 using ProtoHarness.Net.Client;
 using ProtoHarness.Net.Protocol;
 using UnityEngine;
 using UnityEngine.TestTools;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
 
 namespace ProtoHarness.Tests.PlayMode
 {
@@ -126,6 +132,15 @@ namespace ProtoHarness.Tests.PlayMode
                 }
 
                 var remote = new RemoteInterpolator(delayTicks: 1f, maxLagTicks: 25f);
+                Assert.Throws<ArgumentException>(() => host.AddComponent<RemoteGhost>().Initialize(remote, model), "A model without RunnerVisual is refused.");
+                var noAnimator = new GameObject("NoAnimator");
+                noAnimator.SetActive(false);
+                noAnimator.transform.SetParent(runner.transform, false);
+                noAnimator.AddComponent<RunnerVisual>();
+                Assert.Throws<ArgumentException>(() => host.AddComponent<RemoteGhost>().Initialize(remote, noAnimator.transform), "A RunnerVisual without Animator is refused.");
+                UnityEngine.Object.Destroy(noAnimator);
+                AttachSyntheticVisual(model, model.GetComponentInChildren<MeshFilter>().sharedMesh);
+
                 var ghost = host.AddComponent<RemoteGhost>();
                 ghost.Initialize(remote, model);
                 Assert.Throws<ArgumentNullException>(() => host.AddComponent<RemoteGhost>().Initialize(remote, null));
@@ -163,6 +178,445 @@ namespace ProtoHarness.Tests.PlayMode
                 UnityEngine.Object.Destroy(host);
             }
         }
+
+        [Test]
+        public void Remote_InterpolatesHeadingTheShortWay_AndSkipsInterpolationIntoRespawn()
+        {
+            // Shortest arc across 360/0 in both directions, while keeping non-respawn position interpolation bit-for-bit.
+            var wrap = new RemoteInterpolator(delayTicks: 0f, maxLagTicks: 25f);
+            Vector3 pA = new Vector3(1.25f, -3.5f, 7.75f);
+            Vector3 pB = new Vector3(9.5f, 2.25f, -4.125f);
+            wrap.Add(1, new RemoteState(pA, 359f, 10f, 0f, 0f, RemoteState.Flags.Grounded, 0));
+            wrap.Advance(0f, 1f);
+            wrap.Add(3, new RemoteState(pB, 1f, 10f, 0f, 0f, RemoteState.Flags.Grounded, 0));
+
+            wrap.Advance(0.5f, 1f); // displayTick = 1.5, t = 0.25
+            Assert.That(wrap.TryEvaluate(out Vector3 pos25, out RemoteState s25), Is.True);
+            Assert.That(Mathf.DeltaAngle(s25.Heading, 359.5f), Is.EqualTo(0f).Within(1e-3f));
+            Vector3 expected25 = Vector3.LerpUnclamped(pA, pB, 0.25f);
+            Assert.That((BitConverter.SingleToInt32Bits(pos25.x), BitConverter.SingleToInt32Bits(pos25.y), BitConverter.SingleToInt32Bits(pos25.z)),
+                Is.EqualTo((BitConverter.SingleToInt32Bits(expected25.x), BitConverter.SingleToInt32Bits(expected25.y), BitConverter.SingleToInt32Bits(expected25.z))));
+
+            wrap.Advance(0.5f, 1f); // displayTick = 2.0, t = 0.5
+            Assert.That(wrap.TryEvaluate(out _, out RemoteState s50), Is.True);
+            Assert.That(Mathf.DeltaAngle(s50.Heading, 0f), Is.EqualTo(0f).Within(1e-3f), "359 -> 1 must cross 0, never 180.");
+
+            wrap.Advance(0.5f, 1f); // displayTick = 2.5, t = 0.75
+            Assert.That(wrap.TryEvaluate(out _, out RemoteState s75), Is.True);
+            Assert.That(Mathf.DeltaAngle(s75.Heading, 0.5f), Is.EqualTo(0f).Within(1e-3f));
+
+            wrap.Advance(0.5f, 1f); // displayTick = 3.0
+            Assert.That(wrap.TryEvaluate(out Vector3 pos100, out RemoteState s100), Is.True);
+            Assert.That(Mathf.DeltaAngle(s100.Heading, 1f), Is.EqualTo(0f).Within(1e-3f));
+            Assert.That(pos100, Is.EqualTo(pB));
+
+            // Reverse wrap: 1 -> 359 crosses 0, never 180.
+            var reverse = new RemoteInterpolator(delayTicks: 0f, maxLagTicks: 25f);
+            reverse.Add(1, new RemoteState(Vector3.zero, 1f, 10f, 0f, 0f, RemoteState.Flags.Grounded, 0));
+            reverse.Advance(0f, 1f);
+            reverse.Add(3, new RemoteState(Vector3.right, 359f, 10f, 0f, 0f, RemoteState.Flags.Grounded, 0));
+            reverse.Advance(1f, 1f);
+            Assert.That(reverse.TryEvaluate(out _, out RemoteState revMid), Is.True);
+            Assert.That(Mathf.DeltaAngle(revMid.Heading, 0f), Is.EqualTo(0f).Within(1e-3f));
+
+            // Entering respawn (not respawning -> respawning): never yields any intermediate position or heading.
+            var respawn = new RemoteInterpolator(delayTicks: 0f, maxLagTicks: 25f);
+            Vector3 fallen = new Vector3(10f, -12f, 5f);
+            Vector3 backOnRoad = new Vector3(100f, 1f, 200f);
+            respawn.Add(10, new RemoteState(fallen, 45f, 0f, 0f, -15f, RemoteState.Flags.None, 0));
+            respawn.Advance(0f, 1f);
+            respawn.Add(14, new RemoteState(backOnRoad, 180f, 0f, 0f, 0f, RemoteState.Flags.Grounded | RemoteState.Flags.Respawning, 0));
+            for (int step = 1; step < 16; step++)
+            {
+                respawn.Advance(0.25f, 1f); // displayTick = 10.25 .. 13.75
+                Assert.That(respawn.TryEvaluate(out Vector3 p, out RemoteState s), Is.True);
+                Assert.That(p, Is.EqualTo(fallen), $"Step {step} before respawn tick must stay at prior position.");
+                Assert.That(s.Heading, Is.EqualTo(45f), $"Step {step} before respawn tick must keep prior heading.");
+                Assert.That(s.Status & RemoteState.Flags.Respawning, Is.EqualTo(RemoteState.Flags.None));
+            }
+            respawn.Advance(0.25f, 1f); // displayTick = 14.0
+            Assert.That(respawn.TryEvaluate(out Vector3 snappedPos, out RemoteState snapped), Is.True);
+            Assert.That(snappedPos, Is.EqualTo(backOnRoad));
+            Assert.That(snapped.Heading, Is.EqualTo(180f));
+            Assert.That(snapped.Status & RemoteState.Flags.Respawning, Is.EqualTo(RemoteState.Flags.Respawning));
+
+            // Leaving respawn (respawning -> running) interpolates normally again.
+            respawn.Add(16, new RemoteState(backOnRoad + new Vector3(4f, 0f, 0f), 190f, 8f, 0f, 0f, RemoteState.Flags.Grounded, 0));
+            respawn.Advance(1f, 1f); // displayTick = 15.0
+            Assert.That(respawn.TryEvaluate(out Vector3 leavingPos, out RemoteState leaving), Is.True);
+            Assert.That(leavingPos, Is.EqualTo(backOnRoad + new Vector3(2f, 0f, 0f)));
+            Assert.That(Mathf.DeltaAngle(leaving.Heading, 185f), Is.EqualTo(0f).Within(1e-3f));
+        }
+
+        [UnityTest]
+        public IEnumerator Ghost_PlaysLandingAndBumpOnceAcrossGaps_IgnoresBaseline_AndWrapsBumpByte()
+        {
+#if UNITY_EDITOR
+            GameObject sourceRoot = InstantiateRunnerModel();
+            var host = new GameObject("Ghost host");
+            try
+            {
+                var remote = new RemoteInterpolator(delayTicks: 0f, maxLagTicks: 0f);
+                var ghost = host.AddComponent<RemoteGhost>();
+                ghost.Initialize(remote, sourceRoot.transform);
+                Assert.That(ghost.Animator.applyRootMotion, Is.False);
+                Assert.That((ghost.HasPosition, ghost.CurrentPose), Is.EqualTo((false, RunnerAnimation.Pose.Idle)));
+
+                // First received state is the baseline: grounded + nonzero bump must trigger neither Land nor Bump.
+                remote.Add(1, new RemoteState(Vector3.zero, 0f, 0f, 0f, 0f, RemoteState.Flags.Grounded, 7));
+                yield return null;
+                Assert.That(ghost.HasPosition, Is.True);
+                Assert.That(ghost.CurrentPose, Is.EqualTo(RunnerAnimation.Pose.Idle), "Baseline state must not play Land or Bump.");
+                Assert.That(ghost.Animator.GetInteger(RunnerAnimation.StateParameter), Is.EqualTo((int)RunnerAnimation.Pose.Idle));
+
+                // Airborne -> message gap -> grounded: Land plays once, then returns to Idle without replaying.
+                remote.Add(5, new RemoteState(new Vector3(0f, 2f, 5f), 0f, 0f, 0f, -5f, RemoteState.Flags.None, 7));
+                yield return null;
+                Assert.That(ghost.CurrentPose, Is.EqualTo(RunnerAnimation.Pose.Air));
+
+                remote.Add(10, new RemoteState(new Vector3(0f, 0f, 10f), 0f, 0f, 0f, 0f, RemoteState.Flags.Grounded, 7));
+                yield return null;
+                Assert.That(ghost.CurrentPose, Is.EqualTo(RunnerAnimation.Pose.Land), "Landing after a message gap plays Land.");
+                Assert.That(ghost.Animator.GetInteger(RunnerAnimation.StateParameter), Is.EqualTo((int)RunnerAnimation.Pose.Land));
+
+                yield return new WaitForSeconds(RunnerAnimation.LandSeconds + 0.05f);
+                remote.Add(12, new RemoteState(new Vector3(0f, 0f, 10f), 0f, 0f, 0f, 0f, RemoteState.Flags.Grounded, 7));
+                yield return null;
+                Assert.That(ghost.CurrentPose, Is.EqualTo(RunnerAnimation.Pose.Idle), "Staying grounded must not replay Land.");
+
+                // Bump across a message gap, then 254 -> 255 -> 0 byte wrap-around: each plays once and settles.
+                foreach (byte nextBump in new byte[] { 254, 255, 0 })
+                {
+                    int tick = remote.NewestTick + 5;
+                    remote.Add(tick, new RemoteState(new Vector3(0f, 0f, tick), 0f, 0f, 0f, 0f, RemoteState.Flags.Grounded, nextBump));
+                    yield return null;
+                    Assert.That(ghost.CurrentPose, Is.EqualTo(RunnerAnimation.Pose.Bump), $"Bump counter -> {nextBump} must play Bump.");
+                    Assert.That(ghost.Animator.GetInteger(RunnerAnimation.StateParameter), Is.EqualTo((int)RunnerAnimation.Pose.Bump));
+
+                    yield return new WaitForSeconds(RunnerAnimation.BumpSeconds + 0.05f);
+                    remote.Add(tick + 1, new RemoteState(new Vector3(0f, 0f, tick), 0f, 0f, 0f, 0f, RemoteState.Flags.Grounded, nextBump));
+                    yield return null;
+                    Assert.That(ghost.CurrentPose, Is.EqualTo(RunnerAnimation.Pose.Idle), $"Holding bump counter {nextBump} must not replay Bump.");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(sourceRoot);
+                UnityEngine.Object.Destroy(host);
+            }
+#else
+            Assert.Fail("RemoteGhost prefab tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        [UnityTest]
+        public IEnumerator Ghost_AppliesHeadingSwingSlipAndTilt_WithoutRotatingRoot()
+        {
+#if UNITY_EDITOR
+            GameObject sourceRoot = InstantiateRunnerModel();
+            var host = new GameObject("Ghost host");
+            try
+            {
+                var remote = new RemoteInterpolator(delayTicks: 0f, maxLagTicks: 0f);
+                var ghost = host.AddComponent<RemoteGhost>();
+                ghost.Initialize(remote, sourceRoot.transform);
+                Transform root = host.transform.Find("Remote racer");
+                Assert.That(root, Is.Not.Null);
+
+                remote.Add(1, new RemoteState(new Vector3(5f, 1f, 2f), 90f, 20f, 0.5f, -4f,
+                    RemoteState.Flags.Grounded | RemoteState.Flags.Swinging | RemoteState.Flags.InsideRight, 0));
+                yield return new WaitForSeconds(SwingLook.BlendTime + 0.05f);
+                yield return new WaitForEndOfFrame();
+
+                Quaternion expectedRight = Quaternion.Euler(0f, 90f + SwingLook.SlipAngle, 0f)
+                    * RunnerTilt.Evaluate(new Vector3(0f, -4f, 0f), 0.5f);
+                Assert.That(Quaternion.Angle(root.rotation, Quaternion.identity), Is.LessThan(1e-3f), "The ghost root stays upright.");
+                Assert.That(Quaternion.Angle(ghost.Model.rotation, expectedRight), Is.LessThan(0.1f), "Body turns to heading + right slip + RunnerTilt lean.");
+
+                remote.Add(2, new RemoteState(new Vector3(5f, 1f, 2f), 90f, 20f, -0.5f, 2f,
+                    RemoteState.Flags.Grounded | RemoteState.Flags.Swinging, 0));
+                yield return null;
+                yield return new WaitForEndOfFrame();
+
+                Quaternion expectedLeft = Quaternion.Euler(0f, 90f - SwingLook.SlipAngle, 0f)
+                    * RunnerTilt.Evaluate(new Vector3(0f, 2f, 0f), -0.5f);
+                Assert.That(Quaternion.Angle(root.rotation, Quaternion.identity), Is.LessThan(1e-3f));
+                Assert.That(Quaternion.Angle(ghost.Model.rotation, expectedLeft), Is.LessThan(0.1f), "Left inside flips slip sign.");
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(sourceRoot);
+                UnityEngine.Object.Destroy(host);
+            }
+#else
+            Assert.Fail("RemoteGhost prefab tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        [UnityTest]
+        public IEnumerator Ghost_ThreeOpponentsHaveOwnLooksAndPoses_WithoutChangingSourceModel()
+        {
+#if UNITY_EDITOR
+            GameObject sourceRoot = InstantiateRunnerModel();
+            var host = new GameObject("Ghost host");
+            RunnerProfile lookless = ScriptableObject.CreateInstance<RunnerProfile>();
+            try
+            {
+                RunnerProfile alpha = LoadProfile("Alpha");
+                RunnerVisual sourceVisual = sourceRoot.GetComponentInChildren<RunnerVisual>(true);
+                RunnerLook.Apply(sourceVisual, alpha.Look.GetComponentInChildren<RunnerVisual>(true), openFace: true);
+                Mesh sourceClosedMesh = sourceVisual.ClosedFace.sharedMesh;
+                Material[] sourceClosedMats = sourceVisual.ClosedFace.sharedMaterials;
+                Mesh sourceOpenMesh = sourceVisual.OpenFace.sharedMesh;
+                Material[] sourceOpenMats = sourceVisual.OpenFace.sharedMaterials;
+
+                RunnerProfile[] profiles = { LoadProfile("Beta"), LoadProfile("Theta"), LoadProfile("Delta") };
+                Pose[] starts =
+                {
+                    new Pose(new Vector3(-2f, 1.05f, 0f), Quaternion.Euler(0f, 15f, 0f)),
+                    new Pose(new Vector3(0f, 1.05f, 0f), Quaternion.Euler(0f, 30f, 0f)),
+                    new Pose(new Vector3(2f, 1.05f, -4f), Quaternion.Euler(0f, 45f, 0f)),
+                };
+                var remotes = new RemoteInterpolator[3];
+                var ghosts = new RemoteGhost[3];
+                for (int i = 0; i < 3; i++)
+                {
+                    remotes[i] = new RemoteInterpolator(delayTicks: 0f, maxLagTicks: 0f);
+                    ghosts[i] = host.AddComponent<RemoteGhost>();
+                    ghosts[i].Initialize(remotes[i], sourceRoot.transform, profiles[i], starts[i]);
+                }
+                var fallbackRemote = new RemoteInterpolator(delayTicks: 0f, maxLagTicks: 0f);
+                var fallbackGhost = host.AddComponent<RemoteGhost>();
+                fallbackGhost.Initialize(fallbackRemote, sourceRoot.transform, lookless, starts[0]);
+
+                // Before first messages: each stands Idle on its own start pose with its own look and the local face selection.
+                for (int i = 0; i < 3; i++)
+                {
+                    Assert.That(ghosts[i].HasPosition, Is.False);
+                    Assert.That(ghosts[i].CurrentPose, Is.EqualTo(RunnerAnimation.Pose.Idle));
+                    Assert.That(ghosts[i].Position, Is.EqualTo(starts[i].position));
+                    Assert.That(Quaternion.Angle(ghosts[i].Model.rotation, starts[i].rotation), Is.LessThan(0.01f));
+                    Assert.That(ghosts[i].Visual.OpenFaceSelected, Is.True, "OpenFaceSelected must follow the local model.");
+                    Assert.That(ghosts[i].Visual.OpenFace.enabled, Is.True);
+                    Assert.That(ghosts[i].Visual.ClosedFace.enabled, Is.False);
+
+                    RunnerVisual expectedLook = profiles[i].Look.GetComponentInChildren<RunnerVisual>(true);
+                    Assert.That(ghosts[i].Visual.ClosedFace.sharedMesh, Is.SameAs(expectedLook.ClosedFace.sharedMesh), $"ghost {i} closed mesh");
+                    Assert.That(ghosts[i].Visual.ClosedFace.sharedMaterials, Is.EqualTo(expectedLook.ClosedFace.sharedMaterials), $"ghost {i} closed materials");
+                    Assert.That(ghosts[i].Visual.OpenFace.sharedMesh, Is.SameAs(expectedLook.OpenFace.sharedMesh), $"ghost {i} open mesh");
+                    Assert.That(ghosts[i].Visual.OpenFace.sharedMaterials, Is.EqualTo(expectedLook.OpenFace.sharedMaterials), $"ghost {i} open materials");
+                    Assert.That(SameFace(ghosts[i].Visual.OpenFace, sourceOpenMesh, sourceOpenMats), Is.False, $"ghost {i} must differ from local Alpha look.");
+                    for (int prev = 0; prev < i; prev++)
+                        Assert.That(SameFace(ghosts[i].Visual.OpenFace, ghosts[prev].Visual.OpenFace.sharedMesh, ghosts[prev].Visual.OpenFace.sharedMaterials),
+                            Is.False, $"ghost {i} and ghost {prev} must have distinct looks.");
+                }
+
+                // A profile with no Look keeps the copied model and still matches OpenFaceSelected.
+                Assert.That(fallbackGhost.Visual.OpenFaceSelected, Is.True);
+                Assert.That(fallbackGhost.Visual.OpenFace.sharedMesh, Is.SameAs(sourceOpenMesh));
+                Assert.That(fallbackGhost.Visual.OpenFace.sharedMaterials, Is.EqualTo(sourceOpenMats));
+
+                // Source model must remain completely untouched.
+                Assert.That(sourceVisual.OpenFaceSelected, Is.True);
+                Assert.That(sourceVisual.ClosedFace.sharedMesh, Is.SameAs(sourceClosedMesh));
+                Assert.That(sourceVisual.ClosedFace.sharedMaterials, Is.EqualTo(sourceClosedMats));
+                Assert.That(sourceVisual.OpenFace.sharedMesh, Is.SameAs(sourceOpenMesh));
+                Assert.That(sourceVisual.OpenFace.sharedMaterials, Is.EqualTo(sourceOpenMats));
+
+                // First messages arrive: each moves to its position and plays its own pose.
+                Vector3[] moved = { new Vector3(10f, 1f, 20f), new Vector3(15f, 3f, 25f), new Vector3(20f, 1f, 30f) };
+                remotes[0].Add(1, new RemoteState(moved[0], 10f, 20f, 0f, 0f, RemoteState.Flags.Grounded, 0));
+                remotes[1].Add(1, new RemoteState(moved[1], 20f, 15f, 0f, 2f, RemoteState.Flags.None, 0));
+                remotes[2].Add(1, new RemoteState(moved[2], 30f, 22f, 0f, 0f, RemoteState.Flags.Grounded | RemoteState.Flags.Swinging, 0));
+                yield return null;
+
+                RunnerAnimation.Pose[] expectedPoses = { RunnerAnimation.Pose.Run, RunnerAnimation.Pose.Air, RunnerAnimation.Pose.PoleSwing };
+                for (int i = 0; i < 3; i++)
+                {
+                    Assert.That(ghosts[i].HasPosition, Is.True, $"ghost {i}");
+                    Assert.That(ghosts[i].Position, Is.EqualTo(moved[i]), $"ghost {i} moved to received position.");
+                    Assert.That(ghosts[i].CurrentPose, Is.EqualTo(expectedPoses[i]), $"ghost {i} pose.");
+                    Assert.That(ghosts[i].Animator.GetInteger(RunnerAnimation.StateParameter), Is.EqualTo((int)expectedPoses[i]), $"ghost {i} Animator state.");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(lookless);
+                UnityEngine.Object.Destroy(sourceRoot);
+                UnityEngine.Object.Destroy(host);
+            }
+#else
+            Assert.Fail("RemoteGhost look tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        [UnityTest]
+        public IEnumerator Ghost_BlinksWhileRespawning_AndShowsAgainWhenRespawnEnds()
+        {
+#if UNITY_EDITOR
+            GameObject sourceRoot = InstantiateRunnerModel();
+            var host = new GameObject("Ghost host");
+            try
+            {
+                var remote = new RemoteInterpolator(delayTicks: 0f, maxLagTicks: 0f);
+                var ghost = host.AddComponent<RemoteGhost>();
+                GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                part.name = "Extra part";
+                part.transform.SetParent(sourceRoot.transform, false);
+                ghost.Initialize(remote, sourceRoot.transform);
+                SkinnedMeshRenderer selectedFace = ghost.Visual.SelectedFace;
+                Renderer extra = ghost.Model.Find("Extra part").GetComponent<Renderer>();
+                SkinnedMeshRenderer hiddenFace = ghost.Visual.OpenFaceSelected ? ghost.Visual.ClosedFace : ghost.Visual.OpenFace;
+
+                remote.Add(1, new RemoteState(Vector3.zero, 0f, 10f, 0f, 0f, RemoteState.Flags.Grounded, 0));
+                yield return null;
+                Assert.That((ghost.BlinkHidden, selectedFace.enabled, hiddenFace.enabled), Is.EqualTo((false, true, false)));
+
+                remote.Add(2, new RemoteState(new Vector3(5f, 1f, 5f), 0f, 0f, 0f, 0f, RemoteState.Flags.Grounded | RemoteState.Flags.Respawning, 0));
+                bool sawHidden = false;
+                bool sawShownAfterHidden = false;
+                float deadline = Time.time + 1.2f;
+                while (Time.time < deadline)
+                {
+                    yield return null;
+                    Assert.That(selectedFace.enabled, Is.EqualTo(!ghost.BlinkHidden), "Selected face follows blink.");
+                    Assert.That(extra.enabled, Is.EqualTo(!ghost.BlinkHidden), "Every other part that showed follows it too.");
+                    Assert.That(hiddenFace.enabled, Is.False, "Unselected face never turns on during blink.");
+                    if (ghost.BlinkHidden) sawHidden = true;
+                    else if (sawHidden) sawShownAfterHidden = true;
+                    if (sawHidden && sawShownAfterHidden && ghost.BlinkHidden) break;
+                }
+                Assert.That(sawHidden, Is.True, "Ghost must hide during respawn blink.");
+                Assert.That(sawShownAfterHidden, Is.True, "Ghost must show again after hiding.");
+                Assert.That(ghost.BlinkHidden, Is.True, "Premise: currently mid-blink when respawn ends.");
+
+                // Ending respawn mid-blink restores visibility immediately.
+                remote.Add(3, new RemoteState(new Vector3(5f, 1f, 6f), 0f, 10f, 0f, 0f, RemoteState.Flags.Grounded, 0));
+                yield return null;
+                Assert.That(ghost.BlinkHidden, Is.False, "Ending respawn must clear blink.");
+                Assert.That(selectedFace.enabled, Is.True, "Selected face must be visible once respawn ends.");
+                Assert.That(hiddenFace.enabled, Is.False);
+
+                // Hide mid-blink restores renderer state and stops further movement.
+                remote.Add(4, new RemoteState(new Vector3(5f, 1f, 6f), 0f, 0f, 0f, 0f, RemoteState.Flags.Grounded | RemoteState.Flags.Respawning, 0));
+                deadline = Time.time + 0.6f;
+                while (!ghost.BlinkHidden && Time.time < deadline) yield return null;
+                Assert.That(ghost.BlinkHidden, Is.True, "Premise: mid-blink before it is switched off.");
+                ghost.enabled = false;
+                Assert.That((ghost.BlinkHidden, selectedFace.enabled, extra.enabled), Is.EqualTo((false, true, true)), "Switched off mid-blink, it shows.");
+                ghost.enabled = true;
+                deadline = Time.time + 0.6f;
+                while (!ghost.BlinkHidden && Time.time < deadline) yield return null;
+                Assert.That(ghost.BlinkHidden, Is.True, "Premise: mid-blink before Hide.");
+                Vector3 atHide = ghost.Position;
+                ghost.Hide();
+                Assert.That((ghost.Visible, ghost.BlinkHidden, selectedFace.enabled), Is.EqualTo((false, false, true)));
+                remote.Add(5, new RemoteState(new Vector3(99f, 1f, 99f), 0f, 20f, 0f, 0f, RemoteState.Flags.Grounded, 0));
+                yield return null;
+                yield return null;
+                Assert.That(ghost.Position, Is.EqualTo(atHide), "A hidden ghost does not follow further positions.");
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(sourceRoot);
+                UnityEngine.Object.Destroy(host);
+            }
+#else
+            Assert.Fail("RemoteGhost blink tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        // With no new message the racer stays where it is, and so must its legs; the next message sets it going again.
+        [UnityTest]
+        public IEnumerator Ghost_StopsMidStrideWhenMessagesStop_AndGoesOnWithTheNext()
+        {
+#if UNITY_EDITOR
+            GameObject sourceRoot = InstantiateRunnerModel();
+            var host = new GameObject("Ghost host");
+            try
+            {
+                var remote = new RemoteInterpolator(delayTicks: 0f, maxLagTicks: 0f);
+                var ghost = host.AddComponent<RemoteGhost>();
+                ghost.Initialize(remote, sourceRoot.transform);
+                RemoteState Running(int tick) => new RemoteState(new Vector3(0f, 0f, tick), 0f, 20f, 0f, 0f, RemoteState.Flags.Grounded, 0);
+                float until = Time.time + 0.5f;
+                for (int tick = 1; Time.time < until; tick++)
+                {
+                    remote.Add(tick, Running(tick));
+                    yield return null;
+                    Assert.That((ghost.CurrentPose, ghost.Animator.speed), Is.EqualTo((RunnerAnimation.Pose.Run, 1f)), $"tick {tick}");
+                }
+                yield return new WaitForSeconds(0.4f);
+                Assert.That((ghost.CurrentPose, ghost.Animator.speed), Is.EqualTo((RunnerAnimation.Pose.Run, 0f)), "It stops as it was.");
+                remote.Add(remote.NewestTick + 1, Running(remote.NewestTick + 1));
+                yield return null;
+                Assert.That(ghost.Animator.speed, Is.EqualTo(1f));
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(sourceRoot);
+                UnityEngine.Object.Destroy(host);
+            }
+#else
+            Assert.Fail("RemoteGhost prefab tests require the Unity Editor.");
+            yield break;
+#endif
+        }
+
+        private static void AttachSyntheticVisual(Transform model, Mesh mesh)
+        {
+            bool wasActive = model.gameObject.activeSelf;
+            model.gameObject.SetActive(false);
+            var animator = model.gameObject.AddComponent<Animator>();
+#if UNITY_EDITOR
+            animator.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/_Project/Art/Animations/Runner.controller");
+#endif
+            Transform chainOrigin = new GameObject("ChainOrigin").transform;
+            chainOrigin.SetParent(model, false);
+            var closed = new GameObject("ClosedFace").AddComponent<SkinnedMeshRenderer>();
+            closed.transform.SetParent(model, false);
+            closed.sharedMesh = mesh;
+            var open = new GameObject("OpenFace").AddComponent<SkinnedMeshRenderer>();
+            open.transform.SetParent(model, false);
+            open.sharedMesh = mesh;
+            var visual = model.gameObject.AddComponent<RunnerVisual>();
+            BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            typeof(RunnerVisual).GetField("animator", flags).SetValue(visual, animator);
+            typeof(RunnerVisual).GetField("chainOrigin", flags).SetValue(visual, chainOrigin);
+            typeof(RunnerVisual).GetField("closedFace", flags).SetValue(visual, closed);
+            typeof(RunnerVisual).GetField("openFace", flags).SetValue(visual, open);
+            model.gameObject.SetActive(wasActive);
+        }
+
+#if UNITY_EDITOR
+        private static GameObject InstantiateRunnerModel()
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/ArmoredRunner.prefab");
+            Assert.That(prefab, Is.Not.Null, "Missing ArmoredRunner.prefab.");
+            return UnityEngine.Object.Instantiate(prefab);
+        }
+
+        private static RunnerProfile LoadProfile(string name)
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<RunnerProfile>($"Assets/_Project/Data/RunnerProfile_{name}.asset");
+            Assert.That(profile, Is.Not.Null, $"Missing RunnerProfile_{name}.asset.");
+            return profile;
+        }
+
+        private static bool SameFace(SkinnedMeshRenderer renderer, Mesh mesh, Material[] materials)
+        {
+            if (!ReferenceEquals(renderer.sharedMesh, mesh)) return false;
+            Material[] current = renderer.sharedMaterials;
+            if (current.Length != materials.Length) return false;
+            for (int i = 0; i < current.Length; i++)
+                if (!ReferenceEquals(current[i], materials[i])) return false;
+            return true;
+        }
+#endif
 
         // ---- the client's clock ----------------------------------------------------------------
 

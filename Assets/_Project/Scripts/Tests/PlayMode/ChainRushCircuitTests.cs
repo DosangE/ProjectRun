@@ -332,6 +332,45 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator StartPose_MatchesUseStartSlotAndReturnToStart_WithoutChangingStartSlot()
+        {
+            const int count = 8;
+            var poses = new Pose[count];
+            for (int slot = 0; slot < count; slot++)
+            {
+                Pose pose = circuit.StartPose(count, slot);
+                poses[slot] = pose;
+                for (int prev = 0; prev < slot; prev++)
+                    Assert.That(Vector3.Distance(pose.position, poses[prev].position), Is.GreaterThan(1f), $"slot {slot} must be distinct from slot {prev}.");
+
+                circuit.UseStartSlot(count, slot);
+                game.ReturnToStart();
+                Vector3 actual = player.transform.position;
+                var horizontal = new Vector2(actual.x - pose.position.x, actual.z - pose.position.z);
+                Assert.That(horizontal.magnitude, Is.LessThanOrEqualTo(1e-3f), $"slot {slot} horizontal position");
+                // ResetAtSpawn puts the runner at StartPose.position (y = road + 1.05 m) and settles the controller down onto the road.
+                Assert.That(player.IsGrounded, Is.True, $"slot {slot} grounded after ReturnToStart");
+                Assert.That(actual.y, Is.InRange(pose.position.y - 0.3f, pose.position.y + 1e-4f), $"slot {slot} settled height");
+                Assert.That(Mathf.DeltaAngle(pose.rotation.eulerAngles.y, player.Heading), Is.EqualTo(0f).Within(1e-2f), $"slot {slot} heading");
+            }
+
+            circuit.UseStartSlot(count, 2);
+            game.ReturnToStart();
+            Vector3 keptPosition = player.transform.position;
+            float keptHeading = player.Heading;
+
+            Pose other = circuit.StartPose(count, 5);
+            Assert.That(Vector3.Distance(other.position, poses[2].position), Is.GreaterThan(1f), "Premise: slots 2 and 5 are distinct.");
+            Assert.That(player.transform.position, Is.EqualTo(keptPosition), "StartPose must not move the runner.");
+            Assert.That(player.Heading, Is.EqualTo(keptHeading), "StartPose must not change the runner's heading.");
+
+            game.ReturnToStart();
+            Assert.That(player.transform.position, Is.EqualTo(keptPosition), "StartPose must not change the runner's saved start slot.");
+            Assert.That(player.Heading, Is.EqualTo(keptHeading));
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator Scene_AnchorsAndRoad_MatchTheDefinition()
         {
             TrackDefinition definition = circuit.Definition;

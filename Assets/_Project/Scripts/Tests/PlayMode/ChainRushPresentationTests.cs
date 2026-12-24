@@ -64,6 +64,59 @@ namespace ProtoHarness.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown() { yield return null; TestLogs.AssertNoUnexpected(); }
 
+        [Test]
+        public void Animation_SelectPoseAndPlaybackSpeed_MatchThePriorityTableForEveryCombination()
+        {
+            // Independent specification of pose priority and playback speed (never calls production helpers to compute expected).
+            static RunnerAnimation.Pose ExpectedPose(bool respawning, bool bumping, bool swinging, bool grappling, bool grounded, bool landing, bool boosting, float speed)
+            {
+                if (respawning) return RunnerAnimation.Pose.Idle;
+                if (bumping) return RunnerAnimation.Pose.Bump;
+                if (swinging) return RunnerAnimation.Pose.PoleSwing;
+                if (grappling) return RunnerAnimation.Pose.GrappleHang;
+                if (!grounded) return RunnerAnimation.Pose.Air;
+                if (landing) return RunnerAnimation.Pose.Land;
+                if (boosting) return RunnerAnimation.Pose.Boost;
+                if (speed > 0.1f) return RunnerAnimation.Pose.Run;
+                return RunnerAnimation.Pose.Idle;
+            }
+
+            static float ExpectedPlaybackSpeed(RunnerAnimation.Pose pose, float speed)
+            {
+                float clamped = speed < 0f ? 0f : speed;
+                if (pose == RunnerAnimation.Pose.Run) return clamped * 1.65f / (2f * Mathf.PI) * (16f / 24f);
+                if (pose == RunnerAnimation.Pose.Boost) return clamped * 1.65f / (2f * Mathf.PI) * (12f / 24f);
+                return 1f;
+            }
+
+            float[] speeds = { -1f, 0f, 0.1f, 0.1001f, 20f };
+            for (int mask = 0; mask < 128; mask++)
+            {
+                bool respawning = (mask & 1) != 0;
+                bool bumping = (mask & 2) != 0;
+                bool swinging = (mask & 4) != 0;
+                bool grappling = (mask & 8) != 0;
+                bool grounded = (mask & 16) != 0;
+                bool landing = (mask & 32) != 0;
+                bool boosting = (mask & 64) != 0;
+                foreach (float speed in speeds)
+                {
+                    RunnerAnimation.Pose expectedPose = ExpectedPose(respawning, bumping, swinging, grappling, grounded, landing, boosting, speed);
+                    RunnerAnimation.Pose actualPose = RunnerAnimation.SelectPose(respawning, bumping, swinging, grappling, grounded, landing, boosting, speed);
+                    Assert.That(actualPose, Is.EqualTo(expectedPose), $"mask={mask} speed={speed}");
+                    float expectedSpeed = ExpectedPlaybackSpeed(expectedPose, speed);
+                    float actualSpeed = RunnerAnimation.PlaybackSpeed(actualPose, speed);
+                    Assert.That(actualSpeed, Is.EqualTo(expectedSpeed).Within(1e-6f), $"pose={actualPose} speed={speed}");
+                }
+            }
+
+            foreach (RunnerAnimation.Pose pose in Enum.GetValues(typeof(RunnerAnimation.Pose)))
+            {
+                foreach (float speed in new[] { -2f, 0f, 10f, 20f })
+                    Assert.That(RunnerAnimation.PlaybackSpeed(pose, speed), Is.EqualTo(ExpectedPlaybackSpeed(pose, speed)).Within(1e-6f), $"{pose} @ {speed}");
+            }
+        }
+
         [UnityTest]
         public IEnumerator Presentation_RunPauseRestart_SynchronizesAudioAndPose()
         {

@@ -65,6 +65,7 @@ namespace ProtoHarness.Net.Client
         private RaceCatalog catalog;
         private RaceWorldLoader loader;
         private RoundSetup setup;
+        private RunnerProfile[] runnerProfiles;
         private bool ready;
         internal bool NeverReady { get; set; }
         public uint Round => setup.Round;
@@ -296,25 +297,38 @@ namespace ProtoHarness.Net.Client
             steppedItself = game.SelfStepping;
         }
 
-        private void CreateRemotes()
+        private void CreateRemotes(int[] slots)
         {
             remotes = new RemoteInterpolator[setup.Count];
             RunnerTilt tilt = null;
+            float settled = 0f;
             if (showRemote)
             {
                 tilt = game.Player.GetComponent<RunnerTilt>();
                 if (tilt == null) throw new InvalidOperationException("RaceClient: missing RunnerTilt for remote models.");
+                settled = game.Player.transform.position.y - game.Circuit.StartPose(setup.Count, slots[setup.You]).position.y;
                 ghosts = new RemoteGhost[setup.Count];
-                StandingsView = gameObject.AddComponent<RaceStandingsView>();
-                StandingsView.Initialize(this);
             }
             for (int i = 0; i < setup.Count; i++)
             {
                 if (i == setup.You) continue;
                 remotes[i] = new RemoteInterpolator();
                 if (!showRemote) continue;
+                RunnerProfile profile = runnerProfiles != null ? runnerProfiles[i] : null;
+                // A runner is put a little above its slot and settles onto the road (TakeGrid has just done that to this one). The
+                // others stand as far down, so none hangs in the air until its first message.
+                Pose startPose = game.Circuit.StartPose(setup.Count, slots[i]);
+                startPose.position.y += settled;
                 ghosts[i] = gameObject.AddComponent<RemoteGhost>();
-                ghosts[i].Initialize(remotes[i], tilt.Body);
+                ghosts[i].Initialize(remotes[i], tilt.Body, profile, startPose);
+                if (profile != null) Debug.Log($"RACE-CLIENT-REMOTE racer={i} runner={profile.name}");
+                // Only a client made without a catalog: it knows no runner but its own.
+                else Debug.LogWarning($"RACE-CLIENT-REMOTE racer={i}: this client has no catalog to find its runner in, so it is drawn as this client's own.");
+            }
+            if (showRemote)
+            {
+                StandingsView = gameObject.AddComponent<RaceStandingsView>();
+                StandingsView.Initialize(this);
             }
         }
 
@@ -353,7 +367,14 @@ namespace ProtoHarness.Net.Client
                     Reject(UnknownContentReason);
                 else if (TrackHash.Compute(game.Circuit.Definition) != setup.TrackHash || profile.StatsHash() != runner.StatsHash
                     || game.Player.SpeedClassScale != SpeedScale.Of(setup.Speed)) Reject(ContentMismatchReason);
-                else TakeGrid();
+                else
+                {
+                    var profiles = new RunnerProfile[setup.Count];
+                    for (int i = 0; i < setup.Count; i++)
+                        if (string.Equals(setup.Runner(i).Id, profile.name, StringComparison.Ordinal)) profiles[i] = profile;
+                    runnerProfiles = profiles;
+                    TakeGrid();
+                }
                 return;
             }
             if (!catalog.TryFindTrack(setup.TrackId, out var track, out string title))
@@ -366,7 +387,7 @@ namespace ProtoHarness.Net.Client
                 Reject(ContentMismatchReason);
                 return;
             }
-            RunnerProfile own = null;
+            var catalogProfiles = new RunnerProfile[setup.Count];
             for (int i = 0; i < setup.Count; i++)
             {
                 var runner = setup.Runner(i);
@@ -380,8 +401,10 @@ namespace ProtoHarness.Net.Client
                     Reject(ContentMismatchReason);
                     return;
                 }
-                if (i == setup.You) own = profile;
+                catalogProfiles[i] = profile;
             }
+            runnerProfiles = catalogProfiles;
+            RunnerProfile own = catalogProfiles[setup.You];
             loader = new RaceWorldLoader();
             StartCoroutine(LoadWorld(loader, new RaceSetup(track, title, "", RaceMode.Multi, setup.Speed, own, keepRecord: false)));
         }
@@ -407,13 +430,14 @@ namespace ProtoHarness.Net.Client
             try
             {
                 if (predictor == null) BindGame();
-                CreateRemotes();
-                ApplyGhostStatus();
                 game.SetInputSource(predictor);
                 game.ReturnToStart();
-                int slot = StartGrid.Assign(setup.Count, setup.GridSeed)[setup.You];
+                int[] slots = StartGrid.Assign(setup.Count, setup.GridSeed);
+                int slot = slots[setup.You];
                 game.Circuit.UseStartSlot(setup.Count, slot);
                 game.ReturnToStart();
+                CreateRemotes(slots);
+                ApplyGhostStatus();
                 Debug.Log($"RACE-CLIENT-SETUP round={Round} racer={setup.You} track={game.Circuit.Definition.name} speed={setup.Speed} runner={game.Player.Profile.name} slot={slot}");
             }
             catch (Exception e)

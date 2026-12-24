@@ -74,7 +74,8 @@ namespace ProtoHarness.Net.Client
         // The position at the display tick: before the first sample the first sample, after the last the last.
         public bool TryEvaluate(out Vector3 position) => TryEvaluate(out position, out _);
 
-        // Hold pose inputs from the most recent sample at or before the display tick.
+        // Interpolates position linearly and heading along the shortest arc; other pose inputs come from the sample at or
+        // before the display tick. Entering respawn skips interpolation and holds the prior sample until the respawn tick.
         public bool TryEvaluate(out Vector3 position, out RemoteState state)
         {
             position = default;
@@ -91,9 +92,21 @@ namespace ProtoHarness.Net.Client
                 if (samples[i].Tick < displayTick) continue;
                 Sample a = samples[i - 1];
                 Sample b = samples[i];
+                bool respawned = (a.State.Status & RemoteState.Flags.Respawning) == 0
+                    && (b.State.Status & RemoteState.Flags.Respawning) != 0;
+                if (respawned)
+                {
+                    state = displayTick == b.Tick ? b.State : a.State;
+                    position = state.Position;
+                    return true;
+                }
                 float t = (displayTick - a.Tick) / (b.Tick - a.Tick);
-                state = displayTick == b.Tick ? b.State : a.State;
                 position = Vector3.LerpUnclamped(a.State.Position, b.State.Position, t);
+                RemoteState held = displayTick == b.Tick ? b.State : a.State;
+                float heading = displayTick == b.Tick
+                    ? b.State.Heading
+                    : Mathf.Repeat(Mathf.LerpAngle(a.State.Heading, b.State.Heading, t), 360f);
+                state = new RemoteState(position, heading, held.ForwardSpeed, held.Steer, held.VerticalSpeed, held.Status, held.Bump);
                 return true;
             }
             state = samples[samples.Count - 1].State;
