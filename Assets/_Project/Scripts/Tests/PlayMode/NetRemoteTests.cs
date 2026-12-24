@@ -10,7 +10,8 @@ using UnityEngine.TestTools;
 namespace ProtoHarness.Tests.PlayMode
 {
     // The parts of the two-racer race that need neither a scene nor a connection (DESIGN.md P3 C1): drawing another racer
-    // from late positions, the position and go messages, and the input log file the player processes read.
+    // from late positions, the client's clock (RaceClock), the position, time and go messages, and the input log file the
+    // player processes read.
     [Category("Net")]
     public sealed class NetRemoteTests
     {
@@ -162,7 +163,268 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
-        // ---- the position message ----------------------------------------------------------------
+        // ---- the client's clock ----------------------------------------------------------------
+
+        private const double Tick = 0.02d;
+
+        // The server's clock is 1000 s ahead of the client's in all of these.
+        private static RaceClock ClockWith(int slackTarget, double roundTrip)
+        {
+            var clock = new RaceClock { SlackTarget = slackTarget };
+            clock.AddSample(10d, 1010d + roundTrip / 2d, 10d + roundTrip);
+            return clock;
+        }
+
+        private static void AddSlacks(RaceClock clock, int slack, int count)
+        {
+            for (int i = 0; i < count; i++) clock.AddSlack(slack);
+        }
+
+        // Runs every tick that is due, and says how many there were.
+        private static int TakeAll(RaceClock clock)
+        {
+            int taken = 0;
+            while (clock.TickDue)
+            {
+                clock.TakeTick();
+                taken++;
+            }
+            return taken;
+        }
+
+        [Test]
+        public void Clock_GoesByTheSampleWithTheShortestRoundTrip_AmongTheLastSixteen()
+        {
+            var clock = new RaceClock();
+            // Out in 50 ms, back in 150 ms: half the round trip is 50 ms off.
+            clock.AddSample(1d, 1001.05d, 1.2d);
+            Assert.That(clock.RoundTripSeconds, Is.EqualTo(0.2d).Within(1e-9d));
+            Assert.That(clock.ToLocal(1002d), Is.EqualTo(2.05d).Within(1e-9d));
+            // 40 ms each way: the best so far.
+            clock.AddSample(2d, 1002.04d, 2.08d);
+            Assert.That(clock.RoundTripSeconds, Is.EqualTo(0.08d).Within(1e-9d));
+            Assert.That(clock.ToLocal(1003d), Is.EqualTo(3d).Within(1e-9d));
+            // Slower ones do not replace it while it is one of the last sixteen.
+            for (int i = 0; i < RaceClock.EstimateSamples - 1; i++) clock.AddSample(3d + i, 1003.1d + i, 3.3d + i);
+            Assert.That(clock.RoundTripSeconds, Is.EqualTo(0.08d).Within(1e-9d));
+            clock.AddSample(30d, 1030.1d, 30.3d);
+            Assert.That(clock.RoundTripSeconds, Is.EqualTo(0.3d).Within(1e-9d), "Sixteen samples later it is forgotten.");
+            Assert.That(clock.ToLocal(1030d), Is.EqualTo(30.05d).Within(1e-9d));
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => clock.AddSample(5d, 1005d, 4.9d), "An answer before its request.");
+            foreach (double wrong in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+            {
+                Assert.Throws<ArgumentOutOfRangeException>(() => clock.AddSample(wrong, 1005d, 5d), $"sent at {wrong}");
+                Assert.Throws<ArgumentOutOfRangeException>(() => clock.AddSample(5d, wrong, 5d), $"the server's clock {wrong}");
+                Assert.Throws<ArgumentOutOfRangeException>(() => clock.AddSample(5d, 1005d, wrong), $"received at {wrong}");
+            }
+            Assert.That(clock.RoundTripSeconds, Is.EqualTo(0.3d).Within(1e-9d), "A refused sample changes nothing.");
+        }
+
+        [Test]
+        public void Clock_WithoutASample_SaysNothingAboutTheServer_ButCountsTicks()
+        {
+            var clock = new RaceClock { SlackTarget = 3 };
+            Assert.That(clock.HasEstimate, Is.False);
+            Assert.Throws<InvalidOperationException>(() => clock.ToLocal(1000d));
+            Assert.Throws<InvalidOperationException>(() => clock.FirstTickAt(1000d));
+            Assert.Throws<InvalidOperationException>(() => _ = clock.RoundTripSeconds);
+            Assert.Throws<InvalidOperationException>(() => _ = clock.ResyncLead);
+            Assert.Throws<InvalidOperationException>(() => clock.Advance(1d), "Not started.");
+            clock.Start(1d);
+            clock.Advance(1.11d);
+            Assert.That(TakeAll(clock), Is.EqualTo(5));
+            Assert.Throws<InvalidOperationException>(() => clock.TakeTick(), "No tick is due.");
+            foreach (int wrong in new[] { 0, -1, ClientPredictor.MaxLead + 1 })
+                Assert.Throws<ArgumentOutOfRangeException>(() => clock.SlackTarget = wrong, $"slack target {wrong}");
+            Assert.Throws<ArgumentOutOfRangeException>(() => clock.AddSlack(-1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => clock.Start(double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => clock.Advance(double.PositiveInfinity));
+        }
+
+        // The first input is under way for half the round trip and is to arrive 2 ticks and the target before the server needs it.
+        [Test]
+        public void Clock_TheFirstTick_IsEarlierThanTheServersByTheWayThereAndTheSlack()
+        {
+            RaceClock clock = ClockWith(3, 0.1d);
+            double at = clock.FirstTickAt(1020d);
+            Assert.That(at, Is.EqualTo(20d - 0.05d - 5d * Tick).Within(1e-6d));
+            // Counted from that time on, not from the frame that noticed it.
+            clock.Start(at);
+            clock.Advance(at - 1d);
+            Assert.That(clock.OwedTicks, Is.Zero, "The time has not come.");
+            clock.Advance(at + 1.5d * Tick);
+            Assert.That(clock.OwedTicks, Is.EqualTo(1.5d).Within(1e-3d));
+
+            // A start that is past already: the ticks since then are owed.
+            clock = ClockWith(3, 0.1d);
+            clock.Start(clock.FirstTickAt(1020d));
+            clock.Advance(20.05d);
+            Assert.That(clock.OwedTicks, Is.EqualTo(10d).Within(1e-3d));
+        }
+
+        // Round trip in ticks, rounded up, 2 ticks for jitter and the target; no more than the client may be ahead.
+        [Test]
+        public void Clock_TheResyncLead_IsTheRoundTripTheJitterAndTheTarget_Capped()
+        {
+            foreach ((double roundTrip, int target, int lead, bool capped) in new[]
+            {
+                (0d, 3, 5, false), (0.1d, 3, 10, false), (0.101d, 3, 11, false), (0.1d, 10, 17, false),
+                (0.54d, 3, 32, false), (0.56d, 3, 32, true), (0d, 32, 32, true), (100d, 1, 32, true),
+            })
+            {
+                RaceClock clock = ClockWith(target, roundTrip);
+                Assert.That((clock.ResyncLead, clock.LeadIsCapped), Is.EqualTo((lead, capped)), $"round trip {roundTrip} s, slack target {target}");
+            }
+        }
+
+        // 2 % for each tick the median slack is off the target, 10 % at most, and nothing for one tick. No slack at all is too
+        // little for any target.
+        [Test]
+        public void Clock_RunsFasterWithTooLittleSlackAndSlowerWithTooMuch()
+        {
+            foreach ((int target, int slack, double rate) in new[]
+            {
+                (10, 10, 1d), (10, 9, 1d), (10, 11, 1d), (10, 8, 1.04d), (10, 12, 0.96d), (10, 6, 1.08d),
+                (10, 5, 1.10d), (10, 0, 1.10d), (10, 15, 0.90d), (10, 64, 0.90d), (3, 0, 1.06d), (1, 1, 1d), (1, 0, 1.02d),
+            })
+            {
+                var clock = new RaceClock { SlackTarget = target };
+                clock.Start(5d);
+                Assert.That(clock.Rate, Is.EqualTo(1d), "No slack is known yet.");
+                clock.AddSlack(slack);
+                Assert.That(clock.Rate, Is.EqualTo(rate).Within(1e-9d), $"target {target}, slack {slack}, from the first value on");
+                AddSlacks(clock, slack, 40);
+                Assert.That(clock.Rate, Is.EqualTo(rate).Within(1e-9d), $"target {target}, slack {slack}");
+                clock.Advance(6d);
+                Assert.That(clock.OwedTicks, Is.EqualTo(50d * rate).Within(1e-3d), $"target {target}, slack {slack}: ticks in a second");
+            }
+
+            // The median of the last 25: lost inputs that leave the slack at 0 for a moment change nothing.
+            var steady = new RaceClock { SlackTarget = 3 };
+            AddSlacks(steady, 3, 13);
+            AddSlacks(steady, 0, 12);
+            Assert.That(steady.Rate, Is.EqualTo(1d));
+            steady.AddSlack(0);
+            Assert.That(steady.Rate, Is.EqualTo(1.06d).Within(1e-9d), "13 of the last 25 are 0 now.");
+            AddSlacks(steady, 9, 13);
+            Assert.That(steady.Rate, Is.EqualTo(0.90d).Within(1e-9d));
+            // An even number of values: between the two in the middle.
+            var few = new RaceClock { SlackTarget = 10 };
+            few.AddSlack(4);
+            few.AddSlack(10);
+            Assert.That(few.Rate, Is.EqualTo(1.06d).Within(1e-9d));
+        }
+
+        [Test]
+        public void Clock_AfterAStandstill_OwesItsTicks_UpToSixtyFour()
+        {
+            var clock = new RaceClock { SlackTarget = 3 };
+            clock.Start(10d);
+            // Frames of 10 ms for a second.
+            int ran = 0;
+            for (int frame = 1; frame <= 100; frame++)
+            {
+                clock.Advance(10d + frame * 0.01d);
+                ran += TakeAll(clock);
+            }
+            Assert.That(ran + clock.OwedTicks, Is.EqualTo(50d).Within(1e-3d));
+
+            clock.Start(20d);
+            clock.Advance(20.6d);
+            Assert.That(TakeAll(clock), Is.EqualTo(30), "600 ms");
+            Assert.That(clock.DroppedTicks, Is.Zero);
+            clock.Start(30d);
+            clock.Advance(32d);
+            Assert.That(TakeAll(clock), Is.EqualTo(RaceClock.MaxOwedTicks), "2 s are 100 ticks.");
+            Assert.That(clock.DroppedTicks, Is.EqualTo(36d).Within(1e-3d));
+            clock.Advance(32.11d);
+            Assert.That(TakeAll(clock), Is.EqualTo(5), "The time that was dropped does not come back.");
+        }
+
+        // The caller is as far ahead as it may get. The ticks it cannot run stay owed, unless the slack says that the server has
+        // more than enough inputs.
+        [Test]
+        public void Clock_TicksHeldBack_StayOwed_UnlessTheServerHasTooManyInputs()
+        {
+            var clock = new RaceClock { SlackTarget = 3 };
+            clock.Start(0d);
+            clock.Advance(0.21d);
+            clock.HoldBack();
+            Assert.That(clock.OwedTicks, Is.EqualTo(10.5d).Within(1e-3d), "Nothing is known of the slack.");
+            AddSlacks(clock, 4, 25);
+            clock.HoldBack();
+            Assert.That(clock.OwedTicks, Is.EqualTo(10.5d).Within(1e-3d), "One over the target is as it should be.");
+            Assert.That(clock.DroppedTicks, Is.Zero);
+            AddSlacks(clock, 5, 25);
+            clock.HoldBack();
+            Assert.That(clock.OwedTicks, Is.EqualTo(0.5d).Within(1e-3d), "The part of the next tick stays.");
+            Assert.That(clock.DroppedTicks, Is.EqualTo(10d));
+        }
+
+        [Test]
+        public void Clock_Rebase_OwesNothingAndForgetsTheSlack()
+        {
+            RaceClock clock = ClockWith(10, 0.1d);
+            clock.Start(100d);
+            AddSlacks(clock, 0, 25);
+            clock.Advance(103d);
+            double dropped = clock.DroppedTicks;
+            Assert.That((clock.OwedTicks, dropped > 0d, clock.Rate > 1d), Is.EqualTo(((double)RaceClock.MaxOwedTicks, true, true)));
+            clock.Rebase(103d);
+            Assert.That((clock.OwedTicks, clock.Rate, clock.DroppedTicks), Is.EqualTo((0d, 1d, dropped)));
+            Assert.That((clock.HasEstimate, clock.SlackTarget), Is.EqualTo((true, 10)), "What is known of the server's clock stays.");
+            clock.Advance(103.11d);
+            Assert.That(TakeAll(clock), Is.EqualTo(5), "Counted from the time of the rebase.");
+            clock.AddSlack(8);
+            Assert.That(clock.Rate, Is.EqualTo(1.04d).Within(1e-9d), "The values from before do not count any more.");
+        }
+
+        // ---- the time, position and go messages --------------------------------------------------
+
+        [Test]
+        public void Wire_TimeRoundTrips_AndTheServerSendsBackWhatItGot()
+        {
+            byte[] request = RaceWire.EncodeTimeRequest(1234.5678d);
+            Assert.That(request.Length, Is.EqualTo(RaceWire.TimeBytes).And.EqualTo(16));
+            Assert.That(RaceWire.TryDecodeTimeRequest(request, request.Length, out long echo, out string problem), Is.True, problem);
+            byte[] answer = RaceWire.EncodeTimeAnswer(echo, 98.75d);
+            Assert.That(answer.Length, Is.EqualTo(RaceWire.TimeBytes));
+            RaceWire.DecodeTimeAnswer(answer, out double clientTime, out double serverTime);
+            Assert.That((clientTime, serverTime), Is.EqualTo((1234.5678d, 98.75d)));
+
+            // Whatever the first 8 bytes are, they go back as they came: the server does not read them.
+            foreach (byte value in new byte[] { 0x00, 0x7F, 0xFF })
+            {
+                var odd = new byte[RaceWire.TimeBytes];
+                for (int i = 0; i < odd.Length; i++) odd[i] = value;
+                Assert.That(RaceWire.TryDecodeTimeRequest(odd, odd.Length, out echo, out problem), Is.True, problem);
+                answer = RaceWire.EncodeTimeAnswer(echo, 1d);
+                for (int i = 0; i < 8; i++) Assert.That(answer[i], Is.EqualTo(value), $"byte {i} of 0x{value:X2}");
+            }
+
+            // Any other length is refused with a reason, never with an exception.
+            var buffer = new byte[RaceWire.TimeBytes + 8];
+            for (int length = 0; length <= buffer.Length; length++)
+            {
+                if (length == RaceWire.TimeBytes) continue;
+                Assert.That(RaceWire.TryDecodeTimeRequest(buffer, length, out _, out problem), Is.False, $"{length} bytes");
+                Assert.That(problem, Is.Not.Null.And.Not.Empty, $"{length} bytes");
+                byte[] wrong = new byte[length];
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeTimeAnswer(wrong, out _, out _), $"an answer of {length} bytes");
+            }
+            foreach (double wrong in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+            {
+                Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeTimeRequest(wrong));
+                Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeTimeAnswer(0L, wrong));
+                byte[] clientsWrong = RaceWire.EncodeTimeAnswer(BitConverter.DoubleToInt64Bits(wrong), 1d);
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeTimeAnswer(clientsWrong, out _, out _), $"the client's clock {wrong}");
+                byte[] serversWrong = RaceWire.EncodeTimeAnswer(0L, 1d);
+                BitConverter.GetBytes(wrong).CopyTo(serversWrong, 8);
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeTimeAnswer(serversWrong, out _, out _), $"the server's clock {wrong}");
+            }
+            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeTimeAnswer(null, out _, out _));
+        }
 
         [Test]
         public void Wire_RemotePositionRoundTripsAndABadLengthThrows()
@@ -182,15 +444,43 @@ namespace ProtoHarness.Tests.PlayMode
         [Test]
         public void Wire_GoRoundTrips_AndAnythingElseThrows()
         {
-            Assert.That(RaceWire.DecodeGo(RaceWire.EncodeGo(2)), Is.EqualTo(2));
-            Assert.That(RaceWire.DecodeGo(RaceWire.EncodeGo(255)), Is.EqualTo(255));
-            Assert.That(RaceWire.EncodeGo(2), Is.EqualTo(new byte[] { 2 }));
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(new byte[0]), "Empty.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(new byte[] { 2, 0 }), "Too long.");
-            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(new byte[] { 0 }), "No racers.");
-            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeGo(null));
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(0));
-            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(256));
+            foreach ((int racers, int slackTarget, double startsAt) in new[] { (2, 3, 1234.5678d), (255, ClientPredictor.MaxLead, 0d), (1, 1, -5.25d) })
+            {
+                byte[] bytes = RaceWire.EncodeGo(racers, slackTarget, startsAt);
+                Assert.That(bytes.Length, Is.EqualTo(10));
+                Assert.That((bytes[0], bytes[1]), Is.EqualTo(((byte)racers, (byte)slackTarget)));
+                Assert.That(RaceWire.DecodeGo(bytes, out int backSlack, out double backStart), Is.EqualTo(racers));
+                Assert.That((backSlack, backStart), Is.EqualTo((slackTarget, startsAt)));
+            }
+            byte[] good = RaceWire.EncodeGo(2, 3, 100d);
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(new byte[0], out _, out _), "Empty.");
+            var shortBytes = new byte[good.Length - 1];
+            Array.Copy(good, shortBytes, shortBytes.Length);
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(shortBytes, out _, out _), "Too short.");
+            var longBytes = new byte[good.Length + 1];
+            Array.Copy(good, longBytes, good.Length);
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(longBytes, out _, out _), "Too long.");
+            byte[] nobody = (byte[])good.Clone();
+            nobody[0] = 0;
+            Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(nobody, out _, out _), "No racers.");
+            foreach (byte wrong in new byte[] { 0, ClientPredictor.MaxLead + 1, 255 })
+            {
+                byte[] slack = (byte[])good.Clone();
+                slack[1] = wrong;
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(slack, out _, out _), $"An input slack of {wrong}.");
+            }
+            foreach (double wrong in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+            {
+                byte[] start = (byte[])good.Clone();
+                BitConverter.GetBytes(wrong).CopyTo(start, 2);
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeGo(start, out _, out _), $"A start at {wrong}.");
+                Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(2, 3, wrong), $"A start at {wrong}.");
+            }
+            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeGo(null, out _, out _));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(0, 3, 100d));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(256, 3, 100d));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(2, 0, 100d));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeGo(2, ClientPredictor.MaxLead + 1, 100d));
         }
 
         // ---- the input codec and the input log file -------------------------------------------

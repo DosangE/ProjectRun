@@ -73,6 +73,9 @@ namespace ProtoHarness.Net
             Push(new Item { Due = due, Sequence = sequence++, Name = name, Reliable = reliable, Payload = payload });
         }
 
+        // Forgets every message that has not gone out: whoever they were for is gone. They do not count as Lost.
+        public void Clear() => heap.Clear();
+
         // Hands every message that is due by `now` to the sink, in the order they are due; those due at the same time go in
         // the order they were sent. Each is off the queue before the sink is called, so the sink may send more.
         public void Pump(double now)

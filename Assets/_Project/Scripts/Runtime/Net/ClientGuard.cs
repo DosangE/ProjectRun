@@ -22,10 +22,12 @@ namespace ProtoHarness.Net
             OutsideWindow,
         }
 
-        // Messages a second, and how many may come at once. An honest client sends 50 inputs a second, and when the server
-        // stands still its predictor stops it before ClientPredictor.Window of them; the last one it sends a few times more.
+        // Messages a second, and how many may come at once. An honest client sends 50 inputs and 4 time requests a second. The
+        // most it can have under way is 143: the ticks it owes after a standstill (RaceClock.MaxOwedTicks, 64), those of a
+        // resynchronization (ClientPredictor.MaxLead, 32), the 7 times it sends its last inputs again, and the time requests of
+        // the 10 s a server may stand still before the client gives it up (40).
         public const double RefillPerSecond = 100d;
-        public const int Burst = 600;
+        public const int Burst = 200;
         // This many points within this long is enough to be sent away.
         public const int Limit = 50;
         public const double WindowSeconds = 10d;

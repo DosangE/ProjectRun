@@ -99,8 +99,16 @@ namespace ProtoHarness.Tests.PlayMode
             // The states and positions the server lost on purpose (serverLossPct), both racers' (its DONE lines' lost= field; -1 when
             // they have none, which is a build from before the field).
             public int ServerLost;
-            // The client's tick when the editor was held still (stallMs), or -1.
+            // The client's tick when the editor was held still (stallMs), or -1; and the newest tick of the server's that had come
+            // by the frame after it, or -1.
             public int StalledAt;
+            public int ServerTickAfterStall;
+            // Every state that came to the editor client: its tick, and the input slack the server had for it then.
+            public List<(int Tick, int Slack)> EditorSlacks;
+            // The ticks the editor client owed and never ran (RaceClient.DroppedTicks).
+            public double EditorDropped;
+            // The server's count of racer i's missed inputs so far, every 100 ticks (RACE-SERVER-MISSED), by tick.
+            public Dictionary<int, int>[] MissedByTick;
             // Whether the server logged that racer i's run ended (a fall or a finish) before its client left.
             public bool[] ServerRunEnded;
             // The end the server sent racer i's client (RACE-SERVER-END), as "<reason>@<tick>"; "none" when there was none within
@@ -155,7 +163,7 @@ namespace ProtoHarness.Tests.PlayMode
             // The other racer's positions at the editor, as the editor's own clock sees them: its tick when the first arrived
             // and when it finished, the other racer's first tick received, and how many times a tick did not follow the one
             // before by one (a gap, a repeat or a step back). The two racers start together (race.go), so the first arrives a
-            // round trip and a buffer after this run started (before the joint start it came later by however long the other
+            // round trip and the input slack after this run started (before the joint start it came later by however long the other
             // process took to start: DECISIONS 2026-10-12 "네트워크 레이스 A").
             public int FirstRemoteAt;
             public int EndAt;
@@ -213,8 +221,8 @@ namespace ProtoHarness.Tests.PlayMode
             TestLogs.AssertNoUnexpected();
         }
 
-        // 100 ms round trip (50 ms each way), no jitter, an input buffer of 10 ticks (200 ms, more than a slow frame of a busy
-        // machine takes; D, E and F run on 3): nothing arrives late, so the server's
+        // 100 ms round trip (50 ms each way), no jitter, an input slack of 10 ticks (200 ms, more than a slow frame of a busy
+        // machine takes; D to H run on 3): nothing arrives late, so the server's
         // two worlds and both clients must agree to the bit, and the other racer is drawn without jumps.
         [UnityTest, Timeout(300000)]
         public IEnumerator TwoClients_FixedDelay_AgreeBitForBitAndTheGhostMovesSmoothly()
@@ -236,9 +244,10 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(o.Missed[i], Is.EqualTo(o.Ticks[i] - o.Received[i]), $"racer {i}: an input was missing in the middle of the run (ticks {o.Ticks[i]}, received {o.Received[i]}, missed {o.Missed[i]}).");
             }
             // The other racer's positions keep arriving: from its first tick, with none missing or out of order (no jitter and no
-            // loss on one machine; the channel itself is unreliable and promises neither), for as long as both ran. Both started together, so the first arrives a round trip and
-            // a buffer after this run started (here about 15 ticks); 25 ticks (0.5 s) leave room for frames and for the other
-            // client hearing the go a frame or two later. The count is judged against the editor's own ticks since the first
+            // loss on one machine; the channel itself is unreliable and promises neither), for as long as both ran. This run
+            // starts half a round trip, the slack and 2 ticks before the server's, so the first arrives a round trip, the slack
+            // and 2 ticks after it did (here about 17 ticks, and the frames each message waits for); 25 ticks (0.5 s) leave
+            // room for those. The count is judged against the editor's own ticks since the first
             // arrived; 5 ticks cover frames.
             Assert.That(o.FirstRemoteAt, Is.InRange(0, 25), "The other racer must start with this one.");
             Assert.That(o.FirstRemoteTick, Is.EqualTo(0), "The other racer's positions must arrive from its first tick.");
@@ -273,7 +282,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(o.BOrderRefused, Is.False, "The player client refused an order message. " + o.ClientB);
         }
 
-        // Jitter of up to 120 ms against a 1-tick buffer: inputs arrive late and the server goes on with what was held. A missed jump
+        // Jitter of up to 120 ms against a 1-tick slack: inputs arrive late and the server goes on with what was held. A missed jump
         // can make the server's run fall, which since 2026-10-14 puts it back on the track instead of ending it (RunnerMotor
         // .RespawnOnTrack), so within these ticks a run ends only by a finish. When a run does end, the server tells that racer's client (race.end), which ends its own run
         // on the same tick. So each client finishes, with no timeout: by comparing the checkpoint for its last tick, or by taking the
@@ -424,7 +433,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(o.BOrderRefused, Is.False, "The player client refused an order message. " + o.ClientB);
         }
 
-        // 5 % of the clients' input messages are lost, over 100 ms round trip with no jitter and an input buffer of 3 ticks. A
+        // 5 % of the clients' input messages are lost, over 100 ms round trip with no jitter and an input slack of 3 ticks. A
         // tick's controls go out in 8 messages, a tick apart, so nearly every lost message is made up for before the server
         // needs what it carried; the honest clients finish, and the server holds nothing against either.
         [UnityTest, Timeout(300000)]
@@ -456,7 +465,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(o.EditorInputsLost, Is.GreaterThan(0), "The editor client lost no message, so this says nothing about loss. " + loss);
             Assert.That(o.BInputsLost, Is.GreaterThan(0), "The player client lost no message, so this says nothing about loss (-1: the race build is too old, rebuild it). " + loss);
             // Sent once, every lost message would be a missed input: about 50 a client. Sent again a tick later, and again a tick
-            // after that, a tick is missed only when every message that could still come in time is lost: with the buffer's 3
+            // after that, a tick is missed only when every message that could still come in time is lost: with 3
             // ticks of slack that is 3 in a row (0.05^3, one tick in 8000), with one tick of it gone to frame timing 2 in a row
             // (0.05^2, about 5 in both runs). A quarter of the lost messages (about 25) leaves room for that and for a slow
             // frame or two, and is far below what sending once would give.
@@ -482,11 +491,11 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // The editor's main thread stands still once for 600 ms in the middle of the race, over 100 ms round trip: the server
-        // runs on and gets ahead of the editor client, which goes to the server's state and on from there instead of breaking.
-        // The controls after that are not those of the recorded run (InputReplay plays its log in order), so nothing is held
-        // against a recording, and the checkpoints are only recorded.
+        // runs on and gets ahead of the editor client, which on waking runs the ticks it owes before it looks at the server's
+        // newest state, and is ahead again without a resynchronization. The server missed the inputs of the standstill, so the
+        // client is corrected, and the checkpoints are only recorded.
         [UnityTest, Timeout(300000)]
-        public IEnumerator TwoClients_WhenTheEditorStandsStillFor600Ms_ItResynchronizesAndBothFinish()
+        public IEnumerator TwoClients_WhenTheEditorStandsStillFor600Ms_ItCatchesUpWithoutAResynchronizationAndBothFinish()
         {
             const int ticks = 1000;
             const int stallTick = 400;
@@ -497,7 +506,95 @@ namespace ProtoHarness.Tests.PlayMode
             Debug.Log($"Net race F (rtt 100 ms, buffer 3, the editor held still for 600 ms): {Describe(o)}; {states}");
             Assert.That(o.StalledAt, Is.GreaterThanOrEqualTo(stallTick).And.LessThan(ticks), "Premise: the editor must have stood still in the middle of the race. " + states);
             AssertBothFinishedWithoutAFault(o, states);
+            Assert.That(o.EditorResyncs, Is.EqualTo(0), "The ticks the editor client owed must have put it ahead of the server again. " + states);
+        }
+
+        // All of what the race has to stand at once (PROPOSAL_M7 5, step 1): the jitter and the loss of E and the standstill of F.
+        // The input slack is what tells whether the inputs come in time: it must be there from the start, be back within two
+        // seconds of the standstill, and then hardly an input may be missed. A lost message makes a gap, and the slack at that
+        // moment 0, so it is judged by medians; the smallest values are recorded.
+        [UnityTest, Timeout(300000)]
+        public IEnumerator TwoClients_WithJitterLossAndAStandstill_KeepTheirInputSlack()
+        {
+            const int ticks = 1000;
+            const int stallTick = 400;
+            const int firstSecond = 50, twoSeconds = 100, medianOf = 25;
+            Outcome o = default;
+            yield return Scenario(7799, ticks, 3, 50, 30, r => o = r, lossPct: 2, serverLossPct: 2, stallTick: stallTick, stallMs: 600);
+            string states = States(o);
+            TestContext.WriteLine("Net race G states: " + states);
+            Debug.Log($"Net race G (rtt 100 ms + 0..30 ms jitter each way, buffer 3, 2 % lost both ways, the editor held still for 600 ms): {Describe(o)}; {states}");
+
+            // Written before any judgement. By the server's ticks, whatever order the states came in.
+            var slacks = new List<(int Tick, int Slack)>(o.EditorSlacks);
+            slacks.Sort((a, b) => a.Tick.CompareTo(b.Tick));
+            List<int> atFirst = slacks.FindAll(s => s.Tick < firstSecond).ConvertAll(s => s.Slack);
+            int recovered = o.ServerTickAfterStall + twoSeconds;
+            List<(int Tick, int Slack)> later = slacks.FindAll(s => s.Tick >= recovered && s.Tick <= ticks);
+            List<int> afterTwoSeconds = later.GetRange(0, Math.Min(medianOf, later.Count)).ConvertAll(s => s.Slack);
+            int editorRacer = RacerOf(o, o.EditorId);
+            // The server's counts come every 100 ticks: from the first one after those two seconds.
+            int countedFrom = (recovered + 99) / 100 * 100;
+            string slack = $"slack in the first {firstSecond} ticks: {atFirst.Count} states, median {Median(atFirst)}, smallest {Smallest(atFirst)}; " +
+                           $"the server was at tick {o.ServerTickAfterStall} after the standstill; from tick {recovered} on: median of {afterTwoSeconds.Count} states {Median(afterTwoSeconds)}, smallest {Smallest(afterTwoSeconds)}, smallest up to tick {ticks} {Smallest(later.ConvertAll(s => s.Slack))}; " +
+                           $"the editor client is racer {editorRacer}.";
+            TestContext.WriteLine("Net race G slack: " + slack);
+
+            Assert.That(o.StalledAt, Is.GreaterThanOrEqualTo(stallTick).And.LessThan(ticks), "Premise: the editor must have stood still in the middle of the race. " + states);
+            AssertBothFinishedWithoutAFault(o, states);
+            Assert.That(o.EditorInputsLost + o.BInputsLost, Is.GreaterThan(0), "The clients lost no message, so this says nothing about loss. " + states);
+            Assert.That(o.ServerLost, Is.GreaterThan(0), "The server lost no message, so this says nothing about loss (-1: the race build is too old, rebuild it). " + states + " " + o.ServerLog);
+            Assert.That(atFirst.Count, Is.GreaterThan(firstSecond / 2), "Too few states of the first second to judge. " + slack);
+            Assert.That(Median(atFirst), Is.GreaterThanOrEqualTo(1d), "The inputs must have come in time from the start. " + slack);
+            Assert.That(o.ServerTickAfterStall, Is.GreaterThan(stallTick / 2), "Premise: the server's tick after the standstill must be known. " + slack);
+            Assert.That(afterTwoSeconds.Count, Is.EqualTo(medianOf), "Too few states after the standstill to judge. " + slack);
+            Assert.That(Median(afterTwoSeconds), Is.InRange(1d, 6d), "The slack must be back two seconds after the standstill. " + slack);
+
+            Assert.That(editorRacer, Is.GreaterThanOrEqualTo(0), "The server made no racer of the editor client. " + slack + " " + o.ServerLog);
+            Dictionary<int, int> missedBy = o.MissedByTick[editorRacer];
+            Assert.That(countedFrom, Is.LessThan(ticks), "The standstill came too late to judge what follows it. " + slack);
+            Assert.That(missedBy.ContainsKey(countedFrom) && missedBy.ContainsKey(ticks), Is.True, $"The server logged no count of missed inputs at ticks {countedFrom} and {ticks} (the race build may be too old, rebuild it). " + slack + " " + o.ServerLog);
+            int missed = missedBy[ticks] - missedBy[countedFrom];
+            string missedText = $"the editor client's inputs missed from tick {countedFrom} to {ticks}: {missed} (before: {missedBy[countedFrom]}).";
+            TestContext.WriteLine("Net race G missed: " + missedText);
+            Assert.That(missed, Is.LessThan((ticks - countedFrom) * 0.01d), "Fewer than 1 % of the inputs may be missed once the slack is back. " + missedText + " " + slack);
+        }
+
+        // The editor stands still for 2 s: more than the 64 ticks it can make up for (RaceClock.MaxOwedTicks). The server is
+        // still ahead when they have been run, so the editor client goes to the server's state and on from there instead of
+        // breaking. The controls after that are not those of the recorded run (InputReplay plays its log in order), so
+        // nothing is held against a recording, and the checkpoints are only recorded.
+        [UnityTest, Timeout(300000)]
+        public IEnumerator TwoClients_WhenTheEditorStandsStillForTwoSeconds_ItResynchronizesAndBothFinish()
+        {
+            const int ticks = 1000;
+            const int stallTick = 400;
+            Outcome o = default;
+            yield return Scenario(7800, ticks, 3, 50, 0, r => o = r, stallTick: stallTick, stallMs: 2000);
+            string states = States(o);
+            TestContext.WriteLine("Net race H states: " + states);
+            Debug.Log($"Net race H (rtt 100 ms, buffer 3, the editor held still for 2000 ms): {Describe(o)}; {states}");
+            Assert.That(o.StalledAt, Is.GreaterThanOrEqualTo(stallTick).And.LessThan(ticks), "Premise: the editor must have stood still in the middle of the race. " + states);
+            AssertBothFinishedWithoutAFault(o, states);
             Assert.That(o.EditorResyncs, Is.GreaterThanOrEqualTo(1), "The server must have got ahead of the editor client. " + states);
+        }
+
+        // NaN for no values, which no range takes.
+        private static double Median(List<int> values)
+        {
+            if (values.Count == 0) return double.NaN;
+            var sorted = new List<int>(values);
+            sorted.Sort();
+            int middle = sorted.Count / 2;
+            return sorted.Count % 2 == 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2d;
+        }
+
+        private static string Smallest(List<int> values)
+        {
+            if (values.Count == 0) return "(none)";
+            int smallest = values[0];
+            foreach (int value in values) if (value < smallest) smallest = value;
+            return smallest.ToString();
         }
 
         private static void AssertBothFinishedWithoutAFault(Outcome o, string states)
@@ -523,7 +620,7 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         private static string States(Outcome o) =>
-            $"editor client: checkpoint {o.EditorCheckpoint}, {o.StatesCompared} states compared, {o.EditorStatesIgnored} ignored, {o.Corrections} corrections, {o.EditorResyncs} resyncs over {o.EditorSkipped} ticks in {o.EditorResyncMs:F3} ms, {o.EditorInputsLost} inputs lost, fault {o.EditorFault ?? "none"}; " +
+            $"editor client: checkpoint {o.EditorCheckpoint}, {o.StatesCompared} states compared, {o.EditorStatesIgnored} ignored, {o.Corrections} corrections, {o.EditorResyncs} resyncs over {o.EditorSkipped} ticks in {o.EditorResyncMs:F3} ms, {o.EditorDropped:F1} owed ticks dropped, {o.EditorInputsLost} inputs lost, fault {o.EditorFault ?? "none"}; " +
             $"player client: checkpoint {o.BCheckpoint ?? "(no field)"}, {o.BCompared} compared, {o.BStatesIgnored} ignored, {o.BCorrections} corrections, {o.BResyncs} resyncs over {o.BSkipped} ticks, {o.BInputsLost} inputs lost, {o.BFaultLines} fault lines; " +
             $"server: {o.ServerLost} messages lost, missed {o.Missed[0]} and {o.Missed[1]}, violations {o.Violations[0]} and {o.Violations[1]}, {o.ServerGuardLines} guard lines; the editor stood still at tick {o.StalledAt}.";
 
@@ -639,8 +736,9 @@ namespace ProtoHarness.Tests.PlayMode
             $"editor frames: longest {o.LongestFrameMs:F1} ms after tick {o.LongestFrameTick}, over 50 ms {o.SlowFrames} [{o.SlowFrameList}], first standings at tick {o.FirstStandingsTick}.";
 
         // record: the editor client's and the player client's logs, made once the circuit is loaded; without it both play the
-        // same bot run. lossPct: how many percent of its input messages each client loses; serverLossPct: how many percent of its
-        // states and positions the server loses. stallMs: how long the editor's main thread stands still, once, when its client
+        // same bot run. bufferTicks: the input slack the clients are to keep. lossPct: how many percent of its input messages
+        // and time requests each client loses; serverLossPct: how many percent of its states, positions and time answers the
+        // server loses. stallMs: how long the editor's main thread stands still, once, when its client
         // has run stallTick ticks (0: never).
         private IEnumerator Scenario(ushort port, int ticks, int bufferTicks, int delayMs, int jitterMs, Action<Outcome> done,
             Func<(InputLog Editor, InputLog Player)> record = null, int lossPct = 0, int serverLossPct = 0, int stallTick = 0, int stallMs = 0)
@@ -682,6 +780,13 @@ namespace ProtoHarness.Tests.PlayMode
                 if (firstRemoteAt < 0) firstRemoteAt = game.Tick;
                 received.Add((tick, position));
             };
+            var slacks = new List<(int Tick, int Slack)>(ticks + 64);
+            int newestServerTick = -1;
+            client.SlackReceived += (tick, slack) =>
+            {
+                slacks.Add((tick, slack));
+                if (tick > newestServerTick) newestServerTick = tick;
+            };
             ulong editorId = 0;
             int editorIdLines = 0;
             var editorOrders = new List<(int Tick, string Places)>();
@@ -702,7 +807,7 @@ namespace ProtoHarness.Tests.PlayMode
             host.SetActive(true);
             client.Begin();
 
-            var outcome = new Outcome { FirstStandingsTick = -1, LongestFrameTick = -1, StalledAt = -1 };
+            var outcome = new Outcome { FirstStandingsTick = -1, LongestFrameTick = -1, StalledAt = -1, ServerTickAfterStall = -1 };
             var slowFrames = new List<string>();
             bool havePrevious = false;
             Vector3 previous = default;
@@ -710,6 +815,8 @@ namespace ProtoHarness.Tests.PlayMode
             while (!client.Finished && Time.realtimeSinceStartup < deadline && !server.HasExited)
             {
                 yield return null;
+                // The frame after the standstill: what the server sent meanwhile has been read.
+                if (outcome.StalledAt >= 0 && outcome.ServerTickAfterStall < 0) outcome.ServerTickAfterStall = newestServerTick;
                 // The go starts the countdown, which puts the tick back to 0 from wherever the recording left it.
                 if (stallMs > 0 && outcome.StalledAt < 0 && client.GoReceived && game.Tick >= stallTick)
                 {
@@ -765,6 +872,8 @@ namespace ProtoHarness.Tests.PlayMode
             }
             outcome.RemoteSamples = client.RemoteSamples;
             outcome.EditorInputsLost = client.InputsLost;
+            outcome.EditorDropped = client.DroppedTicks;
+            outcome.EditorSlacks = slacks;
             outcome.EditorCheckpoint = client.Checkpoint;
             outcome.RemotePositions = received;
             outcome.EndAt = game.Tick;
@@ -890,6 +999,12 @@ namespace ProtoHarness.Tests.PlayMode
             {
                 int racer = int.Parse(m.Groups[1].Value);
                 if (racer >= 0 && racer <= 1) outcome.Violations[racer] = int.Parse(m.Groups[2].Value);
+            }
+            outcome.MissedByTick = new[] { new Dictionary<int, int>(), new Dictionary<int, int>() };
+            foreach (Match m in Regex.Matches(server, @"RACE-SERVER-MISSED racer=(\d+) tick=(\d+) missed=(\d+)"))
+            {
+                int racer = int.Parse(m.Groups[1].Value);
+                if (racer >= 0 && racer <= 1) outcome.MissedByTick[racer][int.Parse(m.Groups[2].Value)] = int.Parse(m.Groups[3].Value);
             }
             outcome.ServerLost = -1;
             foreach (Match m in Regex.Matches(server, @"RACE-SERVER-DONE racer=\d+ [^\r\n]* lost=(\d+)"))
