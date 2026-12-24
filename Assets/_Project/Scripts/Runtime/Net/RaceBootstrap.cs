@@ -1,6 +1,8 @@
 using System;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Race;
+using ProtoHarness.Net.Client;
+using ProtoHarness.Net.Server;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 

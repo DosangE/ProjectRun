@@ -15,7 +15,7 @@ Unity 6 URP 3D 레이싱. 체인을 코너의 봉에 걸어 돌고, 스윙으로
 
 | 항목 | 수 |
 |---|---|
-| 런타임 스크립트 | **97** — `Runtime/ChainRush/` 82(아래 시스템 지도), `Runtime/Net/` 15(네트워크 레이스, M7 까지 동결). 어셈블리 `ProtoHarness.Runtime`, `ProtoHarness.Net`(NGO 참조, Runtime 은 Net 을 참조하지 않는다) |
+| 런타임 스크립트 | **124** — `Runtime/ChainRush/` 108(아래 시스템 지도), `Runtime/Net/` 16(네트워크 레이스: `Protocol/` 5·`Server/` 3·`Client/` 7, 공통 시작점 `RaceBootstrap` 1). 어셈블리 `ProtoHarness.Runtime`, `ProtoHarness.Net`(NGO 참조, Runtime 은 Net 을 참조하지 않는다) |
 | ScriptableObject | 3종 — `TrackDefinition`(트랙 5개 `Data/Circuit_*.asset`), `TrackLook`(`Data/TrackLook_*.asset`), `RunnerProfile`(5명 `Data/RunnerProfile_Alpha~Omega.asset`) |
 | 에디터 스크립트 | **11** (`Editor/ChainRush/`): 씬·트랙 빌더 `ChainRushSceneBuilder`·`ChainRushCircuitSceneBuilder`, 장식 빌더 5개 `<트랙>EnvironmentBuilder` + 공통 `ExteriorKit`·`ExteriorAssets`·`RoadCorridor`, 트랙 소리 `TrackSoundBuilder` |
 | 테스트 | EditMode 24파일, PlayMode 30파일(공용 헬퍼 `CircuitBot`·`ShortcutBot`·`TrackFollower`·`StateTrace`·`TestRoad` 포함). v0.6 마일스톤 실행(2026-11-09, `DECISIONS.md` "main v0.6"): EditMode 394, PlayMode 게이트 299(`Device`·`Enemy`·`NetEndReplay` 제외), Device 3. 그 뒤 2026-11-12 `ChainRushRaceFieldTests` 5건 |

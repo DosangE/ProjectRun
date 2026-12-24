@@ -1,7 +1,7 @@
 using System;
 using ProtoHarness.ChainRush;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Client
 {
     // The client's idea of the server's clock, and how many ticks the client is to run now. Each answer to a time request
     // (race.time) is a sample: of the last EstimateSamples the one that was under way shortest says what the server's clock

@@ -4,9 +4,10 @@ using System.IO;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Control;
+using ProtoHarness.Net.Protocol;
 using UnityEngine;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Client
 {
     // The client's side of prediction and reconciliation (DESIGN.md P3). It is the game's input source: each
     // tick it takes the controls from the real source and remembers them; the caller calls AfterTick once the

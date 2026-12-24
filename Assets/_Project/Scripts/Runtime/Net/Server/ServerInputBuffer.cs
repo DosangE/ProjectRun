@@ -1,8 +1,9 @@
 using System;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
+using ProtoHarness.Net.Protocol;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Server
 {
     // The server's input source: the controls clients sent, by tick. The server runs at its own pace, so a tick whose
     // input has not arrived when it is due runs on what the player was holding the tick before (HeldOnly, counted in

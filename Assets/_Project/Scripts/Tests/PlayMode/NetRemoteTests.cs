@@ -3,7 +3,8 @@ using System.Collections;
 using System.IO;
 using NUnit.Framework;
 using ProtoHarness.ChainRush.Control;
-using ProtoHarness.Net;
+using ProtoHarness.Net.Client;
+using ProtoHarness.Net.Protocol;
 using UnityEngine;
 using UnityEngine.TestTools;
 

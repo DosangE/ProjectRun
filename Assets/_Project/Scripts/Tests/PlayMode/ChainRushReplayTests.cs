@@ -9,7 +9,7 @@ using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
-using ProtoHarness.Net;
+using ProtoHarness.Net.Protocol;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;

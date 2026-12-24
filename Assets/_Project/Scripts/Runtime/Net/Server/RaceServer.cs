@@ -4,11 +4,13 @@ using System.Collections.Generic;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Race;
+using ProtoHarness.Net.Client;
+using ProtoHarness.Net.Protocol;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Server
 {
     // The authoritative side: one racer per client, each in a world of its own (RaceWorld, DESIGN.md P3 C1). Once every
     // racer has a client, each is told to go (race.go) and when the race starts, StartDelaySeconds later by the clock here; a

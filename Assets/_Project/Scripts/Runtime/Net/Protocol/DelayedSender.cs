@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Protocol
 {
     // Holds messages back before they reach the real sender, to stand in for a slow network (the transport's
     // own debug simulator does nothing in this Netcode version). A message is one item here: its name, whether it is

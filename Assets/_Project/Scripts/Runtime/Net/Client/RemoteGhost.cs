@@ -2,7 +2,7 @@ using System;
 using ProtoHarness.ChainRush;
 using UnityEngine;
 
-namespace ProtoHarness.Net
+namespace ProtoHarness.Net.Client
 {
     // Shows another racer as a copy of the local runner's model that follows a RemoteInterpolator, so both racers look
     // the same and the model has one source. The copy is made here, with no collider, so the scene needs no edit and the
