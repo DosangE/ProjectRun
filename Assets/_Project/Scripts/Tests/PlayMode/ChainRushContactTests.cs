@@ -26,7 +26,8 @@ namespace ProtoHarness.Tests.PlayMode
     {
         private const string RacePath = "Assets/_Project/Scenes/ChainRushCircuit.unity";
         private static readonly MethodInfo FieldTick = typeof(RaceField).GetMethod("FixedUpdate", BindingFlags.Instance | BindingFlags.NonPublic);
-        private static readonly MethodInfo ContactPass = typeof(RaceField).GetMethod("ResolveContact", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo FieldCore = typeof(RaceField).GetField("core", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static void ContactPass(RaceField field) => ((RaceFieldCore)FieldCore.GetValue(field)).ResolveContact();
         private RaceWorld player;
         private RaceAssembler assembler;
         private RaceWorld[] worlds;
@@ -173,7 +174,7 @@ namespace ProtoHarness.Tests.PlayMode
             int tick = worlds[1].Game.Tick;
             float gauge = swing.Gauge;
             int anchor = grapple.AnchorIndex;
-            ContactPass.Invoke(Field, null); // Same three real-position passes used by FixedUpdate, isolated from the tick.
+            ContactPass(Field); // Same three real-position passes used by FixedUpdate, isolated from the tick.
             Assert.That(worlds[1].Player.IsSwinging, Is.False);
             Assert.That(worlds[2].Grapple.IsAttached, Is.True);
             Assert.That(grapple.AnchorIndex, Is.EqualTo(anchor));
@@ -270,7 +271,7 @@ namespace ProtoHarness.Tests.PlayMode
             bot.Player.Step(hook);
             Assert.That(bot.Player.IsSwinging, Is.True, "precondition: swinging.");
             Place(other, bot.Player.transform.position + Vector3.right * 0.3f, Vector3.zero);
-            ContactPass.Invoke(Field, null);
+            ContactPass(Field);
             Assert.That(Field.ContactSwingBreaks(1), Is.EqualTo(1), "precondition: the contact broke the bot's swing.");
             ParkUnused();
             for (int tick = 1; tick < RunnerMotor.ContactRehookTicks; tick++)
@@ -397,7 +398,7 @@ namespace ProtoHarness.Tests.PlayMode
             bot.Player.Step(hook);
             Assert.That(bot.Player.IsSwinging, Is.True, "precondition: swinging round the shortcut pole.");
             Place(other, bot.Player.transform.position + Vector3.right * 0.3f, Vector3.zero);
-            ContactPass.Invoke(field, null);
+            ContactPass(field);
             Assert.That(field.ContactSwingBreaks(1), Is.EqualTo(1), "precondition: the contact broke the bot's shortcut swing.");
             Place(other, OnMain(other, shortcut.FromS - 240d), Vector3.zero);
             TickInput waiting = input.Consume();
@@ -467,7 +468,7 @@ namespace ProtoHarness.Tests.PlayMode
             var input = new RaceBot(bot.Game, bot.Player, bot.Grapple, bot.Circuit, BotTuning.Hard);
             input.Observe(Field, 1);
             Place(other, bot.Player.transform.position + Vector3.right * 0.3f, Vector3.zero);
-            ContactPass.Invoke(Field, null);
+            ContactPass(Field);
             Assert.That(Field.ContactSwingBreaks(1), Is.EqualTo(1), "precondition: the contact broke the bot's swing.");
             Assert.That(bot.Player.IsSwinging, Is.False);
             ParkUnused();
@@ -534,7 +535,7 @@ namespace ProtoHarness.Tests.PlayMode
             state.SlingTicks = 18;
             state.LastGroundedS = -123d;
             Vector3 position = player.Player.transform.position;
-            ContactPass.Invoke(Field, null);
+            ContactPass(Field);
             Assert.That(player.Player.transform.position, Is.EqualTo(position));
             Assert.That(state.LastGroundedS, Is.EqualTo(-123d), "No additional Move/ground update without contact.");
             Assert.That(state.SwingTicks, Is.EqualTo(12));
@@ -908,7 +909,7 @@ namespace ProtoHarness.Tests.PlayMode
 
         // The field's contact pass alone, on where the runners stand: no input or movement first. A runner standing out
         // its respawn hold is a ghost to it (D8), so a hold cannot keep runners still for a contact.
-        private void Contact() => ContactPass.Invoke(Field, null);
+        private void Contact() => ContactPass(Field);
 
         private void ParkUnused()
         {

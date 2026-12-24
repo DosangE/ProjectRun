@@ -167,6 +167,9 @@
 
 - V1 의 큰 할당이 실제 플레이어 빌드에서 어떻게 끝나는지(예외로 버려지는지, 프로세스가 죽는지).
 - 우리가 등록하지 않은 NGO 내부 메시지와 배치 풀기에도 할당 전 길이 검사가 빠진 곳이 있는지. 전수 조사하지 않았다. 그래서 S-1 이 막는 것은 **우리 메시지**까지다. 2단계 승인 전에 서버가 받는 NGO 메시지 종류를 조사하고, 구멍이 있으면 패키지 갱신 가능 여부와 함께 보고한다.
+  - **조사함 (2026-12-24, NGO 2.13.3 소스만 읽음. 재현·전수 조사는 아니다)**: 접속이 받아들여진 뒤의 클라는 NGO 내부 메시지도 보낼 수 있고, 우리 `ClientGuard` 를 거치지 않는다. 구멍 둘:
+    - `ServerLogMessage`: 서버 로그에 아무 글이나 쓰게 하고, 문자열을 길이 확인 전에 만든다(`NGO/Messaging/Messages/ServerLogMessage.cs:28-32`, `NGO/Serialization/ByteUnpacker.cs:300-303`). `NetworkConfig.EnableNetworkLogs` 기본값이 켜짐이라 열려 있다(`NGO/Configuration/NetworkConfig.cs:153`). **`RaceNetwork.Create` 에서 끄면 닫힌다** → 구현 문서 8-8 묶음 2-b.
+    - `ProxyMessage`: 대상 목록 배열을 길이 확인 전에 만든다. V1 과 같은 모양이다(`NGO/Messaging/Messages/ProxyMessage.cs:24`, `NGO/Serialization/FastBufferReader.cs:902-909`). 끄는 설정을 찾지 못했고, 메시지를 거르는 훅은 `internal` 이다(`NGO/Messaging/INetworkHooks.cs:10`). 패키지 수정·갱신 없이는 남는다. LAN 범위(B1 (a))에서는 받아들이고 **S-3 의 공개 조건**에 넣는 것을 권고한다. 새 버전에서 고쳐졌는지는 확인하지 않았다.
 - 끊기(`DisconnectClient`)를 메시지 처리기 안에서 불러도 안전한지. 안전하지 않으면 표시만 해 두고 `Update` 에서 끊는다.
 - 빈도·점수·창 크기의 적정값. 모두 1단계 측정 뒤 확정한다.
 

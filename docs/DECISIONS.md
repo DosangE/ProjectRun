@@ -10,6 +10,19 @@
 
 ---
 
+## 2026-12-24 · M7 2단계 묶음 2-a — `RaceField` 의 틱 본문을 `RaceFieldCore` 로 (`refactor/m7-field-core`)
+
+- **승인** (사용자 2026-12-24): 2단계를 묶음 넷(2-a~2-d)으로 나누는 안과 2-a 요청서(`docs/PROPOSAL_M7_MULTIPLAYER.md` 8-8·8-9)에 "Codex 6.3 astra medium으로 작업 진행".
+- **결정**: 서버가 나중에 봇전과 같은 코드로 필드를 돌리도록, 한 틱의 단계(관측 → 드래프트·견인 → 입력 → 이동 → 접촉 → 판정)를 순수 class `Race/RaceFieldCore.cs` 로 옮겼다. 코어는 누가 플레이어인지 모른다. `RaceField` 에는 0번이 플레이어라는 규칙(출발·일시정지·종료), 순위, 예외·틱 어긋남에서 멈추기와 로그가 남았다. 공개 멤버는 그대로다. 서버는 아직 코어를 쓰지 않는다(2-d).
+  - 진행 거리는 코어가 갖되 갱신(`UpdateProgress`)은 `RaceField` 가 틱 어긋남 검사 뒤에 부른다. 전과 같은 순서다.
+  - 접촉·드래프트·견인 스위치는 `Initialize` 전에도 쓸 수 있어야 해서, `RaceField` 가 값을 들고 있다가 코어를 만들 때 넘긴다.
+  - `ChainRushContactTests` 는 리플렉션으로 찾는 대상과 호출 6곳만 바꿨다. 단언·기대값은 그대로다.
+- **구현**: Codex `gpt-6.3-astra` / medium, `tools/codex-unity.ps1 -Write` 1회(약 3분, 질문·재작업 없음), Unity MCP 없음.
+- **검증** (에디터 6000.3.25f1, UTC): 접촉·드래프트·필드·봇전·`RaceBotTests` 클래스와 `Replay_BotRace*`·서킷 지문 `testcasecount="88" result="Passed" passed="88" failed="0"`, `start-time="2026-12-24 12:27:59Z"`.
+  - **동작 불변**: 봇전 재생 hash 가 고치기 전(10:54:10Z 실행)과 같다 — STADIUM `0x5F37C3E95926F8EF`(2864틱), SUMMIT DROP `0xE65A42F2E6D1200B`(3274틱). 서킷 지문도 `0x1E5504DE6FBF58B6` 그대로다. 재생 시험은 같은 코드끼리만 비교하므로 이 대조를 따로 했다.
+  - `Runtime/Net/` 은 `RaceField` 를 쓰지 않아 Net 시험은 돌리지 않았다.
+- **NGO 메시지 조사** (소스만 읽음): 구멍 둘을 찾았다. `ServerLogMessage` 는 2-b 에서 설정으로 끄고, `ProxyMessage` 는 S-3 의 공개 조건으로 권고한다. 근거는 `docs/PROPOSAL_M7_SECURITY.md` 9절.
+
 ## 2026-12-24 · `Runtime/Net/` 폴더 분리 (`refactor/m7-net-folders`)
 
 - **승인** (사용자 2026-12-24): 폴더 분리 계획에 "계획대로 폴더 분리하고 테스트까지 ㄱㄱ". 파일이 16개로 기준 15개를 넘었다(CONVENTIONS §1-2).

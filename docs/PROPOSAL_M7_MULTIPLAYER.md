@@ -561,6 +561,57 @@ B 는 내 러너 기준으로 1~5 를 지키고 6 을 사용자가 받아들여�
 - 입력 없음은 `ServerInputBuffer.Received` 가 늘지 않은 시간으로 잰다. `ServerInputBuffer` 는 고치지 않는다.
 - 제한 시간 셋은 시험에서 짧게 줄 수 있어, 자리·입력·전체 상한과 방 재사용은 한 프로세스의 `Connected_*` 시험으로도 본다.
 
+### 8-8. 2단계의 묶음 (2026-12-24 승인. 묶음마다 요청서는 따로 승인받는다)
+
+5절 2단계와 보안 S-2 를 넷으로 나눈다. 묶음마다 브랜치·승인·검토가 따로다. 완료 조건(5절 2단계)은 2-d 까지 끝나야 잰다.
+
+| 묶음 | 내용 | 앞 묶음 |
+|---|---|---|
+| **2-a 필드 코어** (8-9) | `RaceField` 의 틱 본문을 플레이어를 모르는 코어로 떼어 낸다(4-4). **동작은 바뀌지 않는다** | — |
+| **2-b 입장** | `race.hello`, 프로토콜 번호, 거절 이유 코드, `hello` 전 연결의 시간·수 상한(보안 5절). NGO 로그 전달 끄기(보안 9절) | 1단계 |
+| **2-c 설정·준비** | `race.setup`·`race.ready`, 판 번호, 서버·클라가 `RaceSetup` → `RaceAssembler` 로 조립, 출발 격자, 달리는 번호 목록(4-2·4-5). 상호작용은 아직 끈다 | 2-b |
+| **2-d 서버 필드** | 서버가 2-a 의 코어로 전원을 한 틱에 돌린다. 접촉·드래프트·견인 켜기, 이탈자 규칙, 상대 위치에 레이서 번호(G7), 클라 4개, 동시 결승 | 2-a, 2-c |
+
+- **2-d 가 2-c 뒤인 이유**: 지금 서버는 조립을 거치지 않아(G6) 러너에 프로필이 없고 전원이 같은 출발점에 선다. 접촉은 프로필의 무게를 읽고(`R/Race/RaceField.cs:113`, `:315`), 격자가 없으면 겹친 채 출발해 서로 밀어낸다.
+- 2-d 뒤에도 클라는 상호작용을 예측하지 않는다(4단계). 그때까지 8 m 넘게 뒤처진 클라는 거의 매 틱 보정된다(3절). 고장이 아니다.
+- **해당 묶음 전에 정할 것**: 2-b 는 보안 B3(방 암호, 권고: 서버 인자로 받는 선택 사항). 2-c 는 트랙·러너 목록을 서버가 어디서 읽는가 — 지금은 로비 씬의 `LobbyMenu` 직렬화 필드에만 있다(`R/Flow/LobbyMenu.cs:70`, `:73`).
+
+### 8-9. 묶음 2-a 요청서 (2026-12-24 승인)
+
+승인: 사용자 "Codex 6.3 astra medium으로 작업 진행". 아래 `배정:` 은 이 말에 맞춰 고친 것이고, 처음 안은 `unity-implementer` 구현 + Codex 리뷰였다.
+
+```
+목표:      서버가 나중에 같은 규칙으로 필드를 돌릴 수 있게, RaceField 의 틱 본문을 플레이어를 모르는 코어로 떼어 낸다. 동작 불변
+건드릴 것:  R/Race/RaceField.cs — :212-227 의 단계 실행, :259-335 의 드래프트·견인·접촉과 그 배열을 코어로 옮긴다.
+             공개 멤버의 이름·시그니처는 그대로 두고 코어에 넘긴다
+           T/ChainRushContactTests.cs:29 와 이것을 부르는 6곳 — 리플렉션으로 RaceField.ResolveContact 를 찾는데
+             그 메서드가 코어로 간다. 찾는 대상만 바꾸고 단언·기대값은 고치지 않는다
+새로 만들 것: 목적: 봇전과 서버가 같은 코드로 여러 레이서의 한 틱을 돌리기 위해
+           경로: Assets/_Project/Scripts/Runtime/ChainRush/Race/RaceFieldCore.cs
+           형태: 순수 class (MonoBehaviour 아님)
+공개 API:   새 RaceFieldCore 뿐. RaceField 의 공개 멤버는 불변
+검증 방법:  ① 고치기 전 코드에서 ChainRushReplayTests.Replay_BotRaceAllRunners(STADIUM·SUMMIT DROP)를 돌려 로그의 hash 를 적고,
+             고친 뒤 같은 hash 인지 대조한다
+           ② 고친 뒤 PlayMode: ChainRushContactTests·ChainRushDraftTests·ChainRushRaceFieldTests·ChainRushBotRaceTests·
+             RaceBotTests·Replay_BotRace·서킷 지문
+안 하는 것:  서버에서 코어 쓰기, 이탈자 규칙(2-d), Runtime/Net/ 변경, 봇(RaceBot)의 관측 경로 변경,
+           패키지·ProjectSettings·씬·asmdef 변경
+배정:      구현 Codex gpt-6.3-astra / medium (tools/codex-unity.ps1 -Write, Unity MCP 없음) / refactor/m7-field-core / 위 Assets 파일만 / 커밋 금지.
+           컴파일·테스트·문서는 메인 직접. 병합 전 unity-reviewer 1회(구현이 Codex 이므로 독립 검토자는 Claude)
+```
+
+| 껍데기(`RaceField`)에 남는 것 | 코어로 가는 것 |
+|---|---|
+| 0번이 플레이어라는 규칙: 출발, 일시정지 따라 하기, 0번이 끝나면 멈춤 | 관측 → 드래프트·견인 → 입력 → 이동 → 접촉 → 판정 |
+| 순위·결승·결과(`CollectStandings`)와 `StandingsChanged` | `progress`(견인의 선두 계산이 읽는다)와 그 갱신 |
+| 예외·틱 어긋남에서 멈추기와 로그 원문 | 접촉·드래프트·견인 스위치 |
+
+- **①이 필요한 이유**: 재생 시험은 같은 코드로 두 번 돌려 비교하고, 서킷 지문은 혼자 달리는 봇이다. 둘 다 통과해도 봇전 결과가 리팩터링으로 바뀐 것은 못 잡는다. 그 시험은 이미 전원 상태의 hash 를 로그에 남기므로 시험은 고치지 않는다.
+- `progress` 는 틱 어긋남 검사를 통과한 뒤에 갱신한다. 지금 순서(`:236-245`)와 같다.
+- `Runtime/Net/` 은 `RaceField` 를 쓰지 않으므로 Net 시험은 돌리지 않는다.
+- 유사 자산: `RaceOrder`(같은 폴더의 순수 class, 로컬·서버 공용)와 같은 형식으로 맞춘다.
+- 8-8·8-9 는 코드를 읽어 썼다. 위 줄 번호는 고치기 전(`3e52dc5`) 기준이다. 실행 결과는 `DECISIONS.md` 2026-12-24 "M7 2단계 묶음 2-a".
+
 ## 9. 리뷰 기록 (Codex, 2026-12-23, 1차·2차 모두 판정 `needs-attention`)
 
 ### 1차
