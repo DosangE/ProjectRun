@@ -19,7 +19,7 @@ namespace ProtoHarness.Net
     //   client: -racePort, -raceInputLog (a file written by InputLogFile), -raceTicks, -raceDelayMs, -raceJitterMs, -raceSeed, -raceTimeout (s, 0 = forever),
     //           -raceLossPct (whole percent of the input messages and time requests lost, for tests; 0 = none),
     //           -raceStaySeconds (for tests: s it stays connected after it is done)
-    //   both: -racePassword (optional, 1 to 32 UTF-8 bytes; visible on the command line and sent in clear text)
+    //   both: -racePassword (optional, 1 to 32 UTF-8 bytes, not beginning with -race; visible on the command line and sent in clear text)
     // Both start from the circuit scene the player opened with.
     public static class RaceBootstrap
     {
@@ -93,7 +93,12 @@ namespace ProtoHarness.Net
         {
             const string name = "-racePassword";
             if (Array.IndexOf(args, name) < 0) return null;
-            return StringArg(args, name);
+            string value = StringArg(args, name);
+            // With the value left out the next option would become the password, and nobody would be told: the log only says
+            // that there is one. The message leaves the value out too.
+            if (value.StartsWith("-race", StringComparison.Ordinal))
+                throw new ArgumentException($"RaceBootstrap: {name} needs a value, and it cannot begin with -race.");
+            return value;
         }
 
         private static int IntArg(string[] args, string name, int fallback)

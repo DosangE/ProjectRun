@@ -13,7 +13,7 @@
 ## 2026-12-24 · M7 2단계 묶음 2-b — 입장 확인 `race.hello` (`feature/m7-net-entry`)
 
 - **승인** (사용자 2026-12-24 "2-b 진행"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-10. 보안 B3 (a)(방 암호는 서버 인자로 받는 선택 사항)도 이때 정해졌다.
-- **결정**: 연결과 자리 받기를 나눴다. 클라는 연결되면 `race.hello`(형식 번호·암호)를 신뢰로 보내고, 서버는 그것을 통과한 연결에만 자리를 준다. 자리 없는 연결은 `Server/PendingClients.cs` 가 최대 8개, 3초까지 들고 있다. 판정은 `RaceServer.Update` 가 암호 → 시작 여부 → 빈자리 순으로 한다.
+- **결정**: 연결과 자리 받기를 나눴다. 클라는 연결되면 `race.hello`(형식 번호·암호)를 신뢰로 보내고, 서버는 그것을 통과한 연결에만 자리를 준다. NGO 가 접속을 받아들였지만 자리가 없는 연결은 `Server/PendingClients.cs` 가 최대 8개, 3초까지 들고 있다. 접속 요청을 보내지 않는 연결은 여기 들지 않는다(S-3). 판정은 `RaceServer.Update` 가 암호 → 시작 여부 → 빈자리 순으로 한다.
   - `RaceWire.ProtocolVersion`(1)을 NGO 설정에 넣어 다른 버전은 접속 단계에서 끊긴다. 메시지 형식이나 시뮬 규칙이 바뀌면 올린다. 형식은 고정 바이트 시험이 잡는다.
   - `EnableNetworkLogs = false` 로 NGO `ServerLogMessage` 구멍을 닫았다. `ProxyMessage` 는 S-3 에 남는다.
   - 새 이유 코드: 서버 `race.no-hello`·`race.wrong-password`, 클라 `race.connect-failed`.
@@ -24,7 +24,13 @@
   - Net 5개 클래스 `testcasecount="174" result="Passed" passed="174" failed="0"`, `start-time="2026-12-24 13:29:35Z"`. 고치기 전 실행(13:06:55Z)은 173 통과·1 실패였다(위 시험).
   - EditMode 전체 `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-24 13:12:30Z"`. 그 뒤 바뀐 것은 PlayMode 시험 한 줄이다.
   - 플레이어 재빌드 `result=Succeeded errors=0`(13:13:40Z). 빌드가 바꾼 설정 파일 5개는 빌드 전 내용으로 되돌렸다. 네트워크 레이스 A~L 12/12(13:17:46Z), 새 M(암호가 있는 서버) 1/1(13:14:53Z).
-- **미확인**: 거절 로그 상한의 시험, 다른 PC, 유실이 있는 회선에서의 입장.
+- **리뷰** (Tier 1, 커밋 `52f5ef5`): `unity-reviewer` 막을 지적 0건, 고치기를 권한 것 2건, 제안 7건. 사용자 승인을 받아 고쳤다.
+  - 자리도 대기 기록도 없는 연결의 메시지를 다시 `LogError` 로 남긴다. NGO 는 `Update` 앞에서 받고 거절한 연결을 같은 프레임 끝에 닫으므로, 이 로그가 나면 우리 목록이 틀린 것이다. 경고로 낮춘 것은 메인 지시서의 잘못된 가정 때문이었다.
+  - `Connected_EightWaiting…` 이 대기자의 이탈과 시간 초과를 가리지 못해 한도를 1초로 줄이고 거절 수가 그대로인지 단언한다.
+  - `-racePassword` 의 값이 `-race` 로 시작하면 던진다(값을 빠뜨리면 다음 옵션이 암호가 됐다). 거절 로그 상한과 이 인자의 시험을 더했다.
+  - 두고 온 것: 대기 8개가 모두 빠지는 프레임에 온 9번째가 `race.full` 을 듣는다(한 프레임).
+- **리뷰 반영 뒤 검증**: Net 5개 클래스 `testcasecount="176" result="Passed" passed="176" failed="0"`, `start-time="2026-12-24 13:44:12Z"`. 플레이어 재빌드(13:43:46Z, 설정 파일 5개는 다시 되돌림) 뒤 네트워크 레이스 A~M 13/13, `start-time="2026-12-24 13:50:11Z"`. EditMode `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-24 14:02:37Z"`.
+- **미확인**: 다른 PC, 유실이 있는 회선에서의 입장.
 
 ## 2026-12-24 · M7 2단계 묶음 2-a — `RaceField` 의 틱 본문을 `RaceFieldCore` 로 (`refactor/m7-field-core`)
 

@@ -497,9 +497,10 @@ namespace ProtoHarness.Net.Server
             int arrival = index < 0 ? ArrivalOf(sender) : -1;
             if (index < 0 && arrival < 0)
             {
-                // A refusal only closes at the end of the frame, so even a well-behaved client can still be heard.
+                // Never reached as Netcode is now: it reads messages before Update, closes a refused connection at the end of
+                // that same frame, and drops what comes after. So a message here means that our own lists are wrong.
                 strayMessages++;
-                if (strayMessages == 1) Debug.LogWarning($"RACE-SERVER-GUARD {name} from client {sender}, who has no racer; dropped. Any more like it are only counted.", this);
+                if (strayMessages == 1) Debug.LogError($"RACE-SERVER-GUARD {name} from client {sender}, who has no racer; dropped. Any more like it are only counted.", this);
                 return;
             }
             // An unreliable clock request can overtake a reliable hello. Neither it nor anything after the first
@@ -523,7 +524,7 @@ namespace ProtoHarness.Net.Server
         }
 
         // Whether a message from a client is to be read, and whose it is. The cheap questions come first, so a flood is dropped
-        // unread; every kind of message counts toward the same rate. `now` is the time this frame began, so that everything
+        // unread; every kind of message that a client has a reason to send counts toward the same rate. `now` is the time this frame began, so that everything
         // taken in one frame has the same (ClientGuard). Nothing here or in the handlers disconnects anyone: Netcode is in the
         // middle of its messages, so Update does it.
         private bool TryTakeMessage(ulong sender, string name, FastBufferReader reader, out int index, out double now)

@@ -2167,6 +2167,59 @@ namespace ProtoHarness.Tests.PlayMode
             yield return CloseAll();
         }
 
+        [Test]
+        public void Bootstrap_APasswordOptionWithoutItsValue_IsRefusedWithoutTellingWhatStoodThere()
+        {
+            MethodInfo password = typeof(ProtoHarness.Net.RaceBootstrap).GetMethod("Password", BindingFlags.NonPublic | BindingFlags.Static);
+            object Read(params string[] args) => password.Invoke(null, new object[] { args });
+            Assert.That(Read("-raceServer"), Is.Null);
+            Assert.That(Read("-raceServer", "-racePassword", "room", "-raceQuitWhenEmpty"), Is.EqualTo("room"));
+            foreach (string[] args in new[] { new[] { "-racePassword" }, new[] { "-racePassword", "-raceQuitWhenEmpty" } })
+            {
+                var thrown = Assert.Throws<TargetInvocationException>(() => Read(args));
+                Assert.That(thrown.InnerException, Is.TypeOf<ArgumentException>());
+                Assert.That(thrown.InnerException.Message, Does.Not.Contain("QuitWhenEmpty"));
+            }
+        }
+
+        // The twentieth refusal of a room is the last to get a line of its own; the rest are told in one.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_AfterTwentyRefusals_TheRestAreOnlyCounted()
+        {
+            yield return Load();
+            RaceWorld world = RaceWorld.FromScene(SceneManager.GetActiveScene());
+            Time.timeScale = 1f;
+            RaceServer server = MakeServer(new[] { world }, 7848, 0d, 0, password: "room");
+            FieldInfo refusals = Private(typeof(RaceServer), "refusals");
+            refusals.SetValue(server, 19L);
+            int lines = 0;
+            int summaries = 0;
+            void Watch(string line, string stack, LogType type)
+            {
+                if (line.Contains("sending it away (" + RaceServer.WrongPasswordReason)) lines++;
+                if (line.Contains("RaceServer: 2 further refusals in this room")) summaries++;
+            }
+            Application.logMessageReceived += Watch;
+            try
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    RaceClient client = MakeClient(7848, 200, new InputReplay(new InputLog()));
+                    yield return Until(() => client.LeftRace, 10f);
+                    Assert.That(client.LeftBecause, Is.EqualTo(RaceServer.WrongPasswordReason), "It is told why all the same.");
+                    UnityEngine.Object.Destroy(client.gameObject);
+                    yield return null;
+                }
+                Assert.That((refusals.GetValue(server), lines, summaries), Is.EqualTo(((object)22L, 1, 0)));
+                yield return CloseAll();
+                Assert.That(summaries, Is.EqualTo(1));
+            }
+            finally
+            {
+                Application.logMessageReceived -= Watch;
+            }
+        }
+
         [UnityTest, Timeout(120000)]
         public IEnumerator Connected_ADifferentProtocolVersion_NeverConnects()
         {
@@ -2322,9 +2375,12 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(racer.Predictor.StatesCompared, Is.GreaterThan(compared));
             Assert.That(server.BufferOf(0).Received, Is.GreaterThan(inputs));
             Assert.That((racer.LeftRace, racer.Predictor.Faulted, GuardOf(server, 0).Violations), Is.EqualTo((false, false, 0)));
+            FieldInfo refusals = Private(typeof(RaceServer), "refusals");
+            object refused = refusals.GetValue(server);
             foreach (RaceClient client in waiting) client.Disconnect();
-            yield return Until(() => pending.Count == 0, 5f);
+            yield return Until(() => pending.Count == 0, 1f);
             Assert.That((pending.Count, server.IsRunning(0)), Is.EqualTo((0, true)));
+            Assert.That(refusals.GetValue(server), Is.EqualTo(refused), "They must be forgotten for leaving, not for their time running out.");
             yield return CloseAll();
         }
 
@@ -2499,7 +2555,7 @@ namespace ProtoHarness.Tests.PlayMode
             float connected = Time.realtimeSinceStartup;
             yield return Until(() => first.LeftRace, 10f);
             Assert.That((first.LeftRace, first.LeftBecause), Is.EqualTo((true, RaceServer.NotFilledReason)));
-            // Its place was given a few frames before it heard that it is connected.
+            // It heard that it is connected a few frames before its hello got it a place.
             Assert.That(Time.realtimeSinceStartup - connected, Is.InRange((float)fill - 0.5f, (float)fill + 3f));
             Assert.That((first.Predictor.Faulted, first.GoReceived), Is.EqualTo((false, false)), first.Predictor.FaultReason);
             Assert.That(HasClient(server, 0), Is.False, "Its place must be free.");
