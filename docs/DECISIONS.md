@@ -30,6 +30,9 @@
   - `-racePassword` 의 값이 `-race` 로 시작하면 던진다(값을 빠뜨리면 다음 옵션이 암호가 됐다). 거절 로그 상한과 이 인자의 시험을 더했다.
   - 두고 온 것: 대기 8개가 모두 빠지는 프레임에 온 9번째가 `race.full` 을 듣는다(한 프레임).
 - **리뷰 반영 뒤 검증**: Net 5개 클래스 `testcasecount="176" result="Passed" passed="176" failed="0"`, `start-time="2026-12-24 13:44:12Z"`. 플레이어 재빌드(13:43:46Z, 설정 파일 5개는 다시 되돌림) 뒤 네트워크 레이스 A~M 13/13, `start-time="2026-12-24 13:50:11Z"`. EditMode `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-24 14:02:37Z"`.
+- **독립 검토** (혼합 구현 `codex, claude` 라 Antigravity `gemini-4-neon-high`, 읽기 전용, 커밋 `babef11`, 사용자 "Antigravity 검토 거쳐서 dev에 병합"): `VERDICT: PASS`, 막을 지적 0건, 제안 2건. 고치지 않고 2-c 로 넘긴다.
+  - 자리를 받은 클라가 서버 전용·이름 없는 메시지를 계속 보내도 세지 않고 버린다. 이름 없는 메시지는 구독한 뒤로 NGO 가 메시지마다 호출 목록 배열을 만든다. 두 번째 `hello` 처럼 형식 위반으로 끊으면 닫힌다.
+  - 이름 없는 메시지를 실제로 보내는 시험이 없다.
 - **미확인**: 다른 PC, 유실이 있는 회선에서의 입장.
 
 ## 2026-12-24 · M7 2단계 묶음 2-a — `RaceField` 의 틱 본문을 `RaceFieldCore` 로 (`refactor/m7-field-core`)
