@@ -523,6 +523,24 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(o.ServerLost, Is.GreaterThan(0), "The server lost no message, so this says nothing about loss (-1: the race build is too old, rebuild it). " + states + " " + o.ServerLog);
         }
 
+        // Far worse than what the race has to stand: up to 120 ms of jitter each way and 5 % of the unreliable messages lost both
+        // ways (PROPOSAL_M7_SECURITY 8, rate and violations). Inputs may come late and correct the clients, but none of it is their
+        // doing, so the server holds nothing against either and sends neither away.
+        [UnityTest, Timeout(300000)]
+        public IEnumerator TwoClients_WithHeavyJitterAndLoss_AreNotTakenForAttackers()
+        {
+            const int ticks = 1000;
+            Outcome o = default;
+            yield return Scenario(7814, ticks, 3, 50, 120, r => o = r, lossPct: 5, serverLossPct: 5);
+            string states = States(o);
+            TestContext.WriteLine("Net race L states: " + states);
+            Debug.Log($"Net race L (rtt 100 ms + 0..120 ms jitter each way, buffer 3, 5 % lost both ways): {Describe(o)}; {states}");
+            AssertBothFinishedWithoutAFault(o, states);
+            Assert.That(o.EditorInputsLost, Is.GreaterThan(0), "The editor client lost no message, so this says nothing about loss. " + states);
+            Assert.That(o.BInputsLost, Is.GreaterThan(0), "The player client lost no message, so this says nothing about loss. " + states);
+            Assert.That(o.ServerLost, Is.GreaterThan(0), "The server lost no message, so this says nothing about loss. " + states + " " + o.ServerLog);
+        }
+
         // The editor's main thread stands still once for 600 ms in the middle of the race, over 100 ms round trip: the server
         // runs on and gets ahead of the editor client, which on waking runs the ticks it owes before it looks at the server's
         // newest state, and is ahead again without a resynchronization. The server missed the inputs of the standstill, so the
