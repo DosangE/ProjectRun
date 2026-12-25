@@ -38,7 +38,7 @@ $namespace = 'ProtoHarness.Tests.PlayMode'
 # 참조하지 않는 타입, 2026-10-26 grep)은 넣지 않는다.
 $fingerprint = 'ChainRushReplayTests.Replay_CircuitBotRun_RepeatsEveryTickBitForBit'
 
-$net     = @('NetReconcileTests', 'NetRemoteTests', 'RaceOrderTests', 'RaceStandingsTests', 'RaceStandingsTextTests')
+$net     = @('NetReconcileTests', 'NetFieldPredictionTests', 'NetRemoteTests', 'RaceOrderTests', 'RaceStandingsTests', 'RaceStandingsTextTests')
 $course  = @('ChainRushCurveTests', 'ChainRushSlopeTests', 'ChainRushRoadTests', 'ChainRushSteeringTests', 'ChainRushDriftTests', 'ChainRushCornerSwingTests')
 
 # 전체 실행에서만 도는 클래스, 이름으로 따로 돌리는 클래스. 표가 모든 클래스를 아는지 확인할 때 쓴다.
