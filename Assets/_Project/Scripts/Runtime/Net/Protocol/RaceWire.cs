@@ -353,7 +353,8 @@ namespace ProtoHarness.Net.Protocol
         public const int MaxEarly = 6;
         private const int FieldHeaderBytes = 9;
 
-        // The most bytes a field message can have; it goes out unreliably, so no more than MaxStateBytes.
+        // The most bytes a field message can have. It goes out unreliably, so it has to fit in MaxStateBytes: the server checks
+        // that at the start of a race, not here.
         public static int MaxFieldBytes(int racers, int snapshotBytes) =>
             FieldHeaderBytes + racers * (1 + InputBytes + snapshotBytes + 1 + MaxEarly * InputBytes);
 
@@ -373,6 +374,10 @@ namespace ProtoHarness.Net.Protocol
                 if (racer.Status == FieldStatus.Left) continue;
                 if (racer.State == null) throw new ArgumentException("RaceWire: a racer in the race has a state.", nameof(racers));
                 length += racer.State.Length;
+                // What DecodeField refuses is this end's mistake: better here than as a fault at every client.
+                int stateTick = SimSnapshotCodec.TickOf(racer.State);
+                if (racer.Status == FieldStatus.Running ? stateTick != tick : stateTick < 1 || stateTick > tick)
+                    throw new ArgumentException($"RaceWire: a {racer.Status} state for tick {stateTick} in the field of tick {tick}.", nameof(racers));
                 if (racer.Status != FieldStatus.Running) continue;
                 if (racer.Known < 0 || racer.Known > MaxEarly) throw new ArgumentException($"RaceWire: {racer.Known} early inputs, 0 to {MaxEarly} fit.", nameof(racers));
                 length += InputBytes + 1 + racer.Known * InputBytes;

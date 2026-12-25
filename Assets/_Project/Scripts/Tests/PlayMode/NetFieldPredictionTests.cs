@@ -7,6 +7,7 @@ using ProtoHarness.ChainRush.Bots;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Race;
+using ProtoHarness.ChainRush.Track;
 using ProtoHarness.Net.Client;
 using ProtoHarness.Net.Protocol;
 using ProtoHarness.Net.Server;
@@ -277,7 +278,7 @@ namespace ProtoHarness.Tests.PlayMode
             var controls = new Controls(race.Logs[you]);
             var field = new FieldPredictor(games, you, controls);
             controls.Field = field;
-            field.Start(running);
+            field.Start(1, running);
             return field;
         }
 
@@ -316,9 +317,10 @@ namespace ProtoHarness.Tests.PlayMode
                     if (field.Corrections > before) rewinds++;
                     // A racer that leaves is not known to be gone before a message from that tick on says so.
                     bool untold = tick < race.LeaveTick && field.Tick >= race.LeaveTick;
-                    if (field.Tick <= race.Last && !untold)
+                    if (!untold)
                     {
-                        string differences = Differences(race, field.Tick);
+                        // Past the last tick everyone stands as it left them.
+                        string differences = Differences(race, Math.Min(field.Tick, race.Last));
                         if (differences != "") Assert.Fail($"turn {turn}, back to tick {tick}, now {field.Tick}:{differences}");
                     }
                     if (tick % 200 < 2) yield return null;
@@ -327,6 +329,7 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(field.Over, Is.True);
                 Assert.That(rewinds, Is.GreaterThan(trueOnes * 9 / 10), "precondition: nearly every true message took the field back.");
                 Assert.That(field.LongestReplay, Is.EqualTo(Known));
+                Debug.Log($"FIELD turn {turn}: {rewinds} rewinds for {trueOnes} true messages");
                 yield return null;
             }
         }
@@ -398,6 +401,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(field.Corrections + field.GuessCorrections + field.Resyncs, Is.Zero);
             Assert.That(field.StatesCompared, Is.EqualTo(race.Last + 1));
             Assert.That(field.Over, Is.True);
+            Assert.That(sent.Count, Is.EqualTo(field.Tick));
             for (int i = 0; i < sent.Count; i++) Assert.That(sent[i], Is.EqualTo(i + 1), "each tick's controls go out once, in order.");
         }
 
@@ -453,7 +457,9 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.Throws<ArgumentNullException>(() => new FieldPredictor(games, 0, null));
             Assert.Throws<ArgumentException>(() => Client(race, 0, 0b1110), "this client's own racer has to run.");
             Assert.Throws<ArgumentException>(() => Client(race, 0, 0b11111));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new FieldPredictor(games, 0, new Controls(race.Logs[0])).Start(0, 1));
             Assert.Throws<InvalidOperationException>(() => new FieldPredictor(games, 0, new Controls(race.Logs[0])).Step());
+            Assert.Throws<InvalidOperationException>(() => new FieldPredictor(games, 0, new Controls(race.Logs[0])).Poll());
 
             FieldPredictor field = Client(race, 0, 0b0101);
             Assert.That(games[1].IsRunning || games[3].IsRunning, Is.False, "who was not started is out.");
@@ -469,8 +475,7 @@ namespace ProtoHarness.Tests.PlayMode
 
             field = Client(race, 0);
             for (int i = 0; i < 5; i++) field.Step();
-            field.Receive(new byte[] { 1, 0, 0, 0, 3, 0, 0, 0, 2, 9 });
-            Assert.Throws<System.IO.InvalidDataException>(() => field.Apply());
+            Assert.Throws<System.IO.InvalidDataException>(() => field.Receive(new byte[] { 1, 0, 0, 0, 3, 0, 0, 0, 2, 9 }));
             Assert.That(field.Faulted, Is.True);
             Assert.That(field.Tick, Is.EqualTo(5), "a message that cannot be read moves nobody.");
             Assert.That(field.AckedTick, Is.EqualTo(-1));
@@ -479,6 +484,195 @@ namespace ProtoHarness.Tests.PlayMode
             field.Step();
             games[2].StartRun();
             Assert.That(field.FaultReason, Does.Contain("restart"));
+        }
+
+        // The message of a tick with one racer's state changed.
+        private byte[] Changed(Race race, int tick, int racer, Func<SimSnapshot, SimSnapshot> change, RaceWire.FieldStatus status = RaceWire.FieldStatus.Running)
+        {
+            RaceWire.FieldRacer[] racers = Read(race.Messages[tick]);
+            racers[racer].Status = status;
+            racers[racer].State = SimSnapshotCodec.Encode(change(SimSnapshotCodec.Decode(racers[racer].State)));
+            return RaceWire.EncodeField(1, tick, 3, racers);
+        }
+
+        private delegate void LapChange(ref LapCounter.Snapshot laps);
+
+        private static Func<SimSnapshot, SimSnapshot> Laps(LapChange change) => state =>
+        {
+            CircuitRace.Snapshot circuit = state.Circuit;
+            change(ref circuit.Laps);
+            return new SimSnapshot(state.Tick, state.Racer, state.Position, circuit);
+        };
+
+        // A state of the right length that no race can be in: refused with every world still where it was, though the racers
+        // before it were fine.
+        [UnityTest, Timeout(600000)]
+        public IEnumerator Field_OnAStateNoRaceCanBeIn_BreaksBeforeAnyWorldIsMoved()
+        {
+            yield return Load("Stadium");
+            var race = new Race();
+            yield return Serve(race);
+            LapCounter course = games[0].Circuit.Laps;
+            int laps = course.LapCount, checkpoints = course.CheckpointCount;
+            var bad = new (string what, Func<SimSnapshot, SimSnapshot> change, RaceWire.FieldStatus status)[]
+            {
+                ("a checkpoint below 0", Laps((ref LapCounter.Snapshot l) => l.NextCheckpoint = -1), RaceWire.FieldStatus.Running),
+                ("a checkpoint too many", Laps((ref LapCounter.Snapshot l) => l.NextCheckpoint = checkpoints + 1), RaceWire.FieldStatus.Running),
+                ("a lap below 0", Laps((ref LapCounter.Snapshot l) => l.Completed = -1), RaceWire.FieldStatus.Running),
+                ("all laps and still running", Laps((ref LapCounter.Snapshot l) => l.Completed = laps), RaceWire.FieldStatus.Running),
+                ("finished without the laps", state => state, RaceWire.FieldStatus.Finished),
+                ("laps not begun", Laps((ref LapCounter.Snapshot l) => l.Started = false), RaceWire.FieldStatus.Running),
+                ("a distance that is none", Laps((ref LapCounter.Snapshot l) => l.Progress = double.NaN), RaceWire.FieldStatus.Running),
+                ("the arrays of another course", Laps((ref LapCounter.Snapshot l) => (l.LapEndTicks, l.CheckpointTicks) = (l.CheckpointTicks, l.LapEndTicks)), RaceWire.FieldStatus.Running),
+                ("a place that is none", state => new SimSnapshot(state.Tick, state.Racer, new Vector3(float.PositiveInfinity, 0f, 0f), state.Circuit), RaceWire.FieldStatus.Running),
+            };
+            foreach ((string what, Func<SimSnapshot, SimSnapshot> change, RaceWire.FieldStatus status) in bad)
+                foreach (int tick in new[] { 3, 40 })
+                {
+                    FieldPredictor field = Client(race, 0);
+                    while (field.Tick < 5) field.Step();
+                    byte[][] before = Array.ConvertAll(games, Capture);
+                    field.Receive(Changed(race, tick, Count - 1, change, status));
+                    Assert.Throws<System.IO.InvalidDataException>(() => field.Apply(), $"{what}, tick {tick}");
+                    Assert.That(field.Faulted, Is.True);
+                    Assert.That((field.Tick, field.AckedTick), Is.EqualTo((5, -1)), what);
+                    for (int i = 0; i < Count; i++) Assert.That(Capture(games[i]), Is.EqualTo(before[i]), $"{what}: racer {i}");
+                }
+        }
+
+        // An earlier round's message, however high its tick, does not count, and the caller may use its array again at once.
+        [UnityTest, Timeout(600000)]
+        public IEnumerator Field_KeepsTheNewestMessageOfItsRound_WhateverBecomesOfTheArray()
+        {
+            yield return Load("Stadium");
+            var race = new Race();
+            yield return Serve(race);
+            byte[] old = RaceWire.EncodeField(2, 500, 3, Read(race.Messages[500]));
+            foreach (bool oldFirst in new[] { true, false })
+            {
+                FieldPredictor field = Client(race, 0);
+                if (oldFirst) field.Receive(old);
+                field.Receive(race.Messages[100]);
+                if (!oldFirst) field.Receive(old);
+                Assert.That(field.StatesIgnored, Is.EqualTo(1));
+                Assert.That(field.Apply(), Is.True);
+                Assert.That(field.AckedTick, Is.EqualTo(100));
+                Assert.That(field.Tick, Is.EqualTo(100 + ClientPredictor.DefaultLead), "behind from the start: ahead by the default.");
+            }
+
+            var shared = (byte[])race.Messages[100].Clone();
+            Assert.That(race.Messages[99].Length, Is.EqualTo(shared.Length));
+            var controls = new Controls(race.Logs[0]);
+            var limited = new FieldPredictor(games, 0, controls, catchUpLimit: 103);
+            controls.Field = limited;
+            limited.Start(1, (1 << Count) - 1);
+            limited.Receive(shared);
+            race.Messages[99].CopyTo(shared, 0);
+            limited.Receive(shared);
+            limited.Apply();
+            Assert.That(limited.AckedTick, Is.EqualTo(100));
+            Assert.That(limited.Tick, Is.EqualTo(103), "no live tick past the limit.");
+            Assert.That(Differences(race, 103), Is.Empty);
+        }
+
+        // Controls that change only when they are read, as a keyboard's do.
+        private sealed class Pad : IInputSource
+        {
+            public TickInput Now;
+            private TickInput read;
+            public void Poll() => read = Now;
+            public void Clear() => read = default;
+            public TickInput Consume() => read;
+        }
+
+        // This client sees its own finish, the server does not: the run goes on there, on the controls given meanwhile.
+        [UnityTest, Timeout(600000)]
+        public IEnumerator Field_WhenItsOwnRunEndsOnlyHere_StillReadsAndSendsTheControls()
+        {
+            yield return Load("Stadium");
+            var race = new Race();
+            yield return Serve(race);
+            LapCounter course = games[0].Circuit.Laps;
+            int laps = course.LapCount, checkpoints = course.CheckpointCount;
+            double length = course.LapLength * laps;
+            int from = 1;
+            while (SimSnapshotCodec.Decode(Read(race.Messages[from])[0].State).Circuit.Laps.Completed < laps - 1) from++;
+            from += 100;
+            var pad = new Pad();
+            var field = new FieldPredictor(games, 0, pad);
+            var sent = new List<TickInput>();
+            field.InputConsumed += (_, input) => sent.Add(input);
+            field.Start(1, (1 << Count) - 1);
+            field.SetResyncLead(1);
+            pad.Now = race.Logs[0][from];
+            field.Poll();
+            field.Receive(Changed(race, from, 0, Laps((ref LapCounter.Snapshot l) =>
+            {
+                l.Completed = laps - 1;
+                l.NextCheckpoint = checkpoints;
+                l.Progress = length - 0.001d;
+            })));
+            field.Apply();
+            Assert.That(games[0].HasFinished, Is.True, "precondition: the run ends here.");
+            Assert.That(field.Confirmed(0), Is.EqualTo(RaceWire.FieldStatus.Running));
+            for (int i = 1; i < 5; i++)
+            {
+                pad.Now = race.Logs[0][from + i];
+                field.Poll();
+                field.Step();
+            }
+            Assert.That(sent.Count, Is.EqualTo(5));
+            for (int i = 0; i < 5; i++) Assert.That(sent[i], Is.EqualTo(race.Logs[0][from + i]), $"tick {from + 1 + i}");
+            field.Receive(race.Messages[from + 1]);
+            Assert.That(field.Apply(), Is.True);
+            Assert.That(field.Tick, Is.EqualTo(from + 5));
+            Assert.That(Differences(race, from + 5), Is.Empty, "it ran on what was given after the end seen here.");
+        }
+
+        // A guess holds what was held and presses nothing again; and one that differs in the sign of a zero is a wrong one.
+        [UnityTest, Timeout(600000)]
+        public IEnumerator Field_GuessesOnlyWhatWasHeld_AndTellsMinusZeroFromZero()
+        {
+            yield return Load("Stadium");
+            var race = new Race();
+            yield return Serve(race);
+            RaceFieldCore core = Client(race, 0).Core;
+            // A tick on which pressing again would show.
+            byte[] onHeld = null;
+            int at = 300;
+            for (; ; at++)
+            {
+                Assert.That(at, Is.LessThan(2500), "precondition: a press that changes the next tick when it is pressed again.");
+                TickInput used = race.Logs[2][at - 1], held = ServerInputBuffer.HeldOnly(used);
+                if (used.Equals(held)) continue;
+                PutBack(race, core, at, true);
+                StepOn(race, core, at + 1, 2, used);
+                byte[] again = Capture(games[2]);
+                PutBack(race, core, at, true);
+                StepOn(race, core, at + 1, 2, held);
+                onHeld = Capture(games[2]);
+                if (!SimSnapshotCodec.SameState(again, onHeld)) break;
+            }
+            RaceWire.FieldRacer[] racers = Read(race.Messages[at]);
+            racers[2].Known = 0;
+            FieldPredictor field = Client(race, 0);
+            field.SetResyncLead(1);
+            field.Receive(RaceWire.EncodeField(1, at, 3, racers));
+            field.Apply();
+            Assert.That(field.Tick, Is.EqualTo(at + 1));
+            Assert.That(SimSnapshotCodec.SameState(Capture(games[2]), onHeld), Is.True);
+
+            racers = Read(race.Messages[at]);
+            racers[2].Early[2] = new TickInput(0f, false, false);
+            field = Client(race, 0);
+            field.SetResyncLead(Known);
+            field.Receive(RaceWire.EncodeField(1, at, 3, racers));
+            field.Apply();
+            racers = Read(race.Messages[at + 1]);
+            racers[2].Early[1] = new TickInput(-0f, false, false);
+            field.Receive(RaceWire.EncodeField(1, at + 1, 3, racers));
+            Assert.That(field.Apply(), Is.True);
+            Assert.That((field.Corrections, field.GuessCorrections), Is.EqualTo((0, 1)));
         }
 
         // What running a tick allocates, live and again: this is 50 times a second, and up to a round trip of ticks at once.
@@ -495,7 +689,8 @@ namespace ProtoHarness.Tests.PlayMode
             int back = Allocations(() => field.Apply());
             Debug.Log($"FIELD allocations live={live}/100 ticks, back={back} for {field.LongestReplay} ticks");
             Assert.That(field.LongestReplay, Is.EqualTo(10));
-            Assert.That(live, Is.LessThanOrEqualTo(100 * Count * 2), "LapCounter.Capture's two arrays for each racer.");
+            Assert.That(live, Is.EqualTo(100 * Count * 2), "LapCounter.Capture's two arrays for each racer.");
+            Assert.That(back, Is.LessThan(200), "those for ten ticks, and the server's four states read once.");
         }
 
         private static int Allocations(Action run)
@@ -510,7 +705,7 @@ namespace ProtoHarness.Tests.PlayMode
             return recorder.sampleBlockCount;
         }
 
-        // Losses, repeats, late and reordered messages, inputs the server never got, inputs known only a few ticks ahead, and
+        // Losses, repeats, late and reordered messages, inputs the server never got, inputs known only a few ticks ahead,
         // and a standstill in every thousand ticks, longer than the client is ahead.
         [UnityTest, Timeout(600000)]
         public IEnumerator Field_OverABadConnection_FollowsTheServerToTheEnd([Values("Stadium", "SummitDrop")] string track)
@@ -533,6 +728,13 @@ namespace ProtoHarness.Tests.PlayMode
                 due.Sort((a, b) => a.at.CompareTo(b.at));
                 FieldPredictor field = Client(race, you);
                 field.SetResyncLead(10);
+                int sentTick = 0;
+                bool inOrder = true;
+                field.InputConsumed += (tick, _) =>
+                {
+                    inOrder &= tick > sentTick;
+                    sentTick = tick;
+                };
                 int next = 0, right = 0;
                 // The server's clock. The client owes the ticks up to 7 ahead of it, except while it stands still.
                 for (int now = 0; !field.Over; now++)
@@ -554,6 +756,9 @@ namespace ProtoHarness.Tests.PlayMode
                 }
                 Assert.That(field.Faulted, Is.False, field.FaultReason);
                 Assert.That(Differences(race, race.Last), Is.Empty, "the race ends as the server's did.");
+                Assert.That(inOrder, Is.True, "no tick's controls go out twice, however often it is run.");
+                Assert.That(sentTick, Is.InRange(SimSnapshotCodec.TickOf(Read(race.Messages[race.Last])[you].State), field.Tick), "and they go out until the server ends the run.");
+                Assert.That(right, Is.Positive, "now and then every guess holds, up to the tick it is at.");
                 Assert.That(field.Corrections, Is.Positive);
                 Assert.That(field.GuessCorrections, Is.Positive);
                 Assert.That(field.StatesIgnored, Is.Positive);
@@ -616,9 +821,9 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
-        private void StepOn(Race race, RaceFieldCore core, int tick)
+        private void StepOn(Race race, RaceFieldCore core, int tick, int other = -1, TickInput instead = default)
         {
-            for (int i = 0; i < Count; i++) games[i].SetInputSource(new One(race.Logs[i][tick - 1]));
+            for (int i = 0; i < Count; i++) games[i].SetInputSource(new One(i == other ? instead : race.Logs[i][tick - 1]));
             core.StepTick();
             for (int i = 0; i < Count; i++) core.UpdateProgress(i);
         }

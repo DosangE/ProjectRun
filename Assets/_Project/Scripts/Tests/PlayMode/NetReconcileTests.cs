@@ -705,6 +705,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeField(null, Room(), out _, out _, out _));
             Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeField(1, 70, -1, Field()));
             Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeField(1, -1, 0, Field()));
+            Assert.Throws<ArgumentException>(() => RaceWire.EncodeField(1, 71, 0, Field()), "states of another tick.");
             sent[0].Known = RaceWire.MaxEarly + 1;
             Assert.Throws<ArgumentException>(() => RaceWire.EncodeField(1, 70, 0, sent));
 

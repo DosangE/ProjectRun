@@ -1188,12 +1188,13 @@ C 에 **D(서버가 받아 둔 상대 입력을 미리 보내기)** 와 **그림
 
 새 시험과 `NetReconcileTests`·`NetRemoteTests`·`ChainRushRollbackTests`, 그리고 `tools/select-tests.ps1` 이 고른 것을 돌린다. 봇전 재생과 서킷 지문은 불변이어야 한다.
 
-**4-a 결과** (2026-12-25, `feature/m7-field-predictor`, 커밋 전)
+**4-a 결과** (2026-12-25, `feature/m7-field-predictor`)
 
-- ①~⑥ 모두 통과했다. 되감기는 매 틱에서 강제로 일으켰다(`NetFieldPredictionTests` 11건). 와이어·입력 버퍼 시험은 `NetReconcileTests` 에 2건 더했다.
+- ①~⑥ 모두 통과했다. 되감기는 매 틱에서 강제로 일으켰다(`NetFieldPredictionTests` 15건. 네 경우의 두 바퀴에서 일어나지 않은 틱은 바퀴마다 최대 2개). 와이어·입력 버퍼 시험은 `NetReconcileTests` 에 2건 더했다.
 - 규칙 6 은 **다 지키지 못했다.** 한 틱에 8번 할당한다(레이서마다 `LapCounter.Capture` 의 작은 배열 2개). 없애려면 승인 범위 밖 파일(`LapCounter`·`CircuitRace`·`ChainRushGame`·`SimSnapshotCodec`)을 고쳐야 한다. 서버 상태를 대조할 때도 바이트로 바꾸느라 조금 할당한다.
 - 접촉 번호는 서버와 **같다고 보장되지 않는다.** 예측이 맞은 구간을 되감으면 한 번만 세지만, 틀린 예측 중에 센 접촉은 서버와 달라진 채 남을 수 있다. 상태에 들지 않는 표시용 값이다. 4-b 는 번호가 바뀐 것만 보고, 짧은 간격의 되풀이는 거른다.
 - 이탈은 그 틱 이후의 메시지가 와야 안다. 그때까지는 이탈한 사람도 달리는 것으로 예측한다.
+- **4-b 가 지킬 것**: ① 프레임마다 틱을 돌리기 전에 `Poll` 을 한 번 부른다. 월드는 조작을 읽지 않는다 ② 이미 끝난 사람은 나가도 `Left` 로 바꾸지 않는다(지금 `RaceServer` 와 같다). 바꾸면 전원이 고장 난다 ③ **Esc 일시정지**: `ChainRushGame.Update` 가 월드마다 멈추므로 그대로 두면 다음 틱에서 고장 난다. 막는 방법을 4-b 에서 정한다 ④ 메시지 크기(`MaxFieldBytes`)는 출발할 때 서버가 검사한다.
 
 #### (6) 요청서 4-b
 

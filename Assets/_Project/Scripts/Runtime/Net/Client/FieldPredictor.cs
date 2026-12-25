@@ -5,6 +5,7 @@ using System.IO;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Race;
+using ProtoHarness.ChainRush.Track;
 using ProtoHarness.Net.Protocol;
 using ProtoHarness.Net.Server;
 using UnityEngine;
@@ -26,20 +27,15 @@ namespace ProtoHarness.Net.Client
         private const int Window = ClientPredictor.Window;
 
         // What a world runs its tick on. The field gives every racer its input before the tick; the live source is asked by the
-        // field and not by the world. A Clear the predictor did not cause is a restart, which a network race does not have.
+        // field and not by the world, which stops asking when its run ends here (Poll). A Clear the predictor did not cause is a restart, which a network race does not have.
         private sealed class Seat : IInputSource
         {
             private readonly FieldPredictor field;
-            private readonly IInputSource live;
             public TickInput Value;
 
-            public Seat(FieldPredictor field, IInputSource live)
-            {
-                this.field = field;
-                this.live = live;
-            }
+            public Seat(FieldPredictor field) => this.field = field;
 
-            public void Poll() => live?.Poll();
+            public void Poll() { }
             public TickInput Consume() => Value;
 
             public void Clear()
@@ -69,10 +65,13 @@ namespace ProtoHarness.Net.Client
         private readonly TickInput[] held;
         // How each racer stood in the newest field taken. One that was over stays so.
         private readonly RaceWire.FieldStatus[] confirmed;
-        private readonly RaceWire.FieldRacer[] received;
+        // The newest field, waiting for Apply or being taken, and the room the next one is read into: a message is the caller's
+        // again once Receive returns, and one that cannot be read spoils nothing.
+        private RaceWire.FieldRacer[] received, room;
         private readonly SimSnapshot[] decoded;
-        private byte[] waiting;
+        private bool waiting;
         private int waitingTick;
+        private uint round;
         private bool started, placing;
         private int leadTarget = -1, resyncLead = -1;
 
@@ -98,17 +97,19 @@ namespace ProtoHarness.Net.Client
             held = new TickInput[count];
             confirmed = new RaceWire.FieldStatus[count];
             received = new RaceWire.FieldRacer[count];
+            room = new RaceWire.FieldRacer[count];
             decoded = new SimSnapshot[count];
             for (int i = 0; i < count; i++)
             {
                 this.games[i] = games[i];
-                seats[i] = new Seat(this, i == you ? live : null);
+                seats[i] = new Seat(this);
                 states[i] = new SimSnapshot[Window];
                 statuses[i] = new RaceWire.FieldStatus[Window];
                 contacts[i] = new RaceFieldCore.Contacts[Window];
                 used[i] = new TickInput[Window];
                 early[i] = new TickInput[Window];
                 received[i] = new RaceWire.FieldRacer();
+                room[i] = new RaceWire.FieldRacer();
             }
             for (int i = 0; i < Window; i++) ticks[i] = ownTicks[i] = -1;
         }
@@ -159,9 +160,11 @@ namespace ProtoHarness.Net.Client
             resyncLead = Math.Min(lead, ClientPredictor.MaxLead);
         }
 
-        // Starts every run of `running` (bit i: racer i) at tick 0. The others are out of the race, as on the server.
-        public void Start(int running)
+        // Starts every run of `running` (bit i: racer i) at tick 0. The others are out of the race, as on the server. Only
+        // messages of this round count (RaceWire).
+        public void Start(uint round, int running)
         {
+            if (round == 0) throw new ArgumentOutOfRangeException(nameof(round), round, "FieldPredictor: rounds start at 1.");
             if (started) throw new InvalidOperationException("FieldPredictor: already started; a new race needs a new predictor.");
             if (running >> games.Length != 0 || (running >> You & 1) == 0)
                 throw new ArgumentException($"FieldPredictor: racers {running:X} of {games.Length} with this client's racer {You}.", nameof(running));
@@ -169,6 +172,7 @@ namespace ProtoHarness.Net.Client
                 if (game.SelfStepping) throw new InvalidOperationException("FieldPredictor: a world that steps itself would leave the field.");
             live.Clear();
             core.Reset();
+            this.round = round;
             started = placing = true;
             try
             {
@@ -185,7 +189,19 @@ namespace ProtoHarness.Net.Client
             }
             Remember(0);
             int stateBytes = SimSnapshotCodec.Encode(states[You][0]).Length;
-            for (int i = 0; i < games.Length; i++) received[i].State = new byte[stateBytes];
+            for (int i = 0; i < games.Length; i++)
+            {
+                received[i].State = new byte[stateBytes];
+                room[i].State = new byte[stateBytes];
+            }
+        }
+
+        // Reads this racer's controls. Call it once a frame, before that frame's ticks. The worlds do not: theirs stops when a
+        // run ends here, and the server's may go on.
+        public void Poll()
+        {
+            Ready("the controls were to be read");
+            if (confirmed[You] == RaceWire.FieldStatus.Running) live.Poll();
         }
 
         // One live tick for the whole field.
@@ -217,40 +233,41 @@ namespace ProtoHarness.Net.Client
             }
         }
 
-        // Takes a field message in. Only the newest is kept until Apply: after a standstill a whole bunch arrives at once.
+        // Takes a field message in. Only the newest is kept until Apply: after a standstill a whole bunch arrives at once. One
+        // of another round is ignored, whatever its tick.
         public void Receive(byte[] message)
         {
             Ready("a server field arrived");
-            int tick;
             try
             {
-                tick = RaceWire.FieldTickOf(message, out _);
+                int tick = RaceWire.FieldTickOf(message, out _);
+                if (RaceWire.RoundOf(message) != round || tick <= AckedTick || (waiting && tick <= waitingTick))
+                {
+                    StatesIgnored++;
+                    return;
+                }
+                RaceWire.DecodeField(message, room, out _, out _, out _);
+                if (waiting) StatesIgnored++;
+                (received, room) = (room, received);
+                waiting = true;
+                waitingTick = tick;
             }
             catch (Exception e)
             {
                 Break($"a server field could not be read: {e.GetType().Name}: {e.Message}");
                 throw;
             }
-            if (tick <= AckedTick || (waiting != null && tick <= waitingTick))
-            {
-                StatesIgnored++;
-                return;
-            }
-            if (waiting != null) StatesIgnored++;
-            waiting = message;
-            waitingTick = tick;
         }
 
         // Holds the newest field against the prediction, between ticks. True when the worlds were moved to it.
         public bool Apply()
         {
             Ready("a server field was to be taken");
-            if (waiting == null) return false;
-            byte[] message = waiting;
-            waiting = null;
+            if (!waiting) return false;
+            waiting = false;
             try
             {
-                return Take(message);
+                return Take(waitingTick);
             }
             catch (Exception e)
             {
@@ -259,9 +276,8 @@ namespace ProtoHarness.Net.Client
             }
         }
 
-        private bool Take(byte[] message)
+        private bool Take(int tick)
         {
-            RaceWire.DecodeField(message, received, out _, out int tick, out _);
             bool ahead = tick > Tick;
             int slot = tick % Window;
             if (!ahead && ticks[slot] != tick) throw new InvalidOperationException($"FieldPredictor: the prediction for tick {tick} is gone from the history.");
@@ -273,13 +289,13 @@ namespace ProtoHarness.Net.Client
                 if (confirmed[i] != RaceWire.FieldStatus.Running && racer.Status != confirmed[i])
                     throw new InvalidDataException($"FieldPredictor: racer {i} was {confirmed[i]} at tick {AckedTick} and is {racer.Status} at tick {tick}.");
                 if (!ahead && !differs) differs = !Predicted(i, slot, racer);
-                Learn(i, tick, racer);
             }
+            // All of them before anything is changed, so a state that no race can be in changes nothing.
+            if (ahead || differs) DecodeStates();
+            for (int i = 0; i < games.Length; i++) Learn(i, tick, received[i]);
             bool again = ahead || differs || GuessedWrong(tick);
-            // All of them before any world is touched, so a state that cannot be read changes nothing.
-            if (again)
-                for (int i = 0; i < games.Length; i++)
-                    if (received[i].Status != RaceWire.FieldStatus.Left) decoded[i] = SimSnapshotCodec.Decode(received[i].State);
+            // These are the states predicted here, bit for bit.
+            if (again && !ahead && !differs) DecodeStates();
             AckedTick = tick;
             bool anyone = false;
             for (int i = 0; i < games.Length; i++)
@@ -314,6 +330,39 @@ namespace ProtoHarness.Net.Client
             LongestReplay = Math.Max(LongestReplay, now - tick);
             ReplayMilliseconds += (Stopwatch.GetTimestamp() - begin) * 1000d / Stopwatch.Frequency;
             return true;
+        }
+
+        private void DecodeStates()
+        {
+            for (int i = 0; i < games.Length; i++)
+            {
+                if (received[i].Status == RaceWire.FieldStatus.Left) continue;
+                decoded[i] = SimSnapshotCodec.Decode(received[i].State);
+                string wrong = Impossible(decoded[i], received[i].Status, games[i].Circuit.Laps);
+                if (wrong != null) throw new InvalidDataException($"FieldPredictor: racer {i}'s state has {wrong}.");
+            }
+        }
+
+        // What in a state would break the world it is put in, or null: numbers that are none, and laps this course does not have.
+        // A number that is only wrong is not found; the server is the one to know.
+        private static string Impossible(in SimSnapshot state, RaceWire.FieldStatus status, LapCounter course)
+        {
+            LapCounter.Snapshot laps = state.Circuit.Laps;
+            RacerState.Snapshot racer = state.Racer;
+            // One that is not finite makes the sum so.
+            double sum = 0d + state.Position.x + state.Position.y + state.Position.z + racer.Velocity.x + racer.Velocity.y + racer.Velocity.z
+                + racer.SwingCenter.x + racer.SwingCenter.y + racer.SwingCenter.z + racer.Gauge + racer.SwingRadius + racer.SwingHookSpeed
+                + racer.SwingHookRadius + racer.SwingCarrySpeed + racer.BoostZoneCarrySpeed + racer.Steer + racer.Heading + racer.TurnRate
+                + racer.CoyoteTime + racer.RopeLength + racer.LastGroundedS + laps.Progress + laps.LastS + state.Circuit.LastS;
+            if (double.IsNaN(sum) || double.IsInfinity(sum)) return "a number that is not finite";
+            if (laps.LapEndTicks == null || laps.LapEndTicks.Length != course.LapCount
+                || laps.CheckpointTicks == null || laps.CheckpointTicks.Length != course.LapCount * course.CheckpointCount) return "the laps of another course";
+            if (!laps.Started) return "laps that were not begun";
+            if (laps.NextCheckpoint < 0 || laps.NextCheckpoint > course.CheckpointCount) return $"checkpoint {laps.NextCheckpoint} of {course.CheckpointCount}";
+            if (laps.Completed < 0 || laps.Completed > course.LapCount) return $"{laps.Completed} laps of {course.LapCount}";
+            bool done = laps.Completed == course.LapCount;
+            if (status == RaceWire.FieldStatus.Finished ? !done : status == RaceWire.FieldStatus.Running && done) return $"{laps.Completed} laps done and is {status}";
+            return null;
         }
 
         private bool Predicted(int racer, int slot, RaceWire.FieldRacer server) =>
