@@ -628,6 +628,95 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
+        // Every racer of a field comes back as it went, however it stands; four fit in one packet with all their early inputs.
+        [Test]
+        public void Wire_FieldsRoundTrip_AndCorruptOnesThrow()
+        {
+            byte[] State(int tick, int numbers = 12) => SimSnapshotCodec.Encode(new SimSnapshot(tick, new RacerState().Capture(), new Vector3(tick, -2.25f, 0.5f),
+                new CircuitRace.Snapshot { Laps = new LapCounter.Snapshot { LapEndTicks = new int[3], CheckpointTicks = new int[numbers - 3] }, LastS = 12.5d }));
+            int length = State(1).Length;
+            RaceWire.FieldRacer Racer(RaceWire.FieldStatus status, int tick, int known)
+            {
+                var racer = new RaceWire.FieldRacer { Status = status, State = State(tick), Known = known, Used = new TickInput(-0f, true, false) };
+                for (int k = 0; k < known; k++) racer.Early[k] = new TickInput(k / 8f, false, false, swingHeld: k % 2 == 0, reversing: k == 3);
+                return racer;
+            }
+            RaceWire.FieldRacer[] Field() => new[]
+            {
+                Racer(RaceWire.FieldStatus.Running, 70, 0), Racer(RaceWire.FieldStatus.Finished, 60, 0),
+                Racer(RaceWire.FieldStatus.Left, 1, 0), Racer(RaceWire.FieldStatus.Failed, 70, 0), Racer(RaceWire.FieldStatus.Running, 70, RaceWire.MaxEarly),
+            };
+            RaceWire.FieldRacer[] Room(int racers = 5, int bytes = 0)
+            {
+                var room = new RaceWire.FieldRacer[racers];
+                for (int i = 0; i < racers; i++) room[i] = new RaceWire.FieldRacer { State = new byte[bytes == 0 ? length : bytes], Known = 3 };
+                return room;
+            }
+
+            RaceWire.FieldRacer[] sent = Field(), back = Room();
+            byte[] good = RaceWire.EncodeField(9, 70, 300, sent);
+            RaceWire.DecodeField(good, back, out uint round, out int tick, out int slack);
+            Assert.That((round, tick, slack), Is.EqualTo((9u, 70, 255)));
+            Assert.That(RaceWire.FieldTickOf(good, out _), Is.EqualTo(70));
+            for (int i = 0; i < sent.Length; i++)
+            {
+                Assert.That(back[i].Status, Is.EqualTo(sent[i].Status));
+                Assert.That(back[i].Known, Is.EqualTo(sent[i].Known));
+                if (sent[i].Status != RaceWire.FieldStatus.Left) Assert.That(back[i].State, Is.EqualTo(sent[i].State));
+                for (int k = 0; k < sent[i].Known; k++) Assert.That(back[i].Early[k], Is.EqualTo(sent[i].Early[k]));
+            }
+            Assert.That(back[0].Used.PrimaryPressed, Is.True);
+            Assert.That(BitConverter.SingleToInt32Bits(back[0].Used.Steer), Is.EqualTo(BitConverter.SingleToInt32Bits(-0f)), "the sign of a zero steer is kept.");
+            RaceWire.WriteFieldSlack(good, 4);
+            RaceWire.DecodeField(good, back, out _, out _, out slack);
+            Assert.That(slack, Is.EqualTo(4));
+
+            void Refused(string what, byte[] bytes, RaceWire.FieldRacer[] room = null) =>
+                Assert.Throws<InvalidDataException>(() => RaceWire.DecodeField(bytes, room ?? Room(), out _, out _, out _), what);
+            byte[] With(int at, byte value)
+            {
+                var bytes = (byte[])good.Clone();
+                bytes[at] = value;
+                return bytes;
+            }
+            for (int cut = 0; cut < good.Length; cut++)
+            {
+                var bytes = new byte[cut];
+                Array.Copy(good, bytes, cut);
+                Refused($"{cut} of {good.Length} bytes", bytes);
+            }
+            var longer = new byte[good.Length + 1];
+            Array.Copy(good, longer, good.Length);
+            Refused("one byte more", longer);
+            Refused("a racer more than the race has", good, Room(4));
+            Refused("a racer less than the race has", good, Room(6));
+            Refused("states of another length", good, Room(5, length + 4));
+            Refused("no round", RoundZero());
+            byte[] RoundZero() => With(0, 0);
+            Refused("a negative tick", With(7, 0x80));
+            Refused("a state for another tick", With(4, 71));
+            Refused("an unknown status", With(9, 4));
+            Refused("a retired button", With(14, 4));
+            Refused("a steer out of range", With(13, 0x40));
+            int knownAt = 9 + 1 + 5 + length;
+            Assert.That(good[knownAt], Is.Zero);
+            Refused("seven early inputs", With(knownAt, RaceWire.MaxEarly + 1));
+
+            Assert.Throws<ArgumentNullException>(() => RaceWire.DecodeField(null, Room(), out _, out _, out _));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeField(1, 70, -1, Field()));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeField(1, -1, 0, Field()));
+            sent[0].Known = RaceWire.MaxEarly + 1;
+            Assert.Throws<ArgumentException>(() => RaceWire.EncodeField(1, 70, 0, sent));
+
+            // STADIUM has the longest state of the built-in tracks: three laps of three checkpoints.
+            Assert.That(length, Is.EqualTo(181 + 4 * 12));
+            var four = new RaceWire.FieldRacer[4];
+            for (int i = 0; i < 4; i++) four[i] = Racer(RaceWire.FieldStatus.Running, 70, RaceWire.MaxEarly);
+            int most = RaceWire.EncodeField(1, 70, 0, four).Length;
+            Assert.That(most, Is.EqualTo(1073).And.EqualTo(RaceWire.MaxFieldBytes(4, length)).And.LessThanOrEqualTo(RaceWire.MaxStateBytes));
+            Assert.That(RaceWire.MaxFieldBytes(8, length), Is.GreaterThan(RaceWire.MaxStateBytes), "eight racers need more than one packet.");
+        }
+
         // The slack goes in front of the snapshot, which comes back as it was; one message carries both within MaxStateBytes.
         [Test]
         public void Wire_StatesRoundTripWithTheirSlack_AndCorruptOnesThrow()
@@ -1148,6 +1237,32 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(buffer.Slack, Is.EqualTo(1));
             // Off that tick again: the game runs on for a frame after the test.
             game.StartRun();
+        }
+
+        [UnityTest]
+        public IEnumerator ServerBuffer_CopyUpcoming_GivesTheInputsUpToTheFirstGap_AndTakesNone()
+        {
+            yield return Load();
+            var buffer = new ServerInputBuffer(game);
+            var into = new TickInput[RaceWire.MaxEarly];
+            game.SetInputSource(buffer);
+            game.StartRun();
+            Assert.That(buffer.CopyUpcoming(into), Is.Zero);
+            foreach (int tick in new[] { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12 }) buffer.Receive(tick, new TickInput(tick / 16f, tick == 1, false));
+            Assert.That(buffer.CopyUpcoming(into), Is.EqualTo(3), "tick 4 is missing.");
+            for (int i = 0; i < 3; i++) Assert.That(into[i].Steer, Is.EqualTo((i + 1) / 16f));
+            Assert.That(buffer.Buffered, Is.EqualTo(11), "they stay for their ticks.");
+            game.StepTick();
+            Assert.That(buffer.LastInput.Steer, Is.EqualTo(1f / 16f));
+            Assert.That(buffer.LastInput.PrimaryPressed, Is.True);
+            Assert.That(buffer.CopyUpcoming(into), Is.EqualTo(2));
+            for (int tick = 2; tick <= 4; tick++) game.StepTick();
+            Assert.That(buffer.Missed, Is.EqualTo(1));
+            Assert.That(buffer.LastInput.Steer, Is.EqualTo(3f / 16f), "tick 4 ran on what was held.");
+            Assert.That(buffer.CopyUpcoming(into), Is.EqualTo(RaceWire.MaxEarly), "no more than there is room for.");
+            Assert.That(into[0].Steer, Is.EqualTo(5f / 16f));
+            Assert.Throws<ArgumentNullException>(() => buffer.CopyUpcoming(null));
+            buffer.Detach();
         }
 
         [Test]

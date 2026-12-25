@@ -73,6 +73,19 @@ namespace ProtoHarness.Net.Server
             }
         }
 
+        // The input the last tick ran on, whether it arrived or was made up (HeldOnly); default before the first.
+        public TickInput LastInput => last;
+
+        // Copies the inputs already here for the ticks after the last one run, from the next one up to the first gap or as many
+        // as `into` holds, and says how many. They stay where they are: the ticks still take them (Consume).
+        public int CopyUpcoming(TickInput[] into)
+        {
+            if (into == null) throw new ArgumentNullException(nameof(into));
+            int count = Math.Min(Slack, into.Length);
+            for (int i = 0; i < count; i++) into[i] = pending[(int)((consumedTick + 1L + i) % Window)];
+            return count;
+        }
+
         // What a missed tick runs on: what was held the tick before goes on being held, but a press happened once and is not
         // pressed again.
         public static TickInput HeldOnly(in TickInput input) =>

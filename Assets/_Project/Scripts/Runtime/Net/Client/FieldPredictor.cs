@@ -1,0 +1,448 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using ProtoHarness.ChainRush;
+using ProtoHarness.ChainRush.Control;
+using ProtoHarness.ChainRush.Race;
+using ProtoHarness.Net.Protocol;
+using ProtoHarness.Net.Server;
+using UnityEngine;
+
+namespace ProtoHarness.Net.Client
+{
+    // Predicts the whole field: every racer's world runs here through the same RaceFieldCore the server uses, so contact,
+    // drafting and catch-up happen at once and not a round trip later (docs/PROPOSAL_M7_MULTIPLAYER.md 8-15). This client's
+    // own racer runs on its live controls. Another racer runs on what the server already had for that tick (the message's
+    // early inputs) and past that on what it was last holding (ServerInputBuffer.HeldOnly), which is a guess.
+    // The server's field for a past tick is held against what was predicted. If any racer's state differs, or a tick already
+    // run used another input than is now known, every world goes back to the server's tick and the ticks since are run again.
+    // Messages come unreliably: only the newest counts, and a lost one costs nothing. One for a tick this client has not
+    // reached means it lost time the server did not: the field goes there and runs live until it is as far ahead as the
+    // caller says (a resynchronization). ClientPredictor does the same for one racer alone; the limits are its own.
+    // Nothing here knows about the network, and nothing here is drawn: the caller steps it (Step) by its own clock.
+    public sealed class FieldPredictor
+    {
+        private const int Window = ClientPredictor.Window;
+
+        // What a world runs its tick on. The field gives every racer its input before the tick; the live source is asked by the
+        // field and not by the world. A Clear the predictor did not cause is a restart, which a network race does not have.
+        private sealed class Seat : IInputSource
+        {
+            private readonly FieldPredictor field;
+            private readonly IInputSource live;
+            public TickInput Value;
+
+            public Seat(FieldPredictor field, IInputSource live)
+            {
+                this.field = field;
+                this.live = live;
+            }
+
+            public void Poll() => live?.Poll();
+            public TickInput Consume() => Value;
+
+            public void Clear()
+            {
+                if (field.started && !field.placing) field.Break($"the run was restarted after tick {field.Tick}; a network race has no restart.");
+            }
+        }
+
+        private readonly ChainRushGame[] games;
+        private readonly RaceFieldCore core;
+        private readonly IInputSource live;
+        private readonly int catchUpLimit;
+        private readonly Seat[] seats;
+        // By racer, then tick % Window: what was predicted, and the input each tick ran on.
+        private readonly SimSnapshot[][] states;
+        private readonly RaceWire.FieldStatus[][] statuses;
+        private readonly RaceFieldCore.Contacts[][] contacts;
+        private readonly TickInput[][] used;
+        // The tick each slot of those holds, -1 for none.
+        private readonly int[] ticks = new int[Window];
+        // This racer's own controls, by tick, for the ticks run again.
+        private readonly TickInput[] own = new TickInput[Window];
+        private readonly int[] ownTicks = new int[Window];
+        // The other racers' inputs the server has told of, by tick, up to earlyTo; after that `held`.
+        private readonly TickInput[][] early;
+        private readonly int[] earlyTo;
+        private readonly TickInput[] held;
+        // How each racer stood in the newest field taken. One that was over stays so.
+        private readonly RaceWire.FieldStatus[] confirmed;
+        private readonly RaceWire.FieldRacer[] received;
+        private readonly SimSnapshot[] decoded;
+        private byte[] waiting;
+        private int waitingTick;
+        private bool started, placing;
+        private int leadTarget = -1, resyncLead = -1;
+
+        // games: every racer's world in the server's field order, each with its own physics scene. catchUpLimit: the last tick
+        // a resynchronization may run live. interaction: whether the server's racers touch, draft and are pulled along.
+        public FieldPredictor(IReadOnlyList<ChainRushGame> games, int you, IInputSource live, bool interaction = true, int catchUpLimit = int.MaxValue)
+        {
+            core = new RaceFieldCore(games) { ContactEnabled = interaction, DraftEnabled = interaction, CatchupEnabled = interaction };
+            if (you < 0 || you >= games.Count) throw new ArgumentOutOfRangeException(nameof(you), you, $"FieldPredictor: a field of {games.Count} racers.");
+            if (catchUpLimit < 1) throw new ArgumentOutOfRangeException(nameof(catchUpLimit), catchUpLimit, "FieldPredictor: a catch-up limit is a tick, 1 or more.");
+            this.live = live ?? throw new ArgumentNullException(nameof(live));
+            this.catchUpLimit = catchUpLimit;
+            You = you;
+            int count = games.Count;
+            this.games = new ChainRushGame[count];
+            seats = new Seat[count];
+            states = new SimSnapshot[count][];
+            statuses = new RaceWire.FieldStatus[count][];
+            contacts = new RaceFieldCore.Contacts[count][];
+            used = new TickInput[count][];
+            early = new TickInput[count][];
+            earlyTo = new int[count];
+            held = new TickInput[count];
+            confirmed = new RaceWire.FieldStatus[count];
+            received = new RaceWire.FieldRacer[count];
+            decoded = new SimSnapshot[count];
+            for (int i = 0; i < count; i++)
+            {
+                this.games[i] = games[i];
+                seats[i] = new Seat(this, i == you ? live : null);
+                states[i] = new SimSnapshot[Window];
+                statuses[i] = new RaceWire.FieldStatus[Window];
+                contacts[i] = new RaceFieldCore.Contacts[Window];
+                used[i] = new TickInput[Window];
+                early[i] = new TickInput[Window];
+                received[i] = new RaceWire.FieldRacer();
+            }
+            for (int i = 0; i < Window; i++) ticks[i] = ownTicks[i] = -1;
+        }
+
+        public int You { get; }
+        // The last tick the field has run here.
+        public int Tick { get; private set; }
+        // For reading only (contact counts, drawing): stepping or resetting it from outside breaks the prediction.
+        public RaceFieldCore Core => core;
+        // The tick of the newest field taken, -1 before the first.
+        public int AckedTick { get; private set; } = -1;
+        // How a racer stood in it, and whether that leaves nobody running.
+        public RaceWire.FieldStatus Confirmed(int racer) => confirmed[racer];
+        public bool Over { get; private set; }
+
+        // Raised once for each live tick with this racer's controls, never for a tick run again: the client sends them. Its own
+        // run may be over here before the server says so. The controls are still taken then, because the server's may go on.
+        public event Action<int, TickInput> InputConsumed;
+
+        // Fields that differed from the prediction, and those that did not but told of an input guessed wrong.
+        public int Corrections { get; private set; }
+        public int GuessCorrections { get; private set; }
+        public int StatesCompared { get; private set; }
+        public int StatesIgnored { get; private set; }
+        public int ReplayedTicks { get; private set; }
+        public int LongestReplay { get; private set; }
+        public double ReplayMilliseconds { get; private set; }
+        // The most one of either moved this racer, in metres, while its run was going before and after.
+        public float LargestJolt { get; private set; }
+        public int Resyncs { get; private set; }
+        public int ResyncSkippedTicks { get; private set; }
+
+        // Once the prediction has broken nothing lifts it: Step, Receive and Apply throw, with the first cause.
+        public bool Faulted => FaultReason != null;
+        public string FaultReason { get; private set; }
+
+        public void Break(string cause)
+        {
+            if (cause == null) throw new ArgumentNullException(nameof(cause));
+            FaultReason ??= cause;
+        }
+
+        // How far ahead of the server the next resynchronizations go (MaxLead at most); until it is called, as far as this
+        // client was ahead at the first field.
+        public void SetResyncLead(int lead)
+        {
+            if (lead < 1) throw new ArgumentOutOfRangeException(nameof(lead), lead, "FieldPredictor: a lead is 1 tick or more.");
+            resyncLead = Math.Min(lead, ClientPredictor.MaxLead);
+        }
+
+        // Starts every run of `running` (bit i: racer i) at tick 0. The others are out of the race, as on the server.
+        public void Start(int running)
+        {
+            if (started) throw new InvalidOperationException("FieldPredictor: already started; a new race needs a new predictor.");
+            if (running >> games.Length != 0 || (running >> You & 1) == 0)
+                throw new ArgumentException($"FieldPredictor: racers {running:X} of {games.Length} with this client's racer {You}.", nameof(running));
+            foreach (ChainRushGame game in games)
+                if (game.SelfStepping) throw new InvalidOperationException("FieldPredictor: a world that steps itself would leave the field.");
+            live.Clear();
+            core.Reset();
+            started = placing = true;
+            try
+            {
+                for (int i = 0; i < games.Length; i++)
+                {
+                    games[i].SetInputSource(seats[i]);
+                    if ((running >> i & 1) != 0) games[i].StartRun();
+                    else Remove(i);
+                }
+            }
+            finally
+            {
+                placing = false;
+            }
+            Remember(0);
+            int stateBytes = SimSnapshotCodec.Encode(states[You][0]).Length;
+            for (int i = 0; i < games.Length; i++) received[i].State = new byte[stateBytes];
+        }
+
+        // One live tick for the whole field.
+        public void Step()
+        {
+            Ready("a tick was asked for");
+            if (Over) return;
+            int tick = Tick + 1;
+            if (tick - Math.Max(AckedTick, 0) >= Window)
+            {
+                Break($"{tick - Math.Max(AckedTick, 0)} ticks without a server field (window {Window}, the client at tick {Tick}); the history would be overwritten.");
+                Ready("a tick was asked for");
+            }
+            try
+            {
+                if (confirmed[You] == RaceWire.FieldStatus.Running)
+                {
+                    TickInput input = live.Consume();
+                    own[tick % Window] = input;
+                    ownTicks[tick % Window] = tick;
+                    InputConsumed?.Invoke(tick, input);
+                }
+                Run(tick);
+            }
+            catch (Exception e)
+            {
+                Break($"tick {tick} could not be run: {e.GetType().Name}: {e.Message}");
+                throw;
+            }
+        }
+
+        // Takes a field message in. Only the newest is kept until Apply: after a standstill a whole bunch arrives at once.
+        public void Receive(byte[] message)
+        {
+            Ready("a server field arrived");
+            int tick;
+            try
+            {
+                tick = RaceWire.FieldTickOf(message, out _);
+            }
+            catch (Exception e)
+            {
+                Break($"a server field could not be read: {e.GetType().Name}: {e.Message}");
+                throw;
+            }
+            if (tick <= AckedTick || (waiting != null && tick <= waitingTick))
+            {
+                StatesIgnored++;
+                return;
+            }
+            if (waiting != null) StatesIgnored++;
+            waiting = message;
+            waitingTick = tick;
+        }
+
+        // Holds the newest field against the prediction, between ticks. True when the worlds were moved to it.
+        public bool Apply()
+        {
+            Ready("a server field was to be taken");
+            if (waiting == null) return false;
+            byte[] message = waiting;
+            waiting = null;
+            try
+            {
+                return Take(message);
+            }
+            catch (Exception e)
+            {
+                Break($"the server's field for tick {waitingTick} could not be taken (the client at tick {Tick}): {e.GetType().Name}: {e.Message}");
+                throw;
+            }
+        }
+
+        private bool Take(byte[] message)
+        {
+            RaceWire.DecodeField(message, received, out _, out int tick, out _);
+            bool ahead = tick > Tick;
+            int slot = tick % Window;
+            if (!ahead && ticks[slot] != tick) throw new InvalidOperationException($"FieldPredictor: the prediction for tick {tick} is gone from the history.");
+            if (leadTarget < 0) leadTarget = ahead ? ClientPredictor.DefaultLead : Math.Min(Tick - tick, ClientPredictor.MaxLead);
+            bool differs = false;
+            for (int i = 0; i < games.Length; i++)
+            {
+                RaceWire.FieldRacer racer = received[i];
+                if (confirmed[i] != RaceWire.FieldStatus.Running && racer.Status != confirmed[i])
+                    throw new InvalidDataException($"FieldPredictor: racer {i} was {confirmed[i]} at tick {AckedTick} and is {racer.Status} at tick {tick}.");
+                if (!ahead && !differs) differs = !Predicted(i, slot, racer);
+                Learn(i, tick, racer);
+            }
+            bool again = ahead || differs || GuessedWrong(tick);
+            // All of them before any world is touched, so a state that cannot be read changes nothing.
+            if (again)
+                for (int i = 0; i < games.Length; i++)
+                    if (received[i].Status != RaceWire.FieldStatus.Left) decoded[i] = SimSnapshotCodec.Decode(received[i].State);
+            AckedTick = tick;
+            bool anyone = false;
+            for (int i = 0; i < games.Length; i++)
+            {
+                confirmed[i] = received[i].Status;
+                anyone |= confirmed[i] == RaceWire.FieldStatus.Running;
+            }
+            Over = !anyone;
+            if (!ahead) StatesCompared++;
+            if (!again) return false;
+
+            if (ahead)
+            {
+                Resyncs++;
+                ResyncSkippedTicks += tick - Tick;
+                GoTo(tick);
+                int until = Math.Min(tick + (resyncLead >= 0 ? resyncLead : leadTarget), catchUpLimit);
+                while (Tick < until && !Over) Step();
+                return true;
+            }
+            if (differs) Corrections++;
+            else GuessCorrections++;
+            long begin = Stopwatch.GetTimestamp();
+            int now = Tick;
+            bool wasRunning = games[You].IsRunning;
+            Vector3 before = games[You].Player.transform.position;
+            GoTo(tick);
+            while (Tick < now) Run(Tick + 1);
+            if (wasRunning && games[You].IsRunning)
+                LargestJolt = Mathf.Max(LargestJolt, Vector3.Distance(before, games[You].Player.transform.position));
+            ReplayedTicks += now - tick;
+            LongestReplay = Math.Max(LongestReplay, now - tick);
+            ReplayMilliseconds += (Stopwatch.GetTimestamp() - begin) * 1000d / Stopwatch.Frequency;
+            return true;
+        }
+
+        private bool Predicted(int racer, int slot, RaceWire.FieldRacer server) =>
+            statuses[racer][slot] == server.Status &&
+            (server.Status == RaceWire.FieldStatus.Left || SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(states[racer][slot]), server.State));
+
+        private void Learn(int racer, int tick, RaceWire.FieldRacer server)
+        {
+            for (int k = 0; k < server.Known; k++) early[racer][(tick + 1 + k) % Window] = server.Early[k];
+            earlyTo[racer] = tick + server.Known;
+            held[racer] = ServerInputBuffer.HeldOnly(server.Known > 0 ? server.Early[server.Known - 1] : server.Used);
+        }
+
+        private TickInput Believed(int racer, int tick) => tick <= earlyTo[racer] ? early[racer][tick % Window] : held[racer];
+
+        // Whether a tick after `tick` has run on another input than is believed now.
+        private bool GuessedWrong(int tick)
+        {
+            for (int i = 0; i < games.Length; i++)
+            {
+                if (i == You || received[i].Status != RaceWire.FieldStatus.Running) continue;
+                for (int t = tick + 1; t <= Tick; t++)
+                    if (!SameInput(Believed(i, t), used[i][t % Window])) return true;
+            }
+            return false;
+        }
+
+        // Bit for bit, as states are compared: a bot steers -0 as well as 0, and the state keeps which.
+        private static bool SameInput(in TickInput a, in TickInput b) =>
+            BitConverter.SingleToInt32Bits(a.Steer) == BitConverter.SingleToInt32Bits(b.Steer) && TickInputCodec.ToFlags(a) == TickInputCodec.ToFlags(b);
+
+        // Puts every world in the received field's tick. The distances the catch-up goes by are in the states (laps); the
+        // contact counts are not, so they come from what was predicted for that tick, or stay when it never was.
+        private void GoTo(int tick)
+        {
+            int slot = tick % Window;
+            for (int i = 0; i < games.Length; i++)
+                if (ticks[slot] != tick) contacts[i][slot] = new RaceFieldCore.Contacts(core.ContactSequence(i), core.CaptureContacts(i).SwingBreaks, false);
+            core.Reset();
+            placing = true;
+            try
+            {
+                for (int i = 0; i < games.Length; i++)
+                {
+                    core.RestoreContacts(i, contacts[i][slot]);
+                    switch (received[i].Status)
+                    {
+                        case RaceWire.FieldStatus.Left:
+                            Remove(i);
+                            continue;
+                        case RaceWire.FieldStatus.Running:
+                            games[i].RestoreSnapshot(decoded[i]);
+                            break;
+                        default:
+                            games[i].RestoreEnded(decoded[i], received[i].Status == RaceWire.FieldStatus.Finished);
+                            break;
+                    }
+                    // On the start line nobody has a distance yet (RaceFieldCore.Reset).
+                    if (tick > 0) core.UpdateProgress(i);
+                }
+            }
+            finally
+            {
+                placing = false;
+            }
+            Tick = tick;
+            Remember(tick);
+        }
+
+        private void Remove(int racer)
+        {
+            core.Exclude(racer);
+            confirmed[racer] = RaceWire.FieldStatus.Left;
+            if (games[racer].Tick != 0 || games[racer].IsRunning) games[racer].ReturnToStart();
+        }
+
+        // Runs one tick of the field on the inputs known or guessed for it, live or again.
+        private void Run(int tick)
+        {
+            int slot = tick % Window;
+            for (int i = 0; i < games.Length; i++)
+            {
+                TickInput input = default;
+                if (i != You) input = Believed(i, tick);
+                else if (ownTicks[slot] == tick) input = own[slot];
+                else if (confirmed[You] == RaceWire.FieldStatus.Running)
+                    throw new InvalidOperationException($"FieldPredictor: the controls for tick {tick} are gone from the history.");
+                seats[i].Value = input;
+                used[i][slot] = input;
+            }
+            core.StepTick();
+            Tick = tick;
+            for (int i = 0; i < games.Length; i++)
+            {
+                if (games[i].Tick == tick) core.UpdateProgress(i);
+                else if (games[i].IsRunning) throw new InvalidOperationException($"FieldPredictor: racer {i} is at tick {games[i].Tick} in the field's tick {tick}.");
+            }
+            Remember(tick);
+        }
+
+        private void Remember(int tick)
+        {
+            int slot = tick % Window;
+            ticks[slot] = tick;
+            for (int i = 0; i < games.Length; i++)
+            {
+                ChainRushGame game = games[i];
+                contacts[i][slot] = core.CaptureContacts(i);
+                if (confirmed[i] == RaceWire.FieldStatus.Left)
+                {
+                    statuses[i][slot] = RaceWire.FieldStatus.Left;
+                    continue;
+                }
+                if (game.IsRunning)
+                {
+                    statuses[i][slot] = RaceWire.FieldStatus.Running;
+                    states[i][slot] = game.CaptureSnapshot();
+                    continue;
+                }
+                if (!game.HasFinished && !game.HasFailed) throw new InvalidOperationException($"FieldPredictor: racer {i} stands still at tick {tick} (paused?); a network race has no pause.");
+                statuses[i][slot] = game.HasFinished ? RaceWire.FieldStatus.Finished : RaceWire.FieldStatus.Failed;
+                states[i][slot] = game.CaptureEndedSnapshot();
+            }
+        }
+
+        private void Ready(string what)
+        {
+            if (Faulted) throw new InvalidOperationException($"FieldPredictor: {what} after the prediction broke: {FaultReason}");
+            if (!started) throw new InvalidOperationException($"FieldPredictor: {what} before the start.");
+        }
+    }
+}

@@ -105,6 +105,32 @@ namespace ProtoHarness.ChainRush.Race
             observationReady = false;
         }
 
+        // One racer's contacts so far, as they stood after a tick: presentation only, like the counts it holds. A caller that
+        // puts the worlds back to an earlier tick calls Reset, UpdateProgress for each racer, and RestoreContacts with what it
+        // kept from that tick, so running the same ticks again counts the same contacts and none twice.
+        public readonly struct Contacts
+        {
+            public readonly uint Sequence;
+            public readonly int SwingBreaks;
+            public readonly bool Touching;
+
+            public Contacts(uint sequence, int swingBreaks, bool touching)
+            {
+                Sequence = sequence;
+                SwingBreaks = swingBreaks;
+                Touching = touching;
+            }
+        }
+
+        public Contacts CaptureContacts(int racer) => new Contacts(contactSequences[racer], contactSwingBreaks[racer], touchedLastTick[racer]);
+
+        public void RestoreContacts(int racer, in Contacts contacts)
+        {
+            contactSequences[racer] = contacts.Sequence;
+            contactSwingBreaks[racer] = contacts.SwingBreaks;
+            touchedLastTick[racer] = contacts.Touching;
+        }
+
         // The caller stops this world. Its distance stays out of the lead until Reset.
         public void Exclude(int racer)
         {

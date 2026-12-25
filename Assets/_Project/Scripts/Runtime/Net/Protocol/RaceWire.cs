@@ -325,6 +325,156 @@ namespace ProtoHarness.Net.Protocol
         // Whether this build knows the end reason (ClientPredictor checks with it too).
         internal static bool IsKnown(EndReason reason) => reason == EndReason.Failed || reason == EndReason.Finished;
 
+        // How a racer stands in a field message. The values are the bytes on the wire.
+        public enum FieldStatus : byte
+        {
+            Running = 0,
+            Failed = 1,
+            Finished = 2,
+            // Not in the race: it was not started, or its client left. It takes no part from this tick on.
+            Left = 3,
+        }
+
+        // One racer in a field message, kept by the caller and filled again with every message.
+        public sealed class FieldRacer
+        {
+            public FieldStatus Status { get; set; }
+            // Running only: the input its tick ran on, and the `Known` inputs already with the server for the ticks after it.
+            public TickInput Used { get; set; }
+            public int Known { get; set; }
+            public TickInput[] Early { get; } = new TickInput[MaxEarly];
+            // Its encoded state after the message's tick, or the one its run ended in (SimSnapshotCodec); nothing once it Left.
+            // Decoding writes into this array, whose length says how many bytes a state has: the same all race long.
+            public byte[] State { get; set; }
+        }
+
+        // The most inputs a field message gives away before their tick, for each racer. A client keeps about three with the
+        // server (RaceClock), and what it is not told it has to guess; without a limit the message could outgrow a packet.
+        public const int MaxEarly = 6;
+        private const int FieldHeaderBytes = 9;
+
+        // The most bytes a field message can have; it goes out unreliably, so no more than MaxStateBytes.
+        public static int MaxFieldBytes(int racers, int snapshotBytes) =>
+            FieldHeaderBytes + racers * (1 + InputBytes + snapshotBytes + 1 + MaxEarly * InputBytes);
+
+        // Field: the tick (4 bytes), the receiver's slack (1 byte, as in a state), then each racer in field order: its status
+        // (1 byte) and, unless it left, for a running one the input its tick ran on (5 bytes), its state, and for a running one
+        // the number of early inputs (1 byte) and those (5 bytes each).
+        public static byte[] EncodeField(uint round, int tick, int slack, FieldRacer[] racers)
+        {
+            if (racers == null) throw new ArgumentNullException(nameof(racers));
+            if (racers.Length < 1 || racers.Length > RoundSetup.MaxRacers) throw new ArgumentException($"RaceWire: a field of {racers.Length} racers.", nameof(racers));
+            if (tick < 0) throw new ArgumentOutOfRangeException(nameof(tick), tick, "RaceWire: a field's tick is 0 or more.");
+            int length = FieldHeaderBytes;
+            foreach (FieldRacer racer in racers)
+            {
+                if (racer.Status > FieldStatus.Left) throw new ArgumentException($"RaceWire: unknown status {racer.Status}.", nameof(racers));
+                length++;
+                if (racer.Status == FieldStatus.Left) continue;
+                if (racer.State == null) throw new ArgumentException("RaceWire: a racer in the race has a state.", nameof(racers));
+                length += racer.State.Length;
+                if (racer.Status != FieldStatus.Running) continue;
+                if (racer.Known < 0 || racer.Known > MaxEarly) throw new ArgumentException($"RaceWire: {racer.Known} early inputs, 0 to {MaxEarly} fit.", nameof(racers));
+                length += InputBytes + 1 + racer.Known * InputBytes;
+            }
+            var bytes = new byte[length];
+            WriteRound(bytes, round);
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), tick);
+            WriteFieldSlack(bytes, slack);
+            int at = FieldHeaderBytes;
+            foreach (FieldRacer racer in racers)
+            {
+                bytes[at++] = (byte)racer.Status;
+                if (racer.Status == FieldStatus.Left) continue;
+                bool running = racer.Status == FieldStatus.Running;
+                if (running) WriteInput(bytes, ref at, racer.Used);
+                racer.State.CopyTo(bytes, at);
+                at += racer.State.Length;
+                if (!running) continue;
+                bytes[at++] = (byte)racer.Known;
+                for (int k = 0; k < racer.Known; k++) WriteInput(bytes, ref at, racer.Early[k]);
+            }
+            return bytes;
+        }
+
+        // The slack is all that differs between the receivers of one tick's field: the rest is encoded once and copied.
+        public static void WriteFieldSlack(byte[] field, int slack)
+        {
+            if (field == null) throw new ArgumentNullException(nameof(field));
+            if (slack < 0) throw new ArgumentOutOfRangeException(nameof(slack), slack, "RaceWire: a slack is a number of inputs.");
+            field[8] = (byte)Math.Min(slack, byte.MaxValue);
+        }
+
+        // The tick and the slack of a field message, without reading the racers.
+        public static int FieldTickOf(byte[] bytes, out int slack)
+        {
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if (bytes.Length < FieldHeaderBytes) throw new InvalidDataException("RaceWire: a field without its header.");
+            int tick = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
+            if (tick < 0) throw new InvalidDataException($"RaceWire: a field for tick {tick}.");
+            slack = bytes[8];
+            return tick;
+        }
+
+        // Fills `racers`, which the caller keeps: as many as the race has, each with a State of the length a state has in it.
+        // Anything EncodeField could not have made for them throws InvalidDataException, and `racers` then holds nothing to
+        // use. What is inside a state is SimSnapshotCodec's to check.
+        public static void DecodeField(byte[] bytes, FieldRacer[] racers, out uint round, out int tick, out int slack)
+        {
+            if (racers == null) throw new ArgumentNullException(nameof(racers));
+            tick = FieldTickOf(bytes, out slack);
+            round = RoundOf(bytes);
+            int at = FieldHeaderBytes;
+            foreach (FieldRacer racer in racers)
+            {
+                Need(bytes, at, 1);
+                byte status = bytes[at++];
+                if (status > (byte)FieldStatus.Left) throw new InvalidDataException($"RaceWire: unknown status {status} in a field.");
+                racer.Status = (FieldStatus)status;
+                racer.Used = default;
+                racer.Known = 0;
+                if (racer.Status == FieldStatus.Left) continue;
+                bool running = racer.Status == FieldStatus.Running;
+                if (running) racer.Used = ReadInput(bytes, ref at);
+                Need(bytes, at, racer.State.Length);
+                Buffer.BlockCopy(bytes, at, racer.State, 0, racer.State.Length);
+                at += racer.State.Length;
+                int stateTick = SimSnapshotCodec.TickOf(racer.State);
+                if (running ? stateTick != tick : stateTick < 1 || stateTick > tick)
+                    throw new InvalidDataException($"RaceWire: a {racer.Status} state for tick {stateTick} in the field of tick {tick}.");
+                if (!running) continue;
+                Need(bytes, at, 1);
+                int known = bytes[at++];
+                if (known > MaxEarly) throw new InvalidDataException($"RaceWire: {known} early inputs in a field.");
+                for (int k = 0; k < known; k++) racer.Early[k] = ReadInput(bytes, ref at);
+                racer.Known = known;
+            }
+            if (at != bytes.Length) throw new InvalidDataException($"RaceWire: {bytes.Length - at} bytes after a field.");
+        }
+
+        private static void Need(byte[] bytes, int at, int count)
+        {
+            if (bytes.Length - at < count) throw new InvalidDataException("RaceWire: a field that ends too soon.");
+        }
+
+        private static void WriteInput(byte[] bytes, ref int at, in TickInput input)
+        {
+            WriteFloat(bytes, at, input.Steer);
+            bytes[at + 4] = TickInputCodec.ToFlags(input);
+            at += InputBytes;
+        }
+
+        private static TickInput ReadInput(byte[] bytes, ref int at)
+        {
+            Need(bytes, at, InputBytes);
+            float steer = ReadFloat(bytes, at);
+            // NaN fails both comparisons.
+            if (!(steer >= -1f && steer <= 1f)) throw new InvalidDataException($"RaceWire: a steer of {steer} in a field.");
+            byte flags = bytes[at + 4];
+            at += InputBytes;
+            return TickInputCodec.FromFlags(steer, flags);
+        }
+
         private const int RemoteBytes = 28;
         private const double HeadingUnits = 65536d / 360d;
         private const float SpeedStep = 0.25f;
