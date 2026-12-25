@@ -39,7 +39,7 @@
 7. **하네스·규칙 후보 (`.claude/`·`tools/` 별도 합의)**:
    - **하네스 재설계 (2026-12-23 조사, 각각 §3-2 부터)**: 새 모델 알림(모델 ID·자동 파견 규칙·Tier 문턱 재검토는 끝 — `DECISIONS.md` 2026-12-23).
    - **자동 파견 시범 — 3/5회** (`unity-explorer` 1, `unity-verifier` 2 — 둘 다 확인용 파견. 되묻기 1(일부러 승인을 뺀 거부 확인)·재작업 0). 2026-12-23 기준이고 현재 횟수는 `tools/harness-cost.py --since 2026-12-23` 으로 센다. 5회가 되면 유지·되돌림을 사용자에게 묻는다(`docs/RULES/SUBAGENTS.md` §7-0).
-   - `select-tests.ps1`: D4 가 드러낸 표 누락 후보(`ChainRushHud`·`RaceField`·`TrackDefinition`·`RunnerAnimation`·`CircuitRace`·`RaceLaunch`·`BestRecords`·`GhostFiles`) 정리(선택, 2026-12-21·22).
+   - `select-tests.ps1`: D4 가 드러낸 표 누락 후보(`ChainRushHud`·`RaceField`·`TrackDefinition`·`RunnerAnimation`·`CircuitRace`·`RaceLaunch`·`BestRecords`·`GhostFiles`) 정리(선택, 2026-12-21·22). `NetFieldPredictionTests` 는 네트워크·봇 규칙에만 넣었다 — 이 시험이 읽는 트랙 데이터(`Circuit_*.asset`)·`RaceSetup`·`RaceLaunch` 의 규칙에는 없다(Codex 2026-12-25, 넣으면 그 파일을 고칠 때마다 약 100초가 더 든다).
    - `unity-verifier`: EditMode 실제 작업 시범 1회 끝(2026-12-08 "Phase C-2") — 유지·되돌림은 몇 회 더 쌓은 뒤 판정. **미실증**: 미저장 에셋을 둔 상태에서 PlayMode 사전 확인이 실행을 막는지 — 다음 메인 PlayMode 때 1회 확인한다(러너가 미저장 에셋 전체를 저장한다, CLAUDE.md §0, 2026-12-21).
    - `harness-cost.py`: 알려진 한계 2건(백그라운드 `&`·하이픈 heredoc 표식, 2026-12-08). 첫 요청 54k 는 Claude Code 계정 메모리 기능 때문이고 그대로 둔다(2026-12-23 "하네스 잔여 정리"). 미확인: 켜진 계기(버전·계정 설정), 그 전 38k→41k.
    - Orca: 구현 병렬 2단계 요청서(`docs/PROPOSAL_PARALLEL_IMPL_PHASE2.md`), Phase 3 뒤 `커밋: 허용` 실제 파견 재실증. 다른 PC·옛 sparse 트리는 `dev` 를 받아야 `sub-launch.ps1` 설정 비교를 통과한다.
