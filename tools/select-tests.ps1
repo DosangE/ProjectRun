@@ -38,7 +38,7 @@ $namespace = 'ProtoHarness.Tests.PlayMode'
 # 참조하지 않는 타입, 2026-10-26 grep)은 넣지 않는다.
 $fingerprint = 'ChainRushReplayTests.Replay_CircuitBotRun_RepeatsEveryTickBitForBit'
 
-$net     = @('NetReconcileTests', 'NetRemoteTests', 'RaceOrderTests', 'RaceStandingsTests', 'RaceStandingsTextTests')
+$net     = @('NetReconcileTests', 'NetFieldPredictionTests', 'NetRemoteTests', 'RaceOrderTests', 'RaceStandingsTests', 'RaceStandingsTextTests')
 $course  = @('ChainRushCurveTests', 'ChainRushSlopeTests', 'ChainRushRoadTests', 'ChainRushSteeringTests', 'ChainRushDriftTests', 'ChainRushCornerSwingTests')
 
 # 전체 실행에서만 도는 클래스, 이름으로 따로 돌리는 클래스. 표가 모든 클래스를 아는지 확인할 때 쓴다.
@@ -100,7 +100,7 @@ $rules = @(
     @{ Pattern = '^' + $runtime + 'Race/CircuitRace\.cs$'; Classes = @('ChainRushCircuitTests', 'ChainRushWorldTests', 'ChainRushControllerCostTests', 'ChainRushReplayTests', 'ChainRushRollbackTests', 'ChainRushFlowTests') + $net; LapTracks = @('*'); Why = '서킷 구성·랩·앵커' }
     @{ Pattern = '^' + $runtime + 'Control/(IInputSource|TickInput)\.cs$'; All = $true; LapTracks = @('*'); Why = '시뮬이 소비하는 컨트롤러 입력' }
     @{ Pattern = '^' + $runtime + 'Bots/(CircuitBot|TrackFollower)\.cs$'; All = $true; Why = '시험 봇(옮기기 전 테스트 보조 파일): CircuitBot·TrackFollower 를 테스트 14파일이 직접 생성한다' }
-    @{ Pattern = '^' + $runtime + 'Bots/(BotDifficulty|BotTuning|RaceBot)\.cs$'; Classes = @('RaceBotTests', 'ChainRushBotRaceTests', 'ChainRushRaceFieldTests', 'ChainRushContactTests', 'ChainRushDraftTests'); Tests = @('ChainRushReplayTests.Replay_BotRace'); Why = '난이도 선택·입력 동등성·관측 결정성, 봇전 전원 입력 재생 (MP3)' }
+    @{ Pattern = '^' + $runtime + 'Bots/(BotDifficulty|BotTuning|RaceBot)\.cs$'; Classes = @('RaceBotTests', 'ChainRushBotRaceTests', 'ChainRushRaceFieldTests', 'ChainRushContactTests', 'ChainRushDraftTests', 'NetFieldPredictionTests'); Tests = @('ChainRushReplayTests.Replay_BotRace'); Why = '난이도 선택·입력 동등성·관측 결정성, 봇전 전원 입력 재생 (MP3)' }
     @{ Pattern = '^' + $runtime + 'Bots(/|$)'; Classes = @('ChainRushBotRaceTests', 'ChainRushRaceFieldTests'); Tests = @('ChainRushReplayTests.Replay_BotRace'); Why = '봇전 구성(BotLineup 등)과 봇전 전원 입력 재생 (MP3). 폴더 메타 Bots.meta 는 .meta 를 뗀 뒤(아래 $p) Bots 로 비교된다' }
     @{ Pattern = '^' + $runtime + 'Race/RaceOrder\.cs$'; Classes = @('ChainRushBotRaceTests', 'ChainRushRaceFieldTests') + $net; Tests = @('ChainRushReplayTests.Replay_BotRace'); Why = '로컬·Net 공용 주행 순위 (봇전 재생이 매 틱 순위를 비교한다, MP3)' }
     @{ Pattern = '^' + $runtime + 'Race/';                          Classes = @('ChainRushCircuitTests', 'ChainRushWorldTests', 'ChainRushControllerCostTests', 'ChainRushReplayTests', 'ChainRushRollbackTests', 'ChainRushFlowTests', 'ChainRushRaceFieldTests', 'ChainRushBotRaceTests', 'ChainRushContactTests', 'ChainRushDraftTests') + $net; Why = '서킷 레이스·격리 월드·상대 월드를 같은 틱으로, 봇전 접촉·출발 격자 (RaceAssembler 가 정의를 바꿔 끼운다)' }
