@@ -2991,6 +2991,69 @@ namespace ProtoHarness.Tests.PlayMode
             yield return CloseAll();
         }
 
+        // A second server on the same port says so and leaves its world as it was and no network manager; the first one goes on
+        // taking clients in. Once that one is gone the second can begin after all.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Server_OnAPortThatIsTaken_RefusesLoudlyAndLeavesNothing()
+        {
+            const ushort port = 7921;
+            yield return Load();
+            var worlds = new RaceWorld[2];
+            for (int i = 0; i < worlds.Length; i++)
+            {
+#if UNITY_EDITOR
+                yield return EditorSceneManager.LoadSceneAsyncInPlayMode(CircuitScene, RaceWorld.IsolatedLoad);
+#endif
+                Scene copy = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+                foreach (GameObject root in copy.GetRootGameObjects())
+                {
+                    foreach (AudioListener listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
+                    foreach (Camera camera in root.GetComponentsInChildren<Camera>(true)) camera.enabled = false;
+                }
+                worlds[i] = RaceWorld.FromScene(copy);
+            }
+            MakeServer(new[] { worlds[0] }, port, 0d, 0);
+            Assert.That(NetworkManagers(), Is.EqualTo(1), "Premise.");
+            ChainRushGame given = worlds[1].Game;
+            Assert.That((given.SelfStepping, given.AllowPause), Is.EqualTo((true, true)), "Premise: a server turns both off.");
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("address is already in use"));
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Server failed to bind"));
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Server is shutting down due to network transport start failure"));
+            var refused = Assert.Throws<InvalidOperationException>(() => MakeServer(new[] { worlds[1] }, port, 0d, 0));
+            Assert.That(refused.Message, Does.Contain($"could not listen on port {port}"));
+            yield return null;
+            Assert.That(NetworkManagers(), Is.EqualTo(1), "Only the first server's is left.");
+            Assert.That((given.SelfStepping, given.AllowPause, given.ManualStart), Is.EqualTo((true, true, true)));
+            Assert.That((hosts.Count, hosts[1] != null), Is.EqualTo((2, true)), "The server itself stays.");
+            RaceServer second = hosts[1].GetComponent<RaceServer>();
+            yield return AssertTakesAClientIn(port);
+            UnityEngine.Object.Destroy(hosts[0]);
+            for (int frame = 0; frame < 3; frame++) yield return null;
+            Assert.That(NetworkManagers(), Is.Zero);
+            second.Begin();
+            yield return AssertTakesAClientIn(port);
+            yield return CloseAll();
+        }
+
+        private IEnumerator AssertTakesAClientIn(ushort port)
+        {
+            RaceClient client = MakeClient(port, 5000, new InputReplay(new InputLog()), byHand: true);
+            yield return Until(() => client.Room != null || client.LeftRace, 10f);
+            Assert.That((client.Room != null, client.LeftBecause), Is.EqualTo((true, (string)null)));
+            client.Disconnect();
+            yield return null;
+            UnityEngine.Object.Destroy(client.gameObject);
+            yield return null;
+        }
+
+        private static int NetworkManagers()
+        {
+            int standing = 0;
+            foreach (Transform any in UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if (any.name == "RaceNetworkManager") standing++;
+            return standing;
+        }
+
         // Without the two limits a race that is over stays as it is until its clients leave.
         [UnityTest, Timeout(120000)]
         public IEnumerator Connected_WithoutLimitsAfterTheFinish_EveryoneStays()

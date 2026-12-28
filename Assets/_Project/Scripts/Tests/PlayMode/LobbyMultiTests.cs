@@ -718,6 +718,58 @@ namespace ProtoHarness.Tests.PlayMode
             yield return UntilBackInTheLobby(LobbyRaceConnection.TextOf(RaceClient.ConnectFailedReason));
         }
 
+        // One race after another on the same server, each joined from the results of the one before: what is left in the waiting
+        // room is the same however many there were. The bytes are only told, the editor's own are among them.
+        [UnityTest, Explicit, Timeout(600000)]
+        public IEnumerator Bench_TenRacesInARow_LeaveNoMoreObjectsThanThree()
+        {
+            const int races = 10;
+            RaceServer server = null;
+            yield return StartServer(7922, 1, made => server = made, results: 0.5d);
+            Join(7922);
+            string third = null, last = null;
+            Dictionary<string, int> after3 = null, now = null;
+            for (int race = 1; race <= races; race++)
+            {
+                yield return UntilRacing(50);
+                RaceClient client = Client();
+                Finish(server);
+                yield return Until(() => client.Finished && client.WorldOf(0).HasFinished, 10f);
+                ChainRushHud hud = Hud();
+                yield return Until(() => hud.OffersRaceAgain, 10f);
+                hud.RaceAgain();
+                yield return Until(() => client == null && SceneManager.GetActiveScene().name == RaceLaunch.LobbyScene, 20f);
+                yield return UntilInTheRoom();
+                yield return Resources.UnloadUnusedAssets();
+                GC.Collect();
+                yield return null;
+                last = $"objects {Count<GameObject>()}, components {Count<Component>()}, meshes {Count<Mesh>()}, materials {Count<Material>()}, textures {Count<Texture>()}";
+                now = Names();
+                if (race == 3) (third, after3) = (last, now);
+                TestContext.WriteLine($"after race {race}: {last}, allocated {UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() / 1048576d:F1} MB, managed {GC.GetTotalMemory(false) / 1048576d:F1} MB");
+            }
+            foreach (KeyValuePair<string, int> name in now)
+                if (!after3.TryGetValue(name.Key, out int before) || name.Value != before) TestContext.WriteLine($"since race 3: {name.Key} {before} -> {name.Value}");
+            Lobby().Back();
+            yield return UntilBackInTheLobby("");
+            Assert.That((server.Round, last), Is.EqualTo((0u, third)));
+        }
+
+        private static int Count<T>() where T : UnityEngine.Object => Resources.FindObjectsOfTypeAll<T>().Length;
+
+        private static Dictionary<string, int> Names()
+        {
+            var names = new Dictionary<string, int>();
+            foreach (Type type in new[] { typeof(Material), typeof(Texture), typeof(Font), typeof(Mesh) })
+                foreach (UnityEngine.Object any in Resources.FindObjectsOfTypeAll(type))
+                {
+                    string name = type.Name + " '" + any.name + "'";
+                    names[name] = names.TryGetValue(name, out int seen) ? seen + 1 : 1;
+                }
+            return names;
+        }
+
+
         // The places may be old when the connection is lost, and the results say that it was. ESC leaves them at once.
         [UnityTest, Timeout(120000)]
         public IEnumerator Result_WhenTheServerIsLost_SaysSo_AndEscapeLeaves()

@@ -438,6 +438,8 @@ namespace ProtoHarness.Net.Server
                         slot.Detach();
                         slot.World.Game.ManualStart = true;
                     }
+                    // It is no use without a server, and this object may stay.
+                    RaceNetwork.Destroy(manager);
                 }
             }
         }
