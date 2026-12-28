@@ -10,9 +10,10 @@
 # without a key, for a test of the script.
 # It stops only the processes it started. The server listens on every address of this PC (0.0.0.0): the firewall is
 # Windows' and the user's to decide about, and is not touched here.
-# The password is asked for without showing it and is written nowhere, but it is on the server's command line (RaceBootstrap).
+# The password is asked for without showing it and is written nowhere, but it is on the command lines of the server and the bots (RaceBootstrap).
+# Each run writes its logs into a folder of its own, so that two servers on different ports do not read each other's.
 #
-#   0 stopped as asked   1 did not start, or ended by itself
+#   0 stopped as asked   1 did not start, ended by itself, lost a bot before it was done, or left a process behind
 param(
     [string]$Exe = '',
     [ValidateSet('', 'Stadium', 'Skyway', 'FingerLanes', 'PalmCoast', 'SummitDrop')][string]$Track = '',
@@ -27,7 +28,7 @@ $ErrorActionPreference = 'Stop'
 # A field of more racers does not fit into one message (RaceServer logs why and starts no race).
 $most = 4
 $started = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
-$logs = Join-Path $env:TEMP 'ProtoHarness-race-server'
+$logs = Join-Path $env:TEMP ('ProtoHarness-race-server\{0:yyyyMMdd-HHmmss}-{1}-{2}' -f (Get-Date), $Port, $PID)
 $exitCode = 1
 
 function Select-One([string]$question, [string[]]$names, [string[]]$values, [int]$default) {
@@ -66,7 +67,6 @@ function Read-Password {
 }
 
 function Start-Player([string]$arguments, [string]$log) {
-    if (Test-Path -LiteralPath $log) { Clear-Content -LiteralPath $log }
     $process = Start-Process -FilePath $Exe -ArgumentList ('-batchmode -nographics -logFile "{0}" {1}' -f $log, $arguments) -WindowStyle Hidden -PassThru
     # Without this the exit code of a process that has ended reads as empty.
     $null = $process.Handle
@@ -84,6 +84,26 @@ function Show-Failure([string]$log) {
     $lines = @((Get-LogText $log) -split "`r?`n" | Where-Object { $_ -match 'Exception|Error|RACE-SERVER-|failed' -and $_ -notmatch '^\s*(at |UnityEngine\.|\(Filename)' } | Select-Object -Last 8)
     if ($lines.Count -gt 0) { Write-Host '게임이 남긴 기록:'; $lines | ForEach-Object { Write-Host "  $_" } }
     Write-Host "전체 기록: $log"
+}
+
+# Ends every process in the list that still runs, whatever happens with one of them. Returns how many are left.
+function Stop-Players($processes) {
+    $left = 0
+    foreach ($process in $processes) {
+        try {
+            if ($process.HasExited) { continue }
+            $process.Kill()
+            if ($process.WaitForExit(5000)) { continue }
+            Write-Host "끄지 못한 프로그램이 있습니다: RaceBuild (번호 $($process.Id))"
+        }
+        catch {
+            # It may have ended by itself in between.
+            if ($process.HasExited) { continue }
+            Write-Host "끄지 못한 프로그램이 있습니다: RaceBuild (번호 $($process.Id)): $_"
+        }
+        $left++
+    }
+    return $left
 }
 
 # The addresses of this PC on networks that lead somewhere: those are where the other PC is. Without one, every address.
@@ -131,6 +151,8 @@ try {
     Write-Host ''
     Write-Host '서버를 켜는 중입니다. Windows 방화벽이 물으면 허용할지 직접 정해 주세요.'
     Write-Host '(허용하지 않으면 다른 PC 에서는 들어올 수 없습니다.)'
+    Write-Host '서버는 이 PC 가 연결된 모든 네트워크에서 접속을 받습니다. 공용 와이파이 같은 곳에서는 켜지 마세요.'
+    if ($password -eq '') { Write-Host '암호가 없어서, 주소를 아는 사람은 누구나 들어올 수 있습니다.' }
     # Nobody is hurried before the race: no time limit until somebody comes (connect) and until all have come (fill).
     $server = Start-Player "-raceServer -raceListen 0.0.0.0 -raceRacers $($People + $Bots) -raceBuffer 6 -raceTrack Circuit_$Track -raceSpeed $Speed -raceConnectTimeout 0 -raceFillTimeout 0 $net" $serverLog
     $deadline = (Get-Date).AddSeconds(90)
@@ -141,8 +163,20 @@ try {
         exit 1
     }
     $runners = 'Beta', 'Delta', 'Omega'
-    for ($i = 0; $i -lt $Bots; $i++) {
-        $null = Start-Player "-raceClient -raceBot Normal -raceRunner RunnerProfile_$($runners[$i]) $net" (Join-Path $logs "bot$($i + 1).log")
+    $botPlayers = @(for ($i = 0; $i -lt $Bots; $i++) {
+        $log = Join-Path $logs "bot$($i + 1).log"
+        $process = Start-Player "-raceClient -raceBot Normal -raceRunner RunnerProfile_$($runners[$i]) $net" $log
+        [pscustomobject]@{ Number = $i + 1; Process = $process; Log = $log; Told = $false }
+    })
+    # The race does not begin without them: they are in before anybody is told that the server is up.
+    $deadline = (Get-Date).AddSeconds(60)
+    foreach ($bot in $botPlayers) {
+        while (-not $bot.Process.HasExited -and (Get-LogText $bot.Log) -notmatch 'RACE-CLIENT connected' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+        if ($bot.Process.HasExited -or (Get-LogText $bot.Log) -notmatch 'RACE-CLIENT connected') {
+            Write-Host "봇 $($bot.Number) 이(가) 들어오지 못했습니다."
+            Show-Failure $bot.Log
+            exit 1
+        }
     }
 
     Write-Host ''
@@ -159,6 +193,7 @@ try {
 
     # A key pressed while the server was starting is not meant to stop it.
     if ($StopAfterSeconds -le 0) { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } }
+    $exitCode = 0
     $until = if ($StopAfterSeconds -gt 0) { (Get-Date).AddSeconds($StopAfterSeconds) } else { [DateTime]::MaxValue }
     while ((Get-Date) -lt $until) {
         if ($server.HasExited) {
@@ -166,21 +201,27 @@ try {
             Show-Failure $serverLog
             exit 1
         }
+        # A bot that is done says so before it leaves, and its exit code is 0 either way. The server goes on: others may be racing.
+        foreach ($bot in $botPlayers) {
+            if ($bot.Told -or -not $bot.Process.HasExited) { continue }
+            $bot.Told = $true
+            if ((Get-LogText $bot.Log) -match 'RACE-CLIENT-DONE') { continue }
+            $exitCode = 1
+            Write-Host ''
+            Write-Host "봇 $($bot.Number) 이(가) 완주하지 못하고 나갔습니다. 아직 출발하지 않았다면 자리가 비어 출발할 수 없으니, 서버를 껐다 켜 주세요."
+            Show-Failure $bot.Log
+        }
         if ($StopAfterSeconds -le 0 -and [Console]::KeyAvailable) { $null = [Console]::ReadKey($true); break }
         Start-Sleep -Milliseconds 200
     }
-    $exitCode = 0
 }
 catch {
+    $exitCode = 1
     Write-Host "오류로 멈췄습니다: $_"
 }
 finally {
-    $left = 0
-    foreach ($process in $started) {
-        if ($process.HasExited) { continue }
-        $process.Kill()
-        if (-not $process.WaitForExit(5000)) { $left++; Write-Host "끄지 못한 프로그램이 있습니다: RaceBuild (번호 $($process.Id))" }
-    }
+    $left = Stop-Players $started
+    if ($left -gt 0) { $exitCode = 1 }
     if ($started.Count -gt 0 -and $left -eq 0) { Write-Host '이 창에서 켠 서버와 봇을 모두 껐습니다.' }
     if (-not $NoQuestions) { $null = Read-Host 'Enter 를 누르면 창을 닫습니다' }
 }

@@ -45,6 +45,12 @@ namespace ProtoHarness.Net.Protocol
             host.SetActive(false);
             var transport = host.AddComponent<UnityTransport>();
             transport.SetConnectionData(address, port, listenAddress ?? address);
+            // A client asks until the server's yes arrives, and has to ask again before the server's first heartbeat does: Unity
+            // Transport 2.7.4 takes that for a yes as well, but then never reports the connection (SimpleConnectionLayer). With
+            // its own times, 1 s and 0.5 s, a lost yes meant a client that never got in. It still asks for a minute in all.
+            transport.ConnectTimeoutMS = 200;
+            transport.MaxConnectAttempts = 300;
+            transport.HeartbeatTimeoutMS = 2000;
             var manager = host.AddComponent<NetworkManager>();
             manager.NetworkConfig = new NetworkConfig
             {

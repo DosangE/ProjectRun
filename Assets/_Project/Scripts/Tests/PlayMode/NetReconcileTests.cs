@@ -146,6 +146,8 @@ namespace ProtoHarness.Tests.PlayMode
             yield return null;
         }
 
+        private LossyRelay line;
+
         [UnityTearDown]
         public IEnumerator TearDown()
         {
@@ -160,6 +162,7 @@ namespace ProtoHarness.Tests.PlayMode
             yield return null;
             try
             {
+                Assert.That(line?.Failure, Is.Null, "The line broke, and with it whatever the test says.");
                 TestLogs.AssertNoUnexpected();
             }
             finally
@@ -167,6 +170,10 @@ namespace ProtoHarness.Tests.PlayMode
                 // Each puts back what it changed as it goes. After the check, for the server logs who leaves; an error still fails.
                 foreach (GameObject host in hosts) if (host != null) UnityEngine.Object.Destroy(host);
                 hosts.Clear();
+                // Last: it throws when its thread does not end.
+                LossyRelay used = line;
+                line = null;
+                used?.Dispose();
             }
             yield return null;
         }
@@ -2912,6 +2919,68 @@ namespace ProtoHarness.Tests.PlayMode
             yield return CloseAll();
         }
 
+        // The same line again and again: whoever connects gets in, well within the lobby's 10 seconds. With the transport's own
+        // times 7 of 50 never did (RaceNetwork.Create).
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Connected_OverALineThatLosesPackets_EveryoneGetsInEveryTime()
+        {
+            const int rounds = 20;
+            var pair = new Pair();
+            line = new LossyRelay(7926, 0.2d, 50, 15, 77);
+            yield return StartPair(7926, pair, byHand: true, through: line.Port);
+            RaceClient[] clients = pair.Clients;
+            var seconds = new List<float>();
+            for (int round = 0; round < rounds; round++)
+            {
+                yield return LeaveAll(clients);
+                foreach (RaceClient client in clients) UnityEngine.Object.Destroy(client.gameObject);
+                yield return null;
+                clients = new RaceClient[2];
+                for (int i = 0; i < 2; i++) clients[i] = MakeClient(line.Port, 5000, new InputReplay(new InputLog()), pair.ClientGames[i], byHand: true);
+                float from = Time.realtimeSinceStartup;
+                yield return Until(() => clients[0].Connected && clients[1].Connected, 10f);
+                seconds.Add(Time.realtimeSinceStartup - from);
+                Assert.That((clients[0].Connected, clients[1].Connected), Is.EqualTo((true, true)), $"Round {round + 1} of {rounds}; the ones before took {string.Join(" ", seconds.ConvertAll(s => s.ToString("F2")))} s.");
+            }
+            seconds.Sort();
+            TestContext.WriteLine($"{rounds} times two connected; the slower one after {seconds[rounds / 2]:F2} s in the middle and {seconds[rounds - 1]:F2} s at most; lost {line.LostToServer} to the server and {line.LostToClients} to the clients");
+            Assert.That((line.LostToServer > 0, line.LostToClients > 0), Is.EqualTo((true, true)), "Premise: the line loses packets both ways.");
+            yield return LeaveAll(clients);
+            yield return CloseAll();
+        }
+
+        // Over a line that loses a fifth of the packets each way, 100 ms there and back and up to 30 more: two finish one after the
+        // other, and both hear the final places, the same as the server's, before it lets them go (RaceBootstrap's 3 seconds).
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_OverALineThatLosesPackets_BothHearTheFinalPlacesInTime([Values(1, 2, 3, 4, 5)] int seed)
+        {
+            var pair = new Pair();
+            line = new LossyRelay(7925, 0.2d, 50, 15, seed);
+            yield return StartPair(7925, pair, results: 3d, through: line.Port);
+            RaceServer server = pair.Server;
+            RaceClient one = pair.Clients[0], two = pair.Clients[1];
+            yield return UntilBothRace(pair);
+            PutBeforeTheFinish(pair.Worlds[1].Game);
+            yield return Until(() => one.Standings[1].Status == RaceStandings.Status.Finished && two.Finished, 10f);
+            Assert.That((RaceStandings.Describe(one.Standings), two.Finished), Is.EqualTo((RaceStandings.Describe(server.Standings.ToArray()), true)));
+            Assert.That(RaceStandings.Describe(one.Standings), Does.Match(@"^0=Running 1=Finished@\d+#1\??$"), "Premise: the other one still races.");
+            PutBeforeTheFinish(pair.Worlds[0].Game);
+            yield return Until(() => server.Standings[0].Status == RaceStandings.Status.Finished, 5f);
+            float over = Time.realtimeSinceStartup;
+            string final = RaceStandings.Describe(server.Standings.ToArray());
+            Assert.That(final, Does.Match(@"^0=Finished@\d+#2 1=Finished@\d+#1$"));
+            yield return Until(() => RaceStandings.Describe(one.Standings) == final && RaceStandings.Describe(two.Standings) == final, 10f);
+            float places = Time.realtimeSinceStartup - over;
+            TestContext.WriteLine($"both have the final places {places:F2} s after the last finish; lost {line.LostToServer} to the server and {line.LostToClients} to the clients, passed {line.Passed}");
+            Assert.That((RaceStandings.Describe(one.Standings), RaceStandings.Describe(two.Standings)), Is.EqualTo((final, final)));
+            // The clients may not have heard yet that they were sent away.
+            Assert.That((IsKept(server, 0), IsKept(server, 1)), Is.EqualTo((true, true)), $"The places came after {places:F2} s, when the server had let go.");
+            Assert.That((one.Finished, two.Finished, one.Predictor.Faulted, two.Predictor.Faulted), Is.EqualTo((true, true, false, false)));
+            Assert.That((line.LostToServer > 0, line.LostToClients > 0), Is.EqualTo((true, true)), "Premise: the line loses packets both ways.");
+            yield return LeaveAll(pair.Clients);
+            yield return CloseAll();
+        }
+
         // Nobody waits for ever for one that does not finish: from the first finish on it has only so long. Its run is not ended
         // for it, and the race is over without it. Before the first finish there is no such limit.
         [UnityTest, Timeout(120000)]
@@ -4755,7 +4824,7 @@ namespace ProtoHarness.Tests.PlayMode
 
         // Client 0 owns `game` as its racer 0 world; five isolated copies supply client 0's opponent, client 1's two worlds,
         // and the server's two worlds.
-        private IEnumerator StartPair(ushort port, Pair pair, double input = 10d, int withhold = 0, double readyTimeout = 30d, bool interaction = false, bool byHand = false, double choose = 60d, double finishLimit = 0d, double results = 0d)
+        private IEnumerator StartPair(ushort port, Pair pair, double input = 10d, int withhold = 0, double readyTimeout = 30d, bool interaction = false, bool byHand = false, double choose = 60d, double finishLimit = 0d, double results = 0d, ushort through = 0)
         {
             yield return Load();
             pair.ClientGames[0][0] = game;
@@ -4787,7 +4856,7 @@ namespace ProtoHarness.Tests.PlayMode
             for (int i = 0; i < 2; i++)
             {
                 int racer = i;
-                RaceClient client = MakeClient(port, 5000, new InputReplay(new InputLog()), pair.ClientGames[i], neverReady: (withhold & (1 << i)) != 0, byHand: byHand);
+                RaceClient client = MakeClient(through != 0 ? through : port, 5000, new InputReplay(new InputLog()), pair.ClientGames[i], neverReady: (withhold & (1 << i)) != 0, byHand: byHand);
                 pair.Clients[i] = client;
                 yield return Until(() => client.Connected && HasClient(pair.Server, racer), 10f);
                 Assert.That(client.Connected && HasClient(pair.Server, racer), Is.True, $"Premise: client {i} is connected and is racer {i}.");
@@ -4949,6 +5018,13 @@ namespace ProtoHarness.Tests.PlayMode
 
         private static object SlotOf(RaceServer server, int index) =>
             ((Array)typeof(RaceServer).GetField("slots", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(server)).GetValue(index);
+
+        // The server has that client and has not sent it away; once the client has gone the place is as new, and says neither.
+        private static bool IsKept(RaceServer server, int index)
+        {
+            object slot = SlotOf(server, index);
+            return HasClient(server, index) && !(bool)slot.GetType().GetField("SentAway").GetValue(slot);
+        }
 
         private static bool HasClient(RaceServer server, int index)
         {
