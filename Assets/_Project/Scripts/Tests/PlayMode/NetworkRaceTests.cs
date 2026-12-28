@@ -1202,7 +1202,7 @@ namespace ProtoHarness.Tests.PlayMode
             }
             string standings = client.Standings == null ? "none" : RaceStandings.Describe(client.Standings);
             FieldPredictor p = client.Predictor;
-            string editor = $"editor: corrections {p.Corrections}, ownCorrections {p.OwnCorrections}, guessCorrections {p.GuessCorrections}, resyncs {p.Resyncs}, largest jolt {p.LargestJolt:F4} m, noContactJolt p99={p.NoContactJoltP99:F4} max={p.NoContactJoltMax:F4}, replays {p.ReplayMilliseconds:F1} ms (p99 {p.ReplayP99Milliseconds:F3} ms), positions {string.Join(", ", taken)}, {differ} differ (first: {firstDifference}), fault {p.FaultReason ?? "none"}, left {client.LeftBecause ?? "no"}";
+            string editor = $"editor: corrections {p.Corrections}, ownCorrections {p.OwnCorrections}, guessCorrections {p.GuessCorrections}, knownInputCorrections {p.KnownInputCorrections}, firstMismatch {p.FirstMismatchTick}, resyncs {p.Resyncs}, largest jolt {p.LargestJolt:F4} m, noContactJolt p99={p.NoContactJoltP99:F4} max={p.NoContactJoltMax:F4}, replays {p.ReplayMilliseconds:F1} ms (p99 {p.ReplayP99Milliseconds:F3} ms), positions {string.Join(", ", taken)}, {differ} differ (first: {firstDifference}), fault {p.FaultReason ?? "none"}, left {client.LeftBecause ?? "no"}";
             TestContext.WriteLine("Net race P " + editor + "; standings " + standings);
             client.Disconnect();
             yield return Until(() => server.HasExited && clients[1].HasExited && clients[2].HasExited && clients[3].HasExited, 40f);
@@ -1221,7 +1221,9 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That((entry.Status, entry.EndTick, entry.Place, entry.Final), Is.EqualTo((RaceStandings.Status.Finished, field.Finish[i], place, true)), $"racer {i}: {standings}; {recorded}");
                 if (i > 0) Assert.That(taken[i], Is.GreaterThan(field.Finish[i] * 9 / 10), "Too few positions to judge. " + editor);
             }
-            Assert.That((client.Finished, p.Faulted, p.Corrections, p.OwnCorrections, p.Resyncs, client.LeftRace), Is.EqualTo((true, false, 0, 0, 0, false)), editor);
+            // A long frame at the start can put a client past the inputs it was told of, and a wrong guess is then corrected.
+            // What must not be is a correction with every input known, or one of the client's own racer.
+            Assert.That((client.Finished, p.Faulted, p.KnownInputCorrections, p.OwnCorrections, p.Resyncs, client.LeftRace), Is.EqualTo((true, false, 0, 0, 0, false)), editor);
             Assert.That(server.HasExited, Is.True, "The server must end by itself.");
             Assert.That(server.ExitCode, Is.Zero);
             Assert.That(report, Does.Not.Match(ExceptionLine).And.Not.Contain("RACE-SERVER-GUARD "));
@@ -1231,13 +1233,13 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(clients[i].ExitCode, Is.Zero);
                 string text = ReadShared(logs[i]);
                 Assert.That(text, Does.Match($@"RACE-CLIENT the server's run ended: Finished at tick {field.Finish[i]} \(corrected False\)\."), Tail(logs[i]));
-                Assert.That(text, Does.Match($@"RACE-CLIENT-DONE compared=\d+ remote=\d+ corrections=0 ownCorrections=0 [^\r\n]*ended=Finished@{field.Finish[i]} [^\r\n]*resyncs=0 "), Tail(logs[i]));
+                Assert.That(text, Does.Match($@"RACE-CLIENT-DONE compared=\d+ remote=\d+ corrections=\d+ ownCorrections=0 guessCorrections=\d+ knownInputCorrections=0 [^\r\n]*ended=Finished@{field.Finish[i]} [^\r\n]*resyncs=0 "), Tail(logs[i]));
                 Assert.That(text, Does.Not.Contain("RACE-CLIENT-FAULT").And.Not.Contain("RACE-CLIENT-TIMEOUT").And.Not.Match(ExceptionLine));
             }
         }
 
         // Race P-checkpoint (M7 4-b gate): 4 racers with interaction ON on a lossless connection verify bit-exact
-        // race.checkpoint comparison (checkpoint=match, corrections=0, ownCorrections=0) on all four clients.
+        // race.checkpoint comparison (checkpoint=match, knownInputCorrections=0, ownCorrections=0) on all four clients.
         [UnityTest, Timeout(600000)]
         public IEnumerator FourClients_WithInteraction_LosslessCheckpoint_MatchesBitForBitOnAllFour()
         {
@@ -1269,19 +1271,19 @@ namespace ProtoHarness.Tests.PlayMode
             }
             yield return Until(() => client.Finished || client.LeftRace || (client.Predictor != null && client.Predictor.Faulted) || server.HasExited, ticks * 0.02f + 60f);
             FieldPredictor p = client.Predictor;
-            string editor = $"editor: finished {client.Finished}, checkpoint {client.Checkpoint}, corrections {p.Corrections}, ownCorrections {p.OwnCorrections}, resyncs {p.Resyncs}, fault {p.FaultReason ?? "none"}";
+            string editor = $"editor: finished {client.Finished}, checkpoint {client.Checkpoint}, corrections {p.Corrections}, ownCorrections {p.OwnCorrections}, knownInputCorrections {p.KnownInputCorrections}, firstMismatch {p.FirstMismatchTick}, resyncs {p.Resyncs}, fault {p.FaultReason ?? "none"}";
             TestContext.WriteLine("Net race P-checkpoint " + editor);
             yield return Until(() => clients[1].HasExited && clients[2].HasExited && clients[3].HasExited, 40f);
             client.Disconnect();
             yield return Until(() => server.HasExited, 40f);
-            Assert.That((client.Finished, client.Checkpoint, p.Faulted, p.Corrections, p.OwnCorrections, p.Resyncs, client.LeftRace),
+            Assert.That((client.Finished, client.Checkpoint, p.Faulted, p.KnownInputCorrections, p.OwnCorrections, p.Resyncs, client.LeftRace),
                 Is.EqualTo((true, "match", false, 0, 0, 0, false)), editor);
             Assert.That(server.HasExited && server.ExitCode == 0, Is.True, Tail(serverLog));
             for (int i = 1; i < FieldRacers; i++)
             {
                 Assert.That(clients[i].HasExited && clients[i].ExitCode == 0, Is.True, Tail(logs[i]));
                 string text = ReadShared(logs[i]);
-                Assert.That(text, Does.Match(@"RACE-CLIENT-DONE compared=\d+ remote=\d+ corrections=0 ownCorrections=0 [^\r\n]*resyncs=0 [^\r\n]*checkpoint=match "), Tail(logs[i]));
+                Assert.That(text, Does.Match(@"RACE-CLIENT-DONE compared=\d+ remote=\d+ corrections=\d+ ownCorrections=0 guessCorrections=\d+ knownInputCorrections=0 [^\r\n]*resyncs=0 [^\r\n]*checkpoint=match "), Tail(logs[i]));
                 Assert.That(text, Does.Not.Contain("RACE-CLIENT-FAULT").And.Not.Contain("RACE-CLIENT-TIMEOUT").And.Not.Match(ExceptionLine), Tail(logs[i]));
             }
         }

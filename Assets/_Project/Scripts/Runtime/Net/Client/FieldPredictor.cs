@@ -161,6 +161,9 @@ namespace ProtoHarness.Net.Client
         public int Corrections { get; private set; }
         public int OwnCorrections { get; private set; }
         public int GuessCorrections { get; private set; }
+        // Of Corrections, those where nothing had been guessed: up to that tick the server had told of every other running
+        // racer's inputs. A wrong guess is no cause for these (a racer that left, or an input the server missed, still is).
+        public int KnownInputCorrections { get; private set; }
         public int FirstMismatchTick { get; private set; } = -1;
         public int StatesCompared { get; private set; }
         public int StatesIgnored { get; private set; }
@@ -449,6 +452,7 @@ namespace ProtoHarness.Net.Client
             }
             // All of them before anything is changed, so a state that no race can be in changes nothing.
             if (ahead || differs) DecodeStates();
+            bool inputsKnown = InputsKnownTo(tick);
             for (int i = 0; i < games.Length; i++) Learn(i, tick, received[i]);
             bool again = ahead || differs || GuessedWrong(tick);
             // These are the states predicted here, bit for bit.
@@ -507,6 +511,7 @@ namespace ProtoHarness.Net.Client
             {
                 Corrections++;
                 if (ownDiffers) OwnCorrections++;
+                if (inputsKnown) KnownInputCorrections++;
                 if (FirstMismatchTick < 0) FirstMismatchTick = tick;
             }
             else GuessCorrections++;
@@ -637,6 +642,14 @@ namespace ProtoHarness.Net.Client
         }
 
         private TickInput Believed(int racer, int tick) => tick <= earlyTo[racer] ? early[racer][tick % Window] : held[racer];
+
+        // Whether no input up to `tick` was a guess. To be asked before Learn and before `confirmed` is the new field's.
+        private bool InputsKnownTo(int tick)
+        {
+            for (int i = 0; i < games.Length; i++)
+                if (i != You && confirmed[i] == RaceWire.FieldStatus.Running && earlyTo[i] < tick) return false;
+            return true;
+        }
 
         // Whether a tick after `tick` has run on another input than is believed now.
         private bool GuessedWrong(int tick)

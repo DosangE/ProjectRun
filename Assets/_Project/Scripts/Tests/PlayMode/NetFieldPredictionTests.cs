@@ -330,6 +330,7 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(field.Over, Is.True);
                 Assert.That(rewinds, Is.GreaterThan(trueOnes * 9 / 10), "precondition: nearly every true message took the field back.");
                 Assert.That(field.LongestReplay, Is.EqualTo(Known));
+                Assert.That(field.KnownInputCorrections, Is.EqualTo(field.Corrections), "a message came for every tick, so no input was guessed.");
                 Debug.Log($"FIELD turn {turn}: {rewinds} rewinds for {trueOnes} true messages");
                 yield return null;
             }
@@ -404,6 +405,47 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(field.Over, Is.True);
             Assert.That(sent.Count, Is.EqualTo(field.Tick));
             for (int i = 0; i < sent.Count; i++) Assert.That(sent[i], Is.EqualTo(i + 1), "each tick's controls go out once, in order.");
+        }
+
+        // A correction after a wrong guess is told from one that no guess explains, to the very tick the inputs were known to.
+        [UnityTest, Timeout(600000)]
+        public IEnumerator Field_CorrectedOnInputsItKnew_IsCountedApartFromAWrongGuess()
+        {
+            yield return Load("Stadium");
+            var race = new Race();
+            yield return Serve(race);
+            FieldPredictor field = Client(race, 0);
+            // The first field comes late, as after a long frame at the start: the others' first inputs were guessed.
+            const int first = 30;
+            Take(race.Messages[first], first);
+            Assert.That((field.Corrections, field.KnownInputCorrections, field.OwnCorrections, field.FirstMismatchTick), Is.EqualTo((1, 0, 0, first)), "guessed from the start");
+            // Now they are known, and a state that differs all the same is no guess's fault; nor is the way back from it.
+            Take(Wrong(race, first + 1), first + 1);
+            Assert.That((field.Corrections, field.KnownInputCorrections), Is.EqualTo((2, 1)), "a wrong state on known inputs");
+            Take(race.Messages[first + 2], first + 2);
+            Assert.That((field.Corrections, field.KnownInputCorrections), Is.EqualTo((3, 2)), "the true state after it");
+            // The last tick whose input that message told of, and then the first one after what the next message told of.
+            int last = first + 2 + Known, after = last + Known + 1;
+            AllTold(first + 2);
+            AllTold(last);
+            Take(Wrong(race, last), last);
+            Assert.That((field.Corrections, field.KnownInputCorrections), Is.EqualTo((4, 3)), "the last known tick");
+            Take(race.Messages[after], after);
+            Assert.That((field.Corrections, field.KnownInputCorrections), Is.EqualTo((5, 3)), "one tick past the known ones");
+            Assert.That((field.Resyncs, field.Faulted), Is.EqualTo((0, false)), field.FaultReason);
+
+            void Take(byte[] message, int tick)
+            {
+                while (field.Tick < tick + 2) field.Step();
+                field.Receive(message);
+                field.Apply();
+            }
+
+            void AllTold(int tick)
+            {
+                foreach (RaceWire.FieldRacer racer in Read(race.Messages[tick]))
+                    Assert.That((racer.Status, racer.Known), Is.EqualTo((RaceWire.FieldStatus.Running, Known)), $"precondition: tick {tick} tells of {Known} ticks ahead.");
+            }
         }
 
         // Every second message tells of another input for the last tick run and the next one takes it back, so the field goes back
