@@ -90,7 +90,22 @@ namespace ProtoHarness.ChainRush.Visuals
             hover: new Color(.62f, .65f, .70f, .16f), held: new Color(.30f, .32f, .36f, .22f),
             accent: Accent, panelTop: Accent, action: Action);
 
-        public static Font DisplayFont() => Font.CreateDynamicFontFromOSFont(new[] { "Bahnschrift", "Arial" }, 32);
+        // One Font of each kind for every screen, kept for good: nobody who takes one destroys it. Unity makes a font asset
+        // with a material and an atlas for each Font that is drawn with, and those outlive the Font. Null when it could not be made.
+        private static Font textFont;
+        private static Font displayFont;
+
+        public static Font TextFont()
+        {
+            if (textFont == null) textFont = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "Arial" }, 24);
+            return textFont;
+        }
+
+        public static Font DisplayFont()
+        {
+            if (displayFont == null) displayFont = Font.CreateDynamicFontFromOSFont(new[] { "Bahnschrift", "Arial" }, 32);
+            return displayFont;
+        }
 
         public static GUIStyle Style(Font font, int size, Color color, FontStyle weight = FontStyle.Normal)
         {

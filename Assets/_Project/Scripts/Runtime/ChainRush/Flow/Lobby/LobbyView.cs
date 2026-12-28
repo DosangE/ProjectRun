@@ -6,7 +6,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
 {
     // The lobby's IMGUI look, in its units (1600 x 900, scaled like ChainRushHud): the fonts and styles, the frame every
     // page shares (backdrop, brand, heading, back button, notice, key help), the row list and the description panel.
-    // Pages draw their own parts with its styles. Made inside OnGUI (styles need GUI.skin); Release frees the fonts.
+    // Pages draw their own parts with its styles. Made inside OnGUI (styles need GUI.skin); the fonts are NightUi's.
     public sealed class LobbyView
     {
         public static readonly Color Ink = new Color32(30, 38, 48, 255);
@@ -113,7 +113,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         {
             RunnerArtwork = runnerArtwork;
             Palette = CreateBrightPalette(Ink);
-            font = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "Arial" }, 24);
+            font = NightUi.TextFont();
             displayFont = NightUi.DisplayFont();
             if (!Ready) return;
             Small = Style(15, Muted);
@@ -286,12 +286,6 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
             GUI.Label(new Rect(left, panel.y + 148, inner, 120), page.Description(cursor), infoBody);
             string foot = page.DescriptionFoot(cursor);
             if (foot.Length > 0) GUI.Label(new Rect(left, panel.yMax - 54, inner, 28), foot, footLine);
-        }
-
-        public void Release()
-        {
-            if (font != null) Object.Destroy(font);
-            if (displayFont != null) Object.Destroy(displayFont);
         }
 
         private GUIStyle Style(int size, Color color, FontStyle weight = FontStyle.Normal) => NightUi.Style(font, size, color, weight);

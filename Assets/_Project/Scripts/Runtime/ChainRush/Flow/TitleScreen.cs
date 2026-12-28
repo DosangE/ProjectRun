@@ -108,7 +108,7 @@ namespace ProtoHarness.ChainRush.Flow
 
         private void InitializeStyles()
         {
-            font = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "Arial" }, 24);
+            font = NightUi.TextFont();
             displayFont = NightUi.DisplayFont();
             if (font == null || displayFont == null)
             {
@@ -190,12 +190,6 @@ namespace ProtoHarness.ChainRush.Flow
             GUI.matrix = previous;
             // Acted on after drawing, as the lobby does.
             if (start) Enter();
-        }
-
-        private void OnDestroy()
-        {
-            if (font != null) Destroy(font);
-            if (displayFont != null) Destroy(displayFont);
         }
     }
 }

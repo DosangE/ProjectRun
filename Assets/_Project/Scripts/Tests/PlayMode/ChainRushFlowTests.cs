@@ -1,13 +1,17 @@
 using ProtoHarness.ChainRush.Bots;
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Flow.Lobby;
+using ProtoHarness.ChainRush.Flow.Maker;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using ProtoHarness.ChainRush.Tutorial;
@@ -17,6 +21,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.TextCore.Text;
 #if UNITY_EDITOR
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -166,6 +171,105 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(RaceLaunch.HasPending, Is.False);
             Assert.That(RaceLaunch.TryTake(out _), Is.False);
             Assert.Throws<ArgumentException>(() => RaceLaunch.Request(default));
+        }
+
+        // ---- the screens' fonts --------------------------------------------------------------------------
+
+        // Unity makes a font asset, with a material and an atlas of its own, for each Font that is drawn with, and keeps it
+        // after the Font and its scene are gone: opening a screen again must not draw with another Font. The online race's
+        // standings are not among these screens: LobbyMultiTests.Bench_TenRacesInARow_LeaveNoMoreObjectsThanThree opens them.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Fonts_EveryScreenOpenedAgain_LeavesNoMoreFontAssets()
+        {
+            var painted = new GameObject("Paint counter").AddComponent<PaintCounter>();
+            UnityEngine.Object.DontDestroyOnLoad(painted.gameObject);
+            string before = FontLeftovers(), once = null, twice = null;
+            try
+            {
+                for (int round = 0; round < 2; round++)
+                {
+                    TitleScreen title = null;
+                    yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
+                    yield return painted.Wait();
+                    AssertDrawsWithTheSharedFonts(title, title);
+                    LobbyMenu menu = null;
+                    yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+                    yield return painted.Wait();
+                    AssertDrawsWithTheSharedFonts(menu, typeof(LobbyMenu).GetField("view", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(menu));
+                    ChainRushHud hud = null;
+                    yield return Load(RacePath, scene => hud = Find<ChainRushHud>(scene));
+                    yield return painted.Wait();
+                    AssertDrawsWithTheSharedFonts(hud, hud);
+                    yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+                    menu.Highlight(MainPage.MakerRow);
+                    menu.Confirm();
+                    for (float until = Time.realtimeSinceStartup + 10f; SceneManager.GetActiveScene().name != RaceLaunch.RaceScene && Time.realtimeSinceStartup < until;) yield return null;
+                    yield return null;
+                    InGameTrackMaker maker = Find<InGameTrackMaker>(SceneManager.GetActiveScene());
+                    Assert.That(maker, Is.Not.Null, "Premise: the maker is open.");
+                    yield return painted.Wait();
+                    AssertDrawsWithTheSharedFonts(maker, maker);
+                    TrackEditorSession.Clear();
+                    if (round == 0) once = FontLeftovers(); else twice = FontLeftovers();
+                }
+            }
+            finally
+            {
+                TrackEditorSession.Clear();
+                UnityEngine.Object.Destroy(painted.gameObject);
+            }
+            Assert.That(twice, Is.EqualTo(once), $"Before the first round: {before}.");
+        }
+
+        // A screen makes its styles in its first OnGUI and turns itself off when it has no font, so styles on a screen that
+        // is still on, after the game view was drawn, are what it drew with.
+        private static void AssertDrawsWithTheSharedFonts(MonoBehaviour screen, object styles)
+        {
+            Assert.That(screen.isActiveAndEnabled, Is.True, $"{screen.GetType().Name} is on.");
+            int made = 0;
+            foreach (FieldInfo field in styles.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (field.FieldType != typeof(GUIStyle) || !(field.GetValue(styles) is GUIStyle style)) continue;
+                made++;
+                Assert.That(style.font == NightUi.TextFont() || style.font == NightUi.DisplayFont(), Is.True, $"{styles.GetType().Name}.{field.Name} has a font of its own.");
+            }
+            Assert.That(made, Is.Positive, $"Premise: {styles.GetType().Name} has drawn.");
+        }
+
+        // What Unity has made to draw with the fonts the screens ask for, whichever of the names this machine has.
+        private static string FontLeftovers()
+        {
+            var names = new HashSet<string>(NightUi.TextFont().fontNames);
+            names.UnionWith(NightUi.DisplayFont().fontNames);
+            int assets = 0, materials = 0;
+            var atlases = new HashSet<Texture>();
+            foreach (FontAsset any in Resources.FindObjectsOfTypeAll<FontAsset>())
+            {
+                if (!names.Contains(any.faceInfo.familyName)) continue;
+                assets++;
+                foreach (Texture2D atlas in any.atlasTextures) if (atlas != null) atlases.Add(atlas);
+            }
+            foreach (Material any in Resources.FindObjectsOfTypeAll<Material>())
+                if (any.HasProperty("_MainTex") && atlases.Contains(any.GetTexture("_MainTex"))) materials++;
+            return $"{assets} font assets, {atlases.Count} atlases, {materials} materials";
+        }
+
+        // Counts what the game view has drawn, so that a test can wait for a screen to be.
+        private sealed class PaintCounter : MonoBehaviour
+        {
+            private int painted;
+
+            private void OnGUI()
+            {
+                if (Event.current.type == EventType.Repaint) painted++;
+            }
+
+            public IEnumerator Wait()
+            {
+                int from = painted;
+                for (float until = Time.realtimeSinceStartup + 10f; painted < from + 3 && Time.realtimeSinceStartup < until;) yield return null;
+                Assert.That(painted, Is.GreaterThanOrEqualTo(from + 3), "The game view does not draw.");
+            }
         }
 
         // ---- the title -----------------------------------------------------------------------------------

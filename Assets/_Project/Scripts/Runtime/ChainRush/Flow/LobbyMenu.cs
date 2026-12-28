@@ -550,7 +550,6 @@ namespace ProtoHarness.ChainRush.Flow
 
         private void OnDestroy()
         {
-            view?.Release();
             preview?.Release();
             // The custom tracks made for this lobby (CustomTrackFiles.List), all but the one a race was launched on.
             if (listed == null) return;

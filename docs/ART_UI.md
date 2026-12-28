@@ -57,7 +57,7 @@ H = Screen.height / s
 
 ## 4. 글꼴과 크기
 
-현재 글꼴 생성은 Malgun Gothic → Arial 순서의 OS 동적 폰트다. 새 폰트 파일이나 TMP·Canvas 전환을 전제하지 않는다. 스타일은 GUI.skin.label 기반, padding 0을 유지한다.
+현재 글꼴 생성은 Malgun Gothic → Arial 순서의 OS 동적 폰트다. 화면은 글꼴을 직접 만들거나 없애지 않고 `NightUi.TextFont`·`NightUi.DisplayFont` 를 받아 쓴다(`docs/DECISIONS.md` "M7 6단계 묶음 6-f"). 새 폰트 파일이나 TMP·Canvas 전환을 전제하지 않는다. 스타일은 GUI.skin.label 기반, padding 0을 유지한다.
 
 | 역할 | 크기 | 굵기 | 기본 색·정렬 |
 |---|---:|---|---|
