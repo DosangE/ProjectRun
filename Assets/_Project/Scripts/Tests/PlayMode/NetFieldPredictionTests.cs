@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using NUnit.Framework;
 using ProtoHarness.ChainRush;
+using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Bots;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
@@ -826,6 +827,68 @@ namespace ProtoHarness.Tests.PlayMode
             for (int i = 0; i < Count; i++) games[i].SetInputSource(new One(i == other ? instead : race.Logs[i][tick - 1]));
             core.StepTick();
             for (int i = 0; i < Count; i++) core.UpdateProgress(i);
+        }
+
+        // 4-b wiring features on FieldPredictor: rollback suppresses cues on all worlds, raises VisualShifted (snapping on
+        // respawn), verifies TryCheckpoint bit-for-bit, accepts reliable OnServerEnd, and collects p99 / no-contact jolt metrics.
+        [UnityTest, Timeout(300000)]
+        public IEnumerator FieldPredictor_ReplaySuppressesCues_ShiftsVisuals_ChecksCheckpointAndServerEnd()
+        {
+            yield return Load("Stadium");
+            var race = new Race();
+            yield return Serve(race);
+
+            FieldPredictor field = Client(race, 0);
+            int replayCues = 0;
+            int finishCues = 0;
+            bool replaying = false;
+            foreach (ChainRushGame g in games) g.CuePlayed += _ => { if (replaying) replayCues++; };
+            games[0].CuePlayed += cue => { if (cue == RaceCue.Finish) finishCues++; };
+
+            var shifts = new List<(int Racer, Vector3 Delta, bool Snap)>();
+            field.VisualShifted += (racer, delta, snap) => shifts.Add((racer, delta, snap));
+
+            // Advance 80 ticks without server messages so opponent guesses diverge, then apply tick 60 to force a rollback.
+            for (int t = 1; t <= 80; t++)
+            {
+                field.Poll();
+                field.Step();
+            }
+            // Before any rollback, tick 5 (unmodified prediction) matches bit-for-bit, and a tampered snapshot mismatches.
+            RaceWire.FieldRacer[] at5 = Read(race.Messages[5]);
+            Assert.That(field.TryCheckpoint(at5[0].State, out ClientPredictor.HistoryCheck earlyCheck), Is.True);
+            Assert.That(earlyCheck, Is.EqualTo(ClientPredictor.HistoryCheck.Match));
+            SimSnapshot snap5 = SimSnapshotCodec.Decode(at5[0].State);
+            byte[] moved = SimSnapshotCodec.Encode(new SimSnapshot(snap5.Tick, snap5.Racer, snap5.Position + Vector3.right, snap5.Circuit));
+            Assert.That(field.TryCheckpoint(moved, out ClientPredictor.HistoryCheck mismatch), Is.True);
+            Assert.That(mismatch, Is.EqualTo(ClientPredictor.HistoryCheck.Mismatch));
+
+            field.Receive(race.Messages[60]);
+            replaying = true;
+            bool rolledBack = field.Apply();
+            replaying = false;
+            Assert.That(rolledBack, Is.True, "Premise: opponent guesses diverged so tick 60 forces rollback.");
+            Assert.That(replayCues, Is.EqualTo(0), "Rollback replay must suppress CuePlayed on every world.");
+            Assert.That(shifts.Count, Is.GreaterThan(0), "Rollback must emit VisualShifted for moved worlds.");
+            Assert.That(field.RollbackFrameSamples, Is.EqualTo(1));
+            Assert.That(field.ReplayP99Milliseconds, Is.GreaterThan(0d));
+
+            // If racer 0's own prediction at tick 60 was overwritten by a correction, TryCheckpoint must report Mismatch
+            // rather than comparing the overwritten server state against itself.
+            RaceWire.FieldRacer[] at60 = Read(race.Messages[60]);
+            Assert.That(field.TryCheckpoint(at60[0].State, out ClientPredictor.HistoryCheck check60), Is.True);
+            Assert.That(check60, Is.EqualTo(field.OwnCorrections > 0 ? ClientPredictor.HistoryCheck.Mismatch : ClientPredictor.HistoryCheck.Match));
+
+            // Reliable OnServerEnd marks ServerEnded, snaps racer 0 cleanly, plays RaceCue.Finish once, and ignores older fields.
+            RaceWire.FieldRacer[] last = Read(race.Messages[race.Last]);
+            Assert.That(last[0].Status, Is.EqualTo(RaceWire.FieldStatus.Finished));
+            int beforeEndIgnored = field.StatesIgnored;
+            field.OnServerEnd(last[0].State, RaceWire.EndReason.Finished);
+            Assert.That((field.ServerEnded, field.EndReason, field.EndTick), Is.EqualTo((true, RaceWire.EndReason.Finished, SimSnapshotCodec.TickOf(last[0].State))));
+            Assert.That(games[0].HasFinished, Is.True);
+            Assert.That(finishCues, Is.EqualTo(1), "OnServerEnd must play RaceCue.Finish once when not already heard live.");
+            field.Receive(race.Messages[61]);
+            Assert.That(field.StatesIgnored, Is.EqualTo(beforeEndIgnored + 1), "Fields older than EndTick must be ignored after OnServerEnd.");
         }
 
         private sealed class One : IInputSource

@@ -9,7 +9,7 @@ namespace ProtoHarness.Net.Protocol
     public readonly struct RoundSetup
     {
         public const int MaxRacers = 8;
-        public const int MaxBytes = 11 + (1 + MaxRacers) * (1 + RaceCatalog.MaxIdBytes + 8);
+        public const int MaxBytes = 12 + (1 + MaxRacers) * (1 + RaceCatalog.MaxIdBytes + 8);
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
         private readonly (string Id, ulong StatsHash)[] runners;
 
@@ -20,10 +20,11 @@ namespace ProtoHarness.Net.Protocol
         public int GridSeed { get; }
         public int Count => runners?.Length ?? 0;
         public int You { get; }
+        public bool Interaction { get; }
         public (string Id, ulong StatsHash) Runner(int racer) => runners[racer];
 
         public RoundSetup(uint round, string trackId, ulong trackHash, SpeedClass speed, int gridSeed,
-            (string Id, ulong StatsHash)[] runners, int you)
+            (string Id, ulong StatsHash)[] runners, int you, bool interaction = true)
         {
             if (round == 0) throw new ArgumentOutOfRangeException(nameof(round));
             if (!Known(speed)) throw new ArgumentOutOfRangeException(nameof(speed));
@@ -39,6 +40,7 @@ namespace ProtoHarness.Net.Protocol
             GridSeed = gridSeed;
             this.runners = ((string, ulong)[])runners.Clone();
             You = you;
+            Interaction = interaction;
         }
 
         private static bool Known(SpeedClass speed) =>
@@ -67,6 +69,7 @@ namespace ProtoHarness.Net.Protocol
                 writer.Write(runner.StatsHash);
             }
             writer.Write((byte)You);
+            writer.Write(Interaction ? (byte)1 : (byte)0);
             return stream.ToArray();
         }
 
@@ -91,13 +94,14 @@ namespace ProtoHarness.Net.Protocol
             if (!Known(speed)) throw new InvalidDataException("Unknown speed class.");
             int seed = reader.ReadInt32();
             int count = reader.ReadByte();
-            if (count < 1 || count > MaxRacers || stream.Length - stream.Position < 10 * count + 1)
+            if (count < 1 || count > MaxRacers || stream.Length - stream.Position < 10 * count + 2)
                 throw new InvalidDataException("Invalid setup lineup.");
             var lineup = new (string, ulong)[count];
             for (int i = 0; i < count; i++) lineup[i] = (ReadId(reader), reader.ReadUInt64());
             int you = reader.ReadByte();
-            if (you >= count || stream.Position != stream.Length) throw new InvalidDataException("Invalid setup trailer.");
-            return new RoundSetup(round, track, hash, speed, seed, lineup, you);
+            byte interaction = reader.ReadByte();
+            if (you >= count || interaction > 1 || stream.Position != stream.Length) throw new InvalidDataException("Invalid setup trailer.");
+            return new RoundSetup(round, track, hash, speed, seed, lineup, you, interaction == 1);
         }
 
         private static string ReadId(BinaryReader reader)

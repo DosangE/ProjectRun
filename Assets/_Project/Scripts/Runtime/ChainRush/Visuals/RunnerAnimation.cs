@@ -22,6 +22,8 @@ namespace ProtoHarness.ChainRush.Visuals
         // The one-shot clips' lengths: how long the runner stays in them (Runner_Land 5 frames, Runner_Bump 7).
         public const float LandSeconds = 5f / 24f;
         public const float BumpSeconds = 7f / 24f;
+        // Minimum spacing between bump animations (10 ticks at 50 Hz): suppresses duplicate flinches after rollback.
+        public const float BumpCooldownSeconds = 0.2f;
         // Gait phase runs this many radians per metre; a footstep is every pi (the old walk cycle, kept for the sounds).
         private const float RadiansPerMetre = 1.65f;
         // Forward speed under which a grounded runner stands rather than runs.
@@ -41,11 +43,12 @@ namespace ProtoHarness.ChainRush.Visuals
         private float clock;
         private float landUntil;
         private float bumpUntil;
+        private float lastBumpAt = -BumpCooldownSeconds;
         private bool bumpPending;
         private int lastStep;
         private bool wasGrounded = true;
         private float lastElapsed;
-        private RaceField field;
+        private RaceFieldCore core;
         private int fieldRacer;
         private uint seenContact;
 
@@ -93,24 +96,34 @@ namespace ProtoHarness.ChainRush.Visuals
         // A hit that shoves the runner: plays Runner_Bump once, then the pose that state calls for.
         public void Bump() => bumpPending = true;
 
-        // This runner is racer `racer` of the field (RaceAssembler: the player 0, opponent i as i + 1): each contact that
-        // begins for it (RaceField.ContactSequence) is a bump. A race on its own has no field and bumps on guards only.
+        // This runner is racer `racer` of the field core (bot races and network clients share the same core): each contact
+        // change triggers a bump, throttled by BumpCooldownSeconds so rollback replays do not flinch twice.
+        public void BindFieldCore(RaceFieldCore core, int racer)
+        {
+            if (core == null) throw new ArgumentNullException(nameof(core));
+            if (racer < 0 || racer >= core.RacerCount) throw new ArgumentOutOfRangeException(nameof(racer), racer, "RunnerAnimation: no such racer in the field.");
+            this.core = core;
+            fieldRacer = racer;
+            seenContact = core.ContactSequence(racer);
+        }
+
+        // Bot race binding (RaceAssembler): delegates to the RaceField's RaceFieldCore.
         public void BindField(RaceField field, int racer)
         {
             if (field == null) throw new ArgumentNullException(nameof(field));
-            if (racer < 0 || racer >= field.RacerCount) throw new ArgumentOutOfRangeException(nameof(racer), racer, "RunnerAnimation: no such racer in the field.");
-            this.field = field;
-            fieldRacer = racer;
-            seenContact = field.ContactSequence(racer);
+            BindFieldCore(field.Core, racer);
         }
 
-        // A contact begun since the last frame bumps. The field's count starts over at zero on a restart, which is no bump.
+        // A contact change since the last frame bumps, except a reset back to zero.
         private void ReadContact()
         {
-            if (field == null) return;
-            uint sequence = field.ContactSequence(fieldRacer);
-            if (sequence > seenContact) bumpPending = true;
-            seenContact = sequence;
+            if (core == null) return;
+            uint sequence = core.ContactSequence(fieldRacer);
+            if (sequence != seenContact)
+            {
+                if (sequence > 0 && clock - lastBumpAt >= BumpCooldownSeconds) bumpPending = true;
+                seenContact = sequence;
+            }
         }
 
         private void Update()
@@ -141,7 +154,15 @@ namespace ProtoHarness.ChainRush.Visuals
             int step = Mathf.FloorToInt(phase / Mathf.PI);
             if (ground && step != lastStep) { sound.PlayCue(RaceCue.Footstep); lastStep = step; }
             ReadContact();
-            if (bumpPending) { bumpUntil = clock + BumpSeconds; bumpPending = false; }
+            if (bumpPending)
+            {
+                bumpPending = false;
+                if (clock - lastBumpAt >= BumpCooldownSeconds)
+                {
+                    bumpUntil = clock + BumpSeconds;
+                    lastBumpAt = clock;
+                }
+            }
             bool booster = game.Racer.SlingTicks > 0 || game.Racer.GrappleEmpowered;
             bool boosting = booster || FeedbackLook.PadShare(game.Racer.BoostZoneCarrySpeed, player.RunSpeed, player.BoostZoneSpeed) > 0f;
             Pose next = SelectPose(player.IsRespawning, clock < bumpUntil, player.IsSwinging, grapple.IsAttached, ground, clock < landUntil, boosting, speed);
@@ -185,10 +206,10 @@ namespace ProtoHarness.ChainRush.Visuals
         // A restart starts over: the runner stands, mid-clip or not.
         public void ResetPose()
         {
-            phase = 0f; clock = 0f; landUntil = 0f; bumpUntil = 0f; bumpPending = false;
+            phase = 0f; clock = 0f; landUntil = 0f; bumpUntil = 0f; lastBumpAt = -BumpCooldownSeconds; bumpPending = false;
             lastStep = 0; wasGrounded = true; lastElapsed = 0f;
             // The field may start its count over before or after this; ReadContact takes the lower count without a bump.
-            if (field != null) seenContact = field.ContactSequence(fieldRacer);
+            if (core != null) seenContact = core.ContactSequence(fieldRacer);
             current = Pose.Idle;
             animator.SetInteger(StateParameter, (int)Pose.Idle);
             animator.SetFloat(SpeedParameter, 1f);

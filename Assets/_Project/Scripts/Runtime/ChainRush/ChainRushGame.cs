@@ -45,6 +45,10 @@ namespace ProtoHarness.ChainRush
         // Whether Enter and R (and the HUD's buttons) may start a run. A network race starts runs itself and turns this off,
         // so the keyboard cannot restart a run the server is simulating.
         public bool ManualStart { get; set; } = true;
+        // Whether Esc may pause or resume a run. A network race has no pause and turns this off on every world.
+        public bool AllowPause { get; set; } = true;
+        // Silences PlayCue (and CuePlayed) while a rollback predictor replays ticks that were already heard.
+        public bool SuppressCues { get; set; }
         // Whether FixedUpdate advances the simulation. A race of several worlds (Race/RaceField) turns this off in every
         // one of them and steps them itself, all on the same tick, and the client of a network race (Net/RaceClient) steps its
         // game by a clock of its own; a tick is the same tick either way.
@@ -155,7 +159,7 @@ namespace ProtoHarness.ChainRush
             {
                 // A run in progress restarts from the pause menu (ChainRushHud), not from a key (user 2026-10-20: R removed).
                 if (ManualStart && keyboard.enterKey.wasPressedThisFrame && !IsRunning && !IsPaused && !IsCountingDown) StartCountdown();
-                if (keyboard.escapeKey.wasPressedThisFrame) TogglePause();
+                if (AllowPause && keyboard.escapeKey.wasPressedThisFrame) TogglePause();
             }
             if (IsCountingDown && !countdownShown)
             {
@@ -397,6 +401,7 @@ namespace ProtoHarness.ChainRush
         public void PlayCue(RaceCue cue)
         {
             if (cue < RaceCue.Jump || cue > RaceCue.Draft) throw new System.ArgumentOutOfRangeException(nameof(cue), cue, "ChainRushGame: no such cue.");
+            if (SuppressCues) return;
             CuePlayed?.Invoke(cue);
             if (enhancedPresentation) { presentationAudio.PlayCue(cue); return; }
             audioSource.PlayOneShot(cues[(int)cue < cues.Length ? (int)cue : (int)RaceCue.Finish]);

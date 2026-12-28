@@ -61,7 +61,15 @@ namespace ProtoHarness.ChainRush.Flow
 
         // The setup of one opponent's world: the same track and speed with that opponent as its runner, and nothing
         // that is only for looking at (no environment scene, no track look).
-        public RaceSetup ForOpponent(int index) => new RaceSetup(this, Opponent(index), "", null, null, true);
+        public RaceSetup ForOpponent(int index) => ForOpponent(Opponent(index));
+
+        // The setup of an opponent's world for a given runner profile (used by bot races and network multi-world clients).
+        public RaceSetup ForOpponent(RunnerProfile runner)
+        {
+            if (Track == null) throw new InvalidOperationException("The setup is empty; build it with its constructor.");
+            if (runner == null) throw new ArgumentNullException(nameof(runner));
+            return new RaceSetup(this, runner, "", null, null, true);
+        }
 
         private RaceSetup(in RaceSetup from, RunnerProfile runner, string environmentScene, TrackLook look, RunnerProfile[] opponents, bool opponentWorld)
         {

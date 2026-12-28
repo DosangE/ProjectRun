@@ -78,6 +78,8 @@ namespace ProtoHarness.ChainRush.Race
         // it or changed its velocity after a tick on which it did not, so a shove counts once however long the runners
         // stay pressed together. At most one a tick. Zero again on a restart. Presentation only, as ContactSwingBreaks.
         public uint ContactSequence(int racer) => core.ContactSequence(Checked(racer));
+        // The underlying multi-world simulation core shared with RunnerAnimation contact bindings.
+        public RaceFieldCore Core => core;
         // The share of its running speed this racer was pulled along by on the latest tick (Motion.Catchup): 0 for the
         // leader, within Catchup.NoneWithin of it, before the first tick and with CatchupEnabled off.
         public float CatchupShare(int racer) => core.CatchupShare(Checked(racer));

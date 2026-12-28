@@ -2,9 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Net;
-using ProtoHarness.ChainRush.Audio;
-using ProtoHarness.ChainRush.Visuals;
-using Flags = ProtoHarness.Net.Protocol.RemoteState.Flags;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
@@ -28,16 +25,16 @@ namespace ProtoHarness.Net.Server
     // client sent away (Update).
     // Every racer starts in the same frame, when that time has come, whatever inputs are there: nobody can hold up the
     // others, and a tick without its input runs on what was held. So the worlds step together and the same tick of two runs
-    // is the same moment. After every tick its state goes back to its owner (to reconcile with), with how many inputs it had
-    // waiting (its slack, which the client steers by), and its number, position and pose inputs to every other client (to draw it),
-    // both unreliably through a DelayedSender: a newer one makes a lost one good. The tick that ends a racer's run sends its
-    // owner the end (race.end: the reason and the ended state) instead of a state, reliably; it may overtake the last states,
-    // which the owner then has no more use for. The server keeps the standings
-    // (RaceStandings: starts, states, ends) and each time they change sends them to every racer, reliably, through that racer's own
-    // DelayedSender, so a racer always hears of its own end before the standings that hold it. It also keeps the order of
-    // the racers still running (RaceOrder: progress on the same tick of each run) and sends it the same way, behind the
-    // standings, each time it changes. For tests, the state after one tick (checkpointTick) also goes to its owner reliably
-    // (race.checkpoint), so that a client whose last states were lost still knows where it stood.
+    // is the same moment. After every tick, once all worlds have finished stepping, the whole field (race.field: every
+    // racer's status, snapshot, used input and up to RaceWire.MaxEarly buffered upcoming inputs) is broadcast unreliably to
+    // every connected client (including finishers), with each receiver's own input slack written in the header: a newer one
+    // makes a lost one good. The tick that ends a racer's run sends its owner the end (race.end: the reason and the ended
+    // state), reliably; subsequent field broadcasts carry that ended state and never turn a finished/failed racer into Left.
+    // The server keeps the standings (RaceStandings: starts, states, ends) and each time they change sends them to every racer,
+    // reliably, through that racer's own DelayedSender, so a racer always hears of its own end before the standings that hold it.
+    // It also keeps the order of the racers still running (RaceOrder: progress on the same tick of each run) and sends it the
+    // same way, behind the standings, each time it changes. For tests, the state after one tick (checkpointTick) also goes to
+    // its owner reliably (race.checkpoint), so that a client whose last fields were lost still knows where it stood.
     // RaceFieldCore steps all worlds together, resolving contact before judgment and sharing draft and catch-up.
     // Before setup a client gives up its place. After setup its number stays vacant and counts as Left
     // at go or on departure. Finished racers keep their places. Limits cover filling, readiness, silence
@@ -75,24 +72,16 @@ namespace ProtoHarness.Net.Server
             public RaceWorld World;
             public ServerInputBuffer Buffer;
             public DelayedSender ToOwner;
-            public DelayedSender[] ToOthers;
             public ulong ClientId;
             public bool HasClient;
             public bool Ready;
             public bool Running;
+            public bool Ended;
+            public byte[] EndedState;
+            public RaceWire.EndReason EndReason;
             public bool EndReported;
-            public uint GuardHits { get; private set; }
 
-            public void OnCue(RaceCue cue)
-            {
-                if (cue == RaceCue.GuardHit) GuardHits++;
-            }
-
-            public void Detach()
-            {
-                Buffer?.Detach();
-                if (World.Game != null) World.Game.CuePlayed -= OnCue;
-            }
+            public void Detach() => Buffer?.Detach();
 
             // What this racer's client did wrong, from when it took the racer; a new client gets a new one.
             public ClientGuard Guard;
@@ -107,7 +96,10 @@ namespace ProtoHarness.Net.Server
 
         private Slot[] slots;
         private RaceFieldCore core;
+        private RaceWire.FieldRacer[] fieldRacers;
+        private int fieldTick;
         private bool[] selfStepping;
+        private bool[] savedAllowPause;
         private bool stopped;
         private bool interaction;
         private IPAddress listenAddress;
@@ -174,7 +166,7 @@ namespace ProtoHarness.Net.Server
         public RaceOrder Order => order;
 
         // bufferTicks: the input slack the clients are to keep, in ticks (the go tells them).
-        // lossRate: for tests, the share of the unreliable messages (states, positions, time answers) that is lost (0 to 1).
+        // lossRate: for tests, the share of the unreliable messages (fields and time answers) that is lost (0 to 1).
         // checkpointTick: for tests, the tick whose state each racer's client is also sent reliably (0 = none). With one the
         // server also logs each racer's missed inputs as it goes (RACE-SERVER-MISSED).
         // The time limits, in seconds, 0 for none as with connectTimeoutSeconds; whoever they send away hears why.
@@ -354,10 +346,19 @@ namespace ProtoHarness.Net.Server
                 CatchupEnabled = interaction
             };
             selfStepping = new bool[games.Length];
-            for (int i = 0; i < games.Length; i++) selfStepping[i] = games[i].SelfStepping;
+            savedAllowPause = new bool[games.Length];
+            for (int i = 0; i < games.Length; i++)
+            {
+                selfStepping[i] = games[i].SelfStepping;
+                savedAllowPause[i] = games[i].AllowPause;
+            }
             try
             {
-                for (int i = 0; i < games.Length; i++) games[i].SelfStepping = false;
+                for (int i = 0; i < games.Length; i++)
+                {
+                    games[i].SelfStepping = false;
+                    games[i].AllowPause = false;
+                }
                 PrepareRoom();
                 StartNetwork();
             }
@@ -379,8 +380,13 @@ namespace ProtoHarness.Net.Server
         {
             if (selfStepping == null) return;
             for (int i = 0; i < slots.Length; i++)
-                if (slots[i].World.Game != null) slots[i].World.Game.SelfStepping = selfStepping[i];
+            {
+                if (slots[i].World.Game == null) continue;
+                slots[i].World.Game.SelfStepping = selfStepping[i];
+                if (savedAllowPause != null) slots[i].World.Game.AllowPause = savedAllowPause[i];
+            }
             selfStepping = null;
+            savedAllowPause = null;
         }
 
         private void StartNetwork()
@@ -398,6 +404,7 @@ namespace ProtoHarness.Net.Server
             messages.RegisterNamedMessageHandler(RaceNetwork.SetupMessage, OnServerMessage);
             messages.RegisterNamedMessageHandler(RaceNetwork.ReadyMessage, OnReady);
             messages.RegisterNamedMessageHandler(RaceNetwork.StateMessage, OnServerMessage);
+            messages.RegisterNamedMessageHandler(RaceNetwork.FieldMessage, OnServerMessage);
             messages.RegisterNamedMessageHandler(RaceNetwork.EndMessage, OnServerMessage);
             messages.RegisterNamedMessageHandler(RaceNetwork.RemoteMessage, OnServerMessage);
             messages.RegisterNamedMessageHandler(RaceNetwork.StandingsMessage, OnServerMessage);
@@ -425,25 +432,19 @@ namespace ProtoHarness.Net.Server
             sentStandings = standings.Version;
             order = new RaceOrder(slots.Length, OrderMarginMetres);
             sentOrder = order.Version;
+            fieldRacers = new RaceWire.FieldRacer[slots.Length];
             for (int i = 0; i < slots.Length; i++)
             {
                 int index = i;
                 // A new one, so that nothing of the client and the race before stays; only the world is kept.
                 var slot = new Slot { World = slots[i].World };
                 slots[i] = slot;
+                fieldRacers[i] = new RaceWire.FieldRacer();
                 slot.Buffer = new ServerInputBuffer(slot.World.Game);
-                slot.World.Game.CuePlayed += slot.OnCue;
                 slot.ToOwner = new DelayedSender((name, reliable, bytes) => SendTo(name, reliable, index, bytes), delaySeconds, jitterSeconds, lossRate, seed + i * 101);
-                slot.ToOthers = new DelayedSender[slots.Length];
-                for (int j = 0; j < slots.Length; j++)
-                {
-                    if (j == i) continue;
-                    int target = j;
-                    slot.ToOthers[j] = new DelayedSender((name, reliable, bytes) => SendTo(name, reliable, target, bytes), delaySeconds, jitterSeconds, lossRate, seed + i * 101 + j * 7 + 1);
-                }
-                slot.Buffer.StateReady += bytes => OnState(index, bytes);
                 slot.Buffer.RunEnded += (endedState, reason) => OnRunEnded(index, endedState, reason);
             }
+            fieldTick = 0;
             connectedClients = 0;
             firstClientAt = 0d;
             Round = 0;
@@ -845,54 +846,62 @@ namespace ProtoHarness.Net.Server
             SendEveryoneAway(TimeLimitReason);
         }
 
-        // What the others draw racer `index` with: where it is, and what its pose is chosen from (RunnerAnimation, RunnerTilt).
-        private RemoteState RemoteFor(int index, Vector3 position)
+        // Encodes the whole field once for `tick` and sends it unreliably to every connected client (including finishers),
+        // with each receiver's own input slack written in the header. Checkpoints for running racers go out reliably here too.
+        private void SendField(int tick, double now)
         {
-            Slot slot = slots[index];
-            RunnerMotor player = slot.World.Player;
-            RacerState racer = slot.World.Game.Racer;
-            Flags flags = Flags.None;
-            if (player.IsGrounded) flags |= Flags.Grounded;
-            if (player.IsSwinging)
+            for (int i = 0; i < slots.Length; i++)
             {
-                flags |= Flags.Swinging;
-                if (SwingLook.InsideSign(position, player.Heading, player.SwingAnchor) > 0f) flags |= Flags.InsideRight;
+                Slot slot = slots[i];
+                RaceWire.FieldRacer entry = fieldRacers[i];
+                if (standings[i].Status == RaceStandings.Status.Left || (!slot.Running && !slot.Ended))
+                {
+                    entry.Status = RaceWire.FieldStatus.Left;
+                    entry.State = null;
+                    entry.Known = 0;
+                }
+                else if (slot.Ended)
+                {
+                    entry.Status = slot.EndReason == RaceWire.EndReason.Finished
+                        ? RaceWire.FieldStatus.Finished : RaceWire.FieldStatus.Failed;
+                    entry.State = slot.EndedState;
+                    entry.Known = 0;
+                }
+                else
+                {
+                    entry.Status = RaceWire.FieldStatus.Running;
+                    entry.Used = slot.Buffer.LastInput;
+                    byte[] snapshot = SimSnapshotCodec.Encode(slot.World.Game.CaptureSnapshot());
+                    entry.State = snapshot;
+                    entry.Known = slot.Buffer.CopyUpcoming(entry.Early);
+                    if (checkpointTick > 0 && tick == checkpointTick)
+                        SendToOwner(slot, RaceNetwork.CheckpointMessage, RaceWire.EncodeCheckpoint(Round, snapshot), now);
+                }
             }
-            if (slot.World.Grapple.IsAttached) flags |= Flags.Grappling;
-            if (racer.SlingTicks > 0 || racer.GrappleEmpowered
-                || FeedbackLook.PadShare(racer.BoostZoneCarrySpeed, player.RunSpeed, player.BoostZoneSpeed) > 0f)
-                flags |= Flags.Boosting;
-            if (player.IsRespawning) flags |= Flags.Respawning;
-            return new RemoteState(position, player.Heading, player.ForwardSpeed, player.Steer, player.Velocity.y,
-                flags, unchecked((byte)(slot.GuardHits + core.ContactSequence(index))));
+            byte[] body = RaceWire.EncodeField(Round, tick, 0, fieldRacers);
+            for (int k = 0; k < slots.Length; k++)
+            {
+                Slot target = slots[k];
+                if (!target.HasClient || target.SentAway || standings[k].Status == RaceStandings.Status.Left) continue;
+                var msg = (byte[])body.Clone();
+                RaceWire.WriteFieldSlack(msg, target.Buffer.Slack);
+                target.ToOwner.Send(RaceNetwork.FieldMessage, false, msg, now);
+            }
         }
 
-        // The whole state to its owner, and one message with the picture for all the others.
-        private void OnState(int index, byte[] bytes)
-        {
-            double now = Time.realtimeSinceStartupAsDouble;
-            Slot slot = slots[index];
-            slot.ToOwner.Send(RaceNetwork.StateMessage, false, RaceWire.EncodeState(Round, slot.Buffer.Slack, bytes), now);
-            SimSnapshot snapshot = SimSnapshotCodec.Decode(bytes);
-            if (checkpointTick > 0)
-            {
-                if (snapshot.Tick == checkpointTick) SendToOwner(slot, RaceNetwork.CheckpointMessage, RaceWire.EncodeCheckpoint(Round, bytes), now);
-                if (snapshot.Tick > 0 && snapshot.Tick % MissedLogTicks == 0) Debug.Log($"RACE-SERVER-MISSED racer={index} tick={snapshot.Tick} missed={slot.Buffer.Missed}");
-            }
-            byte[] remote = RaceWire.EncodeRemote(Round, index, snapshot.Tick, RemoteFor(index, snapshot.Position));
-            for (int j = 0; j < slots.Length; j++) if (j != index) slot.ToOthers[j].Send(RaceNetwork.RemoteMessage, false, remote, now);
-            standings.Advance(index, snapshot.Tick);
-            order.Advance(index, snapshot.Tick, snapshot.Circuit.Laps.Progress);
-        }
-
-        // A racer's run ended: its owner is told how, with the state the last tick left. Every racer then hears of it in the
-        // standings.
+        // A racer's run ended: its owner is told how, with the state the last tick left. Its ended state is kept for
+        // subsequent field broadcasts (never turned into Left even if its client disconnects). Every racer then hears of it
+        // in the standings.
         private void OnRunEnded(int index, byte[] endedState, RaceWire.EndReason reason)
         {
             int tick = SimSnapshotCodec.TickOf(endedState);
+            Slot slot = slots[index];
+            slot.Ended = true;
+            slot.EndedState = endedState;
+            slot.EndReason = reason;
             Debug.Log($"RACE-SERVER-END racer={index} reason={reason} tick={tick}");
             double now = Time.realtimeSinceStartupAsDouble;
-            SendToOwner(slots[index], RaceNetwork.EndMessage, RaceWire.EncodeEnd(Round, reason, endedState), now);
+            SendToOwner(slot, RaceNetwork.EndMessage, RaceWire.EncodeEnd(Round, reason, endedState), now);
             standings.End(index, tick, reason);
             order.End(index);
         }
@@ -937,21 +946,33 @@ namespace ProtoHarness.Net.Server
         private void FixedUpdate()
         {
             if (!began || !racersStarted || stopped) return;
+            bool anyRunning = false;
+            for (int i = 0; i < slots.Length; i++)
+                if (slots[i].Running && slots[i].World.Game.IsRunning) { anyRunning = true; break; }
+            if (!anyRunning) return;
             try
             {
                 core.StepTick();
-                int tick = -1;
+                fieldTick++;
                 for (int i = 0; i < slots.Length; i++)
                 {
-                    ChainRushGame game = slots[i].World.Game;
-                    if (!game.IsRunning) continue;
-                    if (tick >= 0 && tick != game.Tick)
-                        throw new InvalidOperationException($"RaceServer: racer {i} at tick {game.Tick}, expected {tick}.");
-                    tick = game.Tick;
+                    Slot slot = slots[i];
+                    if (!slot.Running) continue;
+                    ChainRushGame game = slot.World.Game;
+                    if (game.IsRunning && game.Tick != fieldTick)
+                        throw new InvalidOperationException($"RaceServer: racer {i} at tick {game.Tick}, expected {fieldTick}.");
+                    core.UpdateProgress(i);
+                    if (game.IsRunning)
+                    {
+                        standings.Advance(i, fieldTick);
+                        order.Advance(i, fieldTick, game.Circuit.Laps.Progress);
+                        if (checkpointTick > 0 && fieldTick % MissedLogTicks == 0)
+                            Debug.Log($"RACE-SERVER-MISSED racer={i} tick={fieldTick} missed={slot.Buffer.Missed}");
+                    }
                 }
-                for (int i = 0; i < slots.Length; i++) if (slots[i].Running) core.UpdateProgress(i);
                 // Every end is already in its owner's reliable queue before the combined standings.
                 double now = Time.realtimeSinceStartupAsDouble;
+                SendField(fieldTick, now);
                 SendStandingsIfChanged(now);
                 SendOrderIfChanged(now);
             }
@@ -978,12 +999,7 @@ namespace ProtoHarness.Net.Server
                 return;
             }
             SendAwayOffenders();
-            for (int i = 0; i < slots.Length; i++)
-            {
-                Slot slot = slots[i];
-                slot.ToOwner.Pump(now);
-                for (int j = 0; j < slots.Length; j++) if (j != i) slot.ToOthers[j].Pump(now);
-            }
+            for (int i = 0; i < slots.Length; i++) slots[i].ToOwner.Pump(now);
             if (!anyClientEver && connectTimeoutSeconds > 0f && Time.realtimeSinceStartup - startedAt > connectTimeoutSeconds)
             {
                 Debug.LogError($"RaceServer: no client within {connectTimeoutSeconds:F0} s; quitting.", this);
@@ -1040,7 +1056,7 @@ namespace ProtoHarness.Net.Server
             Debug.Log($"RACE-SERVER-SETUP round={Round} track={track.name} speed={speed} seed={gridSeed} slots={string.Join(",", grid)}");
             for (int i = 0; i < slots.Length; i++)
             {
-                var setup = new RoundSetup(Round, track.name, hash, speed, gridSeed, runners, i);
+                var setup = new RoundSetup(Round, track.name, hash, speed, gridSeed, runners, i, interaction);
                 SendToOwner(slots[i], RaceNetwork.SetupMessage, setup.Encode(), now);
             }
         }
@@ -1081,6 +1097,7 @@ namespace ProtoHarness.Net.Server
         private void StartRacers(double now)
         {
             core.Reset();
+            fieldTick = 0;
             racersStarted = true;
             for (int i = 0; i < slots.Length; i++)
             {
@@ -1093,11 +1110,16 @@ namespace ProtoHarness.Net.Server
                 ChainRushGame game = slot.World.Game;
                 game.SetInputSource(slot.Buffer);
                 game.StartRun();
-                // Netcode would only refuse it in a debug build (RaceWire.MaxStateBytes). Its size does not change during a run.
-                int stateBytes = RaceWire.EncodeState(Round, slot.Buffer.Slack, SimSnapshotCodec.Encode(game.CaptureSnapshot())).Length;
-                if (stateBytes <= RaceWire.MaxStateBytes) continue;
-                for (int j = 0; j <= i; j++) if (slots[j].HasClient) slots[j].World.Game.ReturnToStart();
-                throw new InvalidOperationException($"RaceServer: racer {i}'s state is {stateBytes} bytes, more than the {RaceWire.MaxStateBytes} one unreliable message may have; the race does not start.");
+                // Netcode would only refuse it in a debug build (RaceWire.MaxStateBytes). Snapshot size does not change during a run.
+                int snapshotBytes = SimSnapshotCodec.Encode(game.CaptureSnapshot()).Length;
+                int maxFieldBytes = RaceWire.MaxFieldBytes(slots.Length, snapshotBytes);
+                if (maxFieldBytes <= RaceWire.MaxStateBytes) continue;
+                for (int j = 0; j <= i; j++)
+                    if (slots[j].HasClient && !slots[j].SentAway && slots[j].Ready) slots[j].World.Game.ReturnToStart();
+                stopped = true;
+                Debug.LogError($"RaceServer: a field of {slots.Length} racers can be {maxFieldBytes} bytes, more than the {RaceWire.MaxStateBytes} one unreliable message may have; the race does not start ({ServerErrorReason}).", this);
+                SendEveryoneAway(ServerErrorReason);
+                return;
             }
             for (int i = 0; i < slots.Length; i++)
             {
@@ -1110,10 +1132,15 @@ namespace ProtoHarness.Net.Server
                 standings.Start(i);
                 order.Start(i);
             }
-            // The starts go out together, before any state for tick 0 (AfterTick), which advances a racer in the standings and
-            // places it in the order.
+            // The starts go out together, before tick 0's field broadcast and initial order.
             SendStandingsIfChanged(now);
-            for (int i = 0; i < slots.Length; i++) if (slots[i].Running) slots[i].Buffer.AfterTick();
+            for (int i = 0; i < slots.Length; i++)
+            {
+                if (!slots[i].Running) continue;
+                standings.Advance(i, 0);
+                order.Advance(i, 0, slots[i].World.Game.Circuit.Laps.Progress);
+            }
+            SendField(0, now);
             SendOrderIfChanged(now);
         }
 
@@ -1121,10 +1148,8 @@ namespace ProtoHarness.Net.Server
         {
             Slot slot = slots[i];
             if (slot.Buffer == null) return;
-            // The messages about this racer that were lost on purpose: its states, the time answers and its positions
-            // (Configure's lossRate).
+            // The messages for this racer that were lost on purpose: fields and time answers (Configure's lossRate).
             int lost = slot.ToOwner.Lost;
-            for (int j = 0; j < slots.Length; j++) if (j != i) lost += slot.ToOthers[j].Lost;
             Debug.Log($"RACE-SERVER-DONE racer={i} ticks={slot.World.Game.Tick} received={slot.Buffer.Received} missed={slot.Buffer.Missed} late={slot.Buffer.Late} buffered={slot.Buffer.Buffered} dropped={slot.Dropped} violations={slot.Guard.Violations} lost={lost}");
         }
 

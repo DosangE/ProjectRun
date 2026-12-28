@@ -25,6 +25,7 @@ namespace ProtoHarness.Net.Protocol
         public const string InputMessage = "race.input";
         public const string TimeMessage = "race.time";
         public const string StateMessage = "race.state";
+        public const string FieldMessage = "race.field";
         public const string EndMessage = "race.end";
         public const string RemoteMessage = "race.remote";
         public const string StandingsMessage = "race.standings";

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using ProtoHarness.ChainRush;
+using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
@@ -25,6 +26,8 @@ namespace ProtoHarness.Net.Client
     public sealed class FieldPredictor
     {
         private const int Window = ClientPredictor.Window;
+        // Ticks before a replay window in which a contact with this racer excludes the frame from the no-contact jolt metric.
+        private const int NoContactLookbackTicks = 25;
 
         // What a world runs its tick on. The field gives every racer its input before the tick; the live source is asked by the
         // field and not by the world, which stops asking when its run ends here (Poll). A Clear the predictor did not cause is a restart, which a network race does not have.
@@ -56,6 +59,9 @@ namespace ProtoHarness.Net.Client
         private readonly TickInput[][] used;
         // The tick each slot of those holds, -1 for none.
         private readonly int[] ticks = new int[Window];
+        // Whether this client's own prediction at each slot is intact (Match), was overwritten by a correction (Mismatch), or
+        // was never predicted live (NoRecord, after a resynchronization).
+        private readonly ClientPredictor.HistoryCheck[] ownKinds = new ClientPredictor.HistoryCheck[Window];
         // This racer's own controls, by tick, for the ticks run again.
         private readonly TickInput[] own = new TickInput[Window];
         private readonly int[] ownTicks = new int[Window];
@@ -69,10 +75,16 @@ namespace ProtoHarness.Net.Client
         // again once Receive returns, and one that cannot be read spoils nothing.
         private RaceWire.FieldRacer[] received, room;
         private readonly SimSnapshot[] decoded;
+        private readonly Vector3[] beforePositions;
+        private readonly bool[] wasRunning;
+        private readonly bool[] wasRespawning;
+        private readonly List<double> rollbackFrameMs = new List<double>(256);
+        private readonly List<float> noContactJolts = new List<float>(256);
         private bool waiting;
         private int waitingTick;
+        private double waitingDecodeMs;
         private uint round;
-        private bool started, placing;
+        private bool started, placing, finishHeard;
         private int leadTarget = -1, resyncLead = -1;
 
         // games: every racer's world in the server's field order, each with its own physics scene. catchUpLimit: the last tick
@@ -99,6 +111,9 @@ namespace ProtoHarness.Net.Client
             received = new RaceWire.FieldRacer[count];
             room = new RaceWire.FieldRacer[count];
             decoded = new SimSnapshot[count];
+            beforePositions = new Vector3[count];
+            wasRunning = new bool[count];
+            wasRespawning = new bool[count];
             for (int i = 0; i < count; i++)
             {
                 this.games[i] = games[i];
@@ -121,17 +136,32 @@ namespace ProtoHarness.Net.Client
         public RaceFieldCore Core => core;
         // The tick of the newest field taken, -1 before the first.
         public int AckedTick { get; private set; } = -1;
+        public int LastComparedTick => AckedTick;
+        public bool HasHeldState => waiting;
+        public int NewestServerTick => waiting ? Math.Max(AckedTick, waitingTick) : AckedTick;
         // How a racer stood in it, and whether that leaves nobody running.
         public RaceWire.FieldStatus Confirmed(int racer) => confirmed[racer];
         public bool Over { get; private set; }
+        public bool ServerEnded { get; private set; }
+        public int EndTick { get; private set; }
+        public RaceWire.EndReason EndReason { get; private set; }
 
         // Raised once for each live tick with this racer's controls, never for a tick run again: the client sends them. Its own
         // run may be over here before the server says so. The controls are still taken then, because the server's may go on.
         public event Action<int, TickInput> InputConsumed;
 
-        // Fields that differed from the prediction, and those that did not but told of an input guessed wrong.
+        // Raised after a correction or resync for each racer whose visual model should ease out `delta` (before - after),
+        // or snap immediately when `snap` is true (respawn or ended run).
+        public event Action<int, Vector3, bool> VisualShifted;
+
+        // Raised for each non-Left racer when a server field for `tick` is accepted: racer index, tick, authoritative position.
+        public event Action<int, int, Vector3> StateReceived;
+
+        // Fields that differed from the prediction, those where this client's own racer differed, and guess-only replays.
         public int Corrections { get; private set; }
+        public int OwnCorrections { get; private set; }
         public int GuessCorrections { get; private set; }
+        public int FirstMismatchTick { get; private set; } = -1;
         public int StatesCompared { get; private set; }
         public int StatesIgnored { get; private set; }
         public int ReplayedTicks { get; private set; }
@@ -141,6 +171,12 @@ namespace ProtoHarness.Net.Client
         public float LargestJolt { get; private set; }
         public int Resyncs { get; private set; }
         public int ResyncSkippedTicks { get; private set; }
+        public double ResyncMilliseconds { get; private set; }
+        public int RollbackFrameSamples => rollbackFrameMs.Count;
+        public int NoContactJoltSamples => noContactJolts.Count;
+        public double ReplayP99Milliseconds => Percentile(rollbackFrameMs, 0.99d);
+        public float NoContactJoltP99 => Percentile(noContactJolts, 0.99d);
+        public float NoContactJoltMax => Max(noContactJolts);
 
         // Once the prediction has broken nothing lifts it: Step, Receive and Apply throw, with the first cause.
         public bool Faulted => FaultReason != null;
@@ -234,14 +270,17 @@ namespace ProtoHarness.Net.Client
         }
 
         // Takes a field message in. Only the newest is kept until Apply: after a standstill a whole bunch arrives at once. One
-        // of another round is ignored, whatever its tick.
+        // of another round, or older than a reliable ServerEnded tick for this racer, is ignored.
         public void Receive(byte[] message)
         {
             Ready("a server field arrived");
             try
             {
+                long begin = Stopwatch.GetTimestamp();
                 int tick = RaceWire.FieldTickOf(message, out _);
-                if (RaceWire.RoundOf(message) != round || tick <= AckedTick || (waiting && tick <= waitingTick))
+                if (RaceWire.RoundOf(message) != round || tick <= AckedTick
+                    || (ServerEnded && tick < EndTick)
+                    || (waiting && tick <= waitingTick))
                 {
                     StatesIgnored++;
                     return;
@@ -251,6 +290,7 @@ namespace ProtoHarness.Net.Client
                 (received, room) = (room, received);
                 waiting = true;
                 waitingTick = tick;
+                waitingDecodeMs = (Stopwatch.GetTimestamp() - begin) * 1000d / Stopwatch.Frequency;
             }
             catch (Exception e)
             {
@@ -265,9 +305,16 @@ namespace ProtoHarness.Net.Client
             Ready("a server field was to be taken");
             if (!waiting) return false;
             waiting = false;
+            double decodeMs = waitingDecodeMs;
+            waitingDecodeMs = 0d;
+            if (ServerEnded && waitingTick < EndTick)
+            {
+                StatesIgnored++;
+                return false;
+            }
             try
             {
-                return Take(waitingTick);
+                return Take(waitingTick, decodeMs);
             }
             catch (Exception e)
             {
@@ -276,19 +323,129 @@ namespace ProtoHarness.Net.Client
             }
         }
 
-        private bool Take(int tick)
+        // Reliable end for this client's own racer (race.end): may arrive before or after a field message carrying it.
+        // Restores this racer to the exact ended state when not yet confirmed ended, without replaying past it.
+        public bool OnServerEnd(byte[] endedState, RaceWire.EndReason reason)
         {
+            Ready("the server's end arrived");
+            if (endedState == null) throw new ArgumentNullException(nameof(endedState));
+            if (!RaceWire.IsKnown(reason)) throw new ArgumentOutOfRangeException(nameof(reason), reason, "FieldPredictor: unknown end reason.");
+            if (ServerEnded)
+            {
+                Break($"the server's run already ended at tick {EndTick}; another end arrived.");
+                throw new InvalidOperationException($"FieldPredictor: {FaultReason}");
+            }
+            try
+            {
+                SimSnapshot snapshot = SimSnapshotCodec.Decode(endedState);
+                int tick = snapshot.Tick;
+                if (tick < 1) throw new InvalidDataException($"FieldPredictor: a run cannot end on tick {tick}.");
+                RaceWire.FieldStatus status = reason == RaceWire.EndReason.Finished
+                    ? RaceWire.FieldStatus.Finished : RaceWire.FieldStatus.Failed;
+                string wrong = Impossible(snapshot, status, games[You].Circuit.Laps);
+                if (wrong != null) throw new InvalidDataException($"FieldPredictor: ended state has {wrong}.");
+                if (AckedTick >= tick && confirmed[You] == RaceWire.FieldStatus.Running)
+                    throw new InvalidOperationException($"FieldPredictor: the server's run ended at tick {tick}, but its field for tick {AckedTick} said it was still going.");
+                if (confirmed[You] != RaceWire.FieldStatus.Running && confirmed[You] != status)
+                    throw new InvalidDataException($"FieldPredictor: racer {You} was {confirmed[You]} at tick {AckedTick} and ended as {status} at tick {tick}.");
+
+                bool corrected = false;
+                bool playFinish = reason == RaceWire.EndReason.Finished && !finishHeard;
+                if (confirmed[You] == RaceWire.FieldStatus.Running)
+                {
+                    int slot = tick % Window;
+                    bool matched = tick <= Tick && ticks[slot] == tick && ownKinds[slot] == ClientPredictor.HistoryCheck.Match
+                        && statuses[You][slot] == status
+                        && SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(states[You][slot]), endedState);
+                    corrected = !matched;
+                    confirmed[You] = status;
+                    placing = true;
+                    try
+                    {
+                        games[You].RestoreEnded(snapshot, reason == RaceWire.EndReason.Finished);
+                    }
+                    finally
+                    {
+                        placing = false;
+                    }
+                    VisualShifted?.Invoke(You, Vector3.zero, true);
+                    if (tick == Tick)
+                    {
+                        statuses[You][slot] = status;
+                        states[You][slot] = snapshot;
+                        if (corrected) ownKinds[slot] = ClientPredictor.HistoryCheck.Mismatch;
+                    }
+                    bool anyone = false;
+                    for (int i = 0; i < games.Length; i++) anyone |= confirmed[i] == RaceWire.FieldStatus.Running;
+                    Over = !anyone;
+                }
+                ServerEnded = true;
+                EndTick = tick;
+                EndReason = reason;
+                if (playFinish)
+                {
+                    finishHeard = true;
+                    games[You].PlayCue(RaceCue.Finish);
+                }
+                return corrected;
+            }
+            catch (Exception e)
+            {
+                Break($"the server's end could not be taken (the client at tick {Tick}): {e.GetType().Name}: {e.Message}");
+                throw;
+            }
+        }
+
+        // Compares this racer's predicted state at the checkpoint tick against the server's reliable snapshot.
+        // Returns false while a field is waiting to be applied or while the field has not reached that tick (or on fault when
+        // that tick was never predicted or fell out of history). A tick whose own state was overwritten by a correction returns Mismatch.
+        public bool TryCheckpoint(byte[] snapshot, out ClientPredictor.HistoryCheck result)
+        {
+            Ready("a checkpoint was to be checked");
+            if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+            int tick = SimSnapshotCodec.TickOf(snapshot);
+            if (tick < 0) throw new InvalidDataException($"FieldPredictor: a checkpoint for tick {tick}.");
+            result = ClientPredictor.HistoryCheck.NoRecord;
+            if (waiting) return false;
+            if (Tick < tick && !Over) return false;
+            int slot = tick % Window;
+            if (ticks[slot] != tick || ownKinds[slot] == ClientPredictor.HistoryCheck.NoRecord)
+            {
+                Break($"the prediction for checkpoint tick {tick} is gone from the history (the client at tick {Tick}).");
+                return false;
+            }
+            if (ownKinds[slot] == ClientPredictor.HistoryCheck.Mismatch || statuses[You][slot] != RaceWire.FieldStatus.Running)
+            {
+                result = ClientPredictor.HistoryCheck.Mismatch;
+                return true;
+            }
+            result = SimSnapshotCodec.SameState(SimSnapshotCodec.Encode(states[You][slot]), snapshot)
+                ? ClientPredictor.HistoryCheck.Match : ClientPredictor.HistoryCheck.Mismatch;
+            return true;
+        }
+
+        private bool Take(int tick, double decodeMs)
+        {
+            long frameBegin = Stopwatch.GetTimestamp();
             bool ahead = tick > Tick;
             int slot = tick % Window;
             if (!ahead && ticks[slot] != tick) throw new InvalidOperationException($"FieldPredictor: the prediction for tick {tick} is gone from the history.");
             if (leadTarget < 0) leadTarget = ahead ? ClientPredictor.DefaultLead : Math.Min(Tick - tick, ClientPredictor.MaxLead);
             bool differs = false;
+            bool ownDiffers = false;
             for (int i = 0; i < games.Length; i++)
             {
                 RaceWire.FieldRacer racer = received[i];
                 if (confirmed[i] != RaceWire.FieldStatus.Running && racer.Status != confirmed[i])
                     throw new InvalidDataException($"FieldPredictor: racer {i} was {confirmed[i]} at tick {AckedTick} and is {racer.Status} at tick {tick}.");
-                if (!ahead && !differs) differs = !Predicted(i, slot, racer);
+                if (!ahead && (!differs || i == You))
+                {
+                    if (!Predicted(i, slot, racer))
+                    {
+                        differs = true;
+                        if (i == You) ownDiffers = true;
+                    }
+                }
             }
             // All of them before anything is changed, so a state that no race can be in changes nothing.
             if (ahead || differs) DecodeStates();
@@ -305,31 +462,134 @@ namespace ProtoHarness.Net.Client
             }
             Over = !anyone;
             if (!ahead) StatesCompared++;
-            if (!again) return false;
+            if (StateReceived != null)
+            {
+                for (int i = 0; i < games.Length; i++)
+                {
+                    if (received[i].Status == RaceWire.FieldStatus.Left) continue;
+                    Vector3 pos = (ahead || differs || again) ? decoded[i].Position : states[i][slot].Position;
+                    StateReceived(i, tick, pos);
+                }
+            }
+            if (!again)
+            {
+                rollbackFrameMs.Add(decodeMs + (Stopwatch.GetTimestamp() - frameBegin) * 1000d / Stopwatch.Frequency);
+                if (!ahead && games[You].IsRunning && !TouchedNear(You, tick, Tick)) noContactJolts.Add(0f);
+                return false;
+            }
+
+            for (int i = 0; i < games.Length; i++)
+            {
+                wasRunning[i] = games[i].IsRunning;
+                wasRespawning[i] = games[i].Player.IsRespawning;
+                beforePositions[i] = games[i].Player.transform.position;
+            }
 
             if (ahead)
             {
+                long resyncBegin = Stopwatch.GetTimestamp();
                 Resyncs++;
                 ResyncSkippedTicks += tick - Tick;
-                GoTo(tick);
+                GoTo(tick, ClientPredictor.HistoryCheck.NoRecord);
                 int until = Math.Min(tick + (resyncLead >= 0 ? resyncLead : leadTarget), catchUpLimit);
                 while (Tick < until && !Over) Step();
+                if (games[You].HasFinished && !finishHeard)
+                {
+                    finishHeard = true;
+                    games[You].PlayCue(RaceCue.Finish);
+                }
+                ResyncMilliseconds += (Stopwatch.GetTimestamp() - resyncBegin) * 1000d / Stopwatch.Frequency;
+                rollbackFrameMs.Add(decodeMs + (Stopwatch.GetTimestamp() - frameBegin) * 1000d / Stopwatch.Frequency);
+                NotifyVisualShifts(isResync: true);
                 return true;
             }
-            if (differs) Corrections++;
+            if (differs)
+            {
+                Corrections++;
+                if (ownDiffers) OwnCorrections++;
+                if (FirstMismatchTick < 0) FirstMismatchTick = tick;
+            }
             else GuessCorrections++;
             long begin = Stopwatch.GetTimestamp();
             int now = Tick;
-            bool wasRunning = games[You].IsRunning;
-            Vector3 before = games[You].Player.transform.position;
-            GoTo(tick);
-            while (Tick < now) Run(Tick + 1);
-            if (wasRunning && games[You].IsRunning)
-                LargestJolt = Mathf.Max(LargestJolt, Vector3.Distance(before, games[You].Player.transform.position));
+            bool hadContactNear = TouchedNear(You, tick, now);
+            uint contactBefore = core.ContactSequence(You);
+            ClientPredictor.HistoryCheck atTickKind = ownDiffers ? ClientPredictor.HistoryCheck.Mismatch : ownKinds[slot];
+            GoTo(tick, atTickKind);
+            for (int i = 0; i < games.Length; i++) games[i].SuppressCues = true;
+            try
+            {
+                while (Tick < now) Run(Tick + 1);
+            }
+            finally
+            {
+                for (int i = 0; i < games.Length; i++) games[i].SuppressCues = false;
+            }
+            if (games[You].HasFinished && !finishHeard)
+            {
+                finishHeard = true;
+                games[You].PlayCue(RaceCue.Finish);
+            }
+            if (wasRunning[You] && games[You].IsRunning)
+            {
+                float jolt = Vector3.Distance(beforePositions[You], games[You].Player.transform.position);
+                LargestJolt = Mathf.Max(LargestJolt, jolt);
+                if (!hadContactNear && !TouchedNear(You, tick, now) && core.ContactSequence(You) == contactBefore)
+                    noContactJolts.Add(jolt);
+            }
             ReplayedTicks += now - tick;
             LongestReplay = Math.Max(LongestReplay, now - tick);
             ReplayMilliseconds += (Stopwatch.GetTimestamp() - begin) * 1000d / Stopwatch.Frequency;
+            rollbackFrameMs.Add(decodeMs + (Stopwatch.GetTimestamp() - frameBegin) * 1000d / Stopwatch.Frequency);
+            NotifyVisualShifts(isResync: false);
             return true;
+        }
+
+        private void NotifyVisualShifts(bool isResync)
+        {
+            if (VisualShifted == null) return;
+            for (int i = 0; i < games.Length; i++)
+            {
+                bool snap = isResync || !wasRunning[i] || !games[i].IsRunning || wasRespawning[i] || games[i].Player.IsRespawning;
+                Vector3 delta = snap ? Vector3.zero : beforePositions[i] - games[i].Player.transform.position;
+                if (snap || delta != Vector3.zero) VisualShifted(i, delta, snap);
+            }
+        }
+
+        private bool TouchedNear(int racer, int fromTick, int toTick)
+        {
+            int start = Math.Max(0, fromTick - NoContactLookbackTicks);
+            for (int t = start; t <= toTick; t++)
+            {
+                int s = t % Window;
+                if (ticks[s] == t && contacts[racer][s].Touching) return true;
+            }
+            return false;
+        }
+
+        private static double Percentile(List<double> values, double p)
+        {
+            if (values.Count == 0) return 0d;
+            double[] copy = values.ToArray();
+            Array.Sort(copy);
+            int idx = Math.Min(copy.Length - 1, Math.Max(0, (int)Math.Ceiling(copy.Length * p) - 1));
+            return copy[idx];
+        }
+
+        private static float Percentile(List<float> values, double p)
+        {
+            if (values.Count == 0) return 0f;
+            float[] copy = values.ToArray();
+            Array.Sort(copy);
+            int idx = Math.Min(copy.Length - 1, Math.Max(0, (int)Math.Ceiling(copy.Length * p) - 1));
+            return copy[idx];
+        }
+
+        private static float Max(List<float> values)
+        {
+            float max = 0f;
+            for (int i = 0; i < values.Count; i++) if (values[i] > max) max = values[i];
+            return max;
         }
 
         private void DecodeStates()
@@ -396,7 +656,7 @@ namespace ProtoHarness.Net.Client
 
         // Puts every world in the received field's tick. The distances the catch-up goes by are in the states (laps); the
         // contact counts are not, so they come from what was predicted for that tick, or stay when it never was.
-        private void GoTo(int tick)
+        private void GoTo(int tick, ClientPredictor.HistoryCheck ownKind)
         {
             int slot = tick % Window;
             for (int i = 0; i < games.Length; i++)
@@ -429,7 +689,7 @@ namespace ProtoHarness.Net.Client
                 placing = false;
             }
             Tick = tick;
-            Remember(tick);
+            Remember(tick, ownKind);
         }
 
         private void Remove(int racer)
@@ -455,6 +715,7 @@ namespace ProtoHarness.Net.Client
             }
             core.StepTick();
             Tick = tick;
+            if (!games[You].SuppressCues && games[You].HasFinished) finishHeard = true;
             for (int i = 0; i < games.Length; i++)
             {
                 if (games[i].Tick == tick) core.UpdateProgress(i);
@@ -463,10 +724,11 @@ namespace ProtoHarness.Net.Client
             Remember(tick);
         }
 
-        private void Remember(int tick)
+        private void Remember(int tick, ClientPredictor.HistoryCheck ownKind = ClientPredictor.HistoryCheck.Match)
         {
             int slot = tick % Window;
             ticks[slot] = tick;
+            ownKinds[slot] = ownKind;
             for (int i = 0; i < games.Length; i++)
             {
                 ChainRushGame game = games[i];

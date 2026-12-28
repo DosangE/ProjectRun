@@ -11,22 +11,22 @@ namespace ProtoHarness.Net.Protocol
 {
     // What goes over the wire. Hello (client to server): the format, password length and password bytes.
     // Input (client to server): the controls of the client's newest ticks. Time (client to server
-    // and back): what the client's clock said, and in the answer what the server's says (RaceClock). State (server to
-    // the racer it belongs to): how many inputs the server had waiting for that racer (ServerInputBuffer.Slack), and an
-    // encoded SimSnapshot (SimSnapshotCodec), which carries its own tick. A checkpoint (tests
-    // only) is one of those snapshots sent once more, reliably and by itself. End (server to the racer it belongs to): why the run ended and
-    // the state its last tick left, an encoded SimSnapshot too, so that a client needs nothing else to end where the server
-    // did. Remote (server to other racers): racer number, position and pose inputs after a tick, for drawing it. Standings (server to every
-    // racer, each time they change): every racer's line in the race (RaceStandings) and which of them the message is for.
-    // Order (server to every racer, each time it changes): each running racer's place among those running (RaceOrder).
-    // Setup locks the roster. Ready acknowledges assembly. Go selects the ready racers and gives their start time.
-    // Every message except hello and time begins with a nonzero little-endian round number.
+    // and back): what the client's clock said, and in the answer what the server's says (RaceClock). Field (server to
+    // every connected racer): how many inputs the server had waiting for that receiver (ServerInputBuffer.Slack), and each
+    // racer's status, encoded SimSnapshot (SimSnapshotCodec), used input and up to MaxEarly buffered upcoming inputs.
+    // A checkpoint (tests only) is one racer's snapshot sent once more, reliably and by itself. End (server to the racer it
+    // belongs to): why the run ended and the state its last tick left, an encoded SimSnapshot too, so that a client needs
+    // nothing else to end where the server did. Legacy State/Remote codecs remain for existing unit tests. Standings (server
+    // to every racer, each time they change): every racer's line in the race (RaceStandings) and which of them the message is
+    // for. Order (server to every racer, each time it changes): each running racer's place among those running (RaceOrder).
+    // Setup locks the roster (including whether interaction is on). Ready acknowledges assembly. Go selects the ready racers
+    // and gives their start time. Every message except hello and time begins with a nonzero little-endian round number.
     // Client requests are decoded into caller-owned storage and refused with a constant reason on malformed input.
     public static class RaceWire
     {
         // Raise this when a message format changes (the fixed bytes tests catch that), or the simulation rules change
         // (a change in the circuit fingerprint is the signal). Netcode compares it before either side sends race messages.
-        public const ushort ProtocolVersion = 3;
+        public const ushort ProtocolVersion = 4;
         public const int ReadyBytes = 4;
 
         private static void WriteRound(byte[] bytes, uint round)
