@@ -162,6 +162,8 @@ namespace ProtoHarness.Net.Client
         public bool Connected => started;
         public bool LeftRace { get; private set; }
         public string LeftBecause { get; private set; }
+        // This client broke (RACE-CLIENT-FAULT) and stands still; no leaving of the race.
+        public bool Faulted => faultReported;
         public int InputsLost => inputsLost;
         public double DroppedTicks => clock.DroppedTicks;
         public bool Finished => predictor != null && (predictor.ServerEnded || checkpointCompared);

@@ -86,6 +86,13 @@ namespace ProtoHarness.ChainRush
             if (row < 0 || row >= BotResultCount) throw new ArgumentOutOfRangeException(nameof(row));
             return botRows[botRowOrder[row]];
         }
+        // The connection a player from the lobby races over (MultiLaunch), null in every other race. Kept once seen: it is
+        // over a moment before this scene is.
+        private IRaceConnection connection;
+        private bool asksToLeave;
+        // Whether the question to leave the race is up. The race goes on under it.
+        public bool AsksToLeave => asksToLeave && !IsOver;
+        private bool IsOver => game.HasFinished || game.HasFailed;
         private int pauseCursor;
         private StateEdge respawn;
         // Notices the control moments for both the world effects and this HUD, so the two never disagree (review
@@ -122,9 +129,9 @@ namespace ProtoHarness.ChainRush
         // The result screen's line under FINISH. A new best says it was kept only when it was (an editor test drive — Quick Start or the Circuit Maker — may keep none).
         public string FinishLine => FinishMessage(game.HasFinished && FromLobby && assembler.HasLastFinish);
 
-        // The caption under the title outside bot races and the tutorial: a circuit's single race, or the test bench's
+        // The caption under the title outside bot races and the tutorial: a network race, a circuit's single race, or the test bench's
         // straight course, which has no circuit (user 2026-12-02: it read like a track's name).
-        public string RaceCaption => game.IsCircuit ? "SINGLE RACE / CIRCUIT" : "TEST BENCH";
+        public string RaceCaption => IsMultiRace ? "MULTI RACE / CIRCUIT" : game.IsCircuit ? "SINGLE RACE / CIRCUIT" : "TEST BENCH";
 
         // The speed at the bottom right, in km/h.
         public string SpeedText => FeedbackLook.Kmh(player.HorizontalSpeed).ToString("0");
@@ -139,6 +146,7 @@ namespace ProtoHarness.ChainRush
             return place.ToString() + suffix;
         }
 
+        private bool IsMultiRace => FromLobby && assembler.Setup.Mode == RaceMode.Multi;
         private bool IsBotRace => FromLobby && assembler.Setup.Mode == RaceMode.Bots;
 
         // Whether the player races others here: its place, the others on the map and the catch-up mark are drawn.
@@ -637,6 +645,12 @@ namespace ProtoHarness.ChainRush
                 if (tab != null && tab.tabKey.wasPressedThisFrame) ToggleMinimapSide();
             }
             else SaveMinimapSide();
+            if (connection == null && IsMultiRace) connection = MultiLaunch.Current;
+            if (connection != null)
+            {
+                ReadLeavingKeys();
+                return;
+            }
             if (Tutorial != null && Tutorial.IsBriefing)
             {
                 var keys = Keyboard.current;
@@ -669,6 +683,37 @@ namespace ProtoHarness.ChainRush
             if (keyboard.upArrowKey.wasPressedThisFrame) MovePause(-1);
             else if (keyboard.downArrowKey.wasPressedThisFrame) MovePause(1);
             else if (keyboard.enterKey.wasPressedThisFrame) ChoosePause(PauseCursor);
+        }
+
+        // A race over a connection cannot pause. ESC asks whether to leave while the race goes on, and leaves at once when
+        // this racer's run is over.
+        private void ReadLeavingKeys()
+        {
+            var keys = Keyboard.current;
+            if (keys == null) return;
+            if (keys.escapeKey.wasPressedThisFrame)
+            {
+                if (IsOver) LeaveRace();
+                else ToggleLeaveQuestion();
+            }
+            else if (AsksToLeave && keys.enterKey.wasPressedThisFrame) LeaveRace();
+        }
+
+        // Puts the question to leave the race up, or takes it down.
+        public void ToggleLeaveQuestion()
+        {
+            if (connection == null) throw new InvalidOperationException("ChainRushHud: only a race over a connection asks this; others have the pause menu.");
+            asksToLeave = !asksToLeave;
+            UiSound.Play(asksToLeave ? UiSound.Cue.Move : UiSound.Cue.Confirm);
+        }
+
+        // Gives up the race over a connection. The connection brings the lobby back; this scene's assembler must not, or the
+        // client would stay behind (LobbyRaceConnection).
+        public void LeaveRace()
+        {
+            if (connection == null) throw new InvalidOperationException("ChainRushHud: there is no connection to leave.");
+            UiSound.Play(UiSound.Cue.Back);
+            connection.Leave();
         }
 
         // Whether this race's pause menu has that entry.
@@ -785,7 +830,11 @@ namespace ProtoHarness.ChainRush
                 if (ShowsMinimap) DrawMinimap(width, height);
                 DrawCue(width, height, game.CountdownNumber.ToString(), game.CountdownNumberAge);
             }
-            else if (game.IsPaused) DrawPause(width, height);
+            else if (game.IsPaused)
+            {
+                // A lost race stands still for the moment until the lobby is back; there is nothing to choose.
+                if (connection == null) DrawPause(width, height);
+            }
             else if (Tutorial != null && Tutorial.IsComplete) DrawTutorialComplete(width, height);
             else if (game.HasFailed || game.HasFinished) DrawResult(width, height);
             else
@@ -796,6 +845,7 @@ namespace ProtoHarness.ChainRush
                 float fade = RespawnFade;
                 if (fade > 0f) NightUi.Block(new Rect(0, 0, width, height), new Color(0f, 0f, 0f, fade));
             }
+            if (AsksToLeave) DrawLeaveQuestion(width, height);
             GUI.matrix = previous;
         }
 
@@ -808,7 +858,20 @@ namespace ProtoHarness.ChainRush
         {
             Rect panel = new Rect(width / 2f - 210, height / 2f - 40, 420, 80);
             NightUi.Block(panel, Ink);
-            GUI.Label(panel, "트랙을 불러오는 중", waiting);
+            GUI.Label(panel, connection != null && connection.IsAssembled ? "다른 참가자를 기다리는 중" : "트랙을 불러오는 중", waiting);
+        }
+
+        // Above the runner and with nothing dimmed: the player drives on while it is up.
+        private void DrawLeaveQuestion(float width, float height)
+        {
+            var panel = new Rect(width / 2f - 260, height * .14f, 520, 170);
+            NightUi.Block(panel, Ink);
+            NightUi.Block(new Rect(panel.x, panel.y, panel.width, 5), Mint);
+            GUI.Label(new Rect(panel.x, panel.y + 22, panel.width, 44), "레이스에서 나갈까요?", waiting);
+            bool leave = NightUi.CardButton(new Rect(panel.x + 30, panel.y + 82, 222, 62), "ENTER   나가기", button, NightUi.CardLook.Action);
+            bool stay = NightUi.CardButton(new Rect(panel.x + 268, panel.y + 82, 222, 62), "ESC   계속", pauseItem);
+            if (leave) LeaveRace();
+            else if (stay) ToggleLeaveQuestion();
         }
 
         // The countdown's 3, 2, 1 and the "GO!" after it, large in the middle of the screen, since seconds after it appeared.
@@ -850,10 +913,12 @@ namespace ProtoHarness.ChainRush
             NightUi.ShadowLabel(new Rect(width - 226, 100, 190, 58), FormatTime(game.Elapsed), heading);
         }
 
+        private const string MultiControls = "↑ 가속   ↓ 후진   ← / → 조향     ALT 점프 · 그래플     SHIFT 스윙     CTRL 부스터     ESC 나가기     M 음소거";
+
         private void DrawControls(float width, float height)
         {
             NightUi.Block(new Rect(0, height - 72, width, 72), new Color(.025f, .04f, .065f, .85f));
-            GUI.Label(new Rect(64, height - 48, width - 128, 30), game.HasPresentation
+            GUI.Label(new Rect(64, height - 48, width - 128, 30), connection != null ? MultiControls : game.HasPresentation
                 ? "↑ 가속   ↓ 후진   ← / → 조향     ALT 점프 · 그래플     SHIFT 스윙     CTRL 부스터     ESC 일시정지     M 음소거"
                 : "↑ 가속   ↓ 후진   ← / → 조향     ALT 점프 · 그래플     SHIFT 스윙     CTRL 부스터     ESC 일시정지", small);
         }
@@ -1465,8 +1530,11 @@ namespace ProtoHarness.ChainRush
                     lobby = NightUi.CardButton(back, backLabel, pauseItem);
                 }
             }
+            else if (connection != null)
+                lobby = NightUi.CardButton(new Rect(x + 34, y + 405, panelWidth - 68, 72), "ESC / 로비로", button, NightUi.CardLook.Action);
             DrawControls(width, height);
-            if (lobby)
+            if (lobby && connection != null) LeaveRace();
+            else if (lobby)
             {
                 UiSound.Play(UiSound.Cue.Back);
                 assembler.ReturnToLobby();

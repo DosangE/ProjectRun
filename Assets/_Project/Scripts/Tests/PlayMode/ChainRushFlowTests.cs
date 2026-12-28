@@ -534,9 +534,11 @@ namespace ProtoHarness.Tests.PlayMode
         {
             LobbyMenu menu = null;
             yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
-            menu.Move(1);
+            OpenTrackPage(menu, false);
+            // The last row is the placeholder of a track to come; the main menu has no locked row since multi opened (M7 6-a).
+            menu.Move(-1);
             menu.Confirm();
-            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Main), "Multi is locked.");
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track), "The placeholder is locked.");
             Assert.That(menu.Notice, Is.Not.Empty);
             menu.Move(-1);
             Assert.That(menu.Notice, Is.Empty, "Moving clears the notice.");
@@ -743,27 +745,28 @@ namespace ProtoHarness.Tests.PlayMode
         {
             LobbyMenu menu = null;
             yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+            OpenTrackPage(menu, false);
             var heard = new System.Collections.Generic.List<UiSound.Cue>();
             Action<UiSound.Cue> listen = heard.Add;
             UiSound.Played += listen;
             try
             {
-                menu.Move(1);
+                menu.Move(-1);
                 Assert.That(heard, Is.EqualTo(new[] { UiSound.Cue.Move }));
                 heard.Clear();
                 menu.Confirm();
-                Assert.That(heard, Is.EqualTo(new[] { UiSound.Cue.Denied }), "Multi is locked.");
+                Assert.That(heard, Is.EqualTo(new[] { UiSound.Cue.Denied }), "The placeholder track is locked.");
                 heard.Clear();
-                menu.Highlight(1);
+                menu.Highlight(menu.Cursor);
                 Assert.That(heard, Is.Empty, "Highlighting the row already highlighted moves nothing.");
                 menu.Highlight(0);
                 menu.Confirm();
                 Assert.That(heard, Is.EqualTo(new[] { UiSound.Cue.Move, UiSound.Cue.Confirm }));
-                Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Mode));
+                Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Runner));
                 heard.Clear();
                 menu.Back();
                 Assert.That(heard, Is.EqualTo(new[] { UiSound.Cue.Back }));
-                Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Main));
+                Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Track));
             }
             finally
             {

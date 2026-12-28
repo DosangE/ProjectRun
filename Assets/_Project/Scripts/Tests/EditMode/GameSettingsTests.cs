@@ -288,6 +288,20 @@ namespace ProtoHarness.Tests.EditMode
             Assert.Throws<ArgumentException>(() => settings.SetLastRunner(name));
         }
 
+        // The multi page's address (M7 6-a): a server on this machine until one was joined.
+        [Test]
+        public void MultiAddress_SetThenCleared_IsKeptUnderItsPrefix_AndGoesBackToThisMachine()
+        {
+            Assert.That(settings.MultiAddress, Is.EqualTo(GameSettings.DefaultMultiAddress));
+            settings.SetMultiAddress("192.168.0.10:7791");
+            Assert.That(new GameSettings(Prefix).MultiAddress, Is.EqualTo("192.168.0.10:7791"));
+            Assert.That(other.MultiAddress, Is.EqualTo(GameSettings.DefaultMultiAddress));
+            settings.Clear();
+            Assert.That(settings.MultiAddress, Is.EqualTo(GameSettings.DefaultMultiAddress));
+            Assert.Throws<ArgumentException>(() => settings.SetMultiAddress(""));
+            Assert.Throws<ArgumentException>(() => settings.SetMultiAddress(null));
+        }
+
         [Test]
         public void Constructor_NoPrefix_Throws()
         {

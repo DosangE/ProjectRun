@@ -53,9 +53,9 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         protected LobbyContext Context { get; }
         public LobbyMenu.Page Id { get; }
         public string Title { get; }
-        public string Help { get; }
+        public virtual string Help { get; }
         // The small line over the heading.
-        public string Breadcrumb { get; }
+        public virtual string Breadcrumb { get; }
         // The big heading: the title unless a page says otherwise.
         public virtual string Heading => Title;
 
@@ -80,6 +80,8 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         public virtual bool Adjusts => false;
         // Whether ←/→ move the highlight instead of ↑/↓ (for a horizontal row of tiles).
         public virtual bool HorizontalSelection => false;
+        // Whether the player types on this page: the space bar is then a letter and not Enter.
+        public virtual bool TakesText => false;
         // Whether a click on a row chooses it (as Enter) or only highlights it (as ↑/↓).
         public virtual bool ClickChooses => true;
 
