@@ -6,7 +6,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
 {
     // The lobby's IMGUI look, in its units (1600 x 900, scaled like ChainRushHud): the fonts and styles, the frame every
     // page shares (backdrop, brand, heading, back button, notice, key help), the row list and the description panel.
-    // Pages draw their own parts with its styles. Made inside OnGUI (styles need GUI.skin); Release frees the fonts.
+    // Pages draw their own parts with its styles. Made inside OnGUI (styles need GUI.skin); the fonts are NightUi's.
     public sealed class LobbyView
     {
         public static readonly Color Ink = new Color32(30, 38, 48, 255);

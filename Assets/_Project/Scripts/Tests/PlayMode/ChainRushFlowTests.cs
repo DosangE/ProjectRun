@@ -1,7 +1,9 @@
 using ProtoHarness.ChainRush.Bots;
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using ProtoHarness.ChainRush;
@@ -174,33 +176,41 @@ namespace ProtoHarness.Tests.PlayMode
         // ---- the screens' fonts --------------------------------------------------------------------------
 
         // Unity makes a font asset, with a material and an atlas of its own, for each Font that is drawn with, and keeps it
-        // after the Font and its scene are gone: opening a screen again must not draw with another Font.
+        // after the Font and its scene are gone: opening a screen again must not draw with another Font. The online race's
+        // standings are not among these screens: LobbyMultiTests.Bench_TenRacesInARow_LeaveNoMoreObjectsThanThree opens them.
         [UnityTest, Timeout(120000)]
         public IEnumerator Fonts_EveryScreenOpenedAgain_LeavesNoMoreFontAssets()
         {
             var painted = new GameObject("Paint counter").AddComponent<PaintCounter>();
             UnityEngine.Object.DontDestroyOnLoad(painted.gameObject);
-            int before = DrawnFontAssets(), once = 0, twice = 0;
+            string before = FontLeftovers(), once = null, twice = null;
             try
             {
                 for (int round = 0; round < 2; round++)
                 {
-                    yield return Load(TitlePath, _ => { });
+                    TitleScreen title = null;
+                    yield return Load(TitlePath, scene => title = Find<TitleScreen>(scene));
                     yield return painted.Wait();
+                    AssertDrawsWithTheSharedFonts(title, title);
                     LobbyMenu menu = null;
                     yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
                     yield return painted.Wait();
-                    yield return Load(RacePath, _ => { });
+                    AssertDrawsWithTheSharedFonts(menu, typeof(LobbyMenu).GetField("view", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(menu));
+                    ChainRushHud hud = null;
+                    yield return Load(RacePath, scene => hud = Find<ChainRushHud>(scene));
                     yield return painted.Wait();
+                    AssertDrawsWithTheSharedFonts(hud, hud);
                     yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
                     menu.Highlight(MainPage.MakerRow);
                     menu.Confirm();
                     for (float until = Time.realtimeSinceStartup + 10f; SceneManager.GetActiveScene().name != RaceLaunch.RaceScene && Time.realtimeSinceStartup < until;) yield return null;
                     yield return null;
-                    Assert.That(Find<InGameTrackMaker>(SceneManager.GetActiveScene()), Is.Not.Null, "Premise: the maker is open.");
+                    InGameTrackMaker maker = Find<InGameTrackMaker>(SceneManager.GetActiveScene());
+                    Assert.That(maker, Is.Not.Null, "Premise: the maker is open.");
                     yield return painted.Wait();
+                    AssertDrawsWithTheSharedFonts(maker, maker);
                     TrackEditorSession.Clear();
-                    if (round == 0) once = DrawnFontAssets(); else twice = DrawnFontAssets();
+                    if (round == 0) once = FontLeftovers(); else twice = FontLeftovers();
                 }
             }
             finally
@@ -208,16 +218,40 @@ namespace ProtoHarness.Tests.PlayMode
                 TrackEditorSession.Clear();
                 UnityEngine.Object.Destroy(painted.gameObject);
             }
-            Assert.That(once, Is.Positive, "Premise: the screens draw with the two fonts.");
-            Assert.That(twice, Is.EqualTo(once), $"{before} before the first round.");
+            Assert.That(twice, Is.EqualTo(once), $"Before the first round: {before}.");
         }
 
-        private static int DrawnFontAssets()
+        // A screen makes its styles in its first OnGUI and turns itself off when it has no font, so styles on a screen that
+        // is still on, after the game view was drawn, are what it drew with.
+        private static void AssertDrawsWithTheSharedFonts(MonoBehaviour screen, object styles)
         {
-            int drawn = 0;
+            Assert.That(screen.isActiveAndEnabled, Is.True, $"{screen.GetType().Name} is on.");
+            int made = 0;
+            foreach (FieldInfo field in styles.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (field.FieldType != typeof(GUIStyle) || !(field.GetValue(styles) is GUIStyle style)) continue;
+                made++;
+                Assert.That(style.font == NightUi.TextFont() || style.font == NightUi.DisplayFont(), Is.True, $"{styles.GetType().Name}.{field.Name} has a font of its own.");
+            }
+            Assert.That(made, Is.Positive, $"Premise: {styles.GetType().Name} has drawn.");
+        }
+
+        // What Unity has made to draw with the fonts the screens ask for, whichever of the names this machine has.
+        private static string FontLeftovers()
+        {
+            var names = new HashSet<string>(NightUi.TextFont().fontNames);
+            names.UnionWith(NightUi.DisplayFont().fontNames);
+            int assets = 0, materials = 0;
+            var atlases = new HashSet<Texture>();
             foreach (FontAsset any in Resources.FindObjectsOfTypeAll<FontAsset>())
-                if (any.faceInfo.familyName == "Malgun Gothic" || any.faceInfo.familyName == "Bahnschrift") drawn++;
-            return drawn;
+            {
+                if (!names.Contains(any.faceInfo.familyName)) continue;
+                assets++;
+                foreach (Texture2D atlas in any.atlasTextures) if (atlas != null) atlases.Add(atlas);
+            }
+            foreach (Material any in Resources.FindObjectsOfTypeAll<Material>())
+                if (any.HasProperty("_MainTex") && atlases.Contains(any.GetTexture("_MainTex"))) materials++;
+            return $"{assets} font assets, {atlases.Count} atlases, {materials} materials";
         }
 
         // Counts what the game view has drawn, so that a test can wait for a screen to be.

@@ -390,6 +390,12 @@ namespace ProtoHarness.ChainRush.Flow.Maker
         {
             if (stylesReady) return;
             font = NightUi.DisplayFont();
+            if (font == null)
+            {
+                Debug.LogError("InGameTrackMaker: could not create the font.", this);
+                enabled = false;
+                return;
+            }
             titleStyle = NightUi.Style(font, 24, Color.white, FontStyle.Bold);
             headerStyle = NightUi.Style(font, 18, NightUi.Accent, FontStyle.Bold);
             bodyStyle = NightUi.Style(font, 16, Color.white);
@@ -409,6 +415,7 @@ namespace ProtoHarness.ChainRush.Flow.Maker
         {
             if (leaving || draft == null) return;
             EnsureStyles();
+            if (!stylesReady) return;
 
             Matrix4x4 prev = GUI.matrix;
             float scale = GuiScale();
