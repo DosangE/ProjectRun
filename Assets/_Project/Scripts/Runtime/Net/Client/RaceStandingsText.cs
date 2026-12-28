@@ -21,7 +21,7 @@ namespace ProtoHarness.Net.Client
         {
             // "1", or "–" for a racer with no place.
             public readonly string Place;
-            // "YOU", or "RACER <n>".
+            // "YOU", or the racer's name (Names), or "RACER <n>" where no names were given.
             public readonly string Name;
             // "대기", "주행 중", "낙하", "이탈", or "02:38.5  잠정" / "02:38.5  확정".
             public readonly string Status;
@@ -47,30 +47,43 @@ namespace ProtoHarness.Net.Client
 
         public static Line[] Lines(IReadOnlyList<RaceStandings.Entry> entries, int you) => Lines(entries, null, you);
 
+        // The runners' names to tell the racers apart by: a runner that more than one racer runs with gets that racer's count
+        // among them after its name ("ALPHA 1", "ALPHA 2").
+        public static string[] Names(IReadOnlyList<string> runners)
+        {
+            if (runners == null) throw new ArgumentNullException(nameof(runners));
+            var names = new string[runners.Count];
+            for (int i = 0; i < names.Length; i++)
+            {
+                int same = 0, nth = 0;
+                for (int o = 0; o < names.Length; o++)
+                {
+                    if (runners[o] != runners[i]) continue;
+                    same++;
+                    if (o <= i) nth++;
+                }
+                names[i] = same > 1 ? runners[i] + " " + nth.ToString(CultureInfo.InvariantCulture) : runners[i];
+            }
+            return names;
+        }
+
+        // The place the panel shows for a racer: a finisher's own, or a running racer's behind every finisher; 0 for none.
+        public static int PlaceOf(IReadOnlyList<RaceStandings.Entry> entries, IReadOnlyList<int> order, int racer)
+        {
+            int[] places = Places(entries, order);
+            if (racer < 0 || racer >= places.Length) throw new ArgumentOutOfRangeException(nameof(racer), racer, $"RaceStandingsText: there are {places.Length} racers.");
+            return places[racer];
+        }
+
         // order: each racer's place among those running (RaceOrder, 0 = none), or null before any has arrived.
-        public static Line[] Lines(IReadOnlyList<RaceStandings.Entry> entries, IReadOnlyList<int> order, int you)
+        // names: each racer's name (Names), or null for "RACER <n>".
+        public static Line[] Lines(IReadOnlyList<RaceStandings.Entry> entries, IReadOnlyList<int> order, int you, IReadOnlyList<string> names = null)
         {
             if (entries == null) throw new ArgumentNullException(nameof(entries));
             if (you < 0 || you >= entries.Count) throw new ArgumentOutOfRangeException(nameof(you), you, $"RaceStandingsText: there are {entries.Count} racers.");
-            if (order != null && order.Count != entries.Count)
-                throw new ArgumentException($"RaceStandingsText: an order for {order.Count} racers, but the standings have {entries.Count}.", nameof(order));
-            // A running racer's place: after every finisher, then one more than the racers the standings also have running that
-            // the order puts ahead of it (0 while the order does not place it). Counting only those keeps the places right while
-            // the order still holds a racer the standings have ended.
-            int finishers = 0;
-            for (int i = 0; i < entries.Count; i++) if (entries[i].Status == RaceStandings.Status.Finished) finishers++;
-            var places = new int[entries.Count];
-            for (int i = 0; i < entries.Count; i++)
-            {
-                RaceStandings.Entry e = entries[i];
-                if (e.Status == RaceStandings.Status.Finished) places[i] = e.Place;
-                else if (PlacedRunning(entries, order, i))
-                {
-                    int place = finishers + 1;
-                    for (int o = 0; o < entries.Count; o++) if (o != i && PlacedRunning(entries, order, o) && order[o] < order[i]) place++;
-                    places[i] = place;
-                }
-            }
+            if (names != null && names.Count != entries.Count)
+                throw new ArgumentException($"RaceStandingsText: names for {names.Count} racers, but the standings have {entries.Count}.", nameof(names));
+            int[] places = Places(entries, order);
             var sorted = new int[entries.Count];
             for (int i = 0; i < sorted.Length; i++) sorted[i] = i;
             // Insertion sort: stable, so racers that tie keep their order by number.
@@ -91,10 +104,35 @@ namespace ProtoHarness.Net.Client
                 int racer = sorted[i];
                 RaceStandings.Entry e = entries[racer];
                 string place = places[racer] > 0 ? places[racer].ToString(CultureInfo.InvariantCulture) : "–";
-                string name = racer == you ? "YOU" : "RACER " + racer.ToString(CultureInfo.InvariantCulture);
+                string name = racer == you ? "YOU" : names != null ? names[racer] : "RACER " + racer.ToString(CultureInfo.InvariantCulture);
                 lines[i] = new Line(place, name, StatusOf(e), racer, racer == you, e.Status);
             }
             return lines;
+        }
+
+        private static int[] Places(IReadOnlyList<RaceStandings.Entry> entries, IReadOnlyList<int> order)
+        {
+            if (entries == null) throw new ArgumentNullException(nameof(entries));
+            if (order != null && order.Count != entries.Count)
+                throw new ArgumentException($"RaceStandingsText: an order for {order.Count} racers, but the standings have {entries.Count}.", nameof(order));
+            // A running racer's place: after every finisher, then one more than the racers the standings also have running that
+            // the order puts ahead of it (0 while the order does not place it). Counting only those keeps the places right while
+            // the order still holds a racer the standings have ended.
+            int finishers = 0;
+            for (int i = 0; i < entries.Count; i++) if (entries[i].Status == RaceStandings.Status.Finished) finishers++;
+            var places = new int[entries.Count];
+            for (int i = 0; i < entries.Count; i++)
+            {
+                RaceStandings.Entry e = entries[i];
+                if (e.Status == RaceStandings.Status.Finished) places[i] = e.Place;
+                else if (PlacedRunning(entries, order, i))
+                {
+                    int place = finishers + 1;
+                    for (int o = 0; o < entries.Count; o++) if (o != i && PlacedRunning(entries, order, o) && order[o] < order[i]) place++;
+                    places[i] = place;
+                }
+            }
+            return places;
         }
 
         private static bool PlacedRunning(IReadOnlyList<RaceStandings.Entry> entries, IReadOnlyList<int> order, int racer) =>

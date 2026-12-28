@@ -18,7 +18,7 @@ namespace ProtoHarness.Net.Client
     public sealed class RaceStandingsView : MonoBehaviour
     {
         // Every character RaceStandingsText writes: the header, names, places, times and status words.
-        private const string Glyphs = " /:.–0123456789RACESYOU대기주행중낙하이탈잠정확정";
+        private const string Glyphs = " /:.–0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ대기주행중낙하이탈잠정확정";
         private const int SmallSize = 15;
         private const int BodySize = 19;
 
@@ -103,7 +103,7 @@ namespace ProtoHarness.Net.Client
             long drawStart = repaint && !firstDrawLogged ? Stopwatch.GetTimestamp() : 0;
             if (lines == null || shownReceived != client.StandingsReceived || shownOrder != client.OrderReceived)
             {
-                lines = RaceStandingsText.Lines(client.Standings, client.Order, client.You);
+                lines = RaceStandingsText.Lines(client.Standings, client.Order, client.You, client.RacerNames);
                 header = RaceStandingsText.Header(lines.Length);
                 shownReceived = client.StandingsReceived;
                 shownOrder = client.OrderReceived;

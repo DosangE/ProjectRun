@@ -3834,6 +3834,91 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That((clientWorlds[racer].AllowPause, clientWorlds[racer].ManualStart), Is.EqualTo((true, true)), $"racer {racer} flags restored on destroy.");
         }
 
+        // The HUD of a client's own world shows the server's place for it and its opponents on the minimap; one that has left
+        // the race goes off the map with its model, and the HUD is let go with the client.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_TheHud_ShowsTheServersPlace_AndTheOpponentsStillInTheRace()
+        {
+            yield return Load();
+            var all = new RaceWorld[5];
+            all[0] = RaceWorld.FromScene(SceneManager.GetActiveScene());
+            yield return FillWorlds(all);
+            Time.timeScale = 1f;
+            RaceServer server = MakeServer(new[] { all[4] }, 7862, 0d, 0);
+            object slot = SlotOf(server, 0);
+            FieldInfo toOwner = slot.GetType().GetField("ToOwner");
+            var real = (DelayedSender)toOwner.GetValue(slot);
+            Func<string, byte[], byte[]> filter = AsOneOfFour(15);
+            toOwner.SetValue(slot, new DelayedSender((name, reliable, bytes) =>
+            {
+                byte[] instead = filter(name, bytes);
+                if (instead == null) return;
+                real.Send(name, reliable, instead, 0d);
+                real.Pump(0d);
+            }, 0d, 0d, 0d, 1));
+            var hud = game.GetComponent<ChainRushHud>();
+            Assert.That((hud.BotPlaceText, hud.MinimapOpponents), Is.EqualTo(("", 0)), "Premise: no race, no opponents.");
+            RaceClient client = MakeClient(7862, 5000, new InputReplay(new InputLog()), new[] { all[0].Game, all[1].Game, all[2].Game, all[3].Game }, showRemote: true);
+            yield return Until(() => client.GoReceived && hud.MinimapShown, 10f);
+            Assert.That((client.GoReceived, hud.MinimapShown), Is.EqualTo((true, true)), "Premise: the race counts in, with its map.");
+            Assert.That(client.RacerNames, Is.EqualTo(new[] { "ALPHA 1", "ALPHA 2", "ALPHA 3", "ALPHA 4" }));
+            Assert.That(hud.MinimapOpponents, Is.EqualTo(3), "Every opponent on the grid is on the map.");
+            Assert.That(hud.BotPlaceText, Is.Empty, "The server has not placed it yet.");
+
+            var running = new RaceStandings.Entry(RaceStandings.Status.Running, -1, 0, false);
+            SendNow(real, "race.standings", RaceWire.EncodeStandings(client.Round, 0, new[] { running, running, running, running }));
+            SendNow(real, "race.order", RaceWire.EncodeOrder(client.Round, 0, new[] { 3, 1, 2, 4 }));
+            yield return Until(() => hud.BotPlaceText.Length > 0, 5f);
+            Assert.That((client.OwnPlace, hud.BotPlaceText), Is.EqualTo((3, "3rd")));
+            Assert.That(hud.MinimapOpponents, Is.EqualTo(3));
+
+            var left = new RaceStandings.Entry(RaceStandings.Status.Left, -1, 0, true);
+            SendNow(real, "race.standings", RaceWire.EncodeStandings(client.Round, 0, new[] { running, running, left, running }));
+            yield return Until(() => hud.BotPlaceText == "2nd" && hud.MinimapOpponents == 2, 5f);
+            Assert.That((client.OwnPlace, hud.BotPlaceText, hud.MinimapOpponents), Is.EqualTo((2, "2nd", 2)), "The one that left is out of the places and off the map.");
+            Assert.That(client.LeftRace, Is.False, client.LeftBecause);
+
+            yield return CloseAll();
+            yield return null;
+            Assert.That(hud.BotPlaceText, Is.Empty, "The HUD is let go with the client.");
+        }
+
+        // An opponent's world as a race loads it (all but its runner hidden) still draws the chain its runner swings on.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator OpponentWorld_WhileItsRunnerSwings_DrawsItsChain()
+        {
+            yield return Load();
+            RaceCatalog catalog = Catalog(game);
+            Assert.That(catalog.TryFindTrack(game.Circuit.Definition.name, out TrackDefinition track, out string title), Is.True, "Premise: the scene's track is in the catalog.");
+            RunnerProfile runner = catalog.RunnerAt(0);
+            var loader = new RaceWorldLoader();
+            yield return loader.Load(new RaceSetup(track, title, "", RaceMode.Multi, SpeedClass.Fast, runner, keepRecord: false).ForOpponent(runner), RaceWorld.IsolatedLoad);
+            Assert.That(loader.Succeeded, Is.True, loader.Error);
+            RaceWorld opponent = loader.World;
+            yield return null;
+            yield return null;
+            Assert.That(opponent.Game.GetComponent<ChainRushHud>().enabled, Is.False, "Premise: all but its runner is hidden.");
+            MeshRenderer chain = null;
+            foreach (MeshRenderer renderer in opponent.Player.GetComponentsInChildren<MeshRenderer>(true))
+                if (renderer.name == "Steel chain mesh") chain = renderer;
+            Assert.That(chain, Is.Not.Null, "The runner has a chain.");
+            opponent.Game.SelfStepping = false;
+            opponent.Game.StartRun();
+            yield return null;
+            Assert.That(chain.enabled, Is.False, "It swings on nothing yet.");
+            opponent.Game.Racer.SwingCenter = opponent.Player.transform.position + Vector3.right * 6f;
+            opponent.Game.Racer.SwingTicks = 1;
+            yield return null;
+            yield return null;
+            Assert.That(chain.enabled, Is.True, "It swings: its chain shows.");
+            Assert.That(chain.gameObject.activeInHierarchy, Is.True);
+            opponent.Game.Racer.SwingTicks = 0;
+            yield return null;
+            yield return null;
+            Assert.That(chain.enabled, Is.False);
+            yield return SceneManager.UnloadSceneAsync(loader.Scene);
+        }
+
         // A go that leaves this client out: it was not ready in time, whatever it thinks.
         [UnityTest, Timeout(120000)]
         public IEnumerator Connected_AGoWithoutThisClient_IsLeavingForNotReady()

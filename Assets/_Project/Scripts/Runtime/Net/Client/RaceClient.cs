@@ -122,6 +122,8 @@ namespace ProtoHarness.Net.Client
         private int remoteStatesReceived;
         private int pendingCancelledOpponentLoads;
         private bool loadingOpponent;
+        private string[] racerNames;
+        private ChainRushHud hud;
 
         public FieldPredictor Predictor => predictor;
         public bool GoReceived => goReceived;
@@ -131,6 +133,10 @@ namespace ProtoHarness.Net.Client
         public IReadOnlyList<int> Order => order;
         public int OrderTick => orderTick;
         public int OrderReceived => orderReceived;
+        // This client's place as the standings panel shows it (the server's word, never the prediction's): 0 for none.
+        public int OwnPlace { get; private set; }
+        // Each racer's name for the standings panel (RaceStandingsText.Names); null before the race is assembled.
+        public IReadOnlyList<string> RacerNames => racerNames;
 
         private void CheckRacer(int racer)
         {
@@ -459,6 +465,11 @@ namespace ProtoHarness.Net.Client
                 }
                 if (showRemote)
                 {
+                    var runnerNames = new string[count];
+                    for (int i = 0; i < count; i++) runnerNames[i] = games[i].Player.Profile.DisplayName;
+                    racerNames = RaceStandingsText.Names(runnerNames);
+                    if (game.TryGetComponent(out hud)) hud.BindRace(games, setup.You, IsShown, () => OwnPlace);
+                    else Debug.LogError("RaceClient: this race's world has no ChainRushHud; its place and the opponents on the map are not drawn.", this);
                     StandingsView = gameObject.AddComponent<RaceStandingsView>();
                     StandingsView.Initialize(this);
                 }
@@ -489,6 +500,11 @@ namespace ProtoHarness.Net.Client
         {
             if (racer != setup.You) remoteStatesReceived++;
         }
+
+        // Whether an opponent's model is on screen (ApplyOpponentVisibility).
+        private bool IsShown(int racer) => tilts[racer] != null && tilts[racer].Body != null && tilts[racer].Body.gameObject.activeSelf;
+
+        private void RefreshOwnPlace() => OwnPlace = standings == null ? 0 : RaceStandingsText.PlaceOf(standings, order, setup.You);
 
         private void ApplyOpponentVisibility()
         {
@@ -877,6 +893,7 @@ namespace ProtoHarness.Net.Client
             standings = entries;
             you = racer;
             standingsReceived++;
+            RefreshOwnPlace();
             Debug.Log($"RACE-CLIENT-STANDINGS you={racer} {RaceStandings.Describe(entries)}");
             ApplyOpponentVisibility();
             if (own.Status == RaceStandings.Status.Left) Leave(LeftReason);
@@ -893,6 +910,7 @@ namespace ProtoHarness.Net.Client
             order = places;
             orderTick = tick;
             orderReceived++;
+            RefreshOwnPlace();
             Debug.Log($"RACE-CLIENT-ORDER tick={tick} {RaceOrder.Describe(places)}");
         }
 
@@ -1043,6 +1061,7 @@ namespace ProtoHarness.Net.Client
                 SceneManager.sceneLoaded -= OnLateCancelledOpponentScene;
             }
             closing = true;
+            if (hud != null) hud.UnbindRace();
             if (began) Application.runInBackground = ranInBackground;
             if (tilts != null)
                 for (int i = 0; i < tilts.Length; i++)

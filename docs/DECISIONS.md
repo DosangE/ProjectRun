@@ -10,6 +10,28 @@
 
 ---
 
+## 2026-12-28 · M7 5단계 표현 — 멀티 HUD 순위·미니맵 상대·견인 (`feature/m7-net-hud`)
+
+- **승인** (사용자 2026-12-28 "진행하라"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-16. 구현은 메인(Claude).
+- **결정·구현**:
+  - `ChainRushHud.BindRace`/`UnbindRace`: 밖에서 돌리는 레이스를 HUD 에 연결한다. HUD 는 `Net/` 을 모른다(월드 목록·내 번호·보임 여부·순위만 받는다). 순위 큰 글씨·미니맵 상대 점·`TOW` 를 봇전과 같이 그린다. 봇전에 부르면 예외.
+  - `RaceClient`: 조립 뒤 HUD 에 연결하고 파괴될 때 푼다. 결승·이탈로 모형을 숨긴 상대는 미니맵에서도 빠진다. `OwnPlace` 는 서버의 순위·순서 메시지로만 바뀐다.
+  - 순위는 **서버 값**이다. 버린 대안: 예측 필드로 매기기 — 되감기 때 깜빡이고 왼쪽 순위 패널과 어긋날 수 있다. 대가는 전송 지연만큼 늦는 것.
+  - `RaceStandingsText`: 순위 계산을 `Places` 로 모아 패널과 큰 글씨가 같은 값을 쓴다(`PlaceOf`). 이름은 `RACER <n>` 대신 러너 이름, 같은 러너가 둘 이상이면 번호를 붙인다(`ALPHA 1`).
+  - 상대의 체인 줄은 코드를 바꾸지 않았다. 4-b 부터 상대가 자기 월드의 러너라 이미 그려진다(시험 `OpponentWorld_WhileItsRunnerSwings_DrawsItsChain`).
+- **검증** (에디터 6000.3.25f1, 커밋 전 작업 트리):
+  - 컴파일 `Tundra build success`, `error CS` 없음.
+  - PlayMode 다섯 묶음 197개 통과, 실패 0. 묶음별 `testcasecount`/`passed`(start-time): 22/22(04:58:22Z), 24/24(05:00:38Z, `ChainRushBotRaceTests`), 71/71(05:01:57Z), 62/62(05:12:00Z), 18/18(05:13:15Z, 뒤 셋은 `NetReconcileTests`).
+  - 플레이어 빌드(서킷 씬만) `result=Succeeded errors=0`. 빌드가 바꾼 `ProjectSettings/` 2개·`Assets/Settings/` 3개는 빌드 전 사본으로 되돌렸다.
+  - **4인 네트워크 시험은 통과와 실패가 섞인다**: `NetworkRaceTests.FourClients_WithInteraction_TheServersRaceIsTheRecordedOneBitForBit` 유효 3회 중 통과 1, 실패 2. 실패는 모두 에디터 클라의 `corrections 1`(기대 0) 하나다. 매번 네 명 완주, 순위 일치, 위치 불일치 0, `ownCorrections 0`.
+    - 05:16:49Z 실패(`firstMismatch=7`) / 05:21:11Z 무효(여유 메모리 0.8 GB 에서 감시 스크립트가 중단) / 05:33:27Z 통과(에디터 재시작 뒤) / 05:37:31Z 실패(`firstMismatch=1`, 여유 메모리 8 GB 이상).
+    - **원인 (확인)**: HUD 변경이 아니라 출발 직후의 긴 프레임이다. 클라는 한 프레임에 온 필드 중 최신 것만 비교한다(`FieldPredictor.Receive`). 0틱 필드가 다음 필드와 한 프레임에 오거나 그 뒤 6틱(`RaceWire.MaxEarly`) 넘게 건너뛰면, 첫 비교 틱의 상대 입력은 추측이라 보정이 한 번 난다. 정상적인 되감기지만 시험은 0 을 요구한다.
+    - **근거**: 임시 진단 코드로 `..._LosslessCheckpoint_...` 를 세 번 돌렸다(진단 코드는 지웠고 `RaceClient.cs` 해시가 전과 같다). HUD 연결: 통과, 0틱 필드 뒤 39 ms 프레임. HUD 뺌: 통과, 같은 자리 36 ms. HUD 를 빼고 첫 필드 무렵만 프레임마다 60 ms 지연: `corrections 1`, `firstMismatch=3` 으로 실패(05:44:44Z).
+    - **미확인**: 앞의 두 실패 때의 실제 프레임 시간은 재지 않았다. 2026-12-25 에는 두 번 다 통과했다.
+  - 첫 실행 때 에디터가 튕겼다(04:47Z 무렵, 스택은 Unity 네이티브 GC, 우리 코드 없음). 메모리 부족을 의심하지만 확정은 아니다. 측정 뒤 에디터 프로세스의 전용 메모리는 21.8 GB 였다.
+- **범위 밖에서 본 것**: 멀티에서도 제목 아래 글이 `SINGLE RACE / CIRCUIT` 이다(`ChainRushHud.RaceCaption`). 고치지 않았다.
+- **남은 것**: 위 시험이 출발 때의 긴 프레임에 흔들리지 않게 할지 결정(시험 또는 `FieldPredictor` 변경, 승인 필요), 사용자 직접 플레이 확인, 병합 전 Tier 1 리뷰(Codex + `unity-reviewer`).
+
 ## 2026-12-25 · M7 4단계 묶음 4-b — 필드 롤백 서버·클라 연결과 다른 PC 비트 일치 (`feature/m7-field-rollback`)
 
 - **다른 PC 비트 일치 선행 실측** (`dev` `30e8c38`, 양 PC Unity `6000.3.25f1`, 사용자 실행): 서킷 1700틱 `0x1E5504DE6FBF58B6`, Stadium Hard 4인 2864틱 `0x5F37C3E95926F8EF`, SummitDrop Hard 4인 3274틱 `0xE65A42F2E6D1200B` — 세 해시 모두 이 PC 와 비트 일치.
