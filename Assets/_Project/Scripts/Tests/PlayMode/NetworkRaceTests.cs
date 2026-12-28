@@ -1384,6 +1384,46 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
+        // Race S (M7 6-b): four players, each with a runner of its own choosing on a server that would give all of them the same.
+        // Every process races the four runners chosen, and all finish.
+        [UnityTest, Timeout(600000)]
+        public IEnumerator FourPlayers_EachWithTheRunnerTheyChose_FinishTheRace()
+        {
+            const ushort port = 7823;
+            RequireBuild();
+            string[] runners = { "RunnerProfile_Omega", "RunnerProfile_Beta", "RunnerProfile_Theta", "RunnerProfile_Delta" };
+            string serverLog = FreshLog($"server-{port}.log");
+            var logs = new string[runners.Length];
+            var clients = new Process[runners.Length];
+            Process server = Start(ServerArguments(port, serverLog, runners.Length, interaction: true) + " -raceQuitWhenEmpty");
+            yield return UntilListening(server, serverLog);
+            for (int i = 0; i < runners.Length; i++)
+            {
+                logs[i] = FreshLog($"client-{port}-{i}.log");
+                clients[i] = Start($"-batchmode -nographics -logFile \"{logs[i]}\" -raceClient -racePort {port} -raceBot Hard -raceRunner {runners[i]} -raceDelayMs 20 -raceSeed {13 + i} -raceStaySeconds {StaySeconds}");
+                string place = $" is racer {i}.";
+                yield return Until(() => server.HasExited || LinesWith(serverLog, place) > 0, 40f);
+                Assert.That(LinesWith(serverLog, place), Is.EqualTo(1), $"Premise: client {i} is racer {i}. " + Tail(serverLog));
+            }
+            yield return Until(() => server.HasExited && Array.TrueForAll(clients, client => client.HasExited), 300f);
+            Assert.That(server.HasExited && server.ExitCode == 0, Is.True, Tail(serverLog));
+            string report = ReadShared(serverLog);
+            Assert.That(report, Does.Match($@"RACE-SERVER-SETUP round=1 [^\r\n]* runners={string.Join(",", runners)}"));
+            Assert.That(report, Does.Not.Match(ExceptionLine).And.Not.Contain("RACE-SERVER-GUARD "));
+            for (int i = 0; i < runners.Length; i++)
+            {
+                Assert.That(clients[i].ExitCode, Is.Zero, Tail(logs[i]));
+                string text = ReadShared(logs[i]);
+                TestContext.WriteLine($"Net race S client {i}: " + Regex.Match(text, @"RACE-CLIENT-DONE [^\r\n]*").Value);
+                Assert.That(text, Does.Match($@"RACE-CLIENT-SETUP round=1 racer={i} [^\r\n]*runner={runners[i]} "));
+                for (int other = 0; other < runners.Length; other++)
+                    if (other != i) Assert.That(text, Does.Match($@"RACE-CLIENT-REMOTE racer={other} runner={runners[other]}\b"));
+                Assert.That(text, Does.Match(@"RACE-CLIENT-DONE [^\r\n]*ended=Finished@\d+ "), Tail(logs[i]));
+                Assert.That(text, Does.Not.Contain("RACE-CLIENT-FAULT").And.Not.Match(ExceptionLine));
+                AssertPredicted(text, i);
+            }
+        }
+
         // Race R (M7 4-b gate): 4 racers with interaction ON; racer 0 leaves mid-race and the remaining 3 finish with final standings.
         [UnityTest, Timeout(900000)]
         public IEnumerator FourClients_WithInteraction_OneLeavesMidRace_OthersFinishWithFinalPlaces()

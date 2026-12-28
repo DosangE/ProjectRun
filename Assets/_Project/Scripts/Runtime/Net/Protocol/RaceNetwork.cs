@@ -6,10 +6,11 @@ using UnityEngine;
 
 namespace ProtoHarness.Net.Protocol
 {
-    // Builds the one NetworkManager a process uses, from code: no prefabs, no scene objects, no scene changes. The twelve
+    // Builds the one NetworkManager a process uses, from code: no prefabs, no scene objects, no scene changes. The
     // message names are the whole protocol: a client first sends a reliable hello for a place, then asks for the clock
-    // throughout the race. The server answers once the client has a place; once every racer has a client it sends each the
-    // race's setup, and each says it is ready when it has assembled that; once all are, or their time is up, the server tells
+    // throughout the race. The server answers once the client has a place, and tells everyone who has one who is in the
+    // waiting room each time that changes; a client answers with its choice, the runner it wants and whether it is ready.
+    // Once every racer has a client and all are ready, or their time to choose is up, it sends each the race's setup, and each says it is ready when it has assembled that; once all are, or their time is up, the server tells
     // those that run to go, and when; the client counts down, starts and sends inputs; the server sends each racer its own
     // states, then, once that racer's run is
     // over, how it ended and in what state; it sends every racer the other racers' positions; and, each time they change, it
@@ -20,6 +21,8 @@ namespace ProtoHarness.Net.Protocol
     internal static class RaceNetwork
     {
         public const string HelloMessage = "race.hello";
+        public const string RoomMessage = "race.room";
+        public const string ChoiceMessage = "race.choice";
         public const string SetupMessage = "race.setup";
         public const string ReadyMessage = "race.ready";
         public const string InputMessage = "race.input";

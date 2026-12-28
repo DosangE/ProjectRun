@@ -7,8 +7,8 @@ using UnityEngine;
 namespace ProtoHarness.ChainRush.Flow.Lobby
 {
     // Joining a race server (M7 6-a): its address and, when the room has one, its password; Enter connects from either
-    // field. While there is a connection (MultiLaunch.Current) the page shows how far it is instead of the fields, and ESC
-    // gives it up. The address is remembered (GameSettings), the password never leaves this page but to the server it was
+    // field. While there is a connection (MultiLaunch.Current) the page says so instead of showing the fields, and ESC
+    // gives it up; once it has a seat in the server's waiting room, that page takes over (RoomPage). The address is remembered (GameSettings), the password never leaves this page but to the server it was
     // typed for: it is forgotten with the page, and once sent, as soon as the address is another server's. A
     // connection's end comes back through LobbyMenu, which shows the reason as this page's notice.
     public sealed class MultiPage : LobbyPage
@@ -57,16 +57,8 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
             set => password = value ?? throw new ArgumentNullException(nameof(value));
         }
 
-        // How far the connection is; empty without one.
-        public string Status
-        {
-            get
-            {
-                IRaceConnection connection = MultiLaunch.Current;
-                return connection == null ? "" : !connection.IsConnected ? "접속하는 중"
-                    : connection.HasSetup ? "트랙을 불러오는 중" : "다른 참가자를 기다리는 중";
-            }
-        }
+        // What is shown while connecting; empty without a connection.
+        public string Status => IsConnecting ? "접속하는 중" : "";
 
         private static bool IsConnecting => MultiLaunch.Current != null;
 

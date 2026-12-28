@@ -5,6 +5,7 @@ using System.IO;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Flow.Multi;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using ProtoHarness.ChainRush.Visuals;
@@ -16,7 +17,8 @@ using UnityEngine.SceneManagement;
 
 namespace ProtoHarness.Net.Client
 {
-    // The predicting side: on connection it queues a reliable race.hello for a place, then asks for time.
+    // The predicting side: on connection it queues a reliable race.hello for a place, then asks for time. In the waiting
+    // room (race.room) it says which runner it wants and that it is ready (race.choice): at once, unless a player chooses.
     // The server says what the race is (race.setup): it assembles every racer's world in the server's field order
     // (its own world plus one isolated opponent world per other racer) and answers race.ready. Once the server says who
     // runs and when the race starts (race.go), it counts down and drives FieldPredictor by the wall clock (SelfStepping,
@@ -50,6 +52,15 @@ namespace ProtoHarness.Net.Client
         private RoundSetup setup;
         private bool ready;
         internal bool NeverReady { get; set; }
+        // Before Begin: a player chooses the runner and says when they are ready (Choose), as from the lobby. Without it the
+        // client is ready as soon as it is in the room, with RunnerId or, when that is empty, the runner the server gives.
+        public bool ChoosesByHand { get; set; }
+        public string RunnerId { get; set; } = "";
+        // The waiting room as last heard; null before that.
+        public RaceRoom Room { get; private set; }
+        private float roomHeardAt;
+        public float RoomSecondsLeft => Room == null || Room.SecondsLeft < 0 ? -1f
+            : Mathf.Max(0f, Room.SecondsLeft - (Time.realtimeSinceStartup - roomHeardAt));
         public uint Round => setup.Round;
         public int RunningMask { get; private set; }
 
@@ -256,6 +267,7 @@ namespace ProtoHarness.Net.Client
             manager.OnClientConnectedCallback += OnConnected;
             manager.OnClientDisconnectCallback += OnDisconnected;
             if (!manager.StartClient()) throw new InvalidOperationException($"RaceClient: could not start a client for {address}:{port}.");
+            manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.RoomMessage, OnRoom);
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.SetupMessage, OnSetup);
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.TimeMessage, OnTime);
             manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceNetwork.FieldMessage, OnField);
@@ -302,6 +314,48 @@ namespace ProtoHarness.Net.Client
         {
             Leave(reason);
             Disconnect();
+        }
+
+        private void OnRoom(ulong sender, FastBufferReader reader)
+        {
+            if (closing || LeftRace || faultReported) return;
+            RaceRoom room;
+            try
+            {
+                if (Round != 0) throw new InvalidDataException("A room after the setup.");
+                if (reader.Length - reader.Position > RaceWire.MaxRoomBytes) throw new InvalidDataException("Oversized room.");
+                room = RaceWire.DecodeRoom(RaceNetwork.Read(reader));
+            }
+            catch (Exception e)
+            {
+                ProtocolFault($"the server's room could not be read: {e.GetType().Name}: {e.Message}");
+                throw;
+            }
+            if (catalog != null && !Knows(room))
+            {
+                Reject(UnknownContentReason);
+                return;
+            }
+            bool first = Room == null;
+            Room = room;
+            roomHeardAt = Time.realtimeSinceStartup;
+            if (first && !ChoosesByHand) Choose(RunnerId, true);
+        }
+
+        private bool Knows(RaceRoom room)
+        {
+            if (!catalog.TryFindTrack(room.TrackId, out _, out _)) return false;
+            for (int i = 0; i < room.Count; i++) if (!catalog.TryFindRunner(room[i].RunnerId, out _)) return false;
+            return true;
+        }
+
+        // Tells the server the runner this client wants (a RaceCatalog id, empty for the one the server gives) and whether it is
+        // ready. Before there is a room, and once the setup is there or the race is over, there is nothing to choose: the
+        // setup may be on its way as a player chooses, and what it says counts.
+        public void Choose(string runnerId, bool ready)
+        {
+            if (Room == null || Round != 0 || closing || LeftRace || faultReported) return;
+            delayed.Send(RaceNetwork.ChoiceMessage, true, RaceWire.EncodeChoice(runnerId, ready), Time.realtimeSinceStartupAsDouble);
         }
 
         private void OnSetup(ulong sender, FastBufferReader reader)

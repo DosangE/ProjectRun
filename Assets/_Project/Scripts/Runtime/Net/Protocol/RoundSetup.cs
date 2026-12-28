@@ -2,13 +2,14 @@ using System;
 using System.IO;
 using System.Text;
 using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Flow.Multi;
 
 namespace ProtoHarness.Net.Protocol
 {
     // Asset names are catalog keys only. Each key has a one-byte UTF-8 length.
     public readonly struct RoundSetup
     {
-        public const int MaxRacers = 8;
+        public const int MaxRacers = RaceRoom.MaxSeats;
         public const int MaxBytes = 12 + (1 + MaxRacers) * (1 + RaceCatalog.MaxIdBytes + 8);
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
         private readonly (string Id, ulong StatsHash)[] runners;
@@ -43,10 +44,10 @@ namespace ProtoHarness.Net.Protocol
             Interaction = interaction;
         }
 
-        private static bool Known(SpeedClass speed) =>
+        internal static bool Known(SpeedClass speed) =>
             speed == SpeedClass.Normal || speed == SpeedClass.Fast || speed == SpeedClass.VeryFast;
 
-        private static void CheckId(string id)
+        internal static void CheckId(string id)
         {
             if (string.IsNullOrEmpty(id) || Utf8.GetByteCount(id) > RaceCatalog.MaxIdBytes)
                 throw new ArgumentException("Invalid catalog key length.", nameof(id));
@@ -73,7 +74,7 @@ namespace ProtoHarness.Net.Protocol
             return stream.ToArray();
         }
 
-        private static void WriteId(BinaryWriter writer, string id)
+        internal static void WriteId(BinaryWriter writer, string id)
         {
             byte[] bytes = Utf8.GetBytes(id);
             writer.Write((byte)bytes.Length);
@@ -104,7 +105,7 @@ namespace ProtoHarness.Net.Protocol
             return new RoundSetup(round, track, hash, speed, seed, lineup, you, interaction == 1);
         }
 
-        private static string ReadId(BinaryReader reader)
+        internal static string ReadId(BinaryReader reader)
         {
             int length = reader.ReadByte();
             if (length < 1 || length > RaceCatalog.MaxIdBytes || length > reader.BaseStream.Length - reader.BaseStream.Position)
