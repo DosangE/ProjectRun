@@ -14,6 +14,10 @@ namespace ProtoHarness.ChainRush.Flow.Multi
 
         private static bool returning;
         private static string reason = "";
+        // The server the lobby is to join again, with its password; held only from the race's end until the lobby takes it.
+        private static bool joinsAgain;
+        private static RaceAddress againAddress;
+        private static string againPassword;
 
         // Makes a connection from the catalog, the server's address and the room's password (null for none). Null until
         // the network assembly has set it.
@@ -30,6 +34,7 @@ namespace ProtoHarness.ChainRush.Flow.Multi
             if (Current != null) throw new InvalidOperationException("MultiLaunch: there is a connection already.");
             returning = false;
             reason = "";
+            ForgetAgain();
             Current = Connector(catalog, address, password) ?? throw new InvalidOperationException("MultiLaunch: the connector made no connection.");
         }
 
@@ -42,6 +47,33 @@ namespace ProtoHarness.ChainRush.Flow.Multi
             reason = why ?? throw new ArgumentNullException(nameof(why));
             Current = null;
             returning = true;
+        }
+
+        // As End for a player who wants another race on the same server; password is null for none.
+        public static void EndToJoinAgain(IRaceConnection ended, in RaceAddress address, string password)
+        {
+            if (string.IsNullOrEmpty(address.Host)) throw new ArgumentException("There is no server to join again.", nameof(address));
+            End(ended, "");
+            joinsAgain = true;
+            againAddress = address;
+            againPassword = password;
+        }
+
+        // True once after EndToJoinAgain. The password is the caller's from here on.
+        public static bool TryTakeJoinAgain(out RaceAddress address, out string password)
+        {
+            address = againAddress;
+            password = againPassword;
+            bool again = joinsAgain;
+            ForgetAgain();
+            return again;
+        }
+
+        private static void ForgetAgain()
+        {
+            joinsAgain = false;
+            againAddress = default;
+            againPassword = null;
         }
 
         // True once after a connection's end, for the lobby that shows it.
@@ -63,6 +95,7 @@ namespace ProtoHarness.ChainRush.Flow.Multi
             Current = null;
             returning = false;
             reason = "";
+            ForgetAgain();
         }
     }
 }

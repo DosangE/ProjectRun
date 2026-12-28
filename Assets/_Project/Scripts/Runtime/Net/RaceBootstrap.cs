@@ -22,7 +22,9 @@ namespace ProtoHarness.Net
     //           -raceLossPct (whole percent of the states, positions and time answers lost, for tests; 0 = none),
     //           -raceCheckpointTick (for tests: the state after this tick also goes out reliably, 0 = none; give it the clients' -raceTicks, a client ends on it),
     //           -raceFillTimeout (s from the first client until the race must have filled), -raceInputTimeout (s a running racer's client may send no new input;
-    //           a client past its -raceTicks sends none), -raceMaxSeconds (s from the start until everyone still there is sent away), each 0 = no limit,
+    //           a client past its -raceTicks sends none), -raceMaxSeconds (s from the start until everyone still there is sent away),
+    //           -raceFinishTimeout (s from the first finish until those still racing are sent away, 60), each 0 = no limit,
+    //           -raceResultSeconds (s from the last end until the clients are sent away and the room opens for the next race, 3, 0 = they stay),
     //           -raceQuitWhenEmpty (no value: end the process when the last client has left, instead of waiting for the next race)
     //   client: -racePort, one of -raceInputLog (a file written by InputLogFile) / -raceLive (keyboard controls) /
     //           -raceBot Easy|Normal|Hard (live closed-loop RaceBot), -raceTicks, -raceDelayMs, -raceJitterMs, -raceSeed, -raceTimeout (s, 0 = forever),
@@ -84,7 +86,9 @@ namespace ProtoHarness.Net
                 readyTimeoutSeconds: IntArg(args, "-raceReadyTimeout", 30),
                 interaction: Array.IndexOf(args, "-raceNoInteraction") < 0,
                 listenAddress: Option(args, "-raceListen", "127.0.0.1"),
-                chooseTimeoutSeconds: IntArg(args, "-raceChooseTimeout", 60));
+                chooseTimeoutSeconds: IntArg(args, "-raceChooseTimeout", 60),
+                finishTimeoutSeconds: IntArg(args, "-raceFinishTimeout", 60),
+                resultSeconds: IntArg(args, "-raceResultSeconds", 3));
         }
 
         private static void StartClient(string[] args)

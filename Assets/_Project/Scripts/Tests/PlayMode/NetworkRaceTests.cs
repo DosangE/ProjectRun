@@ -46,6 +46,8 @@ namespace ProtoHarness.Tests.PlayMode
         // How long the player client of a scenario stays after it is done (-raceStaySeconds): long enough for the editor client
         // to be done too and to hear the last standings and orders while both are still in the race.
         private const int StaySeconds = 8;
+        // For a server: no end of a race for everybody, so that its clients leave in their own time (M7 6-c).
+        private const string ClientsStay = " -raceFinishTimeout 0 -raceResultSeconds 0";
         // More than the bot's run to the finish takes (NetReconcileTests.RaceTicksLimit).
         private const int RaceTicksLimit = 12000;
         // Ticks the clients of a race to the finish get past the recorded one, should an input come late on the way.
@@ -1320,7 +1322,7 @@ namespace ProtoHarness.Tests.PlayMode
 
             string serverLog = FreshLog($"server-{port}.log");
             var logs = new string[FieldRacers];
-            Process server = Start($"-batchmode -nographics -logFile \"{serverLog}\" -raceServer -raceGridSeed {GridSeed} -racePort {port} -raceRacers {FieldRacers} -raceBuffer 6 -raceDelayMs 50 -raceJitterMs 15 -raceLossPct 2 -raceSeed 7 -raceConnectTimeout 90 -raceQuitWhenEmpty");
+            Process server = Start($"-batchmode -nographics -logFile \"{serverLog}\" -raceServer -raceGridSeed {GridSeed} -racePort {port} -raceRacers {FieldRacers} -raceBuffer 6 -raceDelayMs 50 -raceJitterMs 15 -raceLossPct 2 -raceSeed 7 -raceConnectTimeout 90 -raceQuitWhenEmpty" + ClientsStay);
             yield return UntilListening(server, serverLog);
             yield return LoadEditorWorlds(FieldRacers);
 
@@ -1424,6 +1426,54 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
+        // Race T (M7 6-c): one server with a player's limits. Four players finish; the server lets them go and takes the next four,
+        // who race on it from the start.
+        [UnityTest, Timeout(900000)]
+        public IEnumerator FourPlayers_TwoRacesOnOneServer_BothFinish()
+        {
+            const ushort port = 7770;
+            RequireBuild();
+            string[] runners = { "RunnerProfile_Omega", "RunnerProfile_Beta", "RunnerProfile_Theta", "RunnerProfile_Delta" };
+            string serverLog = FreshLog($"server-{port}.log");
+            Process server = Start(ServerArguments(port, serverLog, runners.Length, interaction: true, endsRaces: true));
+            yield return UntilListening(server, serverLog);
+            for (int race = 1; race <= 2; race++)
+            {
+                var logs = new string[runners.Length];
+                var clients = new Process[runners.Length];
+                for (int i = 0; i < runners.Length; i++)
+                {
+                    logs[i] = FreshLog($"client-{port}-{race}-{i}.log");
+                    clients[i] = Start($"-batchmode -nographics -logFile \"{logs[i]}\" -raceClient -racePort {port} -raceBot Hard -raceRunner {runners[i]} -raceDelayMs 20 -raceSeed {13 + i} -raceStaySeconds {StaySeconds}");
+                    string place = $" is racer {i}.";
+                    int seated = race;
+                    yield return Until(() => server.HasExited || LinesWith(serverLog, place) >= seated, 40f);
+                    Assert.That(LinesWith(serverLog, place), Is.EqualTo(race), $"Premise: client {i} of race {race} is racer {i}. " + Tail(serverLog));
+                }
+                yield return Until(() => server.HasExited || Array.TrueForAll(clients, client => client.HasExited), 300f);
+                Assert.That(server.HasExited, Is.False, "The server waits for the next race. " + Tail(serverLog));
+                string report = ReadShared(serverLog);
+                Match over = Regex.Match(report, $@"RACE-SERVER-OVER round={race} [^\r\n]*");
+                TestContext.WriteLine($"Net race T {race}: " + over.Value);
+                Assert.That(over.Value, Does.Match(@"the 4 clients still here .* 0=Finished@\d+#\d 1=Finished@\d+#\d 2=Finished@\d+#\d 3=Finished@\d+#\d$"), Tail(serverLog));
+                Assert.That(LinesWith(serverLog, "RACE-SERVER-ROOM empty"), Is.EqualTo(race), Tail(serverLog));
+                string standings = Regex.Match(over.Value, "0=.*$").Value;
+                for (int i = 0; i < runners.Length; i++)
+                {
+                    Assert.That(clients[i].HasExited && clients[i].ExitCode == 0, Is.True, Tail(logs[i]));
+                    string text = ReadShared(logs[i]);
+                    Assert.That(text, Does.Contain($"RACE-CLIENT-SETUP round={race} racer={i} "));
+                    Assert.That(text, Does.Match(@"RACE-CLIENT-DONE [^\r\n]*ended=Finished@\d+ "), Tail(logs[i]));
+                    Assert.That(text, Does.Contain($"RACE-CLIENT-STANDINGS you={i} {standings}"), "It must hear of the final places before the end. " + Tail(logs[i]));
+                    Assert.That(text, Does.Match(@"RACE-CLIENT-LEFT reason=race\.over [^\r\n]*finished=True"), Tail(logs[i]));
+                    Assert.That(text, Does.Not.Contain("RACE-CLIENT-FAULT").And.Not.Match(ExceptionLine));
+                    AssertPredicted(text, i);
+                }
+            }
+            Assert.That(ReadShared(serverLog), Does.Not.Match(ExceptionLine).And.Not.Contain("RACE-SERVER-GUARD ").And.Not.Contain("RACE-SERVER-TIMEOUT"));
+            Kill(server);
+        }
+
         // Race R (M7 4-b gate): 4 racers with interaction ON; racer 0 leaves mid-race and the remaining 3 finish with final standings.
         [UnityTest, Timeout(900000)]
         public IEnumerator FourClients_WithInteraction_OneLeavesMidRace_OthersFinishWithFinalPlaces()
@@ -1514,8 +1564,9 @@ namespace ProtoHarness.Tests.PlayMode
         // For the races above: two racers, 40 ms round trip, and a slack of 15 ticks (300 ms). The clients play a recorded run,
         // which does not steer back when the server had to run a tick without its input, so there is more slack than in A.
         // interaction: contact, draft and catch-up. Off, every world is the run its client predicts.
-        private static string ServerArguments(ushort port, string log, int racers = 2, bool interaction = false) =>
-            $"-batchmode -nographics -logFile \"{log}\" -raceServer -raceGridSeed {GridSeed} -racePort {port} -raceRacers {racers} -raceBuffer 15 -raceDelayMs 20 -raceSeed 7 -raceConnectTimeout 90" + (interaction ? "" : " -raceNoInteraction");
+        // endsRaces: the server ends a race as it does for players (M7 6-c); else its clients stay for as long as they like.
+        private static string ServerArguments(ushort port, string log, int racers = 2, bool interaction = false, bool endsRaces = false) =>
+            $"-batchmode -nographics -logFile \"{log}\" -raceServer -raceGridSeed {GridSeed} -racePort {port} -raceRacers {racers} -raceBuffer 15 -raceDelayMs 20 -raceSeed 7 -raceConnectTimeout 90" + (interaction ? "" : " -raceNoInteraction") + (endsRaces ? "" : ClientsStay);
 
         private static string ClientArguments(ushort port, string log, string inputLog, int ticks) =>
             $"-batchmode -nographics -logFile \"{log}\" -raceClient -racePort {port} -raceInputLog \"{inputLog}\" -raceTicks {ticks} -raceDelayMs 20 -raceSeed 13 -raceTimeout {(int)(ticks * 0.02f * 1.5f + 20f)}";
@@ -1726,7 +1777,7 @@ namespace ProtoHarness.Tests.PlayMode
             // Past their last tick the clients send no input and stay all the same: the server must not take that for silence.
             Process server = Start($"-batchmode -nographics -logFile \"{serverLog}\" -raceServer -raceGridSeed {GridSeed} -racePort {port} -raceRacers 2 -raceBuffer {bufferTicks} " +
                                    $"-raceDelayMs {delayMs} -raceJitterMs {jitterMs} -raceSeed 7 -raceConnectTimeout 90 -raceCheckpointTick {ticks} -raceLossPct {serverLossPct} " +
-                                   "-raceInputTimeout 120 -raceQuitWhenEmpty -raceNoInteraction");
+                                   "-raceInputTimeout 120 -raceQuitWhenEmpty -raceNoInteraction" + ClientsStay);
             yield return UntilListening(server, serverLog);
 
             // Record all incoming opponent field positions, including tick zero.

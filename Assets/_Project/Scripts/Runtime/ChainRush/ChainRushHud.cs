@@ -58,6 +58,8 @@ namespace ProtoHarness.ChainRush
         private GUIStyle compare;
         private GUIStyle compareDelta;
         private GUIStyle compareNew;
+        private GUIStyle resultYou;
+        private GUIStyle resultOut;
         private GUIStyle clearWord;
         private GUIStyle placeNumber;
         private RaceField botField;
@@ -687,7 +689,7 @@ namespace ProtoHarness.ChainRush
         }
 
         // A race over a connection cannot pause. ESC asks whether to leave while the race goes on, and leaves at once when
-        // this racer's run is over.
+        // this racer's run is over; then Enter joins the server for another race.
         private void ReadLeavingKeys()
         {
             var keys = Keyboard.current;
@@ -697,7 +699,34 @@ namespace ProtoHarness.ChainRush
                 if (IsOver) LeaveRace();
                 else ToggleLeaveQuestion();
             }
-            else if (AsksToLeave && keys.enterKey.wasPressedThisFrame) LeaveRace();
+            else if (keys.enterKey.wasPressedThisFrame)
+            {
+                if (AsksToLeave) LeaveRace();
+                else if (OffersRaceAgain) RaceAgain();
+            }
+        }
+
+        // Whether the results of a race over a connection can be left for another race on the same server.
+        public bool OffersRaceAgain => connection != null && IsOver && connection.CanRaceAgain;
+        // What the button for it says: also why it is locked.
+        public string RaceAgainText
+        {
+            get
+            {
+                if (OffersRaceAgain) return "한 판 더   ENTER";
+                IReadOnlyList<RaceResultLine> lines = connection?.Results;
+                for (int i = 0; lines != null && i < lines.Count; i++)
+                    if (lines[i].IsRacing && !lines[i].IsYou) return "다른 참가자가 달리는 중";
+                return "잠시만 기다리세요";
+            }
+        }
+
+        // Goes back to the lobby, which joins the same server again (IRaceConnection.RaceAgain).
+        public void RaceAgain()
+        {
+            if (!OffersRaceAgain) throw new InvalidOperationException("ChainRushHud: there is no other race to join yet.");
+            UiSound.Play(UiSound.Cue.Confirm);
+            connection.RaceAgain();
         }
 
         // Puts the question to leave the race up, or takes it down.
@@ -777,6 +806,8 @@ namespace ProtoHarness.ChainRush
             compareDelta.alignment = TextAnchor.UpperRight;
             compareNew = Style(18, Mint, FontStyle.Bold);
             compareNew.alignment = TextAnchor.UpperRight;
+            resultYou = Style(21, Mint, FontStyle.Bold);
+            resultOut = Style(21, Coral);
             clearWord = NightUi.Style(displayFont, 72, Mint, FontStyle.BoldAndItalic);
             clearWord.alignment = TextAnchor.MiddleCenter;
             button = Style(22, Ink, FontStyle.Bold);
@@ -1487,6 +1518,7 @@ namespace ProtoHarness.ChainRush
         private void DrawResult(float width, float height)
         {
             if (IsBotRace) { DrawBotResult(width, height); return; }
+            if (connection != null) { DrawMultiResult(width, height); return; }
             NightUi.Backdrop(nightBackground, width, height);
             GUI.Label(new Rect(64, 35, 500, 56), "CHAIN RUSH", heading);
             float left = width * .06f, x = width * .53f, y = height * .22f;
@@ -1499,8 +1531,7 @@ namespace ProtoHarness.ChainRush
             NightUi.Surface(new Rect(x, y, panelWidth, 520));
             NightUi.Block(new Rect(x, y, panelWidth, 3), game.HasFailed ? Coral : Mint);
             GUI.Label(new Rect(x + 34, y + 30, panelWidth - 68, 30), "TOTAL TIME / RACE RESULT", small);
-            float total = game.IsCircuit && game.Circuit.Laps.IsFinished ? Ticks.ToSeconds(game.Circuit.Laps.TotalTicks) : game.Elapsed;
-            GUI.Label(new Rect(x + 30, y + 76, panelWidth - 60, 112), FormatTime(total), totalTime);
+            GUI.Label(new Rect(x + 30, y + 76, panelWidth - 60, 112), FormatTime(RaceSeconds), totalTime);
             if (game.IsCircuit)
             {
                 var laps = game.Circuit.Laps;
@@ -1531,11 +1562,8 @@ namespace ProtoHarness.ChainRush
                     lobby = NightUi.CardButton(back, backLabel, pauseItem);
                 }
             }
-            else if (connection != null)
-                lobby = NightUi.CardButton(new Rect(x + 34, y + 405, panelWidth - 68, 72), "ESC / 로비로", button, NightUi.CardLook.Action);
             DrawControls(width, height);
-            if (lobby && connection != null) LeaveRace();
-            else if (lobby)
+            if (lobby)
             {
                 UiSound.Play(UiSound.Cue.Back);
                 assembler.ReturnToLobby();
@@ -1545,6 +1573,50 @@ namespace ProtoHarness.ChainRush
                 UiSound.Play(UiSound.Cue.Confirm);
                 game.StartCountdown();
             }
+        }
+
+        // The run's time: the laps' once they are done, else the clock's.
+        private float RaceSeconds => game.IsCircuit && game.Circuit.Laps.IsFinished ? Ticks.ToSeconds(game.Circuit.Laps.TotalTicks) : game.Elapsed;
+
+        // A race over a connection: this player's time and laps on the left, everyone's places as the server has them on the
+        // right. The others may still be racing, and the lines change under it.
+        private void DrawMultiResult(float width, float height)
+        {
+            NightUi.Backdrop(nightBackground, width, height);
+            GUI.Label(new Rect(64, 35, 500, 56), "CHAIN RUSH", heading);
+            float left = width * .06f, x = width * .49f, y = height * .20f, panelWidth = width * .45f;
+            GUI.Label(new Rect(left, y, width * .40f, 142), "RACE", raceWord);
+            GUI.Label(new Rect(left, y + 118, width * .40f, 142), game.HasFinished ? "FINISH" : "LOST", accentWord);
+            GUI.Label(new Rect(left, y + 266, width * .40f, 112), FormatTime(RaceSeconds), totalTime);
+            if (game.IsCircuit)
+            {
+                LapCounter laps = game.Circuit.Laps;
+                for (int lap = 1; lap <= laps.CompletedLaps; lap++)
+                    GUI.Label(new Rect(left + 4, y + 378 + (lap - 1) * 28, width * .40f, 26), "LAP 0" + lap + "   " + FormatTime(Ticks.ToSeconds(laps.LapTicks(lap))), small);
+            }
+            NightUi.Surface(new Rect(x, y, panelWidth, 520));
+            NightUi.Block(new Rect(x, y, panelWidth, 3), game.HasFailed ? Coral : Mint);
+            GUI.Label(new Rect(x + 34, y + 26, panelWidth - 68, 32), "MULTI RACE / RESULTS", small);
+            // Eight racers at most (RaceRoom), so the last line ends above the buttons.
+            IReadOnlyList<RaceResultLine> lines = connection.Results;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                RaceResultLine line = lines[i];
+                GUIStyle style = line.IsYou ? resultYou : line.IsOut ? resultOut : body;
+                float row = y + 66 + i * 41;
+                GUI.Label(new Rect(x + 34, row, 46, 34), line.Place, style);
+                GUI.Label(new Rect(x + 84, row, panelWidth * .5f - 84, 34), line.Name, style);
+                GUI.Label(new Rect(x + panelWidth * .5f, row, panelWidth * .5f - 34, 34), line.Status, style);
+            }
+            float actionWidth = (panelWidth - 82) / 2f;
+            bool offered = OffersRaceAgain;
+            bool again = NightUi.CardButton(new Rect(x + 34, y + 405, actionWidth, 72), RaceAgainText, offered ? button : pauseItem,
+                offered ? NightUi.CardLook.Action : NightUi.CardLook.Locked);
+            bool lobby = NightUi.CardButton(new Rect(x + 48 + actionWidth, y + 405, actionWidth, 72), "ESC / 로비로", pauseItem);
+            GUI.Label(new Rect(x + 34, y + 484, panelWidth - 68, 30), connection.ResultsNotice, resultOut);
+            DrawControls(width, height);
+            if (lobby) LeaveRace();
+            else if (again && offered) RaceAgain();
         }
 
         private void DrawBotResult(float width, float height)

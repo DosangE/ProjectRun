@@ -1,9 +1,11 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Flow.Multi;
+using ProtoHarness.Net.Protocol;
 using ProtoHarness.Net.Server;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -15,7 +17,9 @@ namespace ProtoHarness.Net.Client
     // the client. The client outlives scene changes, so whoever loaded the lobby around it would leave it holding worlds
     // that are gone; removed before the lobby is up, it would give the stopped worlds their keys back.
     // It ends when the player leaves, when the server cannot be reached in time, and when the race is lost before this
-    // racer's finish. After the finish the result stays up whatever becomes of the server.
+    // racer's finish. After the finish the result stays up whatever becomes of the server, which ends the connection itself
+    // once the race is over for everybody (RaceServer.OverReason): another race on it is another connection, which the lobby
+    // makes with the same address and password (RaceAgain, MultiLaunch.EndToJoinAgain).
     [DefaultExecutionOrder(60)]
     public sealed class LobbyRaceConnection : MonoBehaviour, IRaceConnection
     {
@@ -26,12 +30,44 @@ namespace ProtoHarness.Net.Client
         private float beganAt;
         private bool ending;
         private string reason;
+        private RaceAddress address;
+        // Only for another race on this server; gone with this object.
+        private string password;
+        private bool joinsAgain;
+        private RaceResultLine[] results = Array.Empty<RaceResultLine>();
+        private int resultsStandings;
+        private int resultsOrder;
+        // Null until the connection is over after this racer's finish.
+        private string resultsNotice;
 
         public RaceRoom Room => client.Room;
         public float RoomSecondsLeft => client.RoomSecondsLeft;
         public bool HasSetup => client.Round != 0;
+        public RunnerProfile OwnRunner => client.OwnRunner;
         public bool IsAssembled => client.Predictor != null;
         public RaceClient Client => client;
+
+        // Made again only when new standings or a new order have come.
+        public IReadOnlyList<RaceResultLine> Results
+        {
+            get
+            {
+                if (client.Standings == null || (resultsStandings == client.StandingsReceived && resultsOrder == client.OrderReceived)) return results;
+                resultsStandings = client.StandingsReceived;
+                resultsOrder = client.OrderReceived;
+                results = Array.ConvertAll(RaceStandingsText.Lines(client.Standings, client.Order, client.You, client.RacerNames), line =>
+                    new RaceResultLine(line.Place, line.Name, line.Status, line.IsYou,
+                        line.Of == RaceStandings.Status.Waiting || line.Of == RaceStandings.Status.Running,
+                        line.Of == RaceStandings.Status.Failed || line.Of == RaceStandings.Status.Left));
+                return results;
+            }
+        }
+
+        public string ResultsNotice => resultsNotice ?? "";
+
+        // Not before the server has let go: until the race is over for everybody it takes no one in. A server that was lost
+        // may still be at it, and says so to whoever joins.
+        public bool CanRaceAgain => client.Finished && (client.LeftRace || client.Faulted);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Register() => MultiLaunch.Connector = Connect;
@@ -46,6 +82,8 @@ namespace ProtoHarness.Net.Client
         private void Begin(RaceCatalog catalog, in RaceAddress address, string password)
         {
             DontDestroyOnLoad(gameObject);
+            this.address = address;
+            this.password = password;
             client = gameObject.AddComponent<RaceClient>();
             beganAt = Time.realtimeSinceStartup;
             try
@@ -67,9 +105,13 @@ namespace ProtoHarness.Net.Client
         private void Update()
         {
             if (ending) return;
+            // The HUD's results hold everyone's places too.
+            if (client.StandingsView != null) client.StandingsView.IsHidden = IsOwnRunOver;
             if (client.LeftRace || client.Faulted)
             {
-                if (!client.Finished) End(TextOf(client.LeftRace ? client.LeftBecause : RaceClient.ConnectionLostReason));
+                string because = client.LeftRace ? client.LeftBecause : RaceClient.ConnectionLostReason;
+                if (!client.Finished) End(TextOf(because));
+                else if (resultsNotice == null) resultsNotice = because == RaceServer.OverReason ? "" : TextOf(because);
                 return;
             }
             if (client.Connected || Time.realtimeSinceStartup - beganAt < ConnectSeconds) return;
@@ -85,6 +127,24 @@ namespace ProtoHarness.Net.Client
 
         public void Leave() => End("");
 
+        public void RaceAgain()
+        {
+            if (!CanRaceAgain) throw new InvalidOperationException("LobbyRaceConnection: the race is not over for everybody; ask CanRaceAgain.");
+            if (ending) return;
+            joinsAgain = true;
+            End("");
+        }
+
+        // As the HUD sees it (ChainRushHud): by this player's own world.
+        private bool IsOwnRunOver
+        {
+            get
+            {
+                ChainRushGame own = client.You < 0 ? null : client.WorldOf(client.You);
+                return own != null && (own.HasFinished || own.HasFailed);
+            }
+        }
+
         // What the player is told for why a client is out of the race (RaceClient.LeftBecause).
         public static string TextOf(string because)
         {
@@ -98,6 +158,8 @@ namespace ProtoHarness.Net.Client
                 case RaceServer.NotReadyReason: return "준비 시간이 지났습니다.";
                 case RaceServer.NoInputReason: return "입력이 없어 나왔습니다.";
                 case RaceServer.TimeLimitReason: return "제한 시간이 지났습니다.";
+                case RaceServer.FinishLimitReason: return "1등이 들어온 뒤 제한 시간이 지나 레이스가 끝났습니다.";
+                case RaceServer.OverReason: return "레이스가 끝났습니다.";
                 case RaceClient.UnknownContentReason:
                 case RaceClient.ContentMismatchReason: return "서버와 게임 내용이 다릅니다. 같은 버전인지 확인하세요.";
                 case RaceClient.ConnectionLostReason:
@@ -147,7 +209,8 @@ namespace ProtoHarness.Net.Client
 
         private void Finish()
         {
-            MultiLaunch.End(this, reason);
+            if (joinsAgain) MultiLaunch.EndToJoinAgain(this, address, password);
+            else MultiLaunch.End(this, reason);
             Destroy(gameObject);
         }
 
