@@ -150,6 +150,8 @@ namespace ProtoHarness.Net.Server
         // Every racer has a client, and for how long that has been so.
         private bool roomFull;
         private double chooseElapsed;
+        // The room is full anew: its time to choose begins with this frame, not with the one before, however long that was.
+        private bool chooseRestarts;
         private double chooseTimeoutSeconds;
         // What a runner's id stands for; without one a client can only keep the runner the server gives.
         private RaceCatalog catalog;
@@ -173,7 +175,7 @@ namespace ProtoHarness.Net.Server
         private bool racersStarted;
         // Application.runInBackground as Begin found it, to be put back.
         private bool ranInBackground;
-        // Every message from a client is read into these, so taking one allocates nothing.
+        // Every message from a client is read into these, so taking one allocates nothing (but a race.choice its runner's id).
         private readonly byte[] timeBytes = new byte[RaceWire.TimeBytes];
         private readonly byte[] inputBytes = new byte[RaceWire.MaxInputBytes];
         private readonly TickInput[] inputs = new TickInput[RaceWire.MaxInputs];
@@ -494,6 +496,7 @@ namespace ProtoHarness.Net.Server
             fillingSince = 0d;
             roomFull = false;
             chooseElapsed = 0d;
+            chooseRestarts = false;
             roomChanged = false;
             Round = 0;
             goSent = false;
@@ -603,7 +606,7 @@ namespace ProtoHarness.Net.Server
                 connectedClients++;
                 roomChanged = true;
                 // Whoever comes for one that left in this same frame has all the time there is.
-                chooseElapsed = 0d;
+                chooseRestarts = true;
                 Debug.Log($"RACE-SERVER client {id} is racer {i}.");
                 return;
             }
@@ -1136,14 +1139,15 @@ namespace ProtoHarness.Net.Server
             {
                 roomFull = full;
                 roomChanged = true;
-                chooseElapsed = 0d;
+                chooseRestarts = true;
                 // Those who stay have all the time to fill again, not what was left when the last one came.
                 if (!full) fillingSince = now;
             }
             if (!full) SendAwayTheWaiting(now);
             else
             {
-                chooseElapsed += passed;
+                chooseElapsed = chooseRestarts ? 0d : chooseElapsed + passed;
+                chooseRestarts = false;
                 bool expired = chooseTimeoutSeconds > 0d && chooseElapsed >= chooseTimeoutSeconds;
                 if (expired || EveryoneHasChosen())
                 {

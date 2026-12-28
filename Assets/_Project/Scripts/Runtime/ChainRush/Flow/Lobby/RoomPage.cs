@@ -16,6 +16,8 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         private readonly RunnerPicker picker;
         private readonly RaceCatalog catalog;
         private bool ready;
+        // The runner the server was last told; the row is said to be highlighted again when its tile is clicked.
+        private int toldRunner;
         // The room the texts below were made for, and the second the clock was.
         private RaceRoom told;
         private string[] names = System.Array.Empty<string>();
@@ -67,7 +69,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         public override void Highlighted(int row)
         {
             picker.Show(row);
-            if (IsLoading) return;
+            if (IsLoading || row == toldRunner) return;
             ready = false;
             Tell(row);
         }
@@ -76,12 +78,13 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         {
             if (IsLoading || MultiLaunch.Current == null) return Step.Stay;
             ready = !ready;
+            // First, so that trouble with saving does not leave the server without what the page shows.
+            Tell(row);
             if (ready)
             {
                 Context.Runner = row;
                 Context.Settings.SetLastRunner(Context.Runners[row].DisplayName);
             }
-            Tell(row);
             return Step.Stay;
         }
 
@@ -122,7 +125,11 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
             }
         }
 
-        private void Tell(int row) => MultiLaunch.Current?.Choose(Context.Runners[row], ready);
+        private void Tell(int row)
+        {
+            toldRunner = row;
+            MultiLaunch.Current?.Choose(Context.Runners[row], ready);
+        }
 
         // Makes the texts again when the server has told something new, and the clock's when its second is another.
         private void Read()

@@ -3561,14 +3561,14 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // Two places, and two clients whose player chooses. They have one world, so they would leave at a setup.
-        private IEnumerator StartRoom(ushort port, double fill, double choose, Action<RaceServer, RaceClient, RaceClient> made)
+        private IEnumerator StartRoom(ushort port, double fill, Action<RaceServer, RaceClient, RaceClient> made)
         {
             yield return Load();
             var worlds = new RaceWorld[2];
             worlds[0] = RaceWorld.FromScene(SceneManager.GetActiveScene());
             Time.timeScale = 1f;
             yield return FillWorlds(worlds);
-            RaceServer server = MakeServer(worlds, port, 0d, 0, fill: fill, choose: choose);
+            RaceServer server = MakeServer(worlds, port, 0d, 0, fill: fill);
             var clients = new RaceClient[2];
             for (int i = 0; i < 2; i++)
             {
@@ -3580,20 +3580,48 @@ namespace ProtoHarness.Tests.PlayMode
             made(server, clients[0], clients[1]);
         }
 
+        // One chose a runner and one nothing, and neither is ready: they race all the same.
         [UnityTest, Timeout(120000)]
         public IEnumerator Connected_ATimeToChooseThatIsOver_BeginsTheRaceWithWhatWasChosen()
         {
+            var pair = new Pair();
+            yield return StartPair(7892, pair, byHand: true, choose: 3d);
+            RaceServer server = pair.Server;
+            RaceClient one = pair.Clients[0], two = pair.Clients[1];
+            Assert.That(Catalog(game).TryFindRunner("RunnerProfile_Beta", out RunnerProfile beta), Is.True);
+            RunnerProfile alpha = pair.Worlds[1].Player.Profile;
+            yield return Until(() => one.Room != null && two.Room != null, 2f);
+            one.Choose("RunnerProfile_Beta", false);
+            // These clients' worlds stand already, so the test dresses them as the setup will say.
+            foreach (ChainRushGame[] games in pair.ClientGames) games[0].Player.Configure(beta);
+            yield return Until(() => two.Room[0].RunnerId == "RunnerProfile_Beta", 2f);
+            Assert.That((two.Room[0].RunnerId, two.Room[0].Ready, two.Room[1].Ready, server.Round), Is.EqualTo(("RunnerProfile_Beta", false, false, 0u)), "Premise: heard in time, and nobody is ready.");
+            yield return Until(() => one.GoReceived && two.GoReceived, 15f);
+            Assert.That((one.GoReceived, two.GoReceived, one.LeftRace, two.LeftRace, server.Round), Is.EqualTo((true, true, false, false, 1u)), $"{one.LeftBecause} {two.LeftBecause}");
+            Assert.That((one.RunningMask, pair.Worlds[0].Player.Profile, pair.Worlds[1].Player.Profile), Is.EqualTo((3, beta, alpha)));
+            yield return Until(() => one.Predictor.StatesCompared > 30 && two.Predictor.StatesCompared > 30, 15f);
+            Assert.That(one.Predictor.StatesCompared > 30 && two.Predictor.StatesCompared > 30, Is.True, "Both race.");
+            Assert.That((one.Predictor.Corrections, two.Predictor.Corrections), Is.EqualTo((0, 0)));
+            foreach (RaceClient client in pair.Clients) client.Disconnect();
+            yield return null;
+            yield return CloseAll();
+        }
+
+        // The frame that takes the last one in may have been a long one, and it was over before they came.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_TheTimeToChoose_BeginsWhenTheRoomIsFull()
+        {
             RaceServer server = null;
             RaceClient one = null, two = null;
-            yield return StartRoom(7892, 120d, 1.5d, (s, a, b) => (server, one, two) = (s, a, b));
-            float from = Time.realtimeSinceStartup;
-            one.Choose("RunnerProfile_Beta", false);
-            yield return Until(() => server.Round != 0, 10f);
-            Assert.That((server.Round, HasClient(server, 0), HasClient(server, 1)), Is.EqualTo((1u, true, true)), "Nobody is sent away for it.");
-            Assert.That(Time.realtimeSinceStartup - from, Is.InRange(0.8f, 4f));
-            object slot = SlotOf(server, 0);
-            Assert.That(((RaceWorld)slot.GetType().GetField("World").GetValue(slot)).Player.Profile.name, Is.EqualTo("RunnerProfile_Beta"));
-            // Netcode leaves an exception behind when a connected client is destroyed (DECISIONS "M7 1단계 묶음 4-b").
+            yield return StartRoom(7895, 120d, (s, a, b) => (server, one, two) = (s, a, b));
+            FieldInfo elapsed = Private(typeof(RaceServer), "chooseElapsed");
+            MethodInfo update = typeof(RaceServer).GetMethod("UpdateRoom", BindingFlags.NonPublic | BindingFlags.Instance);
+            void Frame(bool full, double passed) => update.Invoke(server, new object[] { full, Time.realtimeSinceStartupAsDouble, passed });
+            Frame(false, 0d);
+            Frame(true, 0.5d);
+            Assert.That((double)elapsed.GetValue(server), Is.Zero);
+            Frame(true, 0.25d);
+            Assert.That((double)elapsed.GetValue(server), Is.EqualTo(0.25d));
             one.Disconnect();
             two.Disconnect();
             yield return null;
@@ -3607,7 +3635,7 @@ namespace ProtoHarness.Tests.PlayMode
             const double fill = 2d;
             RaceServer server = null;
             RaceClient one = null, two = null;
-            yield return StartRoom(7893, fill, 60d, (s, a, b) => (server, one, two) = (s, a, b));
+            yield return StartRoom(7893, fill, (s, a, b) => (server, one, two) = (s, a, b));
             one.Choose("RunnerProfile_Beta", true);
             yield return new WaitForSecondsRealtime((float)fill + 1f);
             Assert.That((one.LeftRace, two.LeftRace, one.Room.IsFull), Is.EqualTo((false, false, true)), "A full room does not run out of time to fill.");
@@ -3629,7 +3657,7 @@ namespace ProtoHarness.Tests.PlayMode
         {
             RaceServer server = null;
             RaceClient one = null, two = null;
-            yield return StartRoom(7894, 120d, 60d, (s, a, b) => (server, one, two) = (s, a, b));
+            yield return StartRoom(7894, 120d, (s, a, b) => (server, one, two) = (s, a, b));
             if (choice == "unknown") ExpectWarning("chose a runner this server does not have.*race[.]unknown-content");
             else
             {
@@ -4516,7 +4544,7 @@ namespace ProtoHarness.Tests.PlayMode
 
         // Client 0 owns `game` as its racer 0 world; five isolated copies supply client 0's opponent, client 1's two worlds,
         // and the server's two worlds.
-        private IEnumerator StartPair(ushort port, Pair pair, double input = 10d, int withhold = 0, double readyTimeout = 30d, bool interaction = false, bool byHand = false)
+        private IEnumerator StartPair(ushort port, Pair pair, double input = 10d, int withhold = 0, double readyTimeout = 30d, bool interaction = false, bool byHand = false, double choose = 60d)
         {
             yield return Load();
             pair.ClientGames[0][0] = game;
@@ -4544,7 +4572,7 @@ namespace ProtoHarness.Tests.PlayMode
             pair.ClientGames[1][1] = copies[4].Game;
             pair.Games[1] = copies[4].Game;
             Time.timeScale = 1f;
-            pair.Server = MakeServer(pair.Worlds, port, 0d, 0, input: input, readyTimeout: readyTimeout, interaction: interaction);
+            pair.Server = MakeServer(pair.Worlds, port, 0d, 0, input: input, readyTimeout: readyTimeout, interaction: interaction, choose: choose);
             for (int i = 0; i < 2; i++)
             {
                 int racer = i;

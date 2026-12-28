@@ -218,6 +218,10 @@ namespace ProtoHarness.Tests.PlayMode
             menu.Confirm();
             yield return Until(() => other.Room[0].Ready, 5f);
             Assert.That((Heard(), room.IsReady, settings.LastRunner, menu.CurrentPage), Is.EqualTo(((catalog.RunnerAt(2).name, true), true, Name(2), LobbyMenu.Page.Room)));
+            // A click on the tile it is on already, twice as long as the server lets changes wait.
+            menu.Highlight(2);
+            yield return new WaitForSecondsRealtime(0.3f);
+            Assert.That((Heard(), room.IsReady), Is.EqualTo(((catalog.RunnerAt(2).name, true), true)), "The same runner is no other one.");
             menu.Confirm();
             yield return Until(() => !other.Room[0].Ready, 5f);
             Assert.That((Heard(), room.IsReady), Is.EqualTo(((catalog.RunnerAt(2).name, false), false)), "Enter takes it back.");
@@ -317,6 +321,7 @@ namespace ProtoHarness.Tests.PlayMode
             menu.Confirm();
             yield return Until(() => HasClient(server, 0), 5f);
             Assert.That(HasClient(server, 0), Is.True, "Premise: it waits.");
+            yield return UntilInTheRoom();
             SendAway(server, reason);
             yield return UntilBackInTheLobby(LobbyRaceConnection.TextOf(reason));
             Assert.That(Lobby(), Is.SameAs(menu));
