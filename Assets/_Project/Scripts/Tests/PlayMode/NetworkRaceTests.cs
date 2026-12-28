@@ -1015,7 +1015,8 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(client, Does.Contain($"RACE-CLIENT-SETUP round=1 racer={i} track=Circuit_PalmCoast speed=VeryFast runner={runners[i]} slot={grid[i]}"));
                 Assert.That(client, Does.Contain($"RACE-CLIENT-REMOTE racer={1 - i} runner={runners[1 - i]}"), "The other is drawn as its own runner.");
                 Assert.That(client, Does.Contain("RACE-CLIENT-COUNTDOWN done"));
-                Assert.That(client, Does.Match(@"RACE-CLIENT-DONE compared=[1-9]\d* corrections=0 [^\r\n]*checkpoint=match "));
+                AssertPredicted(client, i);
+                Assert.That(client, Does.Match(@"RACE-CLIENT-DONE [^\r\n]*checkpoint=match "));
                 Assert.That(client, Does.Not.Contain("RACE-CLIENT-FAULT"));
             }
         }
