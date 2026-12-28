@@ -10,6 +10,52 @@
 
 ---
 
+## 2026-12-28 · M7 8-17 — 4인 시험이 추측 보정과 예측 오류를 나눠 본다 (`fix/m7-first-field-correction`)
+
+- **승인** (사용자 2026-12-28 "1,2 ㄱㄱ", 기준 변경은 "제안대로 기준 바꾸고 진행해"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-17. 구현은 메인(Claude). 선택표 한 줄은 시험이 있는 `feature/m7-net-hud` 에 넣었다.
+- **결정**: 4인 시험 2종(`NetworkRaceTests.FourClients_WithInteraction_TheServersRaceIsTheRecordedOneBitForBit`·`..._LosslessCheckpoint_...`)의 `corrections=0`·`ownCorrections=0` 을 둘로 바꿨다(`AssertPredicted`).
+  - `FieldPredictor.KnownInputCorrections` 가 0: 달리던 상대의 입력을 그 틱까지 서버에게서 다 받고도 난 보정은 없어야 한다.
+  - `KnownInputComparisons` 가 비교의 90 % 이상: 입력을 받은 적이 없어도 앞의 값은 0 이라서(`unity-reviewer` 지적), 판정할 만큼 비교했는지 본다. 잰 값은 99.9 % 이상이다.
+  - 예측·되감기 동작, 프로토콜, 다른 단언(순위·결승 틱·위치·체크포인트·재동기화·고장)은 그대로다.
+- **틀렸던 전제**: 처음에는 출발 직후에만, 상대에게만 나는 보정으로 보고 `ownCorrections=0` 을 남겼다. 추측 보정은 레이스 도중에도 나고, 그동안 닿거나 드래프트하면 자기 레이서도 정당하게 고쳐진다.
+- **버린 대안**: 보정 1회까지 허용(진짜 오류 1회도 통과), 실패하면 다시 돌리기(실패의 뜻이 흐려진다).
+- **알려진 한계** (Codex high 1, 고치지 않음): 입력을 못 받았지만 추측이 맞은 틱에서 한 번만 나는 계산 오류는 세지 않는다. 시험당 비교 약 4,000번 중 0~3번의 틈이다. 되풀이되는 오류는 나머지에서 잡히고, 되감기의 비트 일치는 `NetFieldPredictionTests` 가 따로 본다. 막으려면 받은 `Used` 를 그 틱에 쓴 입력과 대조한다(미확인 틱이 하나일 때만 된다).
+- **검증** (에디터 6000.3.25f1, UTC):
+  - 첫 기준(`ece86ed`): 17/17(06:42:38Z), 145/145(06:46:36Z), 74/74(06:48:34Z). 4인 2/2(07:02:39Z), 2/2(07:06:36Z), **1/2(07:10:06Z)** — 틱 3737 의 추측 보정으로 `ownCorrections=1`, `knownInputCorrections=0`. 이 실패로 기준을 바꿨다. 그 순간의 프레임 시간은 재지 않았다.
+  - 새 기준(`3d2ed18`): 162/162(07:19:46Z), 플레이어 재빌드 오류 0, 4인 2/2 세 번(07:25:15Z, 07:28:42Z, 07:32:07Z). 셋째는 틱 621~634 에서 네 클라 모두 추측 보정이 났고 셋은 자기 레이서도 고쳐진 실행이다. 예전 기준이면 실패였다.
+  - 접속 시험 **72/74(07:35:42Z)**: `Connected_AClientThatAttacksTheServer_...` 2건이 제때 온 입력 수의 하한에 못 미쳤다(93 < 96, 265 < 266). 비교한 상태 수도 이전 실행보다 적어 느린 프레임 탓으로 보지만 확정은 아니다. 같은 코드로 공격 시험 6개를 다시 돌려 6/6(07:47:41Z).
+- **에디터 메모리**: 이날 에디터 전용 메모리가 켠 직후에도 25 GB 였다. Unity MCP 패키지(`ExecutableIdentityCollector`)가 연결마다 330~412 MB 실행 파일의 서명을 확인하다 실패한 기록이 10번 있었다. 남아 있던 Codex 대기 프로세스를 끄고 에디터를 다시 켜자 5.1 GB 로 줄었다. 유력하지만 확정은 아니다.
+- **남은 것**: `NetworkRaceTests.TwoPlayers_PalmCoastVeryFast_UseDifferentRunnersWithoutCorrections` 의 정규식이 지금 로그 형식(`remote=`)과 맞지 않는다(전부터 있던 문제, 고치지 않음). 같은 파일의 2인 시험은 `Corrections` 합을 서버가 놓친 입력 수와 비교해 추측 보정으로도 실패할 수 있다(미확인). 공격 시험 하한의 여유.
+
+## 2026-12-28 · M7 5단계 표현 — 멀티 HUD 순위·미니맵 상대·견인 (`feature/m7-net-hud`)
+
+- **승인** (사용자 2026-12-28 "진행하라"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-16. 구현은 메인(Claude).
+- **결정·구현**:
+  - `ChainRushHud.BindRace`/`UnbindRace`: 밖에서 돌리는 레이스를 HUD 에 연결한다. HUD 는 `Net/` 을 모른다(월드 목록·내 번호·보임 여부·순위만 받는다). 순위 큰 글씨·미니맵 상대 점·`TOW` 를 봇전과 같이 그린다. 봇전에 부르면 예외.
+  - `RaceClient`: 조립 뒤 HUD 에 연결하고 파괴될 때 푼다. 결승·이탈로 모형을 숨긴 상대는 미니맵에서도 빠진다. `OwnPlace` 는 서버의 순위·순서 메시지로만 바뀐다.
+  - 순위는 **서버 값**이다. 버린 대안: 예측 필드로 매기기 — 되감기 때 깜빡이고 왼쪽 순위 패널과 어긋날 수 있다. 대가는 전송 지연만큼 늦는 것.
+  - `RaceStandingsText`: 순위 계산을 `Places` 로 모아 패널과 큰 글씨가 같은 값을 쓴다(`PlaceOf`). 이름은 `RACER <n>` 대신 러너 이름, 같은 러너가 둘 이상이면 번호를 붙인다(`ALPHA 1`).
+  - 상대의 체인 줄은 코드를 바꾸지 않았다. 4-b 부터 상대가 자기 월드의 러너라 이미 그려진다(시험 `OpponentWorld_WhileItsRunnerSwings_DrawsItsChain`).
+- **검증** (에디터 6000.3.25f1, 커밋 전 작업 트리):
+  - 컴파일 `Tundra build success`, `error CS` 없음.
+  - PlayMode 다섯 묶음 197개 통과, 실패 0. 묶음별 `testcasecount`/`passed`(start-time): 22/22(04:58:22Z), 24/24(05:00:38Z, `ChainRushBotRaceTests`), 71/71(05:01:57Z), 62/62(05:12:00Z), 18/18(05:13:15Z, 뒤 셋은 `NetReconcileTests`).
+  - 플레이어 빌드(서킷 씬만) `result=Succeeded errors=0`. 빌드가 바꾼 `ProjectSettings/` 2개·`Assets/Settings/` 3개는 빌드 전 사본으로 되돌렸다.
+  - **4인 네트워크 시험은 통과와 실패가 섞인다**: `NetworkRaceTests.FourClients_WithInteraction_TheServersRaceIsTheRecordedOneBitForBit` 유효 3회 중 통과 1, 실패 2. 실패는 모두 에디터 클라의 `corrections 1`(기대 0) 하나다. 매번 네 명 완주, 순위 일치, 위치 불일치 0, `ownCorrections 0`.
+    - 05:16:49Z 실패(`firstMismatch=7`) / 05:21:11Z 무효(여유 메모리 0.8 GB 에서 감시 스크립트가 중단) / 05:33:27Z 통과(에디터 재시작 뒤) / 05:37:31Z 실패(`firstMismatch=1`, 여유 메모리 8 GB 이상).
+    - **확인한 것**: 클라는 한 프레임에 온 필드 중 최신 것만 비교한다(`FieldPredictor.Receive`). 0틱 필드가 다음 필드와 한 프레임에 오거나, 그 뒤 미리 받은 상대 입력(최대 6틱, `RaceWire.MaxEarly`)보다 멀리 건너뛰면 첫 비교 틱의 상대 입력은 추측이라 보정이 날 수 있다. 정상적인 되감기지만 시험은 0 을 요구한다. HUD 연결을 뺀 채 첫 필드 무렵의 프레임을 60 ms 늘리자 `corrections 1`, `firstMismatch=3` 으로 실패했다(`..._LosslessCheckpoint_...`, 05:44:44Z).
+    - **HUD 의 몫** (임시 스톱워치, 06:05:42Z, 두 시험 모두 통과): 이번에 더한 HUD 부분은 첫 필드 전 프레임당 0.03~0.12 ms, 첫 순위를 그린 프레임에서 35 ms 중 2.7 ms 와 24 ms 중 1.7 ms 다. HUD 를 뺀 실행에서도 같은 자리에 36 ms 프레임이 있었다. 그래서 HUD 가 주원인일 가능성은 낮다.
+    - **확정하지 못한 것**: 실제로 실패한 두 번은 프레임 시간을 재지 않았다. HUD 를 뺀 원래 시험은 1회 통과했고(06:02:01Z), HUD 없이 저절로 실패한 예는 없다. 커밋 `cb3233b` 메시지의 "HUD 와 무관" 은 이 근거보다 강한 표현이다. 진단 코드는 모두 지웠다(파일 해시 대조).
+  - 첫 실행 때 에디터가 튕겼다(04:47Z 무렵, 스택은 Unity 네이티브 GC, 우리 코드 없음). 메모리 부족을 의심하지만 확정은 아니다. 측정 뒤 에디터 프로세스의 전용 메모리는 21.8 GB 였다.
+- **범위 밖에서 본 것**: 멀티에서도 제목 아래 글이 `SINGLE RACE / CIRCUIT` 이다(`ChainRushHud.RaceCaption`). 고치지 않았다.
+- **병합 전 리뷰** (Tier 1, `cb3233b`):
+  - `unity-reviewer`: 치명·중대 0. 보통 1 — `tools/select-tests.ps1` 의 `ChainRushHud.cs` 규칙이 새 멀티 HUD 시험을 고르지 않는다(범위 밖, 요청서 8-17). 제안 가운데 `HANDOFF.md` 의 어긋난 문장과 `BindRace` 중복 호출은 고쳤다.
+  - Codex `adversarial-review`: `needs-attention`, high 2. ① 이탈·고장 뒤에도 HUD 연결이 남는다 → `RaceClient.ReleaseHud` 를 이탈·고장·접속 종료·파괴에서 부르고 한 번 풀면 참조를 비운다. `BindRace` 는 이미 연결돼 있으면 예외. 시험은 `Connected_TheHud_...` 에 더했다. ② 간헐 실패의 원인 단정이 지나치다 → 위와 같이 다시 재고 낮춰 적었다. 순위 글자도 출발 신호처럼 미리 준비한다.
+  - 반영 뒤 재시험(선택표 `-Range dev...HEAD` 의 범위): EditMode 전체 `651/651`(06:12:30Z), PlayMode `145/145`(06:09:56Z), `57/57`(06:13:48Z), `74/74`(06:17:19Z), 실패 0. 4인 시험은 반영한 코드에 임시 스톱워치를 단 채 2종 모두 통과했다(06:05:42Z). 플레이어 빌드는 반영 전 코드라 다음 네트워크 시험 전에 다시 빌드한다.
+- **사용자 플레이 확인** (2026-12-28 "문제없다, dev에 병합 진행하라"): `791aeb4` 로 다시 빌드한 플레이어(`result=Succeeded errors=0`, 빌드가 바꾼 설정 5개는 되돌림), 본인 `Alpha` + `RaceBot(Hard)` 3명, 스타디움, 100 ms RTT + 30 ms 지터 + 2 % 유실. 그 전에 같은 빌드로 봇 4명을 화면 없이 돌려 전원 완주, 네 클라 모두 `corrections=0`·`resyncs=0`.
+  - 로그로는 본인이 675틱 뒤, 봇 1등의 결승(2908틱) 전에 나갔다. 그래서 **결승한 상대가 미니맵에서 빠지는 것은 화면으로 확인되지 않았다**.
+- **병합 전 합친 코드** (`dev` `27fbd89` 를 먼저 받음, `63a134c`): `RaceClient.cs` 를 두 쪽이 고쳤으므로 그것을 읽는 `NetReconcileTests` 를 다시 돌렸다 — `testcasecount="156" result="Passed" passed="156" failed="0"`, `start-time="2026-12-28 08:56:56Z"`, 516.6초. 컴파일 `Tundra build success`, `error CS` 없음. 나머지는 위 "반영 뒤 재시험" 과 "M7 8-17" 의 실행을 다시 쓴다.
+- **남은 것**: 4인 시험의 간헐 실패는 8-17 로 처리했다(위 항목). 결승한 상대가 미니맵에서 빠지는 것의 화면 확인(자동 시험이 없다). 합친 코드로 만든 플레이어 빌드와 4인 네트워크 시험은 돌리지 않았다.
+
 ## 2026-12-25 · M7 4단계 묶음 4-b — 필드 롤백 서버·클라 연결과 다른 PC 비트 일치 (`feature/m7-field-rollback`)
 
 - **다른 PC 비트 일치 선행 실측** (`dev` `30e8c38`, 양 PC Unity `6000.3.25f1`, 사용자 실행): 서킷 1700틱 `0x1E5504DE6FBF58B6`, Stadium Hard 4인 2864틱 `0x5F37C3E95926F8EF`, SummitDrop Hard 4인 3274틱 `0xE65A42F2E6D1200B` — 세 해시 모두 이 PC 와 비트 일치.

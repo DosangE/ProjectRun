@@ -60,6 +60,11 @@ namespace ProtoHarness.ChainRush
         private GUIStyle clearWord;
         private GUIStyle placeNumber;
         private RaceField botField;
+        // A race stepped from outside this scene (BindRace): every racer's world in field order, null outside one.
+        private IReadOnlyList<ChainRushGame> raceWorlds;
+        private int raceYou;
+        private Func<int, bool> raceShown;
+        private Func<int> racePlace;
         private string botPlace = "";
         private string[] botRows;
         private int[] botPlaces;
@@ -73,6 +78,7 @@ namespace ProtoHarness.ChainRush
         private int cachedTenths = -1;
         private int cachedLap = -1;
         private string botSpeed = "", botTime = "", botLap = "";
+        // The player's place as drawn, in a bot race or a bound one (BindRace); empty while it has none.
         public string BotPlaceText => botPlace;
         public int BotResultCount => botField != null && botField.HasResult ? botRows.Length : 0;
         public string BotResultRow(int row)
@@ -93,6 +99,9 @@ namespace ProtoHarness.ChainRush
         private const float CueBoxHeight = 440f;
         private const float CueShadow = 6f;
         private const string CueGlyphs = "321GO!";
+        private const int PlaceDrawSize = 96;
+        // Every glyph a place is written with (Ordinal).
+        private const string PlaceGlyphs = "0123456789stndrh";
         // How long each number and "GO!" stay up.
         private const float CueSeconds = 1f;
         private static readonly Color Ink = NightUi.Panel;
@@ -132,15 +141,60 @@ namespace ProtoHarness.ChainRush
 
         private bool IsBotRace => FromLobby && assembler.Setup.Mode == RaceMode.Bots;
 
+        // Whether the player races others here: its place, the others on the map and the catch-up mark are drawn.
+        private bool HasOpponents => IsBotRace || raceWorlds != null;
+
+        // Shows a race that something outside this scene steps (a network race): `worlds` holds every racer's world in field
+        // order, `you` is this HUD's own. `shown` says whether an opponent is on screen (a racer that has left or finished
+        // is off the map too), `place` is the player's place, 0 while it has none. Both are asked every frame.
+        public void BindRace(IReadOnlyList<ChainRushGame> worlds, int you, Func<int, bool> shown, Func<int> place)
+        {
+            if (worlds == null) throw new ArgumentNullException(nameof(worlds));
+            if (you < 0 || you >= worlds.Count) throw new ArgumentOutOfRangeException(nameof(you), you, $"ChainRushHud: the race has {worlds.Count} racers.");
+            if (worlds[you] != game) throw new ArgumentException($"ChainRushHud: racer {you}'s world is not this HUD's.", nameof(worlds));
+            if (shown == null) throw new ArgumentNullException(nameof(shown));
+            if (place == null) throw new ArgumentNullException(nameof(place));
+            if (IsBotRace) throw new InvalidOperationException("ChainRushHud: a bot race shows its own field.");
+            if (raceWorlds != null) throw new InvalidOperationException("ChainRushHud: it already shows a race; let that one go first (UnbindRace).");
+            raceWorlds = worlds;
+            raceYou = you;
+            raceShown = shown;
+            racePlace = place;
+            cachedPlace = -1;
+            catchupShare = catchupShown = 0f;
+        }
+
+        // Back to a HUD without opponents.
+        public void UnbindRace()
+        {
+            raceWorlds = null;
+            raceShown = null;
+            racePlace = null;
+            cachedPlace = -1;
+            botPlace = "";
+            catchupShare = catchupShown = 0f;
+        }
+
         private void LateUpdate()
         {
+            if (raceWorlds != null)
+            {
+                CachePlace(racePlace());
+                ShowCatchup(player.AppliedCatchupShare);
+                return;
+            }
             if (!IsBotRace) return;
             RaceField field = assembler.Field;
             if (field != null && field != botField) BindBotField(field);
             CacheBotClock();
             // What the motor actually applied, not the standings' share: none coasting, backing up or held after a respawn,
             // none once a restart resets the runner (RunnerMotor.ResetAtSpawn) and none on a field that stopped the race.
-            catchupShare = botField != null && !botField.IsStopped ? player.AppliedCatchupShare : 0f;
+            ShowCatchup(botField != null && !botField.IsStopped ? player.AppliedCatchupShare : 0f);
+        }
+
+        private void ShowCatchup(float share)
+        {
+            catchupShare = share;
             catchupShown = Mathf.MoveTowards(catchupShown, catchupShare > 0f ? 1f : 0f, FeedbackLook.CatchupFade * Time.unscaledDeltaTime);
         }
 
@@ -176,14 +230,16 @@ namespace ProtoHarness.ChainRush
             if (cachedLap != lap) { cachedLap = lap; botLap = lap + " / " + game.Circuit.Laps.LapCount + " LAP"; }
         }
 
+        private void CachePlace(int place)
+        {
+            if (cachedPlace == place) return;
+            cachedPlace = place;
+            botPlace = place > 0 ? Ordinal(place) : "";
+        }
+
         private void CacheBotStandings()
         {
-            int place = botField.Place(0);
-            if (cachedPlace != place)
-            {
-                cachedPlace = place;
-                botPlace = place > 0 ? Ordinal(place) : "";
-            }
+            CachePlace(botField.Place(0));
             // The rows are shown only on the result screen; building them every tick before then would be waste.
             if (!botField.HasResult) return;
             for (int i = 0; i < botRows.Length; i++)
@@ -448,6 +504,18 @@ namespace ProtoHarness.ChainRush
                     }
                     MinimapOpponents = shown;
                 }
+                else if (raceWorlds != null)
+                {
+                    int shown = 0;
+                    for (int i = 0; i < raceWorlds.Count; i++)
+                    {
+                        if (i == raceYou || !raceShown(i)) continue;
+                        Vector2 onMap = MinimapLook.ToMap(raceWorlds[i].Player.transform.position, at, mapYaw, perMetre);
+                        // Coloured by opponent, in field order without the player.
+                        if (DrawRacerDot(centre, onMap, racerReach, MinimapLook.OpponentColor(i < raceYou ? i : i - 1))) shown++;
+                    }
+                    MinimapOpponents = shown;
+                }
             }
             using (PlayerMarker.Auto())
             {
@@ -653,7 +721,7 @@ namespace ProtoHarness.ChainRush
             number = NightUi.Style(displayFont, 44, Color.white, FontStyle.BoldAndItalic);
             speedNumber = NightUi.Style(displayFont, 94, Color.white, FontStyle.BoldAndItalic);
             speedNumber.alignment = TextAnchor.MiddleRight;
-            placeNumber = NightUi.Style(displayFont, 96, Color.white, FontStyle.BoldAndItalic);
+            placeNumber = NightUi.Style(displayFont, PlaceDrawSize, Color.white, FontStyle.BoldAndItalic);
             placeNumber.alignment = TextAnchor.MiddleLeft;
             raceWord = NightUi.Style(displayFont, 112, Color.white, FontStyle.BoldAndItalic);
             accentWord = NightUi.Style(displayFont, 112, Mint, FontStyle.BoldAndItalic);
@@ -683,6 +751,8 @@ namespace ProtoHarness.ChainRush
             cue.clipping = TextClipping.Overflow;
             // The first draw of new glyphs can stall a frame (DECISIONS P3 C1c-2b), and "GO!" is drawn on a run's first frame.
             displayFont.RequestCharactersInTexture(CueGlyphs, CueDrawSize, FontStyle.BoldAndItalic);
+            // The same for the place, first drawn while a race runs.
+            displayFont.RequestCharactersInTexture(PlaceGlyphs, PlaceDrawSize, FontStyle.BoldAndItalic);
         }
 
         private void OnGUI()
@@ -815,7 +885,7 @@ namespace ProtoHarness.ChainRush
         {
             // Under the rest, so the place, the gauge and the speed stay readable.
             DrawDraftWind(width, height);
-            if (IsBotRace && cachedPlace > 0)
+            if (HasOpponents && cachedPlace > 0)
             {
                 // Bottom left (user 2026-11-13): gold, silver and bronze shine, each less than the one above; 4th on is plain white.
                 float wave = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * PlaceShineSpeed);
@@ -829,7 +899,7 @@ namespace ProtoHarness.ChainRush
             NightUi.ShadowLabel(new Rect(width - 150, height - 169, 90, 26), "KM / H", small, SmallShadow);
             int speedMarks = Mathf.CeilToInt(20 * Mathf.Clamp01(player.HorizontalSpeed / Mathf.Max(player.RunSpeed, player.SlingTopSpeed)));
             for (int i = 0; i < 20; i++) NightUi.Block(new Rect(width - 332 + i * 13, height - 125, 9, 5), i < speedMarks ? Mint : Row);
-            if (IsBotRace) DrawCatchup(width, height);
+            if (HasOpponents) DrawCatchup(width, height);
             DrawBoost(width, height);
             // M6: under every mark on the world (anchor brackets, the pole's target) and the booster's edges.
             if (ShowsMinimap) DrawMinimap(width, height);

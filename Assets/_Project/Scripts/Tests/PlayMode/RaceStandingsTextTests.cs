@@ -141,6 +141,36 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         [Test]
+        public void Names_ARunnerMoreThanOneRacerHas_GetsItsCount()
+        {
+            Assert.That(RaceStandingsText.Names(new[] { "ALPHA", "BETA", "ALPHA", "OMEGA" }), Is.EqualTo(new[] { "ALPHA 1", "BETA", "ALPHA 2", "OMEGA" }));
+            Assert.Throws<ArgumentNullException>(() => RaceStandingsText.Names(null));
+        }
+
+        [Test]
+        public void Lines_WithNames_CallTheOthersByThem_AndTheOwnRacerYou()
+        {
+            var s = new RaceStandings(3);
+            for (int i = 0; i < 3; i++) s.Start(i);
+            RaceStandingsText.Line[] lines = RaceStandingsText.Lines(s.ToArray(), new[] { 2, 1, 3 }, 0, new[] { "ALPHA", "BETA", "OMEGA" });
+            Assert.That(Array.ConvertAll(lines, l => l.Name), Is.EqualTo(new[] { "BETA", "YOU", "OMEGA" }));
+            Assert.Throws<ArgumentException>(() => RaceStandingsText.Lines(s.ToArray(), null, 0, new[] { "ALPHA" }));
+        }
+
+        [Test]
+        public void PlaceOf_IsThePlaceTheLinesShow()
+        {
+            var s = new RaceStandings(4);
+            for (int i = 0; i < 4; i++) s.Start(i);
+            Assert.That(RaceStandingsText.PlaceOf(s.ToArray(), null, 0), Is.Zero, "No order yet, no place.");
+            s.End(1, 7924, Finished);
+            s.End(3, 657, Failed);
+            var order = new[] { 2, 0, 1, 0 };
+            Assert.That(Array.ConvertAll(new[] { 0, 1, 2, 3 }, i => RaceStandingsText.PlaceOf(s.ToArray(), order, i)), Is.EqualTo(new[] { 3, 1, 2, 0 }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceStandingsText.PlaceOf(s.ToArray(), order, 4));
+        }
+
+        [Test]
         public void Header_CountsTheRacers()
         {
             Assert.That(RaceStandingsText.Header(1), Is.EqualTo("RACE  /  1 RACER"));
