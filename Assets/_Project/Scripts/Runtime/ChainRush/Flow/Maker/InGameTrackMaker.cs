@@ -125,11 +125,6 @@ namespace ProtoHarness.ChainRush.Flow.Maker
             ReleaseSavedEntries();
             preview?.Dispose();
             preview = null;
-            if (font != null)
-            {
-                Destroy(font);
-                font = null;
-            }
         }
 
         public void NewOval()

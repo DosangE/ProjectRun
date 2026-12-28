@@ -59,7 +59,7 @@ namespace ProtoHarness.Net.Client
                 enabled = false;
                 return;
             }
-            font = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "Arial" }, 24);
+            font = NightUi.TextFont();
             if (font == null)
             {
                 Debug.LogError("RaceStandingsView: could not create the font.", this);
@@ -158,10 +158,5 @@ namespace ProtoHarness.Net.Client
         }
 
         private static double MillisecondsSince(long start) => (Stopwatch.GetTimestamp() - start) * 1000d / Stopwatch.Frequency;
-
-        private void OnDestroy()
-        {
-            if (font != null) Destroy(font);
-        }
     }
 }

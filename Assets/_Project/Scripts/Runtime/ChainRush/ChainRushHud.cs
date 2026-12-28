@@ -782,7 +782,7 @@ namespace ProtoHarness.ChainRush
 
         private void InitializeStyles()
         {
-            font = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "Arial" }, 24);
+            font = NightUi.TextFont();
             displayFont = NightUi.DisplayFont();
             if (font == null || displayFont == null)
             {
@@ -1709,8 +1709,6 @@ namespace ProtoHarness.ChainRush
         private void OnDestroy()
         {
             if (botField != null) botField.StandingsChanged -= CacheBotStandings;
-            if (font != null) Destroy(font);
-            if (displayFont != null) Destroy(displayFont);
             if (mapDisc != null) Destroy(mapDisc);
             if (dotDisc != null) Destroy(dotDisc);
             if (dotMaterial != null) Destroy(dotMaterial);

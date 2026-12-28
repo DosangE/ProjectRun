@@ -8,6 +8,8 @@ using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Flow.Lobby;
+using ProtoHarness.ChainRush.Flow.Maker;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using ProtoHarness.ChainRush.Tutorial;
@@ -17,6 +19,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.TextCore.Text;
 #if UNITY_EDITOR
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -166,6 +169,73 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(RaceLaunch.HasPending, Is.False);
             Assert.That(RaceLaunch.TryTake(out _), Is.False);
             Assert.Throws<ArgumentException>(() => RaceLaunch.Request(default));
+        }
+
+        // ---- the screens' fonts --------------------------------------------------------------------------
+
+        // Unity makes a font asset, with a material and an atlas of its own, for each Font that is drawn with, and keeps it
+        // after the Font and its scene are gone: opening a screen again must not draw with another Font.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Fonts_EveryScreenOpenedAgain_LeavesNoMoreFontAssets()
+        {
+            var painted = new GameObject("Paint counter").AddComponent<PaintCounter>();
+            UnityEngine.Object.DontDestroyOnLoad(painted.gameObject);
+            int before = DrawnFontAssets(), once = 0, twice = 0;
+            try
+            {
+                for (int round = 0; round < 2; round++)
+                {
+                    yield return Load(TitlePath, _ => { });
+                    yield return painted.Wait();
+                    LobbyMenu menu = null;
+                    yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+                    yield return painted.Wait();
+                    yield return Load(RacePath, _ => { });
+                    yield return painted.Wait();
+                    yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+                    menu.Highlight(MainPage.MakerRow);
+                    menu.Confirm();
+                    for (float until = Time.realtimeSinceStartup + 10f; SceneManager.GetActiveScene().name != RaceLaunch.RaceScene && Time.realtimeSinceStartup < until;) yield return null;
+                    yield return null;
+                    Assert.That(Find<InGameTrackMaker>(SceneManager.GetActiveScene()), Is.Not.Null, "Premise: the maker is open.");
+                    yield return painted.Wait();
+                    TrackEditorSession.Clear();
+                    if (round == 0) once = DrawnFontAssets(); else twice = DrawnFontAssets();
+                }
+            }
+            finally
+            {
+                TrackEditorSession.Clear();
+                UnityEngine.Object.Destroy(painted.gameObject);
+            }
+            Assert.That(once, Is.Positive, "Premise: the screens draw with the two fonts.");
+            Assert.That(twice, Is.EqualTo(once), $"{before} before the first round.");
+        }
+
+        private static int DrawnFontAssets()
+        {
+            int drawn = 0;
+            foreach (FontAsset any in Resources.FindObjectsOfTypeAll<FontAsset>())
+                if (any.faceInfo.familyName == "Malgun Gothic" || any.faceInfo.familyName == "Bahnschrift") drawn++;
+            return drawn;
+        }
+
+        // Counts what the game view has drawn, so that a test can wait for a screen to be.
+        private sealed class PaintCounter : MonoBehaviour
+        {
+            private int painted;
+
+            private void OnGUI()
+            {
+                if (Event.current.type == EventType.Repaint) painted++;
+            }
+
+            public IEnumerator Wait()
+            {
+                int from = painted;
+                for (float until = Time.realtimeSinceStartup + 10f; painted < from + 3 && Time.realtimeSinceStartup < until;) yield return null;
+                Assert.That(painted, Is.GreaterThanOrEqualTo(from + 3), "The game view does not draw.");
+            }
         }
 
         // ---- the title -----------------------------------------------------------------------------------
