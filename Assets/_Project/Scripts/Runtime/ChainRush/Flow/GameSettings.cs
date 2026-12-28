@@ -7,8 +7,9 @@ namespace ProtoHarness.ChainRush.Flow
     // lobby's settings page and read by the race's audio and camera, and the screen's window mode, resolution and VSync
     // (2026-10-26), put into effect by ScreenOptions. Also remembers the display name of the last runner launched
     // from the lobby so it can restore the selection.
-    // Settings are read from PlayerPrefs once on construction, apart from LastRunner, which reads on access so lobby
-    // tests can clear and restore the player's key around each test.
+    // And the race server's address last connected to from the lobby (M7 6-a), as it was typed; the password never.
+    // Settings are read from PlayerPrefs once on construction, apart from LastRunner and MultiAddress, which read on access
+    // so lobby tests can clear and restore the player's key around each test.
     public sealed class GameSettings
     {
         public const int MaxLevel = 10;
@@ -22,6 +23,8 @@ namespace ProtoHarness.ChainRush.Flow
         private const bool DefaultVSync = false;
         // The race's minimap sits at the right of the screen until the player moves it (user 2026-12-02).
         private const bool DefaultMinimapLeft = false;
+        // A server on this machine.
+        public const string DefaultMultiAddress = "127.0.0.1";
 
         public static GameSettings Player { get; } = new GameSettings("ChainRush.Settings.");
 
@@ -34,6 +37,7 @@ namespace ProtoHarness.ChainRush.Flow
         private readonly string resolutionKey;
         private readonly string vSyncKey;
         private readonly string minimapLeftKey;
+        private readonly string multiAddressKey;
 
         public GameSettings(string prefix)
         {
@@ -46,6 +50,7 @@ namespace ProtoHarness.ChainRush.Flow
             resolutionKey = prefix + "Resolution";
             vSyncKey = prefix + "VSync";
             minimapLeftKey = prefix + "MinimapLeft";
+            multiAddressKey = prefix + "MultiAddress";
             LastRunnerKey = prefix + "LastRunner";
             MasterLevel = ReadLevel(masterKey);
             MusicLevel = ReadLevel(musicKey);
@@ -71,6 +76,7 @@ namespace ProtoHarness.ChainRush.Flow
         public bool MinimapLeft { get; private set; }
         public string LastRunnerKey { get; }
         public string LastRunner => PlayerPrefs.GetString(LastRunnerKey, "");
+        public string MultiAddress => PlayerPrefs.GetString(multiAddressKey, DefaultMultiAddress);
 
         // The levels as volume factors, 0..1.
         public float Master => MasterLevel / (float)MaxLevel;
@@ -107,6 +113,13 @@ namespace ProtoHarness.ChainRush.Flow
             PlayerPrefs.Save();
         }
 
+        public void SetMultiAddress(string address)
+        {
+            if (string.IsNullOrEmpty(address)) throw new ArgumentException("An address is required.", nameof(address));
+            PlayerPrefs.SetString(multiAddressKey, address);
+            PlayerPrefs.Save();
+        }
+
         public void Clear()
         {
             PlayerPrefs.DeleteKey(masterKey);
@@ -118,6 +131,7 @@ namespace ProtoHarness.ChainRush.Flow
             PlayerPrefs.DeleteKey(vSyncKey);
             PlayerPrefs.DeleteKey(minimapLeftKey);
             PlayerPrefs.DeleteKey(LastRunnerKey);
+            PlayerPrefs.DeleteKey(multiAddressKey);
             MasterLevel = MusicLevel = EffectsLevel = DefaultLevel;
             SpeedFieldOfView = DefaultSpeedFieldOfView;
             Windowed = DefaultWindowed;

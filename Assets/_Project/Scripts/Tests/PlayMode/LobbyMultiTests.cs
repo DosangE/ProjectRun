@@ -1,0 +1,727 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using NUnit.Framework;
+using ProtoHarness.ChainRush;
+using ProtoHarness.ChainRush.Audio;
+using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Flow.Lobby;
+using ProtoHarness.ChainRush.Race;
+using ProtoHarness.ChainRush.Track;
+using ProtoHarness.Net.Client;
+using ProtoHarness.Net.Protocol;
+using ProtoHarness.Net.Server;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+#if UNITY_EDITOR
+using UnityEditor.SceneManagement;
+#endif
+
+namespace ProtoHarness.Tests.PlayMode
+{
+    // Joining a race from the lobby and coming back (docs/PROPOSAL_M7_MULTIPLAYER.md 8-19): the real lobby, client and race
+    // scenes against a real RaceServer in this process. The client replaces every scene as it goes (LoadSceneMode.Single),
+    // so the server's worlds are kept out of its way in the DontDestroyOnLoad scene. They share the default physics scene
+    // with the client's world there, which a real server never does: these tests are about the way in and out, and hold
+    // nothing against the prediction (NetReconcileTests does).
+    [Category("Net")]
+    public sealed class LobbyMultiTests
+    {
+        private const string LobbyPath = "Assets/_Project/Scenes/ChainRushLobby.unity";
+        private const string CircuitScene = "Assets/_Project/Scenes/ChainRushCircuit.unity";
+        private const string Lost = "서버와 연결이 끊겼습니다.";
+        private static readonly string CustomFolder = Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "MultiCustomTracks");
+
+        // The server and its worlds.
+        private readonly List<GameObject> hosts = new List<GameObject>();
+        private GameSettings settings;
+        private float timeScale;
+        private Func<RaceCatalog, RaceAddress, string, IRaceConnection> connector;
+
+        [SetUp]
+        public void SetUp()
+        {
+            settings = new GameSettings("ChainRush.Test.LobbyMulti.");
+            settings.Clear();
+            LobbyMenu.DefaultSettings = settings;
+            LobbyMenu.DefaultCustomTracks = new CustomTrackFiles(CustomFolder);
+            LobbyMenu.DefaultRecords = new BestRecords("ChainRush.Test.LobbyMulti.");
+            RaceLaunch.Clear();
+            timeScale = Time.timeScale;
+            Time.timeScale = 1f;
+            connector = MultiLaunch.Connector;
+            Assert.That(connector, Is.Not.Null, "ProtoHarness.Net sets it as play starts.");
+        }
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            MultiLaunch.Connector = connector;
+            MultiLaunch.Current?.Leave();
+            yield return Until(() => MultiLaunch.Current == null, 10f);
+            bool closed = MultiLaunch.Current == null;
+            MultiLaunch.TryTakeReturn(out _);
+            RaceLaunch.Clear();
+            Time.timeScale = timeScale;
+            yield return null;
+            try
+            {
+                TestLogs.AssertNoUnexpected();
+                Assert.That(closed, Is.True, "The connection never ended.");
+            }
+            finally
+            {
+                foreach (GameObject host in hosts) if (host != null) UnityEngine.Object.Destroy(host);
+                hosts.Clear();
+                LobbyMenu.DefaultSettings = null;
+                LobbyMenu.DefaultCustomTracks = null;
+                LobbyMenu.DefaultRecords = null;
+                settings.Clear();
+            }
+            for (int frame = 0; frame < 3; frame++) yield return null;
+        }
+
+        // ---- in, and out again ---------------------------------------------------------------------------
+
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Multi_JoinRaceAndLeave_LeavesNothingBehind_AndJoinsAgain()
+        {
+            RaceServer server = null;
+            yield return StartServer(7901, 1, made => server = made);
+            bool ranInBackground = Application.runInBackground;
+            for (int race = 1; race <= 2; race++)
+            {
+                LobbyMenu menu = Lobby();
+                if (race == 1) OpenMultiPage(menu);
+                Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Multi));
+                menu.Multi.Address = " 127.0.0.1:7901 ";
+                menu.Confirm();
+                Assert.That((menu.Multi.Status, menu.CurrentHelp, menu.Multi.TakesText), Is.EqualTo(("접속하는 중", "ESC  취소", false)));
+                Assert.That(settings.MultiAddress, Is.EqualTo("127.0.0.1:7901"), "Remembered as typed, but for the spaces.");
+                yield return UntilRacing(20);
+                RaceClient client = Client();
+                ChainRushGame game = client.WorldOf(0);
+                ChainRushHud hud = Hud();
+                Assert.That((hud.RaceCaption, hud.AsksToLeave), Is.EqualTo(("MULTI RACE / CIRCUIT", false)), $"race {race}");
+
+                // The question is up, and the race and this player's inputs go on.
+                hud.ToggleLeaveQuestion();
+                Assert.That(hud.AsksToLeave, Is.True);
+                int tick = game.Tick;
+                long received = server.BufferOf(0).Received;
+                yield return new WaitForSecondsRealtime(0.6f);
+                Assert.That((game.IsRunning, game.IsPaused, hud.AsksToLeave), Is.EqualTo((true, false, true)));
+                Assert.That(game.Tick, Is.GreaterThan(tick + 15));
+                Assert.That(server.BufferOf(0).Received, Is.GreaterThan(received + 15), "The server still hears this player.");
+                hud.ToggleLeaveQuestion();
+                Assert.That(hud.AsksToLeave, Is.False);
+
+                hud.ToggleLeaveQuestion();
+                hud.LeaveRace();
+                hud.LeaveRace();
+                yield return UntilBackInTheLobby("");
+                AssertNothingLeft(ranInBackground);
+                yield return Until(() => !HasClient(server, 0), 5f);
+                Assert.That(HasClient(server, 0), Is.False, "The server was told.");
+                Assert.That(Lobby().Multi.Password, Is.Empty);
+                yield return null;
+            }
+        }
+
+        // The keys: space is a letter while typing, ESC in a race asks, ESC again goes on, Enter leaves.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Multi_Keys_SpaceDoesNotConnect_AndEscapeAsksBeforeEnterLeaves()
+        {
+            yield return StartServer(7902, 1, _ => { });
+            Keyboard before = Keyboard.current;
+            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
+            try
+            {
+                keyboard.MakeCurrent();
+                LobbyMenu menu = Lobby();
+                OpenMultiPage(menu);
+                menu.Multi.Address = "127.0.0.1:7902";
+                yield return Press(keyboard, Key.Space);
+                Assert.That((MultiLaunch.Current, menu.CurrentPage), Is.EqualTo(((IRaceConnection)null, LobbyMenu.Page.Multi)));
+                yield return Press(keyboard, Key.Enter);
+                Assert.That(MultiLaunch.Current, Is.Not.Null, "Enter connects.");
+                yield return UntilRacing(20);
+                ChainRushHud hud = Hud();
+                yield return Press(keyboard, Key.Enter);
+                Assert.That((MultiLaunch.Current != null, hud.AsksToLeave), Is.EqualTo((true, false)), "Enter alone does nothing.");
+                yield return Press(keyboard, Key.Escape);
+                Assert.That(hud.AsksToLeave, Is.True);
+                yield return Press(keyboard, Key.Escape);
+                Assert.That((hud.AsksToLeave, Client().WorldOf(0).IsRunning), Is.EqualTo((false, true)));
+                yield return Press(keyboard, Key.Escape);
+                yield return Press(keyboard, Key.Enter);
+                yield return UntilBackInTheLobby("");
+            }
+            finally
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                InputSystem.RemoveDevice(keyboard);
+                if (before != null) before.MakeCurrent();
+            }
+        }
+
+        // ---- not getting in ------------------------------------------------------------------------------
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Multi_NoServer_GivesUpAfterTenSeconds_AndSaysSo()
+        {
+            LogAssert.Expect(LogType.Warning, new Regex("RACE-LOBBY no server answered within 10 s"));
+            yield return LoadLobby();
+            LobbyMenu menu = Lobby();
+            OpenMultiPage(menu);
+            menu.Multi.Address = "127.0.0.1:7903";
+            menu.Multi.Password = "typed";
+            float from = Time.realtimeSinceStartup;
+            menu.Confirm();
+            yield return Until(() => MultiLaunch.Current == null, 15f);
+            Assert.That(Time.realtimeSinceStartup - from, Is.InRange(LobbyRaceConnection.ConnectSeconds - 0.1f, LobbyRaceConnection.ConnectSeconds + 2f));
+            yield return UntilBackInTheLobby("서버에 접속하지 못했습니다. 주소와 게임 버전을 확인하세요.");
+            Assert.That(Lobby(), Is.SameAs(menu), "The lobby was never left.");
+            Assert.That((menu.Multi.Address, menu.Multi.Password), Is.EqualTo(("127.0.0.1:7903", "typed")), "What was typed is still there to correct.");
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Multi_WrongPassword_IsRefusedWithTheReason_AndTheRightOneThenGetsIn()
+        {
+            LogAssert.Expect(LogType.Warning, new Regex("RaceServer: client .* wrong password"));
+            RaceServer server = null;
+            yield return StartServer(7904, 2, made => server = made, "right");
+            LobbyMenu menu = Lobby();
+            OpenMultiPage(menu);
+            menu.Multi.Address = "127.0.0.1:7904";
+            menu.Multi.Password = "wrong";
+            var heard = new List<UiSound.Cue>();
+            Action<UiSound.Cue> listen = heard.Add;
+            UiSound.Played += listen;
+            try
+            {
+                menu.Confirm();
+                yield return UntilBackInTheLobby("암호가 틀렸습니다.");
+            }
+            finally
+            {
+                UiSound.Played -= listen;
+            }
+            Assert.That(heard, Is.EqualTo(new[] { UiSound.Cue.Confirm, UiSound.Cue.Denied }));
+            menu.Multi.Password = "right";
+            menu.Confirm();
+            yield return Until(() => HasClient(server, 0), 5f);
+            Assert.That((HasClient(server, 0), menu.Multi.Status, menu.Notice), Is.EqualTo((true, "다른 참가자를 기다리는 중", "")));
+            menu.Back();
+            yield return UntilBackInTheLobby("");
+        }
+
+        // What the server says as it sends a waiting player away reaches the page. The words themselves: ReasonTexts_.
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Multi_SentAwayWhileWaiting_StaysOnThePageWithTheReason(
+            [Values(RaceServer.FullReason, RaceServer.NotFilledReason)] string reason)
+        {
+            RaceServer server = null;
+            yield return StartServer(7905, 2, made => server = made);
+            LobbyMenu menu = Lobby();
+            OpenMultiPage(menu);
+            menu.Multi.Address = "127.0.0.1:7905";
+            menu.Confirm();
+            yield return Until(() => HasClient(server, 0), 5f);
+            Assert.That(HasClient(server, 0), Is.True, "Premise: it waits.");
+            SendAway(server, reason);
+            yield return UntilBackInTheLobby(LobbyRaceConnection.TextOf(reason));
+            Assert.That(Lobby(), Is.SameAs(menu));
+        }
+
+        // A code of a newer server reaches the page as it is, and loudly; anything that is no code does not.
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Multi_SentAwayWithAnUnknownReason_ShowsOnlyWhatIsACode([Values("race.room-closed", "race.<b>Hello")] string reason)
+        {
+            RaceServer server = null;
+            yield return StartServer(7912, 2, made => server = made);
+            Join(7912);
+            yield return Until(() => HasClient(server, 0), 5f);
+            Assert.That(HasClient(server, 0), Is.True, "Premise: it waits.");
+            bool isCode = reason == "race.room-closed";
+            if (isCode) LogAssert.Expect(LogType.Error, new Regex("no text for the reason 'race.room-closed'"));
+            SendAway(server, reason);
+            yield return UntilBackInTheLobby(isCode ? "레이스를 계속할 수 없습니다 (race.room-closed)." : Lost);
+        }
+
+        // The password goes to the server it was typed for and to no other.
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Multi_PasswordSentToOneServer_IsForgottenForAnother()
+        {
+            yield return LoadLobby();
+            var sent = new List<string>();
+            MultiLaunch.Connector = (_, address, password) =>
+            {
+                sent.Add(address + " " + (password ?? "none"));
+                return new NoConnection();
+            };
+            LobbyMenu menu = Lobby();
+            OpenMultiPage(menu);
+            MultiPage page = menu.Multi;
+            page.Password = "secret";
+            page.Address = "192.168.0.10";
+            Assert.That(page.Password, Is.EqualTo("secret"), "Nothing has been sent yet: the fields can be filled in any order.");
+            yield return ConnectAndGiveUp(menu);
+            // The same server, with its port written out.
+            page.Address = "192.168.0.10:" + RaceAddress.DefaultPort;
+            yield return ConnectAndGiveUp(menu);
+            page.Address = "192.168.0.10:7791";
+            Assert.That(page.Password, Is.Empty, "Another port is another server.");
+            yield return ConnectAndGiveUp(menu);
+            page.Password = "second";
+            yield return ConnectAndGiveUp(menu);
+            // On the way to another address the field holds none.
+            page.Address = "192.168.0.";
+            page.Address = "192.168.0.10:7791";
+            Assert.That(page.Password, Is.Empty);
+            page.Password = "third";
+            menu.Back();
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Main));
+            OpenMultiPage(menu);
+            Assert.That(page.Password, Is.Empty, "Left the page.");
+            yield return ConnectAndGiveUp(menu);
+            Assert.That(sent, Is.EqualTo(new[]
+            {
+                "192.168.0.10:7790 secret", "192.168.0.10:7790 secret", "192.168.0.10:7791 none", "192.168.0.10:7791 second", "192.168.0.10:7791 none",
+            }));
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Multi_FieldsThatCannotConnect_AreRefusedWithoutAConnection()
+        {
+            yield return LoadLobby();
+            LobbyMenu menu = Lobby();
+            OpenMultiPage(menu);
+            Assert.That((menu.Multi.Address, menu.Multi.Password), Is.EqualTo((GameSettings.DefaultMultiAddress, "")));
+            foreach (string address in new[] { "", "localhost", "127.0.0.1:0" })
+            {
+                menu.Multi.Address = address;
+                menu.Confirm();
+                Assert.That((MultiLaunch.Current == null, menu.CurrentPage, menu.Notice.Length > 0), Is.EqualTo((true, LobbyMenu.Page.Multi, true)), address);
+            }
+            menu.Multi.Address = "127.0.0.1";
+            // Eleven letters, but 33 bytes.
+            menu.Multi.Password = new string('가', 11);
+            menu.Confirm();
+            Assert.That((MultiLaunch.Current == null, menu.Notice), Is.EqualTo((true, "암호가 너무 깁니다. 영문 32자, 한글 10자까지입니다.")));
+            Assert.That(settings.MultiAddress, Is.EqualTo(GameSettings.DefaultMultiAddress), "Nothing refused is remembered.");
+            menu.Back();
+            Assert.That((menu.CurrentPage, menu.Cursor), Is.EqualTo((LobbyMenu.Page.Main, MainPage.MultiRow)));
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Multi_WithoutAConnectorOrACatalog_RefusesLoudly([Values("connector", "no catalog", "empty catalog")] string missing)
+        {
+            yield return LoadLobby();
+            LobbyMenu menu = Lobby();
+            RaceCatalog empty = null;
+            if (missing == "connector") MultiLaunch.Connector = null;
+            else
+            {
+                if (missing == "empty catalog") empty = ScriptableObject.CreateInstance<RaceCatalog>();
+                typeof(MultiPage).GetField("catalog", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(menu.Multi, empty);
+            }
+            LogAssert.Expect(LogType.Error, new Regex("MultiPage: nobody can join a race from this lobby"));
+            OpenMultiPage(menu);
+            menu.Confirm();
+            Assert.That((MultiLaunch.Current == null, menu.CurrentPage, menu.Notice), Is.EqualTo((true, LobbyMenu.Page.Multi, "이 게임에서는 멀티 레이스에 접속할 수 없습니다.")));
+            if (empty != null) UnityEngine.Object.Destroy(empty);
+        }
+
+        // ---- giving up on the way in ---------------------------------------------------------------------
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Multi_BackWhileConnectingOrWaiting_GoesBackToTheFields([Values(false, true)] bool waiting)
+        {
+            RaceServer server = null;
+            if (waiting) yield return StartServer(7906, 2, made => server = made);
+            else yield return LoadLobby();
+            bool ranInBackground = Application.runInBackground;
+            LobbyMenu menu = Lobby();
+            OpenMultiPage(menu);
+            menu.Multi.Address = "127.0.0.1:7906";
+            menu.Confirm();
+            if (waiting) yield return Until(() => HasClient(server, 0), 5f);
+            else yield return new WaitForSecondsRealtime(0.5f);
+            Assert.That(menu.Multi.Status, Is.EqualTo(waiting ? "다른 참가자를 기다리는 중" : "접속하는 중"));
+            menu.Back();
+            menu.Back();
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Multi), "The first steps back only give the connection up.");
+            yield return UntilBackInTheLobby("");
+            Assert.That(Lobby(), Is.SameAs(menu));
+            AssertNothingLeft(ranInBackground);
+            if (waiting)
+            {
+                yield return Until(() => !HasClient(server, 0), 5f);
+                Assert.That(HasClient(server, 0), Is.False, "Its place is free again.");
+            }
+            menu.Back();
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Main));
+        }
+
+        // A setup for four racers, given up while this player's own race scene is still on its way (from the lobby's page) or
+        // while an opponent's world is (from the race's HUD). Neither may turn up over the lobby later.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Multi_LeavingWhileTheWorldsLoad_BringsTheLobbyBackAlone([Values(false, true)] bool ownWorldStands)
+        {
+            RaceServer server = null;
+            yield return StartServer(7907, 1, made => server = made);
+            bool ranInBackground = Application.runInBackground;
+            object slot = SlotOf(server, 0);
+            FieldInfo toOwner = slot.GetType().GetField("ToOwner");
+            var real = (DelayedSender)toOwner.GetValue(slot);
+            toOwner.SetValue(slot, new DelayedSender((name, reliable, bytes) =>
+            {
+                if (name == "race.setup")
+                {
+                    RoundSetup one = RoundSetup.Decode(bytes);
+                    var runners = new (string, ulong)[4];
+                    for (int i = 0; i < runners.Length; i++) runners[i] = one.Runner(0);
+                    bytes = new RoundSetup(one.Round, one.TrackId, one.TrackHash, one.Speed, one.GridSeed, runners, 0, one.Interaction).Encode();
+                }
+                real.Send(name, reliable, bytes, 0d);
+                real.Pump(0d);
+            }, 0d, 0d, 0d, 1));
+            LobbyMenu menu = Lobby();
+            OpenMultiPage(menu);
+            menu.Multi.Address = "127.0.0.1:7907";
+            menu.Confirm();
+            yield return Until(() => MultiLaunch.Current.HasSetup, 10f);
+            Assert.That(MultiLaunch.Current.HasSetup, Is.True, "Premise: the worlds load.");
+            if (ownWorldStands)
+            {
+                FieldInfo opponent = typeof(RaceClient).GetField("loadingOpponent", BindingFlags.NonPublic | BindingFlags.Instance);
+                RaceClient client = Client();
+                yield return Until(() => (bool)opponent.GetValue(client), 20f);
+                Assert.That(((bool)opponent.GetValue(client), MultiLaunch.Current.IsAssembled), Is.EqualTo((true, false)), "Premise: an opponent's world is on its way.");
+                yield return null;
+                Hud().LeaveRace();
+            }
+            else
+            {
+                Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(RaceLaunch.LobbyScene), "Premise: the lobby is still up.");
+                Assert.That(menu.Multi.Status, Is.EqualTo("트랙을 불러오는 중"));
+                menu.Back();
+            }
+            yield return UntilBackInTheLobby("");
+            // Long enough for a late world to turn up.
+            yield return new WaitForSecondsRealtime(3f);
+            AssertNothingLeft(ranInBackground);
+            Assert.That(RaceLaunch.HasPending, Is.False);
+        }
+
+        // ---- losing the server ---------------------------------------------------------------------------
+
+        // The server lets go, or the client breaks (null), while this player's race scene is on its way and the lobby still
+        // stands. The client then drops its request before the connection hears of it, but the scene comes all the same
+        // (review 2026-12-28).
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Multi_LostWhileTheWorldLoads_BringsTheLobbyBackWithTheReason([Values(RaceServer.NotReadyReason, null)] string reason)
+        {
+            RaceServer server = null;
+            yield return StartServer(7911, 1, made => server = made);
+            bool ranInBackground = Application.runInBackground;
+            Join(7911);
+            yield return Until(() => MultiLaunch.Current.HasSetup, 10f);
+            RaceClient client = Client();
+            if (reason != null) SendAway(server, reason);
+            else
+            {
+                LogAssert.Expect(LogType.Error, new Regex("RACE-CLIENT-FAULT"));
+                Private(typeof(RaceClient), "ProtocolFault").Invoke(client, new object[] { "broken by the test" });
+            }
+            yield return Until(() => client.LeftRace || client.Faulted, 10f);
+            Assert.That((client.LeftRace || client.Faulted, SceneManager.GetActiveScene().name), Is.EqualTo((true, RaceLaunch.LobbyScene)), "Premise: it was lost before its race scene came.");
+            string told = reason != null ? LobbyRaceConnection.TextOf(reason) : Lost;
+            yield return UntilBackInTheLobby(told);
+            // Long enough for a late world to turn up.
+            yield return new WaitForSecondsRealtime(3f);
+            AssertNothingLeft(ranInBackground);
+            Assert.That((RaceLaunch.HasPending, Lobby().Notice), Is.EqualTo((false, told)));
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Multi_ServerGoneInTheRace_ComesBackToThePageWithTheReason()
+        {
+            RaceServer server = null;
+            yield return StartServer(7908, 1, made => server = made);
+            bool ranInBackground = Application.runInBackground;
+            Join(7908);
+            yield return UntilRacing(20);
+            Shutdown(server);
+            yield return UntilBackInTheLobby(Lost);
+            AssertNothingLeft(ranInBackground);
+        }
+
+        // A client that broke: it is not told of any leaving, and stands still behind a page nobody could leave.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Multi_ClientBreaksInTheRace_ComesBackToThePageWithTheReason()
+        {
+            yield return StartServer(7909, 1, _ => { });
+            Join(7909);
+            yield return UntilRacing(20);
+            RaceClient client = Client();
+            Assert.That(client.Faulted, Is.False);
+            LogAssert.Expect(LogType.Error, new Regex("RACE-CLIENT-FAULT the run was restarted"));
+            client.WorldOf(0).ReturnToStart();
+            yield return UntilBackInTheLobby(Lost);
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Multi_ServerGoneAfterTheFinish_KeepsTheResultUntilThePlayerLeaves()
+        {
+            RaceServer server = null;
+            yield return StartServer(7910, 1, made => server = made);
+            Join(7910);
+            yield return UntilRacing(60);
+            RaceClient client = Client();
+            ChainRushGame game = client.WorldOf(0);
+            ChainRushHud hud = Hud();
+            hud.ToggleLeaveQuestion();
+            PutBeforeTheFinish(((RaceWorld)SlotOf(server, 0).GetType().GetField("World").GetValue(SlotOf(server, 0))).Game);
+            yield return Until(() => client.Finished && game.HasFinished, 10f);
+            Assert.That((client.Finished, game.HasFinished), Is.EqualTo((true, true)), "Premise: the finish was heard.");
+            Assert.That(hud.AsksToLeave, Is.False, "The result screen has its own way out.");
+            Shutdown(server);
+            yield return Until(() => client.LeftRace, 5f);
+            Assert.That(client.LeftRace, Is.True, "Premise: the server is gone.");
+            yield return new WaitForSecondsRealtime(1f);
+            Assert.That((SceneManager.GetActiveScene().name, game.HasFinished, MultiLaunch.Current != null), Is.EqualTo((RaceLaunch.RaceScene, true, true)));
+            hud.LeaveRace();
+            yield return UntilBackInTheLobby("");
+        }
+
+        // ---- the words -----------------------------------------------------------------------------------
+
+        // Every reason the two ends know has its words; a new one added without them fails here and not before a player.
+        [Test]
+        public void ReasonTexts_EveryKnownReasonHasItsOwn_AndAnUnknownOneShowsItsCodeLoudly()
+        {
+            int known = 0;
+            foreach (Type end in new[] { typeof(RaceServer), typeof(RaceClient) })
+                foreach (FieldInfo field in end.GetFields(BindingFlags.Public | BindingFlags.Static))
+                {
+                    if (!field.IsLiteral || !field.Name.EndsWith("Reason", StringComparison.Ordinal)) continue;
+                    Assert.That(LobbyRaceConnection.TextOf((string)field.GetRawConstantValue()), Is.Not.Empty, field.Name);
+                    known++;
+                }
+            Assert.That(known, Is.EqualTo(16));
+            LogAssert.NoUnexpectedReceived();
+            LogAssert.Expect(LogType.Error, new Regex("no text for the reason 'race.new'"));
+            Assert.That(LobbyRaceConnection.TextOf("race.new"), Does.Contain("race.new"));
+        }
+
+        [Test]
+        public void MaxPasswordBytes_IsWhatTheProtocolTakes()
+        {
+            Assert.DoesNotThrow(() => RaceWire.EncodeHello(new string('a', MultiLaunch.MaxPasswordBytes)));
+            Assert.Throws<ArgumentException>(() => RaceWire.EncodeHello(new string('a', MultiLaunch.MaxPasswordBytes + 1)));
+        }
+
+        // ---- helpers -------------------------------------------------------------------------------------
+
+        private static IEnumerator LoadLobby()
+        {
+#if UNITY_EDITOR
+            yield return EditorSceneManager.LoadSceneAsyncInPlayMode(LobbyPath, new LoadSceneParameters(LoadSceneMode.Single));
+#else
+            Assert.Fail("These tests require the Unity Editor.");
+            yield break;
+#endif
+            yield return null;
+        }
+
+        // The lobby, and a server for that many racers beside it.
+        private IEnumerator StartServer(ushort port, int racers, Action<RaceServer> made, string password = null)
+        {
+            yield return LoadLobby();
+            var worlds = new RaceWorld[racers];
+            for (int i = 0; i < racers; i++)
+            {
+#if UNITY_EDITOR
+                yield return EditorSceneManager.LoadSceneAsyncInPlayMode(CircuitScene, new LoadSceneParameters(LoadSceneMode.Additive));
+#endif
+                Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+                worlds[i] = RaceWorld.FromScene(scene);
+                RaceCatalog catalog = null;
+                foreach (GameObject root in scene.GetRootGameObjects())
+                {
+                    foreach (AudioListener listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
+                    foreach (Camera camera in root.GetComponentsInChildren<Camera>(true)) camera.enabled = false;
+                    foreach (Light lamp in root.GetComponentsInChildren<Light>(true)) lamp.enabled = false;
+                    foreach (ChainRushHud hud in root.GetComponentsInChildren<ChainRushHud>(true)) hud.enabled = false;
+                    var assembler = root.GetComponentInChildren<RaceAssembler>(true);
+                    if (assembler != null) catalog = assembler.Catalog;
+                }
+                Assert.That(catalog.TryFindRunner("RunnerProfile_Alpha", out RunnerProfile alpha), Is.True);
+                worlds[i].Player.Configure(alpha);
+                foreach (GameObject root in scene.GetRootGameObjects())
+                {
+                    UnityEngine.Object.DontDestroyOnLoad(root);
+                    hosts.Add(root);
+                }
+                yield return SceneManager.UnloadSceneAsync(scene);
+            }
+            var host = new GameObject("RaceServer");
+            UnityEngine.Object.DontDestroyOnLoad(host);
+            hosts.Add(host);
+            RaceServer server = host.AddComponent<RaceServer>();
+            server.Configure(worlds, port, 3, 0d, 0d, 1, 0f, password: password, gridSeed: 0, interaction: false);
+            server.Begin();
+            made(server);
+        }
+
+        private static void OpenMultiPage(LobbyMenu menu)
+        {
+            menu.Highlight(MainPage.MultiRow);
+            menu.Confirm();
+            Assert.That((menu.CurrentPage, menu.Cursor), Is.EqualTo((LobbyMenu.Page.Multi, MultiPage.AddressRow)));
+        }
+
+        private static void Join(ushort port)
+        {
+            LobbyMenu menu = Lobby();
+            OpenMultiPage(menu);
+            menu.Multi.Address = "127.0.0.1:" + port;
+            menu.Confirm();
+        }
+
+        // The race this player joined runs and has gone past that tick.
+        private static IEnumerator UntilRacing(int tick)
+        {
+            yield return Until(() => MultiLaunch.Current == null || (Client().Predictor != null && Client().Predictor.Tick > tick), 40f);
+            Assert.That(MultiLaunch.Current, Is.Not.Null, "The connection ended before the race.");
+            Assert.That(Client().Predictor, Is.Not.Null, "The race was not assembled.");
+            Assert.That(Client().Predictor.Tick, Is.GreaterThan(tick));
+            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(RaceLaunch.RaceScene));
+        }
+
+        // No connection any more, and the lobby on its multi page with that notice.
+        private static IEnumerator UntilBackInTheLobby(string notice)
+        {
+            yield return Until(() => MultiLaunch.Current == null && SceneManager.GetActiveScene().name == RaceLaunch.LobbyScene, 20f);
+            Assert.That((MultiLaunch.Current == null, SceneManager.GetActiveScene().name), Is.EqualTo((true, RaceLaunch.LobbyScene)));
+            yield return null;
+            yield return null;
+            LobbyMenu menu = Lobby();
+            Assert.That((menu.CurrentPage, menu.Notice, menu.Multi.Status, menu.Multi.TakesText), Is.EqualTo((LobbyMenu.Page.Multi, notice, "", true)));
+        }
+
+        // Only the lobby and what the test itself put up are left.
+        private void AssertNothingLeft(bool ranInBackground)
+        {
+            Assert.That((SceneManager.sceneCount, SceneManager.GetActiveScene().name), Is.EqualTo((1, RaceLaunch.LobbyScene)));
+            Assert.That(UnityEngine.Object.FindObjectsByType<RaceClient>(FindObjectsInactive.Include, FindObjectsSortMode.None), Is.Empty);
+            Assert.That(UnityEngine.Object.FindObjectsByType<LobbyRaceConnection>(FindObjectsInactive.Include, FindObjectsSortMode.None), Is.Empty);
+            foreach (ChainRushGame game in UnityEngine.Object.FindObjectsByType<ChainRushGame>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                Assert.That(hosts, Does.Contain(game.gameObject), "A race's world is still there.");
+            int managers = 0, servers = 0;
+            foreach (Transform any in UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                if (any.name == "RaceNetworkManager") managers++;
+                if (any.TryGetComponent(out RaceServer _)) servers++;
+            }
+            Assert.That(managers, Is.EqualTo(servers), "Only the server's network manager stays.");
+            Assert.That(Application.runInBackground, Is.EqualTo(ranInBackground));
+        }
+
+        private static IEnumerator Press(Keyboard keyboard, Key key)
+        {
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+            yield return null;
+        }
+
+        private static LobbyMenu Lobby() => Find<LobbyMenu>(SceneManager.GetActiveScene());
+        private static ChainRushHud Hud() => Find<ChainRushHud>(SceneManager.GetActiveScene());
+        private static RaceClient Client() => ((LobbyRaceConnection)MultiLaunch.Current).Client;
+
+        private static T Find<T>(Scene scene) where T : Component
+        {
+            foreach (GameObject root in scene.GetRootGameObjects())
+            {
+                T found = root.GetComponentInChildren<T>(true);
+                if (found != null) return found;
+            }
+            Assert.Fail($"Scene '{scene.name}' has no {typeof(T).Name}.");
+            return null;
+        }
+
+        // Never gets anywhere.
+        private sealed class NoConnection : IRaceConnection
+        {
+            public bool IsConnected => false;
+            public bool HasSetup => false;
+            public bool IsAssembled => false;
+            public void Leave() => MultiLaunch.End(this, "");
+        }
+
+        private static IEnumerator ConnectAndGiveUp(LobbyMenu menu)
+        {
+            menu.Confirm();
+            Assert.That(MultiLaunch.Current, Is.Not.Null, menu.Notice);
+            menu.Back();
+            Assert.That(MultiLaunch.Current, Is.Null);
+            // The lobby takes the return.
+            yield return null;
+            yield return null;
+        }
+
+        private static void SendAway(RaceServer server, string reason) =>
+            Private(typeof(RaceServer), "SendAway").Invoke(server, new[] { SlotOf(server, 0), reason });
+
+        private static MethodInfo Private(Type type, string name) => type.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private static object SlotOf(RaceServer server, int index) =>
+            ((Array)typeof(RaceServer).GetField("slots", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(server)).GetValue(index);
+
+        private static bool HasClient(RaceServer server, int index)
+        {
+            object slot = SlotOf(server, index);
+            return (bool)slot.GetType().GetField("HasClient").GetValue(slot);
+        }
+
+        // Closes every connection with none of the server's reasons.
+        private static void Shutdown(RaceServer server)
+        {
+            object manager = typeof(RaceServer).GetField("manager", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(server);
+            manager.GetType().GetMethod("Shutdown").Invoke(manager, new object[] { false });
+        }
+
+        // The last lap is done, so the server's run finishes on its next tick. Nobody runs here, so unlike in
+        // NetReconcileTests there is no step left to the line, and a metre to spare.
+        private static void PutBeforeTheFinish(ChainRushGame run)
+        {
+            SimSnapshot now = run.CaptureSnapshot();
+            CircuitRace.Snapshot circuitNow = now.Circuit;
+            LapCounter.Snapshot laps = circuitNow.Laps;
+            int lapCount = laps.LapEndTicks.Length;
+            laps.Completed = lapCount - 1;
+            laps.NextCheckpoint = laps.CheckpointTicks.Length / lapCount;
+            laps.Progress = run.Circuit.Definition.LapLength * lapCount + 1d;
+            circuitNow.Laps = laps;
+            run.RestoreSnapshot(new SimSnapshot(now.Tick, now.Racer, now.Position, circuitNow));
+        }
+
+        // Waits until it is so, or that many seconds; the caller asserts which.
+        private static IEnumerator Until(Func<bool> done, float seconds)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (!done() && Time.realtimeSinceStartup < deadline) yield return null;
+        }
+    }
+}

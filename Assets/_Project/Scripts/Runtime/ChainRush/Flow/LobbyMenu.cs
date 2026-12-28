@@ -13,7 +13,7 @@ using UnityEngine.SceneManagement;
 
 namespace ProtoHarness.ChainRush.Flow
 {
-    // The lobby: main menu (single race / multi, locked / tutorial / settings), then for a single race the speed class, the track
+    // The lobby: main menu (single race / multi / tutorial / settings), then for a single race the speed class, the track
     // (with that speed's records, user 2026-10-29) and the runner, then RaceLaunch and the race scene. ↑/↓ choose, Enter confirms, ESC goes back (from the main menu,
     // to the title). Locked entries are shown but refuse with a notice. Drawn like ChainRushHud (OnGUI, 1600 x 900).
     // Each page is a LobbyPage (Flow/Lobby/: its rows, what choosing and going back do, how it is drawn); this keeps the
@@ -22,7 +22,7 @@ namespace ProtoHarness.ChainRush.Flow
     public sealed class LobbyMenu : MonoBehaviour
     {
         // In the order of the page list built in Awake.
-        public enum Page { Main, Settings, Track, Speed, Runner, Keys, Tutorial, Mode, Difficulty }
+        public enum Page { Main, Settings, Track, Speed, Runner, Keys, Tutorial, Mode, Difficulty, Multi }
 
         // One track the lobby offers: what the circuit is built from and the scene loaded around it for looks.
         [Serializable]
@@ -72,6 +72,8 @@ namespace ProtoHarness.ChainRush.Flow
         private TrackChoice[] listed;
         [SerializeField] private RunnerProfile[] runners;
         [SerializeField] private Texture2D runnerArtwork;
+        [Tooltip("The tracks and runners a race server can name. Without it the lobby runs, but nobody can join a race.")]
+        [SerializeField] private RaceCatalog raceCatalog;
         // Set in Awake from DefaultRecords, so a test's store is the one the first RefreshRecords reads.
         private BestRecords records;
         // Set in Awake, not here: GameSettings reads PlayerPrefs when it is made, which Unity refuses in a field initializer.
@@ -80,6 +82,7 @@ namespace ProtoHarness.ChainRush.Flow
         // Indexed by Page.
         private LobbyPage[] pages;
         private TrackPage trackPage;
+        private MultiPage multiPage;
         private LobbyPage page;
         private int cursor;
         private RunnerPreview preview;
@@ -138,6 +141,8 @@ namespace ProtoHarness.ChainRush.Flow
         public string TrackRecordText(int index) => trackPage.RecordText(index);
         // The first track row the track page shows (it scrolls a window of TrackPage.VisibleRows over a long list).
         public int TrackFirstShown => trackPage.FirstShown;
+        // The page a race server is joined from (null if the lobby failed to wake).
+        public MultiPage Multi => multiPage;
         public int Cursor => cursor;
         // The runner the lobby colors follow: on the runner page the highlighted one, elsewhere the last launched one.
         public int SetupRunner => page.Id == Page.Runner ? cursor : context.Runner;
@@ -208,11 +213,12 @@ namespace ProtoHarness.ChainRush.Flow
             context = new LobbyContext(listed, runners, preview, settings, records);
             RestoreRunner();
             trackPage = new TrackPage(context);
+            multiPage = new MultiPage(context, raceCatalog);
             pages = new LobbyPage[]
             {
                 new MainPage(context), new SettingsPage(context), trackPage,
                 new SpeedPage(context), new RunnerPage(context), new KeysPage(context), new TutorialPage(context),
-                new SingleModePage(context), new DifficultyPage(context),
+                new SingleModePage(context), new DifficultyPage(context), multiPage,
             };
             for (int i = 0; i < pages.Length; i++)
                 if (pages[i].Id != (Page)i)
@@ -292,19 +298,27 @@ namespace ProtoHarness.ChainRush.Flow
             if (runners != null)
                 for (int i = 0; i < runners.Length; i++)
                     if (runners[i] == null) Debug.LogError($"LobbyMenu: runner {i} is missing.", this);
+            if (raceCatalog == null) Debug.LogError("LobbyMenu: the race catalog is missing; nobody can join a race.", this);
         }
 
         private void Update()
         {
+            if (!leaving && MultiLaunch.TryTakeReturn(out string why))
+            {
+                // This frame's keys were pressed at what was there before.
+                ShowReturn(why);
+                return;
+            }
             var mouse = Mouse.current;
             if (mouse != null && !leaving) page.Point(mouse);
             var keyboard = Keyboard.current;
             if (keyboard == null) return;
+            bool confirm = keyboard.enterKey.wasPressedThisFrame || (!page.TakesText && keyboard.spaceKey.wasPressedThisFrame);
             if (page.HorizontalSelection)
             {
                 if (keyboard.leftArrowKey.wasPressedThisFrame) Move(-1);
                 else if (keyboard.rightArrowKey.wasPressedThisFrame) Move(1);
-                else if (keyboard.enterKey.wasPressedThisFrame || keyboard.spaceKey.wasPressedThisFrame) Confirm();
+                else if (confirm) Confirm();
                 else if (keyboard.escapeKey.wasPressedThisFrame) Back();
                 return;
             }
@@ -312,8 +326,18 @@ namespace ProtoHarness.ChainRush.Flow
             else if (keyboard.downArrowKey.wasPressedThisFrame) Move(1);
             else if (keyboard.leftArrowKey.wasPressedThisFrame) Adjust(-1);
             else if (keyboard.rightArrowKey.wasPressedThisFrame) Adjust(1);
-            else if (keyboard.enterKey.wasPressedThisFrame || keyboard.spaceKey.wasPressedThisFrame) Confirm();
+            else if (confirm) Confirm();
             else if (keyboard.escapeKey.wasPressedThisFrame) Back();
+        }
+
+        // A connection to a race server is over: the page it was made from, with why unless the player left by choice. A
+        // race that was lost comes back to a new lobby; a server that could not be joined finds the page still open, with
+        // what the player typed.
+        private void ShowReturn(string why)
+        {
+            if (page.Id != Page.Multi) Open(Page.Multi, MultiPage.AddressRow);
+            notice = why;
+            if (why.Length > 0) UiSound.Play(UiSound.Cue.Denied);
         }
 
         // Moves the highlight, wrapping around the list.
@@ -384,7 +408,7 @@ namespace ProtoHarness.ChainRush.Flow
             if (leaving) throw new InvalidOperationException("LobbyMenu: the lobby is already leaving.");
             if (track == null) throw new ArgumentNullException(nameof(track));
             if (runner == null) throw new ArgumentNullException(nameof(runner));
-            // Multi is locked (M7) and the tutorial has its own setup (BuildTutorialSetup).
+            // A multi race is joined from its page (MultiLaunch) and the tutorial has its own setup (BuildTutorialSetup).
             if (mode != RaceMode.Single && mode != RaceMode.Bots) throw new ArgumentException($"Only a single or bot race can be launched directly, not {mode}.", nameof(mode));
             int trackIndex = -1;
             for (int i = 0; i < tracks.Length; i++)

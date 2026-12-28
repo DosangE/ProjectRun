@@ -1,0 +1,151 @@
+using System;
+using System.Collections;
+using ProtoHarness.ChainRush.Control;
+using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.Net.Server;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace ProtoHarness.Net.Client
+{
+    // A RaceClient for a player who joins from the lobby (MultiLaunch), and the one place that takes such a race down
+    // again: it lets go of the server, brings the lobby back if the race scene had taken its place, and only then removes
+    // the client. The client outlives scene changes, so whoever loaded the lobby around it would leave it holding worlds
+    // that are gone; removed before the lobby is up, it would give the stopped worlds their keys back.
+    // It ends when the player leaves, when the server cannot be reached in time, and when the race is lost before this
+    // racer's finish. After the finish the result stays up whatever becomes of the server.
+    [DefaultExecutionOrder(60)]
+    public sealed class LobbyRaceConnection : MonoBehaviour, IRaceConnection
+    {
+        // How long the player waits for a server that does not answer (user 2026-12-28); the transport alone would take 60 s.
+        public const float ConnectSeconds = 10f;
+
+        private RaceClient client;
+        private float beganAt;
+        private bool ending;
+        private string reason;
+
+        public bool IsConnected => client.Connected;
+        public bool HasSetup => client.Round != 0;
+        public bool IsAssembled => client.Predictor != null;
+        public RaceClient Client => client;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void Register() => MultiLaunch.Connector = Connect;
+
+        private static IRaceConnection Connect(RaceCatalog catalog, RaceAddress address, string password)
+        {
+            var connection = new GameObject(nameof(LobbyRaceConnection)).AddComponent<LobbyRaceConnection>();
+            connection.Begin(catalog, address, password);
+            return connection;
+        }
+
+        private void Begin(RaceCatalog catalog, in RaceAddress address, string password)
+        {
+            DontDestroyOnLoad(gameObject);
+            client = gameObject.AddComponent<RaceClient>();
+            beganAt = Time.realtimeSinceStartup;
+            try
+            {
+                // No last tick of its own: the server says when a race is over.
+                client.Configure(catalog, new KeyboardMouseInputSource(), address.Host, address.Port, 0d, 0d, 1, int.MaxValue,
+                    showRemote: true, quitWhenDone: false, password: password);
+                client.Begin();
+            }
+            catch (Exception e)
+            {
+                // Recovered by telling the player and taking down what there is, as for a server that does not answer.
+                Debug.LogException(e, this);
+                End(TextOf(RaceClient.ConnectFailedReason));
+            }
+        }
+
+        private void Update()
+        {
+            if (ending) return;
+            if (client.LeftRace || client.Faulted)
+            {
+                if (!client.Finished) End(TextOf(client.LeftRace ? client.LeftBecause : RaceClient.ConnectionLostReason));
+                return;
+            }
+            if (client.Connected || Time.realtimeSinceStartup - beganAt < ConnectSeconds) return;
+            Debug.LogWarning($"RACE-LOBBY no server answered within {ConnectSeconds:F0} s; giving up.", this);
+            End(TextOf(RaceClient.ConnectFailedReason));
+        }
+
+        public void Leave() => End("");
+
+        // What the player is told for why a client is out of the race (RaceClient.LeftBecause).
+        public static string TextOf(string because)
+        {
+            switch (because)
+            {
+                case RaceClient.ConnectFailedReason: return "서버에 접속하지 못했습니다. 주소와 게임 버전을 확인하세요.";
+                case RaceServer.WrongPasswordReason: return "암호가 틀렸습니다.";
+                case RaceServer.FullReason: return "자리가 없습니다.";
+                case RaceServer.AlreadyStartedReason: return "이미 시작한 레이스입니다.";
+                case RaceServer.NotFilledReason: return "인원이 차지 않아 닫혔습니다.";
+                case RaceServer.NotReadyReason: return "준비 시간이 지났습니다.";
+                case RaceServer.NoInputReason: return "입력이 없어 나왔습니다.";
+                case RaceServer.TimeLimitReason: return "제한 시간이 지났습니다.";
+                case RaceClient.UnknownContentReason:
+                case RaceClient.ContentMismatchReason: return "서버와 게임 내용이 다릅니다. 같은 버전인지 확인하세요.";
+                case RaceClient.ConnectionLostReason:
+                case RaceClient.LeftReason: return "서버와 연결이 끊겼습니다.";
+                case RaceServer.ViolationReason:
+                case RaceServer.NoHelloReason:
+                case RaceServer.ServerErrorReason:
+                case RaceClient.LoadFailedReason: return "레이스를 계속할 수 없습니다 (" + because + ").";
+                default:
+                    Debug.LogError($"LobbyRaceConnection: no text for the reason '{because}'.");
+                    return "레이스를 계속할 수 없습니다 (" + because + ").";
+            }
+        }
+
+        private void End(string why)
+        {
+            if (ending) return;
+            ending = true;
+            reason = why;
+            StartCoroutine(Close());
+        }
+
+        private IEnumerator Close()
+        {
+            client.Disconnect();
+            // Netcode shuts down in its own next update; a manager destroyed while it still listens logs an exception.
+            yield return null;
+            // The lobby still stands, and nothing is on its way to replace it. Not asked of the scenes or of RaceLaunch: while
+            // the race scene loads the lobby is still up, and a client that was let go has dropped its request already.
+            if (!client.HasBegunToLoad)
+            {
+                Finish();
+                yield break;
+            }
+            // Loads on their way (a race scene the client no longer wants, an opponent's world) come first, and this one
+            // takes them all down.
+            SceneManager.sceneLoaded += OnSceneLoaded;
+            SceneManager.LoadScene(RaceLaunch.LobbyScene);
+        }
+
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            if (scene.name != RaceLaunch.LobbyScene) return;
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            Finish();
+        }
+
+        private void Finish()
+        {
+            MultiLaunch.End(this, reason);
+            Destroy(gameObject);
+        }
+
+        private void OnDestroy()
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            // Destroyed from outside: a connection that is no more must not keep the lobby from making another.
+            if (ReferenceEquals(MultiLaunch.Current, this)) MultiLaunch.End(this, "");
+        }
+    }
+}
