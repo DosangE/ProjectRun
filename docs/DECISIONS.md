@@ -10,6 +10,28 @@
 
 ---
 
+## 2026-12-28 · M7 6단계 묶음 6-a — 로비에서 접속하고 나가기 (`feature/m7-lobby-connect`)
+
+- **승인** (사용자 2026-12-28 "권고대로 6-a 구현 진행하라"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-19. 구현은 메인(Claude). 접속 대기 10초, 트랙 바깥 풍경은 6-d 로, 전체 빌드로 서버 켜기는 나중에.
+- **결정·구현**:
+  - 로비와 HUD 는 `Net/` 을 모른다. `MultiLaunch.Connector` 에 Net 이 자기 접속 방법을 등록하고(`LobbyRaceConnection.Register`), 로비·HUD 는 `IRaceConnection`(접속·설정·조립 여부, 나가기)만 본다.
+  - 접속을 만들고 닫는 곳은 `LobbyRaceConnection` 하나다. 끊김·고장·10초 초과·나가기가 모두 `Close` 로 모인다.
+  - 이유 코드(`race.*`)의 한국어 글은 `LobbyRaceConnection.TextOf` 에 둔다. 모르는 코드는 코드를 그대로 보이고 `LogError`. 새 이유를 더하고 글을 빼먹으면 시험(`ReasonTexts_`)이 실패한다.
+  - 레이스 중 Esc 는 나갈지 묻기만 하고 레이스와 조작은 계속된다. 결승 뒤 서버가 닫힌 것은 결과 화면에 그대로 둔다.
+  - 주소는 IPv4 만 받는다(`RaceAddress`). `10.1`·`010.0.0.1` 처럼 `IPAddress` 가 다른 기계로 읽는 표기는 거절한다. 마지막 주소만 저장하고 암호는 저장하지 않는다.
+- **요청서와 다른 것**:
+  - 정리 순서: 요청서는 "클라를 없앤 뒤 씬" 이었으나 "끊기 → 로비 씬 읽기 → 로비가 뜬 순간 클라 제거" 로 했다. 클라를 먼저 없애면 읽던 상대 씬의 뒤처리 등록도 풀린다(8-19 (6)). 조립 중 취소 시험이 남는 씬이 없음을 본다.
+  - 단언이 바뀐 시험 2건의 잠긴 칸은 "읽지 못한 커스텀 트랙" 대신 트랙 페이지의 자리표시 행이다. 파일을 만들지 않아도 항상 잠겨 있다.
+  - 로비 씬을 저장할 때 코드에 이미 없는 옛 필드 `nightBackground` 한 줄을 Unity 가 지웠다.
+- **시험의 한계**: `LobbyMultiTests` 는 서버와 클라가 한 프로세스에 있다. 클라가 씬을 갈아 끼우므로 서버 월드를 `DontDestroyOnLoad` 로 옮겨 기본 물리 씬을 같이 쓴다. 그래서 예측·보정은 단언하지 않는다(`NetReconcileTests` 의 몫). `가득 참`·`인원이 차지 않음` 은 서버의 내보내기를 직접 불러 이유가 화면까지 오는 것만 본다.
+- **검증** (에디터 6000.3.25f1, 커밋 전 작업 트리, UTC):
+  - 컴파일 `Tundra build success`, `error CS` 없음. EditMode 전체 684/684(09:21:19Z).
+  - `LobbyMultiTests` 17/19(09:21:56Z) → 19/19(09:25:10Z). 실패 2건은 시험의 실수였다: 서 있는 러너를 결승선 앞에 뒀고, 연결을 연 채 끝내 뒷정리의 로그 검사에 걸렸다. 단언은 바꾸지 않았다.
+  - 로비·일시정지·HUD 를 읽는 기존 시험 89/89(09:26:51Z): `ChainRushFlowTests` 38, `ChainRushBotRaceTests` 24, `ChainRushPresentationTests` 19, `TrackMakerPlayTests.Maker_` 4, `RaceBotTests.Lobby_` 3, `ChainRushTutorialTests.Lobby_` 1.
+  - `NetReconcileTests` 156/156(09:29:30Z, 513초). 선택 도구가 `Runtime/Net/` 에 함께 내는 `NetFieldPredictionTests`·`NetRemoteTests`·`RaceOrderTests`·`RaceStandings*` 는 돌리지 않았다(`RaceClient` 는 읽기 전용 프로퍼티 한 줄만 바뀌었다). 지문·`Lap` 도 돌리지 않았다(시뮬 불변).
+  - 사용자 플레이 확인: 2026-12-28 "문제없다"(에디터 로비 → 서킷 빌드 서버 + 봇 3).
+- **남은 것**: 병합 전 리뷰(Codex 1 + `unity-reviewer` 1). 미확인: 한글 입력기가 켜진 주소 입력, 다른 PC 접속.
+
 ## 2026-12-28 · M7 8-17 — 4인 시험이 추측 보정과 예측 오류를 나눠 본다 (`fix/m7-first-field-correction`)
 
 - **승인** (사용자 2026-12-28 "1,2 ㄱㄱ", 기준 변경은 "제안대로 기준 바꾸고 진행해"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-17. 구현은 메인(Claude). 선택표 한 줄은 시험이 있는 `feature/m7-net-hud` 에 넣었다.
