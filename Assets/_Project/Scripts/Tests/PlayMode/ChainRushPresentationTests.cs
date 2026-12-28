@@ -717,6 +717,98 @@ namespace ProtoHarness.Tests.PlayMode
             return circuit.TryGetNextGap(150d, out double startS, out _, out bool hasAnchor) && hasAnchor ? startS : 0d;
         }
 
+        [UnityTest]
+        public IEnumerator Tilt_VisualOffset_ShiftsOnlyBody_DecaysOverSmoothTime_AndClearsOnSnapOrDisable()
+        {
+            RunnerTilt tilt = player.GetComponent<RunnerTilt>();
+            Assert.That(tilt, Is.Not.Null);
+            Vector3 rootBefore = player.transform.position;
+            Vector3 restLocal = tilt.Body.localPosition;
+
+            Assert.Throws<ArgumentException>(() => tilt.AddVisualOffset(new Vector3(float.NaN, 0f, 0f)));
+            tilt.AddVisualOffset(new Vector3(2f, 0f, 0f));
+            Assert.That(player.transform.position, Is.EqualTo(rootBefore), "Physics root must never move.");
+            Assert.That(tilt.VisualOffset.x, Is.EqualTo(2f).Within(1e-4f));
+            Assert.That(Vector3.Distance(tilt.Body.position, tilt.Body.parent.TransformPoint(restLocal) + new Vector3(2f, 0f, 0f)), Is.LessThan(1e-4f));
+
+            // Exponential decay over ~0.1 s (SmoothTimeSeconds) shrinks offset toward zero without touching root.
+            float start = Time.time;
+            while (Time.time - start < RunnerTilt.SmoothTimeSeconds) yield return null;
+            Assert.That(player.transform.position, Is.EqualTo(rootBefore));
+            Assert.That(tilt.VisualOffset.x, Is.GreaterThan(0.1f).And.LessThan(1.5f), $"offset after ~0.1s: {tilt.VisualOffset.x}");
+
+            // Snap clears immediately (used on respawn).
+            tilt.ClearVisualOffset();
+            Assert.That(tilt.VisualOffset, Is.EqualTo(Vector3.zero));
+            Assert.That(Vector3.Distance(tilt.Body.localPosition, restLocal), Is.LessThan(1e-4f));
+
+            // Disabling RunnerTilt also restores local position.
+            tilt.AddVisualOffset(new Vector3(0f, 0f, 1.5f));
+            tilt.enabled = false;
+            Assert.That(tilt.VisualOffset, Is.EqualTo(Vector3.zero));
+            Assert.That(Vector3.Distance(tilt.Body.localPosition, restLocal), Is.LessThan(1e-4f));
+            tilt.enabled = true;
+        }
+
+        [UnityTest]
+        public IEnumerator Animation_BindFieldCore_ThrottlesDuplicateBumpsWithinCooldown()
+        {
+            var profile = ScriptableObject.CreateInstance<RunnerProfile>();
+            player.Configure(profile);
+            try
+            {
+                var core = new RaceFieldCore(new[] { game });
+                animation.BindFieldCore(core, 0);
+                game.SetInputSource(new FullThrottleInputSource());
+                game.StartRun();
+                yield return null;
+
+                // First contact change bumps immediately.
+                core.RestoreContacts(0, new RaceFieldCore.Contacts(1, 0, true));
+                yield return null;
+                Assert.That(animation.Current, Is.EqualTo(RunnerAnimation.Pose.Bump), "First contact triggers Bump.");
+
+                // Wait until BumpSeconds passes (> BumpCooldownSeconds), confirm it leaves Bump, then verify rapid re-bump is throttled.
+                float waited = 0f;
+                while (waited < RunnerAnimation.BumpSeconds + 0.05f) { waited += Time.deltaTime; yield return null; }
+                Assert.That(animation.Current, Is.Not.EqualTo(RunnerAnimation.Pose.Bump));
+
+                // Trigger a fresh bump, then immediately bump again within BumpCooldownSeconds (0.2s): second must not extend bumpUntil.
+                core.RestoreContacts(0, new RaceFieldCore.Contacts(2, 0, true));
+                yield return null;
+                Assert.That(animation.Current, Is.EqualTo(RunnerAnimation.Pose.Bump));
+                float t0 = Time.time;
+                // Wait 0.1s (< BumpCooldownSeconds = 0.2s) and bump again.
+                while (Time.time - t0 < 0.1f) yield return null;
+                core.RestoreContacts(0, new RaceFieldCore.Contacts(3, 0, true));
+                yield return null;
+                // By BumpSeconds + 0.06s from t0 (still before t0 + 0.1 + BumpSeconds), Bump must already be over because the second was ignored.
+                while (Time.time - t0 < RunnerAnimation.BumpSeconds + 0.06f) yield return null;
+                Assert.That(animation.Current, Is.Not.EqualTo(RunnerAnimation.Pose.Bump), "Second bump within 0.2s cooldown must be suppressed.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(profile);
+            }
+        }
+
+        [Test]
+        public void Game_SuppressCues_SilencesCuePlayed_AndAllowPauseDefaultsTrue()
+        {
+            Assert.That(game.AllowPause, Is.True);
+            int heard = 0;
+            game.CuePlayed += _ => heard++;
+            game.PlayCue(RaceCue.Jump);
+            Assert.That(heard, Is.EqualTo(1));
+            game.SuppressCues = true;
+            game.PlayCue(RaceCue.GuardHit);
+            game.PlayCue(RaceCue.Finish);
+            Assert.That(heard, Is.EqualTo(1), "Suppressed cues must neither raise CuePlayed nor play audio.");
+            game.SuppressCues = false;
+            game.PlayCue(RaceCue.Jump);
+            Assert.That(heard, Is.EqualTo(2));
+        }
+
         private static void WritePreview(AudioClip clip, string path)
         {
             float[] data = new float[clip.samples];

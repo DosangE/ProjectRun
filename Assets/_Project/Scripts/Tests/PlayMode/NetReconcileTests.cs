@@ -350,11 +350,13 @@ namespace ProtoHarness.Tests.PlayMode
             runners[0] = ("X", 4UL);
             byte[] bytes = setup.Encode();
             Assert.That(BitConverter.ToString(bytes).Replace("-", ""),
-                Is.EqualTo("010000000154020000000000000001FFFFFFFF010152030000000000000000"));
+                Is.EqualTo("010000000154020000000000000001FFFFFFFF01015203000000000000000001"));
             var back = RoundSetup.Decode(bytes);
-            Assert.That((back.Round, back.TrackId, back.TrackHash, back.Speed, back.GridSeed, back.Count, back.You),
-                Is.EqualTo((1u, "T", 2UL, SpeedClass.Fast, -1, 1, 0)));
+            Assert.That((back.Round, back.TrackId, back.TrackHash, back.Speed, back.GridSeed, back.Count, back.You, back.Interaction),
+                Is.EqualTo((1u, "T", 2UL, SpeedClass.Fast, -1, 1, 0, true)));
             Assert.That(back.Runner(0), Is.EqualTo(("R", 3UL)));
+            var noInteract = RoundSetup.Decode(new RoundSetup(1, "T", 2, SpeedClass.Fast, -1, new[] { ("R", 3UL) }, 0, interaction: false).Encode());
+            Assert.That(noInteract.Interaction, Is.False);
             for (int length = 0; length < bytes.Length; length++)
             {
                 var cut = new byte[length];
@@ -363,7 +365,7 @@ namespace ProtoHarness.Tests.PlayMode
                     Assert.Throws<InvalidDataException>(() => RoundSetup.Decode(cut), $"cut to {length}");
                 else Assert.Throws<EndOfStreamException>(() => RoundSetup.Decode(cut), $"cut to {length}");
             }
-            foreach (var change in new[] { (0, 0), (4, 0), (4, 41), (14, 3), (19, 0), (19, 9), (20, 0), (20, 41), (30, 1) })
+            foreach (var change in new[] { (0, 0), (4, 0), (4, 41), (14, 3), (19, 0), (19, 9), (20, 0), (20, 41), (30, 1), (31, 2) })
                 Assert.Throws<InvalidDataException>(() => RoundSetup.Decode(With(bytes, change.Item1, (byte)change.Item2)), change.ToString());
             foreach (int at in new[] { 5, 21 })
                 Assert.Throws<System.Text.DecoderFallbackException>(() => RoundSetup.Decode(With(bytes, at, 255)));
@@ -380,7 +382,7 @@ namespace ProtoHarness.Tests.PlayMode
         [Test]
         public void Wire_ReadyRequiresExactlyOneNonzeroRound()
         {
-            Assert.That(RaceWire.ProtocolVersion, Is.EqualTo(3));
+            Assert.That(RaceWire.ProtocolVersion, Is.EqualTo(4));
             Assert.That(RaceWire.EncodeReady(258), Is.EqualTo(new byte[] { 2, 1, 0, 0 }));
             Assert.Throws<ArgumentOutOfRangeException>(() => RaceWire.EncodeReady(0));
             Assert.That(RaceWire.TryDecodeReady(new byte[4], 4, out _, out _), Is.False);
@@ -2597,13 +2599,13 @@ namespace ProtoHarness.Tests.PlayMode
             RaceClient client = null;
             yield return Connect(7801, ticks, new InputReplay(new InputLog()), (name, bytes) =>
             {
-                if (name != "race.state") return bytes;
-                int tick = StateTick(bytes);
+                if (name != "race.field") return bytes;
+                int tick = FieldTick(bytes);
                 return tick >= lostFrom && tick <= ticks ? null : bytes;
             }, (s, c) => (server, client) = (s, c));
             yield return Until(() => client.Finished, 15f);
             Assert.That(client.Predictor.Faulted, Is.False, client.Predictor.FaultReason);
-            Assert.That((client.Finished, game.Tick), Is.EqualTo((true, ticks)), $"newest state taken {client.Predictor.LastComparedTick}, checkpoint {client.Checkpoint}");
+            Assert.That((client.Finished, game.Tick), Is.EqualTo((true, ticks)), $"newest field taken {client.Predictor.LastComparedTick}, checkpoint {client.Checkpoint}");
         }
 
         // A resynchronization takes time, and the server runs on meanwhile: the client owes those ticks afterwards. Its controls
@@ -2617,12 +2619,18 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Connect(7802, 2000, live, null, (s, c) => client = c);
             yield return Until(() => client.Predictor.StatesCompared > 40, 15f);
             Assert.That(client.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the race is on.");
-            // A paused client takes no controls, and the server gets ahead of it.
+            // Hold client updates past MaxOwedTicks so the server gets ahead without pausing any world, and slow only the resync steps.
+            int stalledAt = game.Tick;
+            client.enabled = false;
+            yield return Until(() => client.Predictor.NewestServerTick > stalledAt + RaceClock.MaxOwedTicks + 10, 5f);
+            int slowFrom = stalledAt + RaceClock.MaxOwedTicks + 5;
+            live.Active = () => game.Tick >= slowFrom;
             live.Milliseconds = slowMs;
             live.Taken = 0;
-            game.TogglePause();
+            client.enabled = true;
             yield return Until(() => client.Predictor.Resyncs > 0, 5f);
             live.Milliseconds = 0;
+            live.Active = null;
             Assert.That(client.Predictor.Resyncs, Is.EqualTo(1), "Premise: the client resynchronized.");
             Assert.That(live.Taken, Is.GreaterThanOrEqualTo(4), "Premise: on live controls.");
             int spent = live.Taken * slowMs / 20;
@@ -2661,7 +2669,7 @@ namespace ProtoHarness.Tests.PlayMode
         {
             LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("RACE-CLIENT .*no answer about the server's clock"));
             RaceClient client = null;
-            yield return Connect(7804, 200, new InputReplay(new InputLog()), (name, bytes) => name == "race.time" || name == "race.state" ? null : bytes, (s, c) => client = c);
+            yield return Connect(7804, 200, new InputReplay(new InputLog()), (name, bytes) => name == "race.time" || name == "race.field" ? null : bytes, (s, c) => client = c);
             yield return Until(() => client.GoReceived, 5f);
             yield return new WaitForSecondsRealtime(4f);
             Assert.That((client.GoReceived, game.IsRunning, game.Tick), Is.EqualTo((true, false, 0)));
@@ -2671,10 +2679,10 @@ namespace ProtoHarness.Tests.PlayMode
         [UnityTest, Timeout(120000)]
         public IEnumerator Connected_WhenTheServerSaysNothingForTenSeconds_TheClientBreaks()
         {
-            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex(@"RACE-CLIENT-FAULT no server state came for 10 s.* dropped=\d"));
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex(@"RACE-CLIENT-FAULT no server field came for 10 s.* dropped=\d"));
             bool silent = false;
             RaceClient client = null;
-            yield return Connect(7805, 2000, new InputReplay(new InputLog()), (name, bytes) => silent && name == "race.state" ? null : bytes, (s, c) => client = c);
+            yield return Connect(7805, 2000, new InputReplay(new InputLog()), (name, bytes) => silent && name == "race.field" ? null : bytes, (s, c) => client = c);
             yield return Until(() => client.Predictor.StatesCompared > 40, 15f);
             Assert.That(client.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the race is on.");
             silent = true;
@@ -2770,7 +2778,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That((first.LeftRace, first.LeftBecause), Is.EqualTo((true, RaceServer.NotFilledReason)));
             // It heard that it is connected a few frames before its hello got it a place.
             Assert.That(Time.realtimeSinceStartup - connected, Is.InRange((float)fill - 0.5f, (float)fill + 3f));
-            Assert.That((first.Predictor.Faulted, first.GoReceived), Is.EqualTo((false, false)), first.Predictor.FaultReason);
+            Assert.That((first.Predictor == null || !first.Predictor.Faulted, first.GoReceived), Is.EqualTo((true, false)), first.Predictor?.FaultReason);
             Assert.That(HasClient(server, 0), Is.False, "Its place must be free.");
             UnityEngine.Object.Destroy(first.gameObject);
             yield return null;
@@ -3026,11 +3034,13 @@ namespace ProtoHarness.Tests.PlayMode
             int tickAfter = pair.Worlds[0].Game.Tick;
             yield return Until(() => pair.Worlds[0].Game.Tick >= tickAfter + 50, 5f);
             int ran = pair.Worlds[0].Game.Tick - tickBefore, inTime = inputs.Received - inputs.Late - inTimeBefore;
-            string honestRun = $"{attack}: the other racer ran {ran} ticks from tick {tickBefore} on, {inTime} inputs came in time, {honest.Predictor.StatesCompared - comparedBefore} states compared, {honest.Predictor.Corrections} corrections, {honest.Predictor.Resyncs} resyncs; {guard.Summary()}";
+            string honestRun = $"{attack}: the other racer ran {ran} ticks from tick {tickBefore} on, {inTime} inputs came in time, {honest.Predictor.StatesCompared - comparedBefore} states compared, {honest.Predictor.Corrections} field corrections ({honest.Predictor.OwnCorrections} own, jolt {honest.Predictor.LargestJolt:F4}), {honest.Predictor.Resyncs} resyncs; {guard.Summary()}";
             TestContext.WriteLine(honestRun);
             Assert.That(pair.Worlds[0].Game.Tick, Is.GreaterThanOrEqualTo(tickAfter + 50), "The other must run on. " + honestRun);
             Assert.That(honest.Predictor.Faulted, Is.False, honest.Predictor.FaultReason);
-            Assert.That((honest.LeftRace, honest.Predictor.Corrections, GuardOf(server, 0).Violations), Is.EqualTo((false, 0, 0)), honestRun);
+            Assert.That((honest.LeftRace, honest.Predictor.OwnCorrections, GuardOf(server, 0).Violations), Is.EqualTo((false, 0, 0)), honestRun);
+            Assert.That(honest.Predictor.Corrections, Is.LessThanOrEqualTo(1), "At most the single field update marking the attacker Left. " + honestRun);
+            Assert.That(honest.Predictor.LargestJolt, Is.EqualTo(0f), honestRun);
             // Its inputs run ahead of the ticks by a slack that changes with the frames, by a few either way.
             Assert.That(inTime, Is.InRange(ran - 10, ran + 10), "Its inputs must keep coming in time. " + honestRun);
             Assert.That(honest.Predictor.StatesCompared, Is.GreaterThan(comparedBefore + 25), "Its states must keep coming. " + honestRun);
@@ -3064,7 +3074,7 @@ namespace ProtoHarness.Tests.PlayMode
                 // Read as what its name says it is: another message's bytes would throw here or read as nonsense below.
                 if (name == "race.end") said.Add($"end {SimSnapshotCodec.TickOf(RaceWire.DecodeEnd(bytes, out _, out RaceWire.EndReason reason))} {reason}");
                 else if (name == "race.standings") said.Add("standings " + RaceStandings.Describe(RaceWire.DecodeStandings(bytes, out _, out _)));
-                else if (name == "race.state") states += StateTick(bytes) > 60 ? 1 : 0;
+                else if (name == "race.field") states += FieldTick(bytes) > 60 ? 1 : 0;
                 real.Send(name, reliable, bytes, 0d);
                 // It has sent before: a reliable message is due no earlier than the last one was.
                 real.Pump(double.MaxValue);
@@ -3149,7 +3159,7 @@ namespace ProtoHarness.Tests.PlayMode
             RaceClient second = MakeClient(7823, 5000, new InputReplay(new InputLog()));
             var ticks = new List<int>();
             second.SlackReceived += (tick, slack) => ticks.Add(tick);
-            yield return Until(() => second.Predictor.StatesCompared > 40 || second.LeftRace, 20f);
+            yield return Until(() => (second.Predictor != null && second.Predictor.StatesCompared > 40) || second.LeftRace, 20f);
             Assert.That(second.LeftRace, Is.False, second.LeftBecause);
             Assert.That(second.Predictor.StatesCompared, Is.GreaterThan(40), "The next race must be on.");
             Assert.That((ticks[0], second.Predictor.Faulted), Is.EqualTo((0, false)), second.Predictor.FaultReason);
@@ -3233,8 +3243,8 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Connect(7831, 5000, new InputReplay(new InputLog()), null, (s, c) => (server, client) = (s, c));
             yield return Until(() => client.Predictor.StatesCompared > 40, 15f);
             Assert.That(client.Predictor.StatesCompared, Is.GreaterThan(40), "Premise: the race is on.");
-            // As a restart does it (ClientPredictor.Clear): the client only finds out in its next Update.
-            client.Predictor.Clear();
+            // As a restart does it (Seat.Clear): the client only finds out in its next Update.
+            game.ReturnToStart();
             Assert.That(client.Predictor.Faulted, Is.True, "Premise: broken.");
             typeof(RaceClient).GetMethod("OnDisconnected", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(client, new object[] { 0ul });
             UnityEngine.Object.Destroy(server.gameObject);
@@ -3396,7 +3406,7 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Until(() => clock.HasEstimate, 10f);
             Assert.That(clock.HasEstimate, Is.True);
             Assert.That(client.Predictor, Is.Null);
-            Assert.That((client.GhostOf(1), client.RemoteOf(1)), Is.EqualTo(((RemoteGhost)null, (RemoteInterpolator)null)));
+            Assert.That((client.WorldOf(1), client.TiltOf(1)), Is.EqualTo(((ChainRushGame)null, (ProtoHarness.ChainRush.Visuals.RunnerTilt)null)));
             Assert.That(client.StandingsView, Is.Null);
             Assert.That((client.Round, client.GoReceived, client.Finished, client.Checkpoint), Is.EqualTo((0u, false, false, "waiting")));
             object slot = SlotOf(server, 0);
@@ -3486,17 +3496,19 @@ namespace ProtoHarness.Tests.PlayMode
             int[] grid = StartGrid.Assign(2, 2);
             game.Circuit.UseStartSlot(2, grid[0]);
             game.StartRun();
-            var expected = PositionBits(game.CaptureSnapshot().Position);
+            SimSnapshot round2Start = game.CaptureSnapshot();
+            var expected = PositionBits(round2Start.Position);
+            int stateBytes = SimSnapshotCodec.Encode(round2Start).Length;
             game.ReturnToStart();
             Assert.That(expected, Is.Not.EqualTo(first));
-            RaceClient one = MakeClient(7852, 500, new InputReplay(new InputLog()));
+            RaceClient one = MakeClient(7852, 500, new InputReplay(new InputLog()), pair.ClientGames[0]);
             var firstSender = HoldMessage(one, "race.ready");
             yield return Until(() => HasClient(server, 0), 5f);
             ExpectWarning("first violation, UnexpectedReady");
             SendNow(firstSender, "race.ready", RaceWire.EncodeReady(2));
             yield return Until(() => GuardOf(server, 0).Violations == 1, 5f);
             Assert.That(GuardOf(server, 0).Violations, Is.EqualTo(1));
-            RaceClient two = MakeClient(7852, 500, new InputReplay(new InputLog()), pair.Games[1]);
+            RaceClient two = MakeClient(7852, 500, new InputReplay(new InputLog()), pair.ClientGames[1]);
             var sender = HoldMessage(two, "race.ready");
             yield return Until(() => one.Round == 2 && two.Round == 2, 5f);
             Assert.That((server.Round, one.Round, two.Round), Is.EqualTo((2u, 2u, 2u)));
@@ -3517,10 +3529,22 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Until(() => GuardOf(server, 1).Violations > 1, 5f);
             Assert.That((GuardOf(server, 1).Violations, server.BufferOf(1).Received), Is.EqualTo((2, 0)));
             Vector3? start = null;
-            server.BufferOf(0).StateReady += bytes =>
+            object slot0 = SlotOf(server, 0);
+            FieldInfo toOwnerField = slot0.GetType().GetField("ToOwner");
+            var realToOwner = (DelayedSender)toOwnerField.GetValue(slot0);
+            toOwnerField.SetValue(slot0, new DelayedSender((name, reliable, bytes) =>
             {
-                if (SimSnapshotCodec.TickOf(bytes) == 0) start = SimSnapshotCodec.Decode(bytes).Position;
-            };
+                if (name == "race.field" && RaceWire.FieldTickOf(bytes, out _) == 0)
+                {
+                    var racers = new RaceWire.FieldRacer[2];
+                    for (int i = 0; i < 2; i++) racers[i] = new RaceWire.FieldRacer { State = new byte[stateBytes] };
+                    RaceWire.DecodeField(bytes, racers, out _, out _, out _);
+                    start = SimSnapshotCodec.Decode(racers[0].State).Position;
+                }
+                double t = Time.realtimeSinceStartupAsDouble;
+                realToOwner.Send(name, reliable, bytes, t);
+                realToOwner.Pump(t);
+            }, 0d, 0d, 0d, 1));
             SendNow(firstSender, "race.ready", RaceWire.EncodeReady(2));
             yield return Until(() => start.HasValue && one.Predictor.StatesCompared > 0, 10f);
             Assert.That((one.GoReceived, two.GoReceived, start.HasValue), Is.EqualTo((true, true, true)));
@@ -3579,7 +3603,7 @@ namespace ProtoHarness.Tests.PlayMode
             }, (s, c) => (server, client) = (s, c));
             yield return Until(() => client.LeftRace, 5f);
             Assert.That(client.LeftBecause, Is.EqualTo(change.EndsWith("id") ? RaceClient.UnknownContentReason : RaceClient.ContentMismatchReason));
-            Assert.That((client.GoReceived, client.Predictor), Is.EqualTo((false, (ClientPredictor)null)));
+            Assert.That((client.GoReceived, client.Predictor), Is.EqualTo((false, (FieldPredictor)null)));
             Assert.That(Private(typeof(RaceClient), "loader").GetValue(client), Is.Null, "It must not load a race it will not run.");
             yield return Until(() => !HasClient(server, 0), 5f);
             Assert.That(HasClient(server, 0), Is.False);
@@ -3603,7 +3627,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(setup.Round, Is.EqualTo(1u));
             // As it is while the scene loads; loading it here would take this test's own scene away.
             Private(typeof(RaceClient), "setup").SetValue(client, setup);
-            Assert.That((client.Round, client.Predictor), Is.EqualTo((1u, (ClientPredictor)null)));
+            Assert.That((client.Round, client.Predictor), Is.EqualTo((1u, (FieldPredictor)null)));
             LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("RACE-CLIENT-FAULT the server's end could not be read.*InvalidDataException"));
             LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("InvalidDataException: Missing round number"));
             object slot = SlotOf(server, 0);
@@ -3743,140 +3767,95 @@ namespace ProtoHarness.Tests.PlayMode
                 RoundSetup one = RoundSetup.Decode(bytes);
                 var runners = new (string, ulong)[4];
                 for (int i = 0; i < runners.Length; i++) runners[i] = one.Runner(0);
-                return new RoundSetup(one.Round, one.TrackId, one.TrackHash, one.Speed, one.GridSeed, runners, 0).Encode();
+                return new RoundSetup(one.Round, one.TrackId, one.TrackHash, one.Speed, one.GridSeed, runners, 0, one.Interaction).Encode();
             }
             if (name == "race.go")
             {
                 RaceWire.DecodeGo(bytes, out uint round, out _, out int slack, out double startsAt);
                 return RaceWire.EncodeGo(round, 4, mask, slack, startsAt);
             }
-            return name == "race.standings" || name == "race.order" ? null : bytes;
+            return name == "race.standings" || name == "race.order" || name == "race.field" ? null : bytes;
         };
 
-        // The positions of three others come mixed up in any order; each goes to its own racer, and one that names this client
-        // or a racer the round does not have is refused.
+        // Four worlds assembled for a client stand Idle on their own distinct grid slots before the race starts,
+        // and WorldOf/TiltOf reject out-of-range racer indices.
         [UnityTest, Timeout(120000)]
-        public IEnumerator Connected_ThreeOthersPositions_EachGoToTheirOwnRacer()
+        public IEnumerator Connected_FourWorlds_StandOnTheirGridSlotsBeforeStart_AndEnforceBounds()
         {
-            RaceServer server = null;
-            RaceClient client = null;
-            yield return Connect(7860, 5000, new InputReplay(new InputLog()), AsOneOfFour(15), (s, c) => (server, client) = (s, c));
-            yield return Until(() => client.GoReceived, 10f);
-            Assert.That((client.GoReceived, client.RunningMask), Is.EqualTo((true, 15)), "Premise: it races as one of four.");
-            var taken = new List<(int Racer, int Tick, float X)>();
-            client.RemoteReceived += (racer, tick, position) => taken.Add((racer, tick, position.x));
+            yield return Load();
+            var all = new RaceWorld[5];
+            all[0] = RaceWorld.FromScene(SceneManager.GetActiveScene());
+            yield return FillWorlds(all);
+            Time.timeScale = 1f;
+            RaceServer server = MakeServer(new[] { all[4] }, 7860, 0d, 0);
             object slot = SlotOf(server, 0);
-            var toOwner = (DelayedSender)slot.GetType().GetField("ToOwner").GetValue(slot);
-            RemoteState At(int racer, int tick) => new RemoteState(new Vector3(racer * 100 + tick, 0f, 0f), 0f, 0f, 0f, 0f, RemoteState.Flags.None, (byte)racer);
-            var expected = new List<(int Racer, int Tick, float X)>();
-            foreach ((int racer, int tick) in new[] { (3, 5), (1, 4), (2, 9), (1, 5), (3, 6), (2, 10) })
+            FieldInfo toOwner = slot.GetType().GetField("ToOwner");
+            var real = (DelayedSender)toOwner.GetValue(slot);
+            Func<string, byte[], byte[]> filter = AsOneOfFour(15);
+            toOwner.SetValue(slot, new DelayedSender((name, reliable, bytes) =>
             {
-                expected.Add((racer, tick, racer * 100 + tick));
-                SendNow(toOwner, "race.remote", RaceWire.EncodeRemote(1, racer, tick, At(racer, tick)));
-            }
-            yield return Until(() => taken.Count == expected.Count, 5f);
-            Assert.That(taken, Is.EqualTo(expected));
-            Assert.That(client.RemoteSamples, Is.EqualTo(expected.Count));
-            Assert.That(client.RemoteOf(0), Is.Null, "Its own place holds nobody.");
-            for (int racer = 1; racer < 4; racer++)
-            {
-                Assert.That(client.RemoteOf(racer).TryEvaluate(out _, out RemoteState state), Is.True);
-                Assert.That(state.Bump, Is.EqualTo((byte)racer), $"racer {racer}'s picture must be its own.");
-            }
-            Assert.Throws<ArgumentOutOfRangeException>(() => client.RemoteOf(4));
-            Assert.Throws<ArgumentOutOfRangeException>(() => client.GhostOf(-1));
-            foreach (int wrong in new[] { 0, 4 })
-            {
-                LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("Invalid remote racer"));
-                SendNow(toOwner, "race.remote", RaceWire.EncodeRemote(1, wrong, 20, At(wrong, 20)));
-            }
-            // Reliable and in order: once this one is here, the two before it have been judged.
-            SendNow(toOwner, "race.remote", RaceWire.EncodeRemote(1, 1, 21, At(1, 21)));
-            yield return Until(() => taken.Count > expected.Count, 5f);
-            Assert.That(taken.Count, Is.EqualTo(expected.Count + 1));
-            Assert.That(taken[taken.Count - 1], Is.EqualTo((1, 21, 121f)));
-            yield return CloseAll();
-        }
-
-        // Before the first remote messages arrive, each ghost stands Idle on its own grid slot; once messages arrive, each
-        // moves to follow its racer with its own pose.
-        [UnityTest, Timeout(120000)]
-        public IEnumerator Connected_ThreeOthersGhosts_StandOnTheirGridSlotsBeforeMessages_AndFollowOnceTheyArrive()
-        {
-            RaceServer server = null;
-            RaceClient client = null;
-            yield return Connect(7870, 5000, new InputReplay(new InputLog()), AsOneOfFour(15), (s, c) => (server, client) = (s, c), showRemote: true);
+                byte[] instead = filter(name, bytes);
+                if (instead == null) return;
+                real.Send(name, reliable, instead, 0d);
+                real.Pump(0d);
+            }, 0d, 0d, 0d, 1));
+            var clientWorlds = new[] { all[0].Game, all[1].Game, all[2].Game, all[3].Game };
+            RaceClient client = MakeClient(7860, 5000, new InputReplay(new InputLog()), clientWorlds, showRemote: true);
             yield return Until(() => client.GoReceived, 10f);
             Assert.That((client.GoReceived, client.RunningMask), Is.EqualTo((true, 15)), "Premise: it races as one of four.");
-            Assert.That(client.GhostOf(0), Is.Null, "Its own place has no ghost.");
 
-            int[] slots = StartGrid.Assign(4, 1);
-            var gridPositions = new Vector3[4];
-            gridPositions[0] = game.Circuit.StartPose(4, slots[0]).position;
-            for (int racer = 1; racer < 4; racer++)
+            int[] gridSlots = StartGrid.Assign(4, 1);
+            var positions = new Vector3[4];
+            for (int racer = 0; racer < 4; racer++)
             {
-                RemoteGhost ghost = client.GhostOf(racer);
-                Assert.That(ghost, Is.Not.Null, $"racer {racer} must have a ghost.");
-                Assert.That((ghost.Visible, ghost.HasPosition, ghost.CurrentPose),
-                    Is.EqualTo((true, false, ProtoHarness.ChainRush.Visuals.RunnerAnimation.Pose.Idle)), $"racer {racer} stands Idle before messages.");
-                Pose expected = game.Circuit.StartPose(4, slots[racer]);
-                gridPositions[racer] = expected.position;
-                Assert.That((ghost.Position.x, ghost.Position.z), Is.EqualTo((expected.position.x, expected.position.z)), $"racer {racer} grid position.");
-                // The grid of this circuit is level: it stands on the road as this runner does, not where a runner is dropped from.
-                Assert.That(game.Player.transform.position.y, Is.LessThan(expected.position.y - 0.05f), "Premise: a runner settles below its slot.");
-                Assert.That(ghost.Position.y, Is.EqualTo(game.Player.transform.position.y).Within(1e-3f), $"racer {racer} stands on the road.");
-                Assert.That(Quaternion.Angle(ghost.Model.rotation, expected.rotation), Is.LessThan(0.01f), $"racer {racer} grid heading.");
+                ChainRushGame world = client.WorldOf(racer);
+                Assert.That(world, Is.SameAs(clientWorlds[racer]), $"racer {racer} world must match field order.");
+                Assert.That(client.TiltOf(racer), Is.Not.Null, $"racer {racer} must have a RunnerTilt.");
+                Assert.That((world.AllowPause, world.ManualStart, world.SelfStepping), Is.EqualTo((false, false, false)), $"racer {racer} flags locked during race.");
+                Pose expected = game.Circuit.StartPose(4, gridSlots[racer]);
+                positions[racer] = world.Player.transform.position;
+                Assert.That((positions[racer].x, positions[racer].z), Is.EqualTo((expected.position.x, expected.position.z)), $"racer {racer} grid position.");
+                if (racer > 0)
+                {
+                    var anim = world.Player.GetComponent<ProtoHarness.ChainRush.Visuals.RunnerAnimation>();
+                    Assert.That(anim.Current, Is.EqualTo(ProtoHarness.ChainRush.Visuals.RunnerAnimation.Pose.Idle), $"racer {racer} stands Idle before start.");
+                }
             }
             for (int a = 0; a < 4; a++)
                 for (int b = a + 1; b < 4; b++)
-                    Assert.That(Vector3.Distance(gridPositions[a], gridPositions[b]), Is.GreaterThan(1f), $"slots for racers {a} and {b} must differ.");
+                    Assert.That(Vector3.Distance(positions[a], positions[b]), Is.GreaterThan(1f), $"slots for racers {a} and {b} must differ.");
 
-            object slot = SlotOf(server, 0);
-            var toOwner = (DelayedSender)slot.GetType().GetField("ToOwner").GetValue(slot);
-            var targets = new Vector3[]
-            {
-                default,
-                new Vector3(110f, 2f, 10f),
-                new Vector3(220f, 4f, 20f),
-                new Vector3(330f, 3f, 30f),
-            };
-            var states = new RemoteState[]
-            {
-                default,
-                new RemoteState(targets[1], 45f, 20f, 0f, 0f, RemoteState.Flags.Grounded, 0),
-                new RemoteState(targets[2], 135f, 15f, 0f, 3f, RemoteState.Flags.None, 0),
-                new RemoteState(targets[3], 225f, 18f, 0f, 0f, RemoteState.Flags.Grounded | RemoteState.Flags.Swinging | RemoteState.Flags.InsideRight, 0),
-            };
-            for (int racer = 1; racer < 4; racer++)
-                for (int tick = 1; tick <= 6; tick++)
-                    SendNow(toOwner, "race.remote", RaceWire.EncodeRemote(1, racer, tick, states[racer]));
-
-            yield return Until(() => client.GhostOf(1).HasPosition && client.GhostOf(2).HasPosition && client.GhostOf(3).HasPosition, 5f);
-            var expectedPoses = new ProtoHarness.ChainRush.Visuals.RunnerAnimation.Pose[]
-            {
-                default,
-                ProtoHarness.ChainRush.Visuals.RunnerAnimation.Pose.Run,
-                ProtoHarness.ChainRush.Visuals.RunnerAnimation.Pose.Air,
-                ProtoHarness.ChainRush.Visuals.RunnerAnimation.Pose.PoleSwing,
-            };
-            for (int racer = 1; racer < 4; racer++)
-            {
-                RemoteGhost ghost = client.GhostOf(racer);
-                Assert.That(ghost.HasPosition, Is.True, $"racer {racer} received its position.");
-                Assert.That(Vector3.Distance(ghost.Position, targets[racer]), Is.LessThan(1e-3f), $"racer {racer} followed its first position.");
-                Assert.That(ghost.CurrentPose, Is.EqualTo(expectedPoses[racer]), $"racer {racer} pose.");
-            }
+            Assert.Throws<ArgumentOutOfRangeException>(() => client.WorldOf(4));
+            Assert.Throws<ArgumentOutOfRangeException>(() => client.TiltOf(-1));
             client.Disconnect();
             yield return null;
             yield return CloseAll();
+            for (int racer = 0; racer < 4; racer++)
+                Assert.That((clientWorlds[racer].AllowPause, clientWorlds[racer].ManualStart), Is.EqualTo((true, true)), $"racer {racer} flags restored on destroy.");
         }
 
         // A go that leaves this client out: it was not ready in time, whatever it thinks.
         [UnityTest, Timeout(120000)]
         public IEnumerator Connected_AGoWithoutThisClient_IsLeavingForNotReady()
         {
-            RaceClient client = null;
-            yield return Connect(7861, 5000, new InputReplay(new InputLog()), AsOneOfFour(14), (s, c) => client = c);
+            yield return Load();
+            var all = new RaceWorld[5];
+            all[0] = RaceWorld.FromScene(SceneManager.GetActiveScene());
+            yield return FillWorlds(all);
+            Time.timeScale = 1f;
+            RaceServer server = MakeServer(new[] { all[4] }, 7861, 0d, 0);
+            object slot = SlotOf(server, 0);
+            FieldInfo toOwner = slot.GetType().GetField("ToOwner");
+            var real = (DelayedSender)toOwner.GetValue(slot);
+            Func<string, byte[], byte[]> filter = AsOneOfFour(14);
+            toOwner.SetValue(slot, new DelayedSender((name, reliable, bytes) =>
+            {
+                byte[] instead = filter(name, bytes);
+                if (instead == null) return;
+                real.Send(name, reliable, instead, 0d);
+                real.Pump(0d);
+            }, 0d, 0d, 0d, 1));
+            RaceClient client = MakeClient(7861, 5000, new InputReplay(new InputLog()), new[] { all[0].Game, all[1].Game, all[2].Game, all[3].Game });
             yield return Until(() => client.LeftRace, 10f);
             Assert.That((client.LeftRace, client.LeftBecause, client.GoReceived), Is.EqualTo((true, RaceServer.NotReadyReason, false)));
             Assert.That(client.Predictor.Faulted, Is.False, client.Predictor.FaultReason);
@@ -3892,10 +3871,10 @@ namespace ProtoHarness.Tests.PlayMode
             const ushort port = 7862;
             const int ticks = 500;
             yield return Load();
-            var all = new RaceWorld[6];
+            var all = new RaceWorld[12];
             all[0] = RaceWorld.FromScene(SceneManager.GetActiveScene());
             yield return FillWorlds(all);
-            var worlds = new[] { all[3], all[4], all[5] };
+            var worlds = new[] { all[9], all[10], all[11] };
             Time.timeScale = 1f;
             RaceServer server = MakeServer(worlds, port, 0d, 0, readyTimeout: 3d, interaction: true);
             foreach (RaceWorld world in worlds) Assert.That(world.Game.SelfStepping, Is.False, "The field steps the server's worlds.");
@@ -3921,8 +3900,10 @@ namespace ProtoHarness.Tests.PlayMode
             for (int i = 0; i < 3; i++)
             {
                 int racer = i;
-                var bot = new CircuitBot(all[i].Game, all[i].Player, all[i].Grapple, all[i].Circuit);
-                RaceClient client = MakeClient(port, 5000, bot, all[i].Game, neverReady: i == 2);
+                var clientGames = new[] { all[i * 3].Game, all[i * 3 + 1].Game, all[i * 3 + 2].Game };
+                RaceWorld ownWorld = all[i * 3 + i];
+                var bot = new CircuitBot(ownWorld.Game, ownWorld.Player, ownWorld.Grapple, ownWorld.Circuit);
+                RaceClient client = MakeClient(port, 5000, bot, clientGames, neverReady: i == 2);
                 clients.Add(client);
                 yield return Until(() => client.Connected && HasClient(server, racer), 10f);
                 Assert.That(HasClient(server, racer), Is.True, $"Premise: client {i} is racer {i}.");
@@ -3965,6 +3946,85 @@ namespace ProtoHarness.Tests.PlayMode
                 }
             }
             Assert.That(shared, Is.GreaterThan(0), "Premise: the two did something to each other.");
+        }
+
+        // Oversized field (5 racers > 1200 B unreliable message limit): StartRacers fails ONCE, logs an error, and sends
+        // every client away with ServerErrorReason instead of throwing repeatedly every frame.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Connected_OversizedField_StopsOnceAndSendsEveryoneAwayWithServerError()
+        {
+            const ushort port = 7866;
+            const int racers = 5;
+            yield return Load();
+            var all = new RaceWorld[racers * 2];
+            all[0] = RaceWorld.FromScene(game.gameObject.scene);
+            yield return FillWorlds(all);
+            var serverWorlds = new RaceWorld[racers];
+            var clientGames = new ChainRushGame[racers];
+            for (int i = 0; i < racers; i++)
+            {
+                clientGames[i] = all[i].Game;
+                serverWorlds[i] = all[racers + i];
+            }
+
+            int errorCount = 0;
+            Application.LogCallback watch = (msg, _, type) =>
+            {
+                if (type == LogType.Error && msg.Contains("one unreliable message may have")) errorCount++;
+            };
+            Application.logMessageReceived += watch;
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex(@"RaceServer: a field of 5 racers can be \d+ bytes, more than the 1200 one unreliable message may have; the race does not start \(race\.server-error\)\."));
+            try
+            {
+                Time.timeScale = 1f;
+                RaceServer server = MakeServer(serverWorlds, port, 0d, 0, readyTimeout: 0.2d, interaction: true);
+                var clients = new RaceClient[racers];
+                for (int i = 0; i < racers; i++)
+                {
+                    int r = i;
+                    clients[i] = MakeClient(port, 500, new InputReplay(new InputLog()), clientGames, neverReady: r < racers - 1);
+                    yield return Until(() => clients[r].Connected && HasClient(server, r), 10f);
+                    Assert.That(HasClient(server, r), Is.True, $"Premise: client {r} joined.");
+                }
+                yield return Until(() => clients[0].LeftRace && clients[1].LeftRace && clients[2].LeftRace && clients[3].LeftRace, 5f);
+                for (int i = 0; i < racers - 1; i++) clients[i].enabled = false;
+                yield return Until(() => clients[racers - 1].LeftRace, 15f);
+                for (int f = 0; f < 10; f++) yield return null;
+                Assert.That(errorCount, Is.EqualTo(1), "Oversized field error must fire once, never repeat every frame.");
+                Assert.That((clients[racers - 1].LeftRace, clients[racers - 1].LeftBecause), Is.EqualTo((true, RaceServer.ServerErrorReason)));
+                yield return CloseAll();
+            }
+            finally
+            {
+                Application.logMessageReceived -= watch;
+            }
+        }
+
+        // Authoritative server worlds disable AllowPause (so Esc cannot freeze broadcasts) and restore it on destroy;
+        // RaceClock.ClearSlack resets a skewed clock rate back to 1x once a racer finishes.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_ServerWorlds_DisableAllowPauseAndRestoreOnDestroy_AndClockClearsSlack()
+        {
+            var pair = new Pair();
+            yield return StartPair(7867, pair);
+            yield return Until(() => pair.Clients[0].Round == 1 && pair.Clients[1].Round == 1, 5f);
+            Assert.That((pair.Clients[0].Round, pair.Clients[1].Round), Is.EqualTo((1u, 1u)), "Premise: both clients took the grid.");
+            Assert.That(pair.Worlds[0].Game.AllowPause, Is.False);
+            Assert.That(pair.Worlds[1].Game.AllowPause, Is.False);
+            Assert.That(pair.Games[0].AllowPause, Is.False);
+            Assert.That(pair.Games[1].AllowPause, Is.False);
+            yield return LeaveAll(pair.Clients);
+            yield return CloseAll();
+            Assert.That(pair.Worlds[0].Game.AllowPause, Is.True);
+            Assert.That(pair.Worlds[1].Game.AllowPause, Is.True);
+            Assert.That(pair.Games[0].AllowPause, Is.True);
+            Assert.That(pair.Games[1].AllowPause, Is.True);
+
+            var clock = new RaceClock { SlackTarget = 3 };
+            for (int i = 0; i < 10; i++) clock.AddSlack(0);
+            Assert.That(clock.Rate, Is.GreaterThan(1d), "Premise: zero slack speeds the clock up.");
+            clock.ClearSlack();
+            Assert.That(clock.Rate, Is.EqualTo(1d), "ClearSlack must restore neutral 1x rate after finish.");
         }
 
         // Both finish on one tick: both are first, and the standings that say so are one message.
@@ -4028,7 +4088,7 @@ namespace ProtoHarness.Tests.PlayMode
             for (int i = 0; i < 2; i++)
             {
                 int racer = i;
-                pair.Clients[i] = MakeClient(port, 5000, new InputReplay(new InputLog()), pair.Games[i]);
+                pair.Clients[i] = MakeClient(port, 5000, new InputReplay(new InputLog()), pair.ClientGames[i]);
                 yield return Until(() => HasClient(pair.Server, racer), 10f);
             }
             yield return Until(() => pair.Worlds[0].Game.Tick > 60 && pair.Worlds[1].Game.Tick > 60, 15f);
@@ -4073,59 +4133,38 @@ namespace ProtoHarness.Tests.PlayMode
             yield return CloseAll();
         }
 
-        // What the server says of a runner for the others to draw is what its own world holds, flag by flag.
+        // Two consecutive rounds on one server with interaction (contact, draft, catch-up) enabled: round 1's state,
+        // contacts and progress do not bleed into round 2, and both clients predict the opponent's world through race.field.
         [UnityTest, Timeout(180000)]
-        public IEnumerator Connected_TheOthersPose_IsTheServersWorlds()
+        public IEnumerator Connected_WithInteraction_TwoRoundsInARow_CarryNoStateAcrossRounds()
         {
+            const ushort port = 7869;
             var pair = new Pair();
-            yield return StartPair(7869, pair);
-            yield return Until(() => pair.Worlds[0].Game.Tick > 60 && pair.Worlds[1].Game.Tick > 60, 15f);
-            AssertBothRunPast(pair, 60);
-            Assert.That(pair.Clients[1].RemoteOf(0).TryEvaluate(out _, out RemoteState drawn), Is.True);
-            Assert.That(drawn.Status & RemoteState.Flags.Grounded, Is.EqualTo(RemoteState.Flags.Grounded), "It runs on the ground, and the other client hears so.");
+            yield return StartPair(port, pair, interaction: true);
+            yield return Until(() => pair.Worlds[0].Game.Tick > 80 && pair.Worlds[1].Game.Tick > 80, 15f);
+            AssertBothRunPast(pair, 80);
+            Assert.That(pair.Clients[1].WorldOf(0).Player.IsGrounded, Is.True, "Opponent world runs on the ground via race.field.");
+            Assert.That((pair.Clients[0].Predictor.Faulted, pair.Clients[1].Predictor.Faulted), Is.EqualTo((false, false)));
 
-            yield return new WaitForFixedUpdate();
-            RaceWorld world = pair.Worlds[0];
-            RacerState racer = world.Game.Racer;
-            RunnerMotor motor = world.Player;
-            MethodInfo remoteFor = typeof(RaceServer).GetMethod("RemoteFor", BindingFlags.NonPublic | BindingFlags.Instance);
-            Vector3 at = motor.transform.position;
-            RemoteState Now() => (RemoteState)remoteFor.Invoke(pair.Server, new object[] { 0, at });
-            SimSnapshot before = world.Game.CaptureSnapshot();
-            racer.Velocity = Quaternion.Euler(0f, motor.Heading, 0f) * Vector3.forward * 10f + Vector3.down * 2f;
-            racer.Steer = 0.5f;
-            Assert.That(motor.ForwardSpeed, Is.EqualTo(10f).Within(0.01f), "Premise: it moves.");
-            RemoteState running = Now();
-            Assert.That((running.Position, running.Heading, running.ForwardSpeed, running.Steer, running.VerticalSpeed), Is.EqualTo((at, motor.Heading, motor.ForwardSpeed, motor.Steer, motor.Velocity.y)));
-            Assert.That(running.Status, Is.EqualTo(RemoteState.Flags.Grounded));
-            racer.Grounded = false;
-            Assert.That(Now().Status, Is.EqualTo(RemoteState.Flags.None));
-            racer.SlingTicks = 5;
-            Assert.That(Now().Status, Is.EqualTo(RemoteState.Flags.Boosting), "a booster");
-            racer.SlingTicks = 0;
-            racer.BoostZoneCarrySpeed = motor.BoostZoneSpeed;
-            Assert.That(Now().Status, Is.EqualTo(RemoteState.Flags.Boosting), "a boost pad");
-            racer.BoostZoneCarrySpeed = 0f;
-            racer.RespawnHoldTicks = 5;
-            Assert.That(Now().Status, Is.EqualTo(RemoteState.Flags.Respawning));
-            racer.RespawnHoldTicks = 0;
-            FieldInfo anchorIndex = Private(typeof(RacerState), "anchorIndex");
-            anchorIndex.SetValue(racer, 0);
-            Assert.That(Now().Status, Is.EqualTo(RemoteState.Flags.Grappling));
-            anchorIndex.SetValue(racer, RacerState.NoAnchor);
-            racer.SwingTicks = 5;
-            Vector3 right = Quaternion.Euler(0f, motor.Heading, 0f) * Vector3.right;
-            FieldInfo anchor = Private(typeof(RunnerMotor), "swingAnchor");
-            anchor.SetValue(motor, at + right * 5f);
-            Assert.That(Now().Status, Is.EqualTo(RemoteState.Flags.Swinging | RemoteState.Flags.InsideRight));
-            anchor.SetValue(motor, at - right * 5f);
-            Assert.That(Now().Status, Is.EqualTo(RemoteState.Flags.Swinging));
-            world.Game.RestoreSnapshot(before);
-            int bump = Now().Bump;
-            world.Game.PlayCue(RaceCue.GuardHit);
-            Assert.That(Now().Bump, Is.EqualTo((byte)(bump + 1)), "A hit on the guard rail is one bump.");
-            world.Game.PlayCue(RaceCue.Draft);
-            Assert.That(Now().Bump, Is.EqualTo((byte)(bump + 1)), "Another cue is none.");
+            yield return LeaveAll(pair.Clients);
+            yield return Until(() => pair.Server.Round == 0, 5f);
+            Assert.That(pair.Server.Round, Is.Zero, "The server room must reset after everyone leaves.");
+            foreach (RaceClient c in pair.Clients) UnityEngine.Object.Destroy(c.gameObject);
+            yield return null;
+
+            for (int i = 0; i < 2; i++)
+            {
+                int racer = i;
+                pair.Clients[i] = MakeClient(port, 5000, new InputReplay(new InputLog()), pair.ClientGames[i]);
+                yield return Until(() => HasClient(pair.Server, racer), 10f);
+            }
+            yield return Until(() => pair.Worlds[0].Game.Tick > 80 && pair.Worlds[1].Game.Tick > 80, 15f);
+            AssertBothRunPast(pair, 80);
+            Assert.That(pair.Server.Round, Is.EqualTo(2u));
+            Assert.That((pair.Clients[0].Round, pair.Clients[1].Round), Is.EqualTo((2u, 2u)));
+            Assert.That((pair.Clients[0].Predictor.Faulted, pair.Clients[1].Predictor.Faulted), Is.EqualTo((false, false)));
+            Assert.That((pair.Clients[0].Predictor.Corrections, pair.Clients[1].Predictor.Corrections), Is.EqualTo((0, 0)),
+                "Clean idle inputs in round 2 must match bit for bit with no bleed from round 1.");
             yield return LeaveAll(pair.Clients);
             yield return CloseAll();
         }
@@ -4149,28 +4188,31 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(game.SelfStepping, Is.True);
         }
 
-        // A race of two in this one process: racer i's client plays Games[i], and the server runs that racer in Worlds[i].
+        // A race of two in this one process: racer i's client runs ClientGames[i] (with Games[i] = ClientGames[i][i] as its own),
+        // and the server runs both racers in Worlds[0..1].
         private sealed class Pair
         {
             public RaceServer Server;
             public readonly RaceWorld[] Worlds = new RaceWorld[2];
             public readonly RaceClient[] Clients = new RaceClient[2];
             public readonly ChainRushGame[] Games = new ChainRushGame[2];
+            public readonly ChainRushGame[][] ClientGames = { new ChainRushGame[2], new ChainRushGame[2] };
         }
 
-        // The first client's game is the scene itself (`game`); the second's and the server's two are copies of it.
-        // input: the server's inputTimeoutSeconds.
+        // Client 0 owns `game` as its racer 0 world; five isolated copies supply client 0's opponent, client 1's two worlds,
+        // and the server's two worlds.
         private IEnumerator StartPair(ushort port, Pair pair, double input = 10d, int withhold = 0, double readyTimeout = 30d, bool interaction = false)
         {
             yield return Load();
+            pair.ClientGames[0][0] = game;
             pair.Games[0] = game;
-            for (int i = 0; i < 3; i++)
+            var copies = new RaceWorld[5];
+            for (int i = 0; i < copies.Length; i++)
             {
 #if UNITY_EDITOR
                 yield return EditorSceneManager.LoadSceneAsyncInPlayMode(CircuitScene, RaceWorld.IsolatedLoad);
 #endif
                 Scene copy = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
-                // One listener and one camera are enough: the scene's own.
                 foreach (GameObject root in copy.GetRootGameObjects())
                 {
                     foreach (AudioListener listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
@@ -4178,15 +4220,20 @@ namespace ProtoHarness.Tests.PlayMode
                 }
                 RaceWorld world = RaceWorld.FromScene(copy);
                 Assert.That(world.Game, Is.Not.SameAs(game));
-                if (i < 2) pair.Worlds[i] = world;
-                else pair.Games[1] = world.Game;
+                copies[i] = world;
             }
+            pair.Worlds[0] = copies[0];
+            pair.Worlds[1] = copies[1];
+            pair.ClientGames[0][1] = copies[2].Game;
+            pair.ClientGames[1][0] = copies[3].Game;
+            pair.ClientGames[1][1] = copies[4].Game;
+            pair.Games[1] = copies[4].Game;
             Time.timeScale = 1f;
             pair.Server = MakeServer(pair.Worlds, port, 0d, 0, input: input, readyTimeout: readyTimeout, interaction: interaction);
             for (int i = 0; i < 2; i++)
             {
                 int racer = i;
-                RaceClient client = MakeClient(port, 5000, new InputReplay(new InputLog()), pair.Games[i], neverReady: (withhold & (1 << i)) != 0);
+                RaceClient client = MakeClient(port, 5000, new InputReplay(new InputLog()), pair.ClientGames[i], neverReady: (withhold & (1 << i)) != 0);
                 pair.Clients[i] = client;
                 yield return Until(() => client.Connected && HasClient(pair.Server, racer), 10f);
                 Assert.That(client.Connected && HasClient(pair.Server, racer), Is.True, $"Premise: client {i} is connected and is racer {i}.");
@@ -4262,14 +4309,18 @@ namespace ProtoHarness.Tests.PlayMode
         {
             public int Milliseconds;
             public int Taken;
+            public Func<bool> Active;
 
             public void Poll() { }
             public void Clear() { }
 
             public TickInput Consume()
             {
-                Taken++;
-                if (Milliseconds > 0) System.Threading.Thread.Sleep(Milliseconds);
+                if (Active == null || Active())
+                {
+                    Taken++;
+                    if (Milliseconds > 0) System.Threading.Thread.Sleep(Milliseconds);
+                }
                 return default;
             }
         }
@@ -4307,8 +4358,8 @@ namespace ProtoHarness.Tests.PlayMode
             }
             RaceClient client = MakeClient(port, ticks, live, lossRate: clientLoss, showRemote: showRemote);
             made(server, client);
-            yield return Until(() => client.Connected, 10f);
-            Assert.That(client.Connected, Is.True, "Premise: the client is connected.");
+            yield return Until(() => (client.Connected && client.Predictor != null) || client.LeftRace, 10f);
+            Assert.That(client.Connected || client.LeftRace, Is.True, "Premise: the client is connected.");
         }
 
         // fill, input, longest: the time limits, which are RaceServer.Configure's own when not given. interaction: contact, draft
@@ -4325,14 +4376,17 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // on: the game it plays, `game` when not given.
-        private RaceClient MakeClient(ushort port, int ticks, IInputSource live, ChainRushGame on = null, double lossRate = 0d, string password = null, bool neverReady = false, bool showRemote = false)
+        private RaceClient MakeClient(ushort port, int ticks, IInputSource live, ChainRushGame on = null, double lossRate = 0d, string password = null, bool neverReady = false, bool showRemote = false) =>
+            MakeClient(port, ticks, live, new[] { on != null ? on : game }, lossRate, password, neverReady, showRemote);
+
+        private RaceClient MakeClient(ushort port, int ticks, IInputSource live, IReadOnlyList<ChainRushGame> worlds, double lossRate = 0d, string password = null, bool neverReady = false, bool showRemote = false)
         {
             var host = new GameObject("RaceClient");
             hosts.Add(host);
             RaceClient client = host.AddComponent<RaceClient>();
-            GiveAlpha(on != null ? on : game);
+            for (int i = 0; i < worlds.Count; i++) GiveAlpha(worlds[i]);
             if (neverReady) typeof(RaceClient).GetProperty("NeverReady", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(client, true);
-            client.Configure(on != null ? on : game, live, "127.0.0.1", port, 0d, 0d, 2, ticks, showRemote: showRemote, quitWhenDone: false, lossRate: lossRate, password: password);
+            client.Configure(worlds, live, "127.0.0.1", port, 0d, 0d, 2, ticks, showRemote: showRemote, quitWhenDone: false, lossRate: lossRate, password: password);
             client.Begin();
             return client;
         }
@@ -4347,6 +4401,7 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         private static int StateTick(byte[] message) => SimSnapshotCodec.TickOf(RaceWire.DecodeState(message, out _, out _));
+        private static int FieldTick(byte[] message) => RaceWire.FieldTickOf(message, out _);
 
         // Waits until it is so, or that many seconds; the caller asserts which.
         private static IEnumerator Until(Func<bool> done, float seconds)

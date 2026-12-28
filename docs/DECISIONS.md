@@ -10,6 +10,45 @@
 
 ---
 
+## 2026-12-25 · M7 4단계 묶음 4-b — 필드 롤백 서버·클라 연결과 다른 PC 비트 일치 (`feature/m7-field-rollback`)
+
+- **다른 PC 비트 일치 선행 실측** (`dev` `30e8c38`, 양 PC Unity `6000.3.25f1`, 사용자 실행): 서킷 1700틱 `0x1E5504DE6FBF58B6`, Stadium Hard 4인 2864틱 `0x5F37C3E95926F8EF`, SummitDrop Hard 4인 3274틱 `0xE65A42F2E6D1200B` — 세 해시 모두 이 PC 와 비트 일치.
+- **승인** (사용자 2026-12-25 "추천대로진행"·"ㄱㄱ"·"마저진행"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-15 (6)–(7). 구현은 메인(Antigravity).
+- **결정·구현**:
+  - `RaceServer` 가 틱 종료 후 전원의 판정이 끝난 시점에 `race.field` 를 한 번 방송(결승·실패한 클라에도 끝까지 전송, `race.state`/`race.remote`/`ToOthers` 제거). 출발 시 `RaceWire.MaxFieldBytes <= RaceWire.MaxStateBytes` 검사, 종료된 레이서는 연결이 끊겨도 `Left` 로 바꾸지 않음, `RoundSetup` 에 `Interaction` 플래그 추가(`ProtocolVersion` 3 → 4).
+  - `RaceClient` 가 `FieldPredictor` 를 사용해 서버 필드 순서대로 전 레이서 월드를 조립(`RaceCatalog` 경로는 본인 `Single` + 상대 `RaceSetup.ForOpponent`·`RaceWorld.IsolatedLoad`, 시험용 사전 로드 `Configure(IReadOnlyList<ChainRushGame>, ...)` 유지). 모든 월드의 `ManualStart`·`SelfStepping`·`AllowPause` 를 끄고 `OnDestroy` 에서 복구. 프레임마다 `predictor.Poll()` 을 1회 호출.
+  - `RunnerAnimation.BindFieldCore(RaceFieldCore, int)`(0.2초 중복 움찔 제한; 기존 `BindField(RaceField, int)` 와의 `BindField(null, 0)` 모호성 CS0121 회피를 위해 새 메서드명 채택, 기존 메서드는 `field.Core` 로 위임), `RunnerTilt` 0.1초 지수 감쇠 모형 보간(`Body` 만 이동·루트 무변경·리스폰/비활성화 스냅), `ChainRushGame.SuppressCues` 로 되감기 재실행 중 효과음 차단.
+  - `FieldPredictor` 에 `OnServerEnd`·`TryCheckpoint`·`OwnCorrections`·`FirstMismatchTick`·`StateReceived`·`VisualShifted`·프레임별 `ReplayP99Milliseconds`·25틱 룩백 `NoContactJoltP99`/`NoContactJoltMax` 추가.
+- **검증** (에디터 6000.3.25f1, UTC, `tools/test-runs.ps1 -Record` 기록):
+  - EditMode 전체: `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-25 09:57:05Z"` (`11.80s`).
+  - PlayMode 영향 12개 클래스(Lap·Device·NetEndReplay·NetRace 제외): 첫 실행 `429`건 중 384 통과·24 실패·21 건너뜀(`09:03:47Z`; 10개 클래스·리플레이 3해시 `0x1E5504DE6FBF58B6`·`0x5F37C3E95926F8EF`·`0xE65A42F2E6D1200B` 전원 통과). 원인 5건 수정(`RaceClient.TakeGrid` 의 `UseStartSlot` 전 `ReturnToStart()`, `FieldPredictor.Take` 의 short-circuit·리스트 사전 예약으로 할당 258→<200 복구, `NetFieldPredictionTests` 새 시험 `lead` 기본값, `NetReconcileTests` 공격자 이탈 시 `OwnCorrections==0`/`Corrections<=1` 단언, `Connect()` 의 `Predictor != null` 대기 및 2라운드 `race.field` 틱 0 검증) 후 `NetFieldPredictionTests|NetReconcileTests` 재실행(`09:30:50Z` 155/168 → 14건 `09:46:17Z` 14/16 → 2건 `09:52:38Z` 1/2 → 마지막 1건 `09:56:08Z` `passed="1" failed="0"`).
+  - 스탠드얼론 플레이어(`%TEMP%\ProtoHarnessRaceBuild\RaceBuild.exe`, `ChainRushCircuit.unity`): `result=Succeeded errors=0 warnings=0` (`45.5s`), 자동 변경된 설정 파일 5개 원복.
+  - `NetworkRaceTests` A~R 18건: 전체 실행 `18`건 중 15 통과·3 실패(`10:02:45Z`, Race P 4인 비트 일치 통과). 남은 3건 테스트 하네스 수정(A: 프레임 병합 `statesIgnored` 허용+엄격 증가 검사, Q: 100 ms RTT+30 ms 지터+2 % 유실 양방향·버퍼 6틱, R: 중도 이탈용 0번 아이들 녹화, 에디터 게임창 상대 HUD 겹침 `HideOpponentWorld` 정리) 후 A·Q·R 재실행(`10:29:29Z` A·R 통과, Q 는 `edit_file` 다중 치환 복구 후 `10:39:25Z` `passed="1" failed="0"`, `115.18s`). Race Q 결과: 4인 전원 완주·확정 순위(`4154, 4156, 4159, 4169`), 고장 0, `corrections=0`, 스탠드얼론 클라 1~3 `replayP99=3.610~3.797 ms`, `noContactJoltMax<=0.0007 m`.
+  - **보이는 창·보통 우선순위 플레이어 빌드 측정** (`RaceBuild.exe`, Direct3D 12, 1280×720, 4인 상호작용, 100 ms RTT + 30 ms 지터 + 2 % 유실 양방향, 2500틱): 클라 0(보이는 창) `replayP99=2.028 ms`(≤ 4 ms), `noContactJoltP99=0.0000 m`(≤ 0.1 m), `noContactJoltMax=0.0001 m`(≤ 0.5 m), `corrections=0`, `checkpoint=match`, `dropped=0.0`, 4월드 준비 `2.190 s`(배경 2.40~4.75 s, 제한 30 s).
+- **Tier 1 교차 리뷰 및 반영** (커밋 전 작업 트리 기준, base `dev` `30e8c38`):
+  - **Codex (`codex-companion.mjs` `adversarial-review`)**: `Verdict: needs-attention` (high 3 · medium 1).
+  - **Claude (`tools/agent-relay.ps1`, `claude-opus-5-6`, high)**: `RELAY-VERDICT: NEEDS_FIX` (치명 0 · 중대 4 · 보통 6 · 제안 3).
+  - **반영 내용**:
+    1. `RaceServer.StartRacers`: 크기 초과(`MaxFieldBytes > MaxStateBytes`) 시 `racersStarted=true`, `stopped=true`, `LogError` 1회 후 `SendEveryoneAway(ServerErrorReason)` (매 프레임 재시도 제거).
+    2. `RaceServer.Begin`/`RestoreStepping`: 서버 전 월드 `AllowPause=false` 저장·해제 및 실패/`OnDestroy` 복구.
+    3. `RaceServer.SendField`: 출발 프레임에 내보낸 비실행 슬롯(`!Running && !Ended`)은 `FieldStatus.Left` 로 직렬화(`CaptureSnapshot` 호출 방지).
+    4. `RaceClock.ClearSlack` + `RaceClient`: 내 러너 종료(`ServerEnded` 또는 `Confirmed(You) != Running`) 후 `AddSlack` 중단 및 `ClearSlack()` 으로 배속 1x 복구.
+    5. `FieldPredictor`: `ownKinds`(`Match`/`Mismatch`/`NoRecord`) 도입으로 보정·재동기화 틱이 체크포인트에서 `Match` 로 위장되는 문제 제거, 로컬 조기 종료 시 확인 틱까지 대기, `finishHeard` 로 되감기·재동기화·`OnServerEnd` 시 결승음 1회 보장, `wasRespawning`·`isResync` 스냅 처리.
+    6. `RaceClient`: `remote=` 실제 수신 수 로깅 복원, `RACE-CLIENT-GHOST hidden` 로그 복원, 상대 씬 로드 중도 취소 시 늦게 도착한 씬까지 정리(`pendingCancelledOpponentLoads` + `UnloadOpponents`), `HasPresentation` 인데 `RunnerAnimation` 누락 시 `LogError`.
+    7. `RaceServer`/`RaceWire` 낡은 주석 갱신. (미반영 제안 1건: `RaceClient` 기존 설명 주석 복원 — 기능 무관).
+    8. **시험 강화**: `NetReconcileTests` 에 크기 초과·서버 `AllowPause`·`ClearSlack` 2건 추가, `NetFieldPredictionTests` 체크포인트·결승음 검증 강화, `NetworkRaceTests` Race P 전 클라 `corrections=0 ownCorrections=0` 및 `corrected False` 단언, 4인 유실 없음 체크포인트(`FourClients_WithInteraction_LosslessCheckpoint_MatchesBitForBitOnAllFour`, 800틱) 신설, Race Q 전원 `Finished` + 서버 최종 순위 일치 단언, `ReadLogs` `remote=` 파싱 복구.
+- **리뷰 반영 후 재검증** (에디터 6000.3.25f1, UTC, `tools/test-runs.ps1 -Record` 기록):
+  - EditMode 전체: `testcasecount="651" result="Passed" passed="651" failed="0"`, `start-time="2026-12-25 13:45:58Z"` (`16.05s`).
+  - PlayMode `NetFieldPredictionTests|NetReconcileTests` 170건: 1차 `168/170` 통과(`13:47:58Z`, 신규 2건 셋업 오류 수정) → `Connected_ServerWorlds_DisableAllowPauseAndRestoreOnDestroy_AndClockClearsSlack` 통과(`14:02:44Z`) → `Connected_OversizedField_StopsOnceAndSendsEveryoneAwayWithServerError` 통과(`14:12:11Z`, `12.55s`, 170/170 완료).
+  - 스탠드얼론 플레이어(`RaceBuild.exe`) 재빌드: `result=Succeeded errors=0 warnings=0` (`48s`), 자동 변경된 설정 파일 5개 원복.
+  - 강화·추가된 `NetworkRaceTests` 6건(A, K, P, P-checkpoint, Q, R): 1차 5/6 통과(`14:16:24Z`, A·K·P·Q·R 통과; P-checkpoint 는 4클라 모두 `checkpoint=match corrections=0 ownCorrections=0 resyncs=0` 이었으나 8초 대기 중 10초 무입력 제한에 걸려 `-raceStaySeconds 2` 로 조정) → P-checkpoint 재실행 통과(`14:29:43Z`, `44.33s`, 6/6 완료).
+  - **미수행**: 리뷰 반영본의 재리뷰(규칙상 사용자 지시 시 수행), 리뷰 반영 후 보이는 창 p99 재측정(핫패스 시뮬·재실행 구조 무변경).
+- **사용자 플레이 확인 (2026-12-28 "좋다")**:
+  - `RaceBootstrap.cs` 에 직접 조작(`-raceLive`, `KeyboardMouseInputSource`)과 실시간 스윙 봇(`-raceBot Easy|Normal|Hard`, `DeferredBotInput` → `RaceBot`)을 추가해 `RaceBuild.exe` 로 본인(`Alpha`) + `RaceBot(Hard)` 3명(`Beta`·`Delta`·`Omega`, 100 ms RTT + 30 ms 지터 + 2 % 유실, 상호작용 ON) 4인 직접 플레이를 확인했다.
+  - 1차 플레이 중 같은 PC 백그라운드 `-batchmode -nographics` 봇 3대가 Windows 오디오를 그대로 출력해 소리가 4배 중첩되는 문제를 발견 → `RaceBootstrap.Run()` 에 `if (Application.isBatchMode) { AudioListener.pause = true; AudioListener.volume = 0f; }` 를 추가·재빌드 후 재플레이에서 소리·충돌·밀림·스윙·0.1초 보간·상대 외형 모두 통과 확인("좋다").
+  - **추후 플레이 개선 요청 (2026-12-28 사용자 피드백, `HANDOFF.md` 2절 1번 이관)**: ① 조향에서 미끌리는 느낌이 강한 것 ② 드래프트 범위 조절(플레이어가 작아 범위가 작으면 추월하기 힘듦) ③ 멀티에서도 뒤처진 플레이어를 보정해 주는 기능 강화(현재 `RaceFieldCore` 견인이 켜져 있으나 멀티 체감 기준 보정 강도·곡선 재검토 필요).
+- **남은 것**: 다른 PC LAN 접속(2-d-1 미확인), 느린 PC 4월드 조립 시간, 위 추후 플레이 개선 3건(`HANDOFF.md` 2절 1번).
+
 ## 2026-12-25 · M7 4단계 묶음 4-a — 필드 전체를 되감는 예측기 (`feature/m7-field-predictor`)
 
 - **승인** (사용자 2026-12-25 "권고대로 승인, dev에 병합하고 4-a 구현은 너가"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-15. 구현은 메인(Claude).

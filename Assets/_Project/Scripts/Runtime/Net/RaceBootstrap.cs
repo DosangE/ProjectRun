@@ -1,6 +1,8 @@
 using System;
-using ProtoHarness.ChainRush.Control;
 using System.Collections;
+using ProtoHarness.ChainRush;
+using ProtoHarness.ChainRush.Bots;
+using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.Net.Client;
@@ -21,7 +23,8 @@ namespace ProtoHarness.Net
     //           -raceFillTimeout (s from the first client until the race must have filled), -raceInputTimeout (s a running racer's client may send no new input;
     //           a client past its -raceTicks sends none), -raceMaxSeconds (s from the start until everyone still there is sent away), each 0 = no limit,
     //           -raceQuitWhenEmpty (no value: end the process when the last client has left, instead of waiting for the next race)
-    //   client: -racePort, -raceInputLog (a file written by InputLogFile), -raceTicks, -raceDelayMs, -raceJitterMs, -raceSeed, -raceTimeout (s, 0 = forever),
+    //   client: -racePort, one of -raceInputLog (a file written by InputLogFile) / -raceLive (keyboard controls) /
+    //           -raceBot Easy|Normal|Hard (live closed-loop RaceBot), -raceTicks, -raceDelayMs, -raceJitterMs, -raceSeed, -raceTimeout (s, 0 = forever),
     //           -raceAddress (server IP, default 127.0.0.1),
     //           -raceLossPct (whole percent of the input messages and time requests lost, for tests; 0 = none),
     //           -raceStaySeconds (for tests: s it stays connected after it is done), -raceNeverReady (for tests: withhold ready)
@@ -39,8 +42,9 @@ namespace ProtoHarness.Net
             try
             {
                 if (server && client) throw new ArgumentException("RaceBootstrap: -raceServer and -raceClient are exclusive.");
-                // A headless player would otherwise draw frames as fast as it can.
+                // A headless player would otherwise draw frames as fast as it can and still emit audio on Windows.
                 Application.targetFrameRate = 100;
+                if (Application.isBatchMode) { AudioListener.pause = true; AudioListener.volume = 0f; }
                 if (server) StartServer(args);
                 else StartClient(args);
             }
@@ -85,19 +89,47 @@ namespace ProtoHarness.Net
         {
             if (!System.Net.IPAddress.TryParse(Option(args, "-raceAddress", "127.0.0.1"), out var address))
                 throw new ArgumentException("Expected an IP address for -raceAddress.");
-            string logPath = StringArg(args, "-raceInputLog");
-            InputLog log = InputLogFile.Load(logPath);
+            bool hasLog = Array.IndexOf(args, "-raceInputLog") >= 0;
+            bool livePlay = Array.IndexOf(args, "-raceLive") >= 0;
+            bool liveBot = Array.IndexOf(args, "-raceBot") >= 0;
+            int modes = (hasLog ? 1 : 0) + (livePlay ? 1 : 0) + (liveBot ? 1 : 0);
+            if (modes != 1)
+                throw new ArgumentException("RaceBootstrap: specify exactly one of -raceInputLog, -raceLive, or -raceBot.");
+
             RaceCatalog catalog = CatalogOf(SceneManager.GetActiveScene());
             var host = new GameObject("RaceClient");
             host.SetActive(false);
             var client = host.AddComponent<RaceClient>();
-            client.Configure(catalog, new InputReplay(log), address.ToString(),
+            IInputSource source;
+            int defaultTicks;
+            if (hasLog)
+            {
+                InputLog log = InputLogFile.Load(StringArg(args, "-raceInputLog"));
+                source = new InputReplay(log);
+                defaultTicks = log.Count;
+            }
+            else if (livePlay)
+            {
+                source = new KeyboardMouseInputSource();
+                defaultTicks = 12000;
+            }
+            else
+            {
+                string diffName = StringArg(args, "-raceBot");
+                if (!Enum.TryParse(diffName, false, out BotDifficulty diff) || !Enum.IsDefined(typeof(BotDifficulty), diff)
+                    || diff.ToString() != diffName) throw new ArgumentException($"Unknown -raceBot difficulty '{diffName}'.");
+                BotTuning tuning = diff == BotDifficulty.Easy ? BotTuning.Easy
+                    : diff == BotDifficulty.Normal ? BotTuning.Normal : BotTuning.Hard;
+                source = new DeferredBotInput(client, tuning);
+                defaultTicks = 12000;
+            }
+            client.Configure(catalog, source, address.ToString(),
                 (ushort)IntArg(args, "-racePort", 7790),
                 IntArg(args, "-raceDelayMs", 0) / 1000d,
                 IntArg(args, "-raceJitterMs", 0) / 1000d,
                 IntArg(args, "-raceSeed", 1),
-                IntArg(args, "-raceTicks", log.Count),
-                showRemote: true, quitWhenDone: true,
+                IntArg(args, "-raceTicks", defaultTicks),
+                showRemote: true, quitWhenDone: !livePlay,
                 timeoutSeconds: IntArg(args, "-raceTimeout", 0),
                 lossRate: IntArg(args, "-raceLossPct", 0) / 100d,
                 staySeconds: IntArg(args, "-raceStaySeconds", 1),
@@ -105,6 +137,38 @@ namespace ProtoHarness.Net
             client.NeverReady = Array.IndexOf(args, "-raceNeverReady") >= 0;
             host.SetActive(true);
             client.Begin();
+        }
+
+        // Creates a live closed-loop RaceBot once RaceClient has assembled its local world for this racer.
+        private sealed class DeferredBotInput : IInputSource
+        {
+            private readonly RaceClient client;
+            private readonly BotTuning tuning;
+            private RaceBot bot;
+
+            public DeferredBotInput(RaceClient client, BotTuning tuning)
+            {
+                this.client = client;
+                this.tuning = tuning;
+            }
+
+            public void Poll() => bot?.Poll();
+            public void Clear() => bot?.Clear();
+
+            public TickInput Consume()
+            {
+                if (bot == null)
+                {
+                    if (client.Predictor == null) throw new InvalidOperationException("RaceBootstrap: bot consumed before predictor was ready.");
+                    ChainRushGame w = client.WorldOf(client.Predictor.You);
+                    if (w == null || w.Player == null || w.Circuit == null)
+                        throw new InvalidOperationException("RaceBootstrap: bot world is missing required components.");
+                    GrappleController grapple = w.Player.GetComponent<GrappleController>();
+                    if (grapple == null) throw new InvalidOperationException("RaceBootstrap: bot runner has no GrappleController.");
+                    bot = new RaceBot(w, w.Player, grapple, w.Circuit, tuning);
+                }
+                return bot.Consume();
+            }
         }
 
         private static string Option(string[] args, string name, string fallback) =>

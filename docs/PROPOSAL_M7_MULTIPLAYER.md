@@ -220,7 +220,7 @@ B 는 내 러너 기준으로 1~5 를 지키고 6 을 사용자가 받아들여�
 | **1 시계·전송·출발** (끝, 2026-12-24) | 4-1, 4-2 의 입력·출발·종료·연결 해제, 4-3 + 보안 S-1 | 2인, 상호작용 끔. 100 ms + 지터 30 ms + 유실 2 % 와 600 ms 멈춤 1회에서: 고장 0, 멈춤 전 첫 1 s 의 입력 여유가 1틱 이상(첫 8틱 유실 시험은 제외), 멈춤 뒤 2 s 안에 입력 여유가 1~6틱으로 돌아옴, 그 뒤 놓친 입력 1 % 미만. 결정적 시험: 첫 8틱 연속 유실, 목표 틱 상태만 유실, 종료가 상태보다 먼저 옴, 종료 뒤 늦은 상태, 상태 유실 중 종료·순위 동시 송신에서 이름과 내용 일치, `go` 전 자리 교체. 한 명이 입력을 안 보내거나 나가도 나머지가 종료 메시지와 **확정 순위**를 받음. `NetEndReplay` 재작성 |
 | **2 서버 필드·설정** (끝, 2026-12-25, 대조 8-13) | 4-4, 4-5, 4-2 의 준비·이탈자 필드 규칙 + 보안 S-2 | 코어 분리 뒤 지문·봇전 재생 불변. 서버가 상호작용을 켠 4명 레이스를 끝까지 돌리고, 클라 4개가 **수신 오류 0**. 같은 서버에서 두 판 연속, `setup` 전 자리 교체, 앞 주인·앞 판의 늦은 메시지 재주입에서 입력이 섞이지 않음. 한 명이 준비하지 못해도 나머지의 필드 구성이 서버와 같음. 동시 결승. 이탈자가 견인에 영향 없음 |
 | **3 예측 스파이크** (끝, 2026-12-25, 결과 8-14 (7)·(8)) | A·B·C 비교 (`spike/`, 병합하지 않음) | 3절 합격선 측정 + 사용자가 영상을 보고 M5 확정 |
-| **4 필드 롤백** (요청서 8-15) | 확정안 구현. C 면 필드 스냅샷·복원 | **C**: 필드 롤백이 매 틱 비트 일치. 접촉·스윙 끊김·결승을 지나는 되감기 포함. **B**: 내 러너가 서버 상태를 비트 일치로 복원하고, 접촉·스윙 끊김을 받은 뒤 복구 실패 0. 상대는 비교하지 않는다 |
+| **4 필드 롤백** (요청서 8-15; 4-a 끝, 4-b 구현·검증 끝·플레이/리뷰 대기, 2026-12-25) | 확정안 구현. C 면 필드 스냅샷·복원 | **C**: 필드 롤백이 매 틱 비트 일치. 접촉·스윙 끊김·결승을 지나는 되감기 포함. **B**: 내 러너가 서버 상태를 비트 일치로 복원하고, 접촉·스윙 끊김을 받은 뒤 복구 실패 0. 상대는 비교하지 않는다 |
 | **5 표현** | 4-6 | 사용자 플레이: 상대가 끊기지 않고 부딪힌 느낌이 눈에 맞는다 |
 | **6 로비** | 4-7, 이탈 화면과 복귀 | 로비에서 들어가 결과까지 보고 로비로 돌아온다. 레이스 중 한 명이 나가도 나머지가 끝낸다 |
 | **7 마일스톤** | 4명, 100 ms 체감, 유실, 다른 PC 간 일치 | §9-2 ③ 전체 + `NetRace` 1회 + 사용자 플레이. 태그 v0.8 |
@@ -1245,9 +1245,27 @@ C 에 **D(서버가 받아 둔 상대 입력을 미리 보내기)** 와 **그림
 4. 다른 PC 와의 비트 일치를 재는 때. **권고: 4-a 를 하고, 4-b 전에 잰다.** PC 두 대가 필요하다. PC 마다 계산이 다르면 정상 회선에서도 상태가 올 때마다 고치게 되어 비용과 튐이 다시 문제가 된다.
 
 **확인 못 한 것**
-- 실제 네트워크의 수신·디코드·화면 그리기가 겹친 비용. 스파이크는 한 프로세스에서 기록을 먹였다.
 - 사람의 입력. 봇은 조향을 계속 바꾸므로 추정이 틀리는 비율이 사람과 다를 수 있다.
-- 월드 넷을 읽는 시간과 메모리, 느린 PC.
+- 느린 PC 의 월드 넷 조립 시간과 메모리.
+
+#### (9) 다른 PC 비트 일치 · 4-b 결과 (2026-12-25)
+
+- **다른 PC 비트 일치** (`dev` `30e8c38`, 두 PC 모두 Unity `6000.3.25f1`):
+  - `Replay_CircuitBotRun_RepeatsEveryTickBitForBit`: `0x1E5504DE6FBF58B6` (1700틱) — 일치.
+  - `Replay_BotRaceAllRunners_RepeatsEveryTickBitForBit("Stadium")`: `0x5F37C3E95926F8EF` (4인 2864틱) — 일치.
+  - `Replay_BotRaceAllRunners_RepeatsEveryTickBitForBit("SummitDrop")`: `0xE65A42F2E6D1200B` (4인 3274틱) — 일치.
+- **4-b 연결 구현 (`feature/m7-field-rollback`)**:
+  - `RaceServer` 가 틱 끝 전원의 판정 뒤 `race.field` 를 한 번 방송(결승자 포함, 이탈 시 종료자 `Left` 전환 금지, 출발 시 `MaxFieldBytes <= MaxStateBytes` 검사), `RoundSetup` 에 `Interaction` 추가(`ProtocolVersion = 4`).
+  - `RaceClient` 가 `FieldPredictor` 와 전 레이서 월드(`RaceSetup.ForOpponent` + `RaceWorld.IsolatedLoad`, 시험용 사전 로드 오버로드)를 조립하고, 프레임마다 `Poll()` 1회, 모든 월드 `ManualStart = false`/`SelfStepping = false`/`AllowPause = false`(파괴 시 복구), `RunnerAnimation.BindFieldCore(RaceFieldCore, int)`(0.2초 중복 움찔 제한; `BindField(null, 0)` 모호성 회피를 위해 `BindFieldCore` 로 명명), `RunnerTilt` 0.1초 지수 감쇠 모형 보간(루트 무변경, 리스폰 스냅), `ChainRushGame.SuppressCues` 로 되감기 중 효과음 차단.
+- **4-b 합격선 실측** (스탠드얼론 `RaceBuild.exe`, Unity `6000.3.25f1`, Tier 1 교차 리뷰 반영 후 재빌드·재검증 기준):
+  - **정확성 (유실 없음, Race P + P-checkpoint)**: 4인 상호작용 전체 완주 레이스(4154~4169틱, Race P)에서 에디터·스탠드얼론 클라 넷 모두 `corrections=0`, `ownCorrections=0`, `resyncs=0`, `ended=Finished@<tick> (corrected False)`, 서버 녹화 위치 0건 불일치, 확정 순위 일치. 4인 상호작용 유실 없음 체크포인트(`FourClients_WithInteraction_LosslessCheckpoint_MatchesBitForBitOnAllFour`, 800틱)에서 클라 넷 모두 `checkpoint=match`, `corrections=0`, `ownCorrections=0`, `resyncs=0`.
+  - **정확성 (지연 100 ms + 지터 30 ms + 유실 2 % 양방향, Race Q, 버퍼 6틱)**: 4인 상호작용 레이스 고장 0·이탈 0·재동기화 0, 클라 넷 모두 `Finished` 및 서버 최종 `RACE-SERVER-STANDINGS` 확정 순위 일치(`0=Finished@4159#3 1=Finished@4154#1 2=Finished@4156#2 3=Finished@4169#4`), `inputsLost=74~88`, `guessCorrections=2963~3055`, `replayed=41240~43264`.
+  - **비용·튐 (보이는 창·보통 우선순위 플레이어 빌드, Direct3D 12, 1280×720, 4인 상호작용, 100 ms RTT + 30 ms 지터 + 2 % 유실, 2500틱)**: 클라 0(보이는 창) `replayP99 = 2.028 ms` (**≤ 4 ms 통과**), `noContactJoltP99 = 0.0000 m` (**≤ 0.1 m 통과**), `noContactJoltMax = 0.0001 m` (**≤ 0.5 m 통과**), `corrections=0`, `checkpoint=match`, `dropped=0.0`, 4월드 조립 `race.ready` **2.190 s**(배경 클라 2.40~4.75 s, 제한 30 s).
+  - **두 판 연속(상호작용 켜짐)**: `Connected_WithInteraction_TwoRoundsInARow_CarryNoStateAcrossRounds` 통과.
+  - **중도 이탈(상호작용 켜짐, Race R)**: 0번 300틱 이탈 후 나머지 3인 고장 0·완주·확정 순위 통과.
+  - **봇전·지문 불변**: 서킷 지문(`0x1E5504DE6FBF58B6`)·봇전 2트랙(`0x5F37C3E95926F8EF`, `0xE65A42F2E6D1200B`) 변함 없음.
+  - **Tier 1 교차 리뷰 반영**: Codex(`needs-attention`, high 3·medium 1) 4건 전부 + Claude(`NEEDS_FIX`, 치명 0·중대 4·보통 6·제안 3) 중대 4·보통 6·제안 2 반영 및 재빌드·재검증 완료(상세는 `docs/DECISIONS.md` 2026-12-25 "묶음 4-b"). **리뷰 반영본의 재리뷰는 아직 수행하지 않음**(규칙상 사용자 지시 시 실행).
+  - **사용자 직접 플레이 확인 (2026-12-28 "좋다")**: `RaceBootstrap` 에 `-raceLive`·`-raceBot`·`-batchmode` 음소거를 더해 스탠드얼론 `RaceBuild.exe` 4인(본인 `Alpha` + `RaceBot(Hard)` 3명 `Beta`/`Delta`/`Omega`, 100 ms RTT + 30 ms 지터 + 2 % 유실) 직접 주행으로 충돌·밀림·스윙·0.1초 보간·상대 외형/자세·소리 분리 통과. 추후 플레이 개선 3건(조향 미끌림·드래프트 범위·멀티 뒤처진 플레이어 보정)은 `docs/HANDOFF.md` 2절 1번에 이관.
 
 ## 9. 리뷰 기록 (Codex, 2026-12-23, 1차·2차 모두 판정 `needs-attention`)
 

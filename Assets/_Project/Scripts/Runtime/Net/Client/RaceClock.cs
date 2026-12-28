@@ -175,6 +175,15 @@ namespace ProtoHarness.Net.Client
             UpdateRate();
         }
 
+        // Discards accumulated slack samples and restores the clock rate to 1x (e.g. once this racer has finished and the
+        // server no longer consumes its inputs, so the reported slack stays frozen).
+        public void ClearSlack()
+        {
+            slackCount = 0;
+            nextSlack = 0;
+            UpdateRate();
+        }
+
         // A resynchronization put the run where it should be at `now`: nothing is owed, and the slack values so far were about
         // the run before it.
         public void Rebase(double now)
@@ -182,9 +191,7 @@ namespace ProtoHarness.Net.Client
             RequireFinite(now, nameof(now));
             owed = 0d;
             countedTo = now;
-            slackCount = 0;
-            nextSlack = 0;
-            UpdateRate();
+            ClearSlack();
         }
 
         // Of the values there are, however few. Only while there is one.
