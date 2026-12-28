@@ -7,8 +7,10 @@ using System.Text.RegularExpressions;
 using NUnit.Framework;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Audio;
+using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
 using ProtoHarness.ChainRush.Flow.Lobby;
+using ProtoHarness.ChainRush.Flow.Multi;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using ProtoHarness.Net.Client;
@@ -41,6 +43,8 @@ namespace ProtoHarness.Tests.PlayMode
         // The server and its worlds.
         private readonly List<GameObject> hosts = new List<GameObject>();
         private GameSettings settings;
+        // The server's runners and tracks.
+        private RaceCatalog catalog;
         private float timeScale;
         private Func<RaceCatalog, RaceAddress, string, IRaceConnection> connector;
 
@@ -171,6 +175,87 @@ namespace ProtoHarness.Tests.PlayMode
             }
         }
 
+        // ---- the waiting room ----------------------------------------------------------------------------
+
+        // Who is there and what they chose, as the server tells it; what this player does there reaches the server.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Room_ShowsWhoIsThere_AndTellsTheServerWhatThePlayerChooses()
+        {
+            RaceServer server = null;
+            yield return StartServer(7913, 2, made => server = made);
+            settings.SetLastRunner(catalog.RunnerAt(1).DisplayName);
+            LobbyMenu menu = Lobby();
+            menu.Settings = settings;
+            Join(7913);
+            yield return UntilInTheRoom();
+            RoomPage room = menu.Room;
+            string Name(int runner) => catalog.RunnerAt(runner).DisplayName;
+            Assert.That(menu.Cursor, Is.EqualTo(1), "The last runner.");
+            yield return Until(() => room.SeatText(0) == "1   " + Name(1) + "  (나)", 5f);
+            Assert.That((room.ListHeading, room.SeatText(0), room.SeatText(1), room.IsReady),
+                Is.EqualTo(("참가자  1 / 2", "1   " + Name(1) + "  (나)", "2   빈 자리", false)));
+            Assert.That(room.Clock, Does.Match(@"^모집  (2:00|1:5\d)$"));
+
+            var host = new GameObject("RaceClient");
+            hosts.Add(host);
+            RaceClient other = host.AddComponent<RaceClient>();
+            other.Configure(catalog, new InputReplay(new InputLog()), "127.0.0.1", 7913, 0d, 0d, 2, 200, showRemote: false, quitWhenDone: false);
+            other.ChoosesByHand = true;
+            other.Begin();
+            yield return Until(() => other.Room != null && room.ListHeading == "참가자  2 / 2", 10f);
+            Assert.That((room.ListHeading, room.SeatText(1)), Is.EqualTo(("참가자  2 / 2", "2   " + Name(0))));
+            Assert.That(room.Clock, Does.Match(@"^출발까지  (1:00|0:5\d)$"));
+            other.Choose(catalog.RunnerAt(4).name, true);
+            yield return Until(() => MultiLaunch.Current.Room[1].Ready, 5f);
+            Assert.That((room.SeatText(1), MultiLaunch.Current.Room[1].Ready), Is.EqualTo(("2   " + Name(4), true)));
+            other.Choose(catalog.RunnerAt(4).name, false);
+            yield return Until(() => !MultiLaunch.Current.Room[1].Ready, 5f);
+
+            (string, bool) Heard() => (other.Room[0].RunnerId, other.Room[0].Ready);
+            menu.Highlight(2);
+            yield return Until(() => other.Room[0].RunnerId == catalog.RunnerAt(2).name, 5f);
+            Assert.That((Heard(), settings.LastRunner), Is.EqualTo(((catalog.RunnerAt(2).name, false), Name(1))), "Looking at one is no choice for the next time.");
+            menu.Confirm();
+            yield return Until(() => other.Room[0].Ready, 5f);
+            Assert.That((Heard(), room.IsReady, settings.LastRunner, menu.CurrentPage), Is.EqualTo(((catalog.RunnerAt(2).name, true), true, Name(2), LobbyMenu.Page.Room)));
+            // A click on the tile it is on already, twice as long as the server lets changes wait.
+            menu.Highlight(2);
+            yield return new WaitForSecondsRealtime(0.3f);
+            Assert.That((Heard(), room.IsReady), Is.EqualTo(((catalog.RunnerAt(2).name, true), true)), "The same runner is no other one.");
+            menu.Confirm();
+            yield return Until(() => !other.Room[0].Ready, 5f);
+            Assert.That((Heard(), room.IsReady), Is.EqualTo(((catalog.RunnerAt(2).name, false), false)), "Enter takes it back.");
+            menu.Confirm();
+            yield return Until(() => other.Room[0].Ready, 5f);
+            menu.Highlight(3);
+            yield return Until(() => !other.Room[0].Ready, 5f);
+            Assert.That((Heard(), room.IsReady, server.Round), Is.EqualTo(((catalog.RunnerAt(3).name, false), false, 0u)), "Another runner takes it back too.");
+
+            menu.Back();
+            yield return UntilBackInTheLobby("");
+            Assert.That(Lobby(), Is.SameAs(menu));
+            yield return Until(() => !other.Room[0].Taken, 5f);
+            Assert.That((other.Room.Taken, other.LeftRace), Is.EqualTo((1, false)));
+            other.Disconnect();
+            yield return null;
+        }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Room_TheChosenRunner_RacesOnBothSides()
+        {
+            RaceServer server = null;
+            yield return StartServer(7914, 1, made => server = made);
+            Join(7914);
+            yield return UntilInTheRoom();
+            Lobby().Highlight(3);
+            yield return UntilRacing(5);
+            object slot = SlotOf(server, 0);
+            var world = (RaceWorld)slot.GetType().GetField("World").GetValue(slot);
+            Assert.That((world.Player.Profile, Client().WorldOf(0).Player.Profile), Is.EqualTo((catalog.RunnerAt(3), catalog.RunnerAt(3))));
+            Hud().LeaveRace();
+            yield return UntilBackInTheLobby("");
+        }
+
         // ---- not getting in ------------------------------------------------------------------------------
 
         [UnityTest, Timeout(60000)]
@@ -217,7 +302,8 @@ namespace ProtoHarness.Tests.PlayMode
             menu.Multi.Password = "right";
             menu.Confirm();
             yield return Until(() => HasClient(server, 0), 5f);
-            Assert.That((HasClient(server, 0), menu.Multi.Status, menu.Notice), Is.EqualTo((true, "다른 참가자를 기다리는 중", "")));
+            Assert.That((HasClient(server, 0), menu.Multi.Status, menu.Notice), Is.EqualTo((true, "접속하는 중", "")));
+            yield return UntilInTheRoom();
             menu.Back();
             yield return UntilBackInTheLobby("");
         }
@@ -235,6 +321,7 @@ namespace ProtoHarness.Tests.PlayMode
             menu.Confirm();
             yield return Until(() => HasClient(server, 0), 5f);
             Assert.That(HasClient(server, 0), Is.True, "Premise: it waits.");
+            yield return UntilInTheRoom();
             SendAway(server, reason);
             yield return UntilBackInTheLobby(LobbyRaceConnection.TextOf(reason));
             Assert.That(Lobby(), Is.SameAs(menu));
@@ -354,10 +441,11 @@ namespace ProtoHarness.Tests.PlayMode
             menu.Confirm();
             if (waiting) yield return Until(() => HasClient(server, 0), 5f);
             else yield return new WaitForSecondsRealtime(0.5f);
-            Assert.That(menu.Multi.Status, Is.EqualTo(waiting ? "다른 참가자를 기다리는 중" : "접속하는 중"));
+            if (waiting) yield return UntilInTheRoom();
+            else Assert.That(menu.Multi.Status, Is.EqualTo("접속하는 중"));
             menu.Back();
             menu.Back();
-            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Multi), "The first steps back only give the connection up.");
+            Assert.That(menu.CurrentPage, Is.EqualTo(waiting ? LobbyMenu.Page.Room : LobbyMenu.Page.Multi), "The first steps back only give the connection up.");
             yield return UntilBackInTheLobby("");
             Assert.That(Lobby(), Is.SameAs(menu));
             AssertNothingLeft(ranInBackground);
@@ -397,6 +485,7 @@ namespace ProtoHarness.Tests.PlayMode
             OpenMultiPage(menu);
             menu.Multi.Address = "127.0.0.1:7907";
             menu.Confirm();
+            yield return UntilReady();
             yield return Until(() => MultiLaunch.Current.HasSetup, 10f);
             Assert.That(MultiLaunch.Current.HasSetup, Is.True, "Premise: the worlds load.");
             if (ownWorldStands)
@@ -411,7 +500,7 @@ namespace ProtoHarness.Tests.PlayMode
             else
             {
                 Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(RaceLaunch.LobbyScene), "Premise: the lobby is still up.");
-                Assert.That(menu.Multi.Status, Is.EqualTo("트랙을 불러오는 중"));
+                Assert.That((menu.CurrentPage, menu.CurrentHelp), Is.EqualTo((LobbyMenu.Page.Room, "ESC  나가기")), "The room says that the track loads.");
                 menu.Back();
             }
             yield return UntilBackInTheLobby("");
@@ -433,6 +522,7 @@ namespace ProtoHarness.Tests.PlayMode
             yield return StartServer(7911, 1, made => server = made);
             bool ranInBackground = Application.runInBackground;
             Join(7911);
+            yield return UntilReady();
             yield return Until(() => MultiLaunch.Current.HasSetup, 10f);
             RaceClient client = Client();
             if (reason != null) SendAway(server, reason);
@@ -554,7 +644,6 @@ namespace ProtoHarness.Tests.PlayMode
 #endif
                 Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
                 worlds[i] = RaceWorld.FromScene(scene);
-                RaceCatalog catalog = null;
                 foreach (GameObject root in scene.GetRootGameObjects())
                 {
                     foreach (AudioListener listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
@@ -577,7 +666,7 @@ namespace ProtoHarness.Tests.PlayMode
             UnityEngine.Object.DontDestroyOnLoad(host);
             hosts.Add(host);
             RaceServer server = host.AddComponent<RaceServer>();
-            server.Configure(worlds, port, 3, 0d, 0d, 1, 0f, password: password, gridSeed: 0, interaction: false);
+            server.Configure(worlds, port, 3, 0d, 0d, 1, 0f, password: password, gridSeed: 0, interaction: false, catalog: catalog);
             server.Begin();
             made(server);
         }
@@ -597,9 +686,26 @@ namespace ProtoHarness.Tests.PlayMode
             menu.Confirm();
         }
 
-        // The race this player joined runs and has gone past that tick.
+        // The server has given this player a seat, and the lobby shows its waiting room.
+        private static IEnumerator UntilInTheRoom()
+        {
+            LobbyMenu menu = Lobby();
+            yield return Until(() => MultiLaunch.Current == null || menu.CurrentPage == LobbyMenu.Page.Room, 15f);
+            Assert.That((MultiLaunch.Current != null, menu.CurrentPage), Is.EqualTo((true, LobbyMenu.Page.Room)), menu.Notice);
+        }
+
+        // In the room, and this player says they are ready.
+        private static IEnumerator UntilReady()
+        {
+            yield return UntilInTheRoom();
+            Lobby().Confirm();
+            Assert.That(Lobby().Room.IsReady, Is.True);
+        }
+
+        // This player is ready, and the race they joined runs and has gone past that tick.
         private static IEnumerator UntilRacing(int tick)
         {
+            yield return UntilReady();
             yield return Until(() => MultiLaunch.Current == null || (Client().Predictor != null && Client().Predictor.Tick > tick), 40f);
             Assert.That(MultiLaunch.Current, Is.Not.Null, "The connection ended before the race.");
             Assert.That(Client().Predictor, Is.Not.Null, "The race was not assembled.");
@@ -664,9 +770,11 @@ namespace ProtoHarness.Tests.PlayMode
         // Never gets anywhere.
         private sealed class NoConnection : IRaceConnection
         {
-            public bool IsConnected => false;
+            public RaceRoom Room => null;
+            public float RoomSecondsLeft => -1f;
             public bool HasSetup => false;
             public bool IsAssembled => false;
+            public void Choose(RunnerProfile runner, bool ready) { }
             public void Leave() => MultiLaunch.End(this, "");
         }
 

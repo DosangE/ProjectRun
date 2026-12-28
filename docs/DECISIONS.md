@@ -10,6 +10,40 @@
 
 ---
 
+## 2026-12-28 · M7 6단계 묶음 6-b — 대기실에서 러너를 고르고 준비한다 (`feature/m7-waiting-room`)
+
+- **승인** (사용자 2026-12-28 "권고대로 6-b 구현 진행하라"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-20 과 그 (5)의 권고 넷. 구현은 메인(Claude).
+- **결정·구현**:
+  - 메시지 둘: `race.room`(서버 → 자리마다)과 `race.choice`(클라 → 서버, 러너와 준비를 함께). `race.hello` 는 그대로다. `ProtocolVersion` 4 → 5.
+  - 고른 러너는 `RaceServer.SendSetup` 한 곳에서 서버 월드에 넣는다. 고르지 않은 자리는 서버가 처음 정한 러너로 되돌아가므로 다음 판에 남지 않는다.
+  - 다 찼는데 준비하지 않은 사람은 60초(`-raceChooseTimeout`) 뒤 그때 고른 러너로 함께 출발한다. 내보내지 않는다. 다 찼던 방이 비면 채우는 시간을 처음부터 다시 센다.
+  - 사람이 아닌 클라(봇·녹화·기존 시험)는 첫 `race.room` 에 바로 준비한다. 로비에서 켠 클라만 기다린다(`RaceClient.ChoosesByHand`).
+  - 접속 파일 셋을 `Flow/Multi/` 로 옮겼다. 러너 미리보기·능력치·타일은 `RunnerPicker` 로 뽑아 러너 페이지와 대기실이 같이 쓴다. `RaceRoom` 은 `Runtime` 에 있고 Net 이 읽는다.
+  - `tools/select-tests.ps1`: `Flow/Multi/` 는 `LobbyMultiTests`, 그중 `RaceRoom.cs` 는 네트워크 시험도 고른다(`RaceWire`·`RaceServer`·`RaceClient` 가 읽는다).
+- **시험의 한계**: `LobbyMultiTests` 의 전제(6-a 항목)가 그대로다. 서버와 클라가 한 프로세스라 예측은 단언하지 않는다.
+- **검증** (에디터 6000.3.25f1, 커밋 전 작업 트리, UTC):
+  - 컴파일 `Tundra build success`, `error CS` 없음.
+  - 새 시험과 로비 시험 53/56(11:01:48Z) → 44/45(11:05:34Z). 실패 4건은 모두 새 시험의 실수였다: 예외 종류와 기본 속도를 잘못 적음, 연결을 연 채 끝냄, 달리던 월드를 되돌리지 않고 러너를 바꿈. 런타임 코드는 이 실패로 고치지 않았다.
+  - 네트워크 시험 6개 클래스와 `LobbyMultiTests` 전체 275/275(11:08:03Z, 778초). EditMode 전체 684/684(11:21:23Z). 로비를 읽는 기존 시험(`ChainRushFlowTests` 의 `Lobby_`·`Title_`, `ChainRushBotRaceTests`·`RaceBotTests`·`ChainRushTutorialTests` 의 `Lobby_`, `TrackMakerPlayTests.Maker_`)은 11:05:34Z 실행에서 모두 통과했다.
+  - 플레이어 재빌드 `result=Succeeded errors=0`(경고 485건은 `com.unity.ai.inference` 셰이더). 빌드가 바꾼 설정 파일 5개는 되돌렸다.
+  - 4인 레이스 5/5(11:23:46Z): 새 시험 `FourPlayers_EachWithTheRunnerTheyChose_FinishTheRace`(서버와 네 클라가 모두 OMEGA·BETA·THETA·DELTA 로 달려 완주, `knownInputCorrections=0`)와 기존 `FourClients_` 4종. 이때 PC 의 남은 메모리는 0.7~1.5 GB 였다(에디터 17 GB).
+  - 8명 대기실은 가짜 방으로 화면만 캡처해 여덟 줄이 칸에 들어가는 것을 봤다(게임 창 815×499). 8명 실제 접속은 하지 않았다.
+  - 지문·`Lap` 은 돌리지 않았다(시뮬 불변).
+  - 사용자 플레이 확인: 2026-12-28 정상 작동(에디터 로비 → 새 빌드 서버 + 봇 3). 서버 기록: 대기실에서 한 번 나갔다가 다시 들어왔고, 60초가 지나 고른 러너(OMEGA)로 출발해 넷 모두 완주했다. 위반·예외 0. 준비를 눌러 바로 출발하는 것은 이 기록에 없고 자동 시험이 본다.
+- **리뷰** (Tier 1, `883f041`): Codex `needs-attention`(medium 3), `unity-reviewer` 치명·중대·보통 0, 제안 5. 틀린 지적은 없었다. 버그 둘은 시험을 먼저 더해 고치기 전 코드에서 실패하는 것을 봤다.
+  - 이미 고른 러너 타일을 다시 누르면 준비가 풀렸다(둘 다 지적) → `RoomPage` 가 마지막으로 알린 러너와 다를 때만 푼다.
+  - 고르는 시간이 마지막 사람이 들어오기 전 프레임까지 셌다(최대 0.5초) → 다 찬 프레임을 0 으로 센다.
+  - 준비를 누르면 저장보다 먼저 서버에 알린다. 저장이 실패해도 화면과 서버가 어긋나지 않는다.
+  - 시간 만료 시험이 실제 출발과 주행까지 보고, 내보내기 시험은 대기실이 열린 뒤에 내보낸다.
+  - 고치지 않은 것: "트랙을 불러오는 중" 글자를 직접 보는 단언(같은 상태에서 나오는 도움말을 본다).
+  - `Update` 안의 할당: `RaceServer.TellTheRoom` 은 방이 바뀌었을 때만, 0.1초에 한 번까지 배열과 `RaceRoom` 을 만든다. 4-a·4-b 와 같은 예외로 둔다.
+- **리뷰 반영 뒤 검증** (`b2e6bbd`, UTC. 재리뷰는 하지 않았다):
+  - 고치기 전 코드의 재현 3/5(11:53:25Z, 실패 2건은 위 버그 둘).
+  - 네트워크 시험 6개 클래스·`LobbyMultiTests`·`ChainRushBotRaceTests` 전체와 로비 시험, `ChainRushFlowTests` 의 `Race_` 4종 343/343(11:55:43Z, 커밋 직전의 같은 코드). EditMode 전체 684/684(12:11:40Z).
+  - 플레이어 재빌드 `errors=0`(설정 파일 5개는 되돌림), 4인 레이스 5/5(12:13:23Z).
+  - 에디터 메모리가 35분 만에 16.7 GB 까지 늘어 검증 사이에 한 번 다시 켰다. 원인은 확인하지 못했다.
+- **남은 것**: 미확인 — 사람 둘 이상이 함께 로비로 들어오는 것, 다른 PC 접속.
+
 ## 2026-12-28 · M7 6단계 묶음 6-a — 로비에서 접속하고 나가기 (`feature/m7-lobby-connect`)
 
 - **승인** (사용자 2026-12-28 "권고대로 6-a 구현 진행하라"): 요청서 `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-19. 구현은 메인(Claude). 접속 대기 10초, 트랙 바깥 풍경은 6-d 로, 전체 빌드로 서버 켜기는 나중에.

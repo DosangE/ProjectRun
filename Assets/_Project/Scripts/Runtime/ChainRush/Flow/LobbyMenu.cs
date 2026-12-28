@@ -4,6 +4,7 @@ using System.IO;
 using ProtoHarness.ChainRush.Bots;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Flow.Lobby;
+using ProtoHarness.ChainRush.Flow.Multi;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using ProtoHarness.ChainRush.Tutorial;
@@ -22,7 +23,7 @@ namespace ProtoHarness.ChainRush.Flow
     public sealed class LobbyMenu : MonoBehaviour
     {
         // In the order of the page list built in Awake.
-        public enum Page { Main, Settings, Track, Speed, Runner, Keys, Tutorial, Mode, Difficulty, Multi }
+        public enum Page { Main, Settings, Track, Speed, Runner, Keys, Tutorial, Mode, Difficulty, Multi, Room }
 
         // One track the lobby offers: what the circuit is built from and the scene loaded around it for looks.
         [Serializable]
@@ -83,6 +84,7 @@ namespace ProtoHarness.ChainRush.Flow
         private LobbyPage[] pages;
         private TrackPage trackPage;
         private MultiPage multiPage;
+        private RoomPage roomPage;
         private LobbyPage page;
         private int cursor;
         private RunnerPreview preview;
@@ -143,9 +145,11 @@ namespace ProtoHarness.ChainRush.Flow
         public int TrackFirstShown => trackPage.FirstShown;
         // The page a race server is joined from (null if the lobby failed to wake).
         public MultiPage Multi => multiPage;
+        // The waiting room of the server that was joined (null if the lobby failed to wake).
+        public RoomPage Room => roomPage;
         public int Cursor => cursor;
-        // The runner the lobby colors follow: on the runner page the highlighted one, elsewhere the last launched one.
-        public int SetupRunner => page.Id == Page.Runner ? cursor : context.Runner;
+        // The runner the lobby colors follow: where a runner is chosen the highlighted one, elsewhere the last launched one.
+        public int SetupRunner => page.Id == Page.Runner || page.Id == Page.Room ? cursor : context.Runner;
         // The highlighted entry's description on the main, track and speed pages; empty on the others.
         public string Description => page.Description(cursor);
         // The runner page's preview (null if the lobby failed to wake).
@@ -200,7 +204,7 @@ namespace ProtoHarness.ChainRush.Flow
             for (int i = 0; i < runners.Length; i++) looks[i] = runners[i].Look;
             try
             {
-                preview = RunnerPage.MakePreview(looks);
+                preview = RunnerPicker.MakePreview(looks);
             }
             catch (ArgumentException e)
             {
@@ -214,11 +218,12 @@ namespace ProtoHarness.ChainRush.Flow
             RestoreRunner();
             trackPage = new TrackPage(context);
             multiPage = new MultiPage(context, raceCatalog);
+            roomPage = new RoomPage(context, raceCatalog);
             pages = new LobbyPage[]
             {
                 new MainPage(context), new SettingsPage(context), trackPage,
                 new SpeedPage(context), new RunnerPage(context), new KeysPage(context), new TutorialPage(context),
-                new SingleModePage(context), new DifficultyPage(context), multiPage,
+                new SingleModePage(context), new DifficultyPage(context), multiPage, roomPage,
             };
             for (int i = 0; i < pages.Length; i++)
                 if (pages[i].Id != (Page)i)
@@ -307,6 +312,11 @@ namespace ProtoHarness.ChainRush.Flow
             {
                 // This frame's keys were pressed at what was there before.
                 ShowReturn(why);
+                return;
+            }
+            if (!leaving && page.Id == Page.Multi && MultiLaunch.Current?.Room != null)
+            {
+                Open(Page.Room, context.Runner);
                 return;
             }
             var mouse = Mouse.current;

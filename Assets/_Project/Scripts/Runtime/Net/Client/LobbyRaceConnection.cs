@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
+using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Flow.Multi;
 using ProtoHarness.Net.Server;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -25,7 +27,8 @@ namespace ProtoHarness.Net.Client
         private bool ending;
         private string reason;
 
-        public bool IsConnected => client.Connected;
+        public RaceRoom Room => client.Room;
+        public float RoomSecondsLeft => client.RoomSecondsLeft;
         public bool HasSetup => client.Round != 0;
         public bool IsAssembled => client.Predictor != null;
         public RaceClient Client => client;
@@ -50,6 +53,7 @@ namespace ProtoHarness.Net.Client
                 // No last tick of its own: the server says when a race is over.
                 client.Configure(catalog, new KeyboardMouseInputSource(), address.Host, address.Port, 0d, 0d, 1, int.MaxValue,
                     showRemote: true, quitWhenDone: false, password: password);
+                client.ChoosesByHand = true;
                 client.Begin();
             }
             catch (Exception e)
@@ -71,6 +75,12 @@ namespace ProtoHarness.Net.Client
             if (client.Connected || Time.realtimeSinceStartup - beganAt < ConnectSeconds) return;
             Debug.LogWarning($"RACE-LOBBY no server answered within {ConnectSeconds:F0} s; giving up.", this);
             End(TextOf(RaceClient.ConnectFailedReason));
+        }
+
+        public void Choose(RunnerProfile runner, bool ready)
+        {
+            if (runner == null) throw new ArgumentNullException(nameof(runner));
+            client.Choose(runner.name, ready);
         }
 
         public void Leave() => End("");

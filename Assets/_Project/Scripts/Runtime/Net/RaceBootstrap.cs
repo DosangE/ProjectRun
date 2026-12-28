@@ -16,8 +16,9 @@ namespace ProtoHarness.Net
     // the editor and every other player ignore this.
     //   server: -racePort, -raceRacers, -raceBuffer (the input slack the clients are to keep, in ticks), -raceDelayMs, -raceJitterMs, -raceSeed, -raceConnectTimeout (s, 0 = wait forever),
     //           -raceListen (IP, default 127.0.0.1), -raceNoInteraction (no value: disable contact, draft and catch-up),
-    //           -raceTrack Circuit_Stadium, -raceSpeed Fast, -raceRunners (comma-separated asset names, default RunnerProfile_Alpha for each),
+    //           -raceTrack Circuit_Stadium, -raceSpeed Fast, -raceRunners (comma-separated asset names, default RunnerProfile_Alpha for each; a client may choose another),
     //           -raceGridSeed (random if absent, plus the round number), -raceReadyTimeout (30 seconds, 0 = unlimited),
+    //           -raceChooseTimeout (s a full waiting room has until everyone is ready; then the race begins with what they chose, 60, 0 = unlimited),
     //           -raceLossPct (whole percent of the states, positions and time answers lost, for tests; 0 = none),
     //           -raceCheckpointTick (for tests: the state after this tick also goes out reliably, 0 = none; give it the clients' -raceTicks, a client ends on it),
     //           -raceFillTimeout (s from the first client until the race must have filled), -raceInputTimeout (s a running racer's client may send no new input;
@@ -25,7 +26,7 @@ namespace ProtoHarness.Net
     //           -raceQuitWhenEmpty (no value: end the process when the last client has left, instead of waiting for the next race)
     //   client: -racePort, one of -raceInputLog (a file written by InputLogFile) / -raceLive (keyboard controls) /
     //           -raceBot Easy|Normal|Hard (live closed-loop RaceBot), -raceTicks, -raceDelayMs, -raceJitterMs, -raceSeed, -raceTimeout (s, 0 = forever),
-    //           -raceAddress (server IP, default 127.0.0.1),
+    //           -raceAddress (server IP, default 127.0.0.1), -raceRunner (asset name of the runner it chooses, default the server's),
     //           -raceLossPct (whole percent of the input messages and time requests lost, for tests; 0 = none),
     //           -raceStaySeconds (for tests: s it stays connected after it is done), -raceNeverReady (for tests: withhold ready)
     //   both: -racePassword (optional, 1 to 32 UTF-8 bytes, not beginning with -race; visible on the command line and sent in clear text)
@@ -82,7 +83,8 @@ namespace ProtoHarness.Net
                 gridSeed: Array.IndexOf(args, "-raceGridSeed") < 0 ? (int?)null : IntArg(args, "-raceGridSeed", 0),
                 readyTimeoutSeconds: IntArg(args, "-raceReadyTimeout", 30),
                 interaction: Array.IndexOf(args, "-raceNoInteraction") < 0,
-                listenAddress: Option(args, "-raceListen", "127.0.0.1"));
+                listenAddress: Option(args, "-raceListen", "127.0.0.1"),
+                chooseTimeoutSeconds: IntArg(args, "-raceChooseTimeout", 60));
         }
 
         private static void StartClient(string[] args)
@@ -97,6 +99,8 @@ namespace ProtoHarness.Net
                 throw new ArgumentException("RaceBootstrap: specify exactly one of -raceInputLog, -raceLive, or -raceBot.");
 
             RaceCatalog catalog = CatalogOf(SceneManager.GetActiveScene());
+            string runnerId = Option(args, "-raceRunner", "");
+            if (runnerId.Length > 0 && !catalog.TryFindRunner(runnerId, out _)) throw new ArgumentException($"Unknown -raceRunner '{runnerId}'.");
             var host = new GameObject("RaceClient");
             host.SetActive(false);
             var client = host.AddComponent<RaceClient>();
@@ -134,6 +138,7 @@ namespace ProtoHarness.Net
                 lossRate: IntArg(args, "-raceLossPct", 0) / 100d,
                 staySeconds: IntArg(args, "-raceStaySeconds", 1),
                 password: Password(args));
+            client.RunnerId = runnerId;
             client.NeverReady = Array.IndexOf(args, "-raceNeverReady") >= 0;
             host.SetActive(true);
             client.Begin();

@@ -4,12 +4,16 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using ProtoHarness.ChainRush.Control;
+using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Flow.Multi;
 using ProtoHarness.Net.Client;
 using UnityEngine;
 
 namespace ProtoHarness.Net.Protocol
 {
     // What goes over the wire. Hello (client to server): the format, password length and password bytes.
+    // Room (server to everyone with a place, before the setup): the waiting room (RaceRoom). Choice (client to server): the
+    // runner it wants and whether it is ready.
     // Input (client to server): the controls of the client's newest ticks. Time (client to server
     // and back): what the client's clock said, and in the answer what the server's says (RaceClock). Field (server to
     // every connected racer): how many inputs the server had waiting for that receiver (ServerInputBuffer.Slack), and each
@@ -20,13 +24,13 @@ namespace ProtoHarness.Net.Protocol
     // to every racer, each time they change): every racer's line in the race (RaceStandings) and which of them the message is
     // for. Order (server to every racer, each time it changes): each running racer's place among those running (RaceOrder).
     // Setup locks the roster (including whether interaction is on). Ready acknowledges assembly. Go selects the ready racers
-    // and gives their start time. Every message except hello and time begins with a nonzero little-endian round number.
+    // and gives their start time. Every message except hello, time, room and choice begins with a nonzero little-endian round number.
     // Client requests are decoded into caller-owned storage and refused with a constant reason on malformed input.
     public static class RaceWire
     {
         // Raise this when a message format changes (the fixed bytes tests catch that), or the simulation rules change
         // (a change in the circuit fingerprint is the signal). Netcode compares it before either side sends race messages.
-        public const ushort ProtocolVersion = 4;
+        public const ushort ProtocolVersion = 5;
         public const int ReadyBytes = 4;
 
         private static void WriteRound(byte[] bytes, uint round)
@@ -103,6 +107,100 @@ namespace ProtoHarness.Net.Protocol
             else if (bytes[0] != HelloFormat) problem = "unknown hello format";
             else if (length != HelloHeaderBytes + bytes[1]) problem = "wrong hello length";
             else problem = null;
+            return problem == null;
+        }
+
+        // Seats, you, the taken and the ready seats (a bit for each), the speed class, the seconds left (2 bytes), the
+        // track's id and each seat's runner's id (a length byte, then UTF-8).
+        private const int RoomHeaderBytes = 7;
+        private const ushort NoTimeLimit = ushort.MaxValue;
+        public const int MaxRoomBytes = RoomHeaderBytes + (1 + RoundSetup.MaxRacers) * (1 + RaceCatalog.MaxIdBytes);
+
+        public static byte[] EncodeRoom(RaceRoom room)
+        {
+            if (room == null) throw new ArgumentNullException(nameof(room));
+            if (!RoundSetup.Known(room.Speed)) throw new ArgumentException("Unknown speed class.", nameof(room));
+            if (room.SecondsLeft >= NoTimeLimit) throw new ArgumentException("That much time does not fit.", nameof(room));
+            int taken = 0;
+            int ready = 0;
+            RoundSetup.CheckId(room.TrackId);
+            for (int i = 0; i < room.Count; i++)
+            {
+                RoundSetup.CheckId(room[i].RunnerId);
+                if (room[i].Taken) taken |= 1 << i;
+                if (room[i].Ready) ready |= 1 << i;
+            }
+            using var stream = new MemoryStream(MaxRoomBytes);
+            using var writer = new BinaryWriter(stream);
+            writer.Write((byte)room.Count);
+            writer.Write((byte)room.You);
+            writer.Write((byte)taken);
+            writer.Write((byte)ready);
+            writer.Write((byte)room.Speed);
+            writer.Write(room.SecondsLeft < 0 ? NoTimeLimit : (ushort)room.SecondsLeft);
+            RoundSetup.WriteId(writer, room.TrackId);
+            for (int i = 0; i < room.Count; i++) RoundSetup.WriteId(writer, room[i].RunnerId);
+            return stream.ToArray();
+        }
+
+        public static RaceRoom DecodeRoom(byte[] bytes)
+        {
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if (bytes.Length < RoomHeaderBytes || bytes.Length > MaxRoomBytes) throw new InvalidDataException("Invalid room size.");
+            int count = bytes[0];
+            int you = bytes[1];
+            int taken = bytes[2];
+            int ready = bytes[3];
+            var speed = (SpeedClass)bytes[4];
+            if (count < 1 || count > RoundSetup.MaxRacers || you >= count) throw new InvalidDataException("Invalid room seats.");
+            if (taken >> count != 0 || (ready & ~taken) != 0 || (taken & (1 << you)) == 0) throw new InvalidDataException("Invalid room masks.");
+            if (!RoundSetup.Known(speed)) throw new InvalidDataException("Unknown speed class.");
+            ushort seconds = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(5));
+            using var stream = new MemoryStream(bytes, false);
+            using var reader = new BinaryReader(stream);
+            stream.Position = RoomHeaderBytes;
+            string track = RoundSetup.ReadId(reader);
+            var seats = new RaceRoom.Seat[count];
+            for (int i = 0; i < count; i++) seats[i] = new RaceRoom.Seat((taken & (1 << i)) != 0, (ready & (1 << i)) != 0, RoundSetup.ReadId(reader));
+            if (stream.Position != stream.Length) throw new InvalidDataException("Invalid room trailer.");
+            return new RaceRoom(track, speed, seats, you, seconds == NoTimeLimit ? -1 : seconds);
+        }
+
+        // Ready (0 or 1), then the runner's id (a length byte, then UTF-8); an empty one keeps the runner the server gives.
+        public const int MaxChoiceBytes = 2 + RaceCatalog.MaxIdBytes;
+
+        public static byte[] EncodeChoice(string runnerId, bool ready)
+        {
+            if (runnerId == null) throw new ArgumentNullException(nameof(runnerId));
+            if (runnerId.Length > 0) RoundSetup.CheckId(runnerId);
+            byte[] id = Encoding.UTF8.GetBytes(runnerId);
+            var bytes = new byte[2 + id.Length];
+            bytes[0] = ready ? (byte)1 : (byte)0;
+            bytes[1] = (byte)id.Length;
+            id.CopyTo(bytes, 2);
+            return bytes;
+        }
+
+        public static bool TryDecodeChoice(byte[] bytes, int length, out string runnerId, out bool ready, out string problem)
+        {
+            runnerId = null;
+            ready = false;
+            CheckStorage(bytes, length);
+            if (length < 2 || length > MaxChoiceBytes) problem = "invalid choice size";
+            else if (bytes[0] > 1) problem = "invalid choice flag";
+            else if (length != 2 + bytes[1]) problem = "wrong choice length";
+            else
+            {
+                string id = Encoding.UTF8.GetString(bytes, 2, length - 2);
+                // What is not UTF-8 decodes to this character, which no id has.
+                if (id.IndexOf('\uFFFD') >= 0) problem = "invalid runner id";
+                else
+                {
+                    runnerId = id;
+                    ready = bytes[0] == 1;
+                    problem = null;
+                }
+            }
             return problem == null;
         }
 

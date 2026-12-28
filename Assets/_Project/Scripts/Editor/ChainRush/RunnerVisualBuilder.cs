@@ -145,10 +145,10 @@ namespace ProtoHarness.Editor.ChainRush
 
         // ---- the lobby's runner tiles ----------------------------------------------------------------------------------
 
-        // The lobby's LobbyMenu.runnerArtwork (ChainRushLobby.unity, GUID dcd2dd54...), which RunnerPage.DrawRow cuts by
+        // The lobby's LobbyMenu.runnerArtwork (ChainRushLobby.unity, GUID dcd2dd54...), which RunnerPicker.DrawTile cuts by
         // column into its tiles (NightUi.Portrait). It is a transparent row of five cells, one runner in front each.
         private const string LineupPath = "Assets/_Project/Art/Textures/T_RunnerNightAtlas.png";
-        // One cell per runner, the lobby tile's shape (RunnerPage.DrawRow draws 84 x 105 of a cell).
+        // One cell per runner, the lobby tile's shape (RunnerPicker.DrawTile draws 84 x 105 of a cell).
         private const int CellWidth = 320, CellHeight = 400;
         private const float LineupFieldOfView = 22f, LineupDistance = 5.8f, LineupAimHeight = 0.98f, LineupYaw = 25f;
 

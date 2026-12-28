@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Flow.Multi;
 using ProtoHarness.ChainRush.Motion;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;

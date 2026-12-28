@@ -1,3 +1,5 @@
+using System;
+
 namespace ProtoHarness.ChainRush.Flow.Lobby
 {
     // The speed classes, all open (M3; SpeedScale has their scales). Comes after the mode page of a time attack, or after
@@ -19,6 +21,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         // A row's speed class and name, for the other pages (LobbyContext.Speed is a row of this page).
         public static SpeedClass ClassAt(int row) => Classes[row];
         public static string LabelAt(int row) => Labels[row];
+        public static string LabelOf(SpeedClass speed) => Labels[Array.IndexOf(Classes, speed)];
 
         public override int Count => Labels.Length;
         public override string Label(int row) => Labels[row];

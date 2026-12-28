@@ -1,5 +1,5 @@
 using NUnit.Framework;
-using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Flow.Multi;
 
 namespace ProtoHarness.Tests.EditMode
 {

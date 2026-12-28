@@ -1,4 +1,4 @@
-namespace ProtoHarness.ChainRush.Flow
+namespace ProtoHarness.ChainRush.Flow.Multi
 {
     // Where a race server is, as the player types it: an IPv4 address, or one with a port ("192.168.0.10:7790"). No host
     // names (docs/PROPOSAL_M7_MULTIPLAYER.md 8-19). The numbers are read strictly: a shortened address ("1") or one with
