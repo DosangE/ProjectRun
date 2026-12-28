@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using ProtoHarness.ChainRush.Control;
 using ProtoHarness.ChainRush.Flow;
+using ProtoHarness.ChainRush.Flow.Multi;
 using ProtoHarness.Net.Server;
 using UnityEngine;
 using UnityEngine.SceneManagement;

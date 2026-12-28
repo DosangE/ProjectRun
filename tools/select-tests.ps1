@@ -117,7 +117,7 @@ $rules = @(
     # In-game circuit maker (2-B, docs/PROPOSAL_CIRCUIT_MAKER_2B.md): entered from the lobby, never read by race sim.
     @{ Pattern = '^' + $runtime + 'Flow/(TrackEditorSession\.cs$|Maker(/|$))'; Classes = @('TrackMakerPlayTests'); Tests = @('ChainRushFlowTests.Lobby_'); Fingerprint = $false; Why = '인게임 서킷 제작기 2-B (로비 진입·제작 모드, 주행 시뮬 참조 없음)' }
     # Joining a race from the lobby (M7 6-a, docs/PROPOSAL_M7_MULTIPLAYER.md 8-19). RaceAddress has EditMode tests of its own.
-    @{ Pattern = '^' + $runtime + 'Flow/(IRaceConnection|MultiLaunch|RaceAddress|Lobby/MultiPage)\.cs$'; Classes = @('LobbyMultiTests'); Fingerprint = $false; Why = '로비 접속 (LobbyMenu·MultiPage·ChainRushHud 와 Net 의 LobbyRaceConnection 만 쓴다, 시뮬은 읽지 않는다)' }
+    @{ Pattern = '^' + $runtime + 'Flow/(Multi(/|$)|Lobby/MultiPage\.cs$)'; Classes = @('LobbyMultiTests'); Fingerprint = $false; Why = '로비 접속 (LobbyMenu·MultiPage·ChainRushHud 와 Net 의 LobbyRaceConnection 만 쓴다, 시뮬은 읽지 않는다)' }
     @{ Pattern = '^' + $runtime + 'Flow/(Lobby(/|$)|LobbyMenu\.cs$|RunnerPreview\.cs$)'; Classes = @('LobbyMultiTests'); Tests = @('ChainRushFlowTests.Title_', 'ChainRushFlowTests.Lobby_', 'ChainRushFlowTests.Race_FromTheLobby_RacesTheChosenDefinitionAndCountsIn', 'ChainRushBotRaceTests.Lobby_', 'ChainRushTutorialTests.Lobby_', 'RaceBotTests.Lobby_', 'TrackMakerPlayTests.Maker_'); Fingerprint = $false; Why = '로비 화면 (로비 씬을 여는 Lobby_*·Title_*·Maker_*, Lobby_TrackChoices가 실제 메뉴와 저장 원본을 비교, 시뮬은 읽지 않는다)' }
     # CustomTrackFiles is read by LobbyMenu.Awake (every lobby load lists its folder) and the Circuit Maker's export;
     # no race or sim code reads it (grep 2026-12-21). The in-game maker saves and loads through it (TrackMakerPlayTests).

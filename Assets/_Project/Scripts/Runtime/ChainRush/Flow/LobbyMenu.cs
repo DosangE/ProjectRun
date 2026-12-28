@@ -4,6 +4,7 @@ using System.IO;
 using ProtoHarness.ChainRush.Bots;
 using ProtoHarness.ChainRush.Audio;
 using ProtoHarness.ChainRush.Flow.Lobby;
+using ProtoHarness.ChainRush.Flow.Multi;
 using ProtoHarness.ChainRush.Race;
 using ProtoHarness.ChainRush.Track;
 using ProtoHarness.ChainRush.Tutorial;

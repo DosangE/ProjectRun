@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace ProtoHarness.ChainRush.Flow
+namespace ProtoHarness.ChainRush.Flow.Multi
 {
     // The hand-off between the lobby and the network code, as RaceLaunch is between the lobby and a race: how to connect
     // (ProtoHarness.Net sets it as play starts), the connection there is, and, once that is over, what the lobby shows for

@@ -1,4 +1,4 @@
-namespace ProtoHarness.ChainRush.Flow
+namespace ProtoHarness.ChainRush.Flow.Multi
 {
     // A player's connection to a race server, as the lobby and the race's HUD see it. This assembly does not know the
     // network one (ProtoHarness.Net); that one makes these and hands them over through MultiLaunch.
