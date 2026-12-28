@@ -592,6 +592,121 @@ namespace ProtoHarness.Tests.PlayMode
             yield return UntilBackInTheLobby("");
         }
 
+        // ---- the results, and another race ----------------------------------------------------------------
+
+        // The results come up at the finish; another race is offered once the server has let go. It leads through the lobby back
+        // into the same server's room, password and all, with the runner of the race before, though the player never said
+        // ready. A race left the plain way leaves no password behind.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Multi_RaceAgain_JoinsTheSameRoomWithTheSameRunner_AndRacesASecondTime()
+        {
+            RaceServer server = null;
+            yield return StartServer(7915, 1, made => server = made, "right", choose: 4d, results: 1d);
+            bool ranInBackground = Application.runInBackground;
+            LobbyMenu menu = Lobby();
+            menu.Settings = settings;
+            OpenMultiPage(menu);
+            menu.Multi.Address = "127.0.0.1:7915";
+            menu.Multi.Password = "right";
+            menu.Confirm();
+            yield return UntilInTheRoom();
+            menu.Highlight(2);
+            yield return Until(() => MultiLaunch.Current == null || (Client().Predictor != null && Client().Predictor.Tick > 20), 40f);
+            RaceClient client = Client();
+            ChainRushHud hud = Hud();
+            Assert.That((client.WorldOf(0).Player.Profile, client.StandingsView.IsHidden, hud.OffersRaceAgain), Is.EqualTo((catalog.RunnerAt(2), false, false)));
+
+            Finish(server);
+            yield return Until(() => client.Finished && Hud().RaceAgainText.Length > 0 && client.WorldOf(0).HasFinished, 10f);
+            yield return null;
+            IReadOnlyList<RaceResultLine> lines = MultiLaunch.Current.Results;
+            Assert.That((lines.Count, lines[0].Place, lines[0].Name, lines[0].IsYou, lines[0].IsRacing, lines[0].IsOut), Is.EqualTo((1, "1", "YOU", true, false, false)));
+            Assert.That(lines[0].Status, Does.Match(@"^\d\d:\d\d\.\d  확정$"));
+            Assert.That((client.StandingsView.IsHidden, client.LeftRace, hud.OffersRaceAgain, hud.RaceAgainText), Is.EqualTo((true, false, false, "잠시만 기다리세요")));
+            Assert.Throws<InvalidOperationException>(hud.RaceAgain);
+            yield return Until(() => hud.OffersRaceAgain, 5f);
+            Assert.That((hud.OffersRaceAgain, hud.RaceAgainText, client.LeftBecause), Is.EqualTo((true, "한 판 더   ENTER", RaceServer.OverReason)));
+            Assert.That(MultiLaunch.Current.Results[0].Status, Does.EndWith("확정"), "The results stay.");
+
+            hud.RaceAgain();
+            hud.RaceAgain();
+            yield return Until(() => client == null && SceneManager.GetActiveScene().name == RaceLaunch.LobbyScene, 20f);
+            Assert.That(client == null, Is.True, "The race before is gone.");
+            yield return UntilInTheRoom();
+            menu = Lobby();
+            Assert.That((menu.Cursor, menu.Room.IsReady, menu.Multi.Address, MultiLaunch.TryTakeJoinAgain(out _, out string kept), kept),
+                Is.EqualTo((2, false, "127.0.0.1:7915", false, (string)null)));
+            yield return UntilRacing(20);
+            Assert.That((server.Round, Client().Round, Client().WorldOf(0).Player.Profile), Is.EqualTo((2u, 2u, catalog.RunnerAt(2))));
+            Assert.That((MultiLaunch.Current.Results[0].IsRacing, Hud().OffersRaceAgain), Is.EqualTo((true, false)), "Nothing of the race before.");
+            Hud().LeaveRace();
+            yield return UntilBackInTheLobby("");
+            AssertNothingLeft(ranInBackground);
+            Assert.That((Lobby().Multi.Password, MultiLaunch.TryTakeJoinAgain(out _, out _)), Is.EqualTo(("", false)));
+        }
+
+        // Enter on the results joins again, and nothing before that is offered. A server that is gone by then is told like any
+        // other that does not answer.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Multi_RaceAgain_ByEnter_WithTheServerGone_SaysSo()
+        {
+            RaceServer server = null;
+            yield return StartServer(7916, 1, made => server = made);
+            LogAssert.Expect(LogType.Warning, new Regex("RACE-LOBBY no server answered"));
+            Join(7916);
+            yield return UntilRacing(20);
+            RaceClient client = Client();
+            ChainRushHud hud = Hud();
+            Keyboard before = Keyboard.current;
+            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
+            try
+            {
+                keyboard.MakeCurrent();
+                yield return Press(keyboard, Key.Enter);
+                Finish(server);
+                yield return Until(() => client.Finished && client.WorldOf(0).HasFinished, 10f);
+                yield return Press(keyboard, Key.Enter);
+                Assert.That((SceneManager.GetActiveScene().name, client != null, hud.OffersRaceAgain), Is.EqualTo((RaceLaunch.RaceScene, true, false)));
+                Shutdown(server);
+                yield return Until(() => hud.OffersRaceAgain, 5f);
+                Assert.That(hud.OffersRaceAgain, Is.True);
+                yield return Press(keyboard, Key.Enter);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(keyboard);
+                before?.MakeCurrent();
+            }
+            yield return Until(() => client == null && SceneManager.GetActiveScene().name == RaceLaunch.LobbyScene && MultiLaunch.Current != null, 20f);
+            Assert.That((Lobby().CurrentPage, Lobby().Multi.Status), Is.EqualTo((LobbyMenu.Page.Multi, "접속하는 중")));
+            yield return UntilBackInTheLobby(LobbyRaceConnection.TextOf(RaceClient.ConnectFailedReason));
+        }
+
+        // While others race, the button says what it waits for.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Result_WhileOthersRace_SaysWhatItWaitsFor()
+        {
+            RaceServer server = null;
+            yield return StartServer(7917, 1, made => server = made);
+            Join(7917);
+            yield return UntilRacing(20);
+            ChainRushHud hud = Hud();
+            Finish(server);
+            yield return Until(() => Client().Finished && Client().WorldOf(0).HasFinished, 10f);
+            FieldInfo connection = typeof(ChainRushHud).GetField("connection", BindingFlags.NonPublic | BindingFlags.Instance);
+            object real = connection.GetValue(hud);
+            var lines = new RaceResultLine[8];
+            for (int i = 0; i < lines.Length; i++)
+                lines[i] = new RaceResultLine((i + 1).ToString(), i == 0 ? "YOU" : "RACER " + i, i < 6 ? "02:38.5  잠정" : i == 6 ? "주행 중" : "이탈", i == 0, i == 6, i == 7);
+            connection.SetValue(hud, new NoConnection { Results = lines });
+            // Drawn a few times: eight lines and a locked button.
+            for (int frame = 0; frame < 5; frame++) yield return null;
+            Assert.That((hud.OffersRaceAgain, hud.RaceAgainText), Is.EqualTo((false, "다른 참가자가 달리는 중")));
+            connection.SetValue(hud, real);
+            hud.LeaveRace();
+            yield return UntilBackInTheLobby("");
+        }
+
         // ---- the words -----------------------------------------------------------------------------------
 
         // Every reason the two ends know has its words; a new one added without them fails here and not before a player.
@@ -606,7 +721,7 @@ namespace ProtoHarness.Tests.PlayMode
                     Assert.That(LobbyRaceConnection.TextOf((string)field.GetRawConstantValue()), Is.Not.Empty, field.Name);
                     known++;
                 }
-            Assert.That(known, Is.EqualTo(16));
+            Assert.That(known, Is.EqualTo(18));
             LogAssert.NoUnexpectedReceived();
             LogAssert.Expect(LogType.Error, new Regex("no text for the reason 'race.new'"));
             Assert.That(LobbyRaceConnection.TextOf("race.new"), Does.Contain("race.new"));
@@ -633,7 +748,7 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // The lobby, and a server for that many racers beside it.
-        private IEnumerator StartServer(ushort port, int racers, Action<RaceServer> made, string password = null)
+        private IEnumerator StartServer(ushort port, int racers, Action<RaceServer> made, string password = null, double choose = 60d, double results = 0d)
         {
             yield return LoadLobby();
             var worlds = new RaceWorld[racers];
@@ -666,7 +781,8 @@ namespace ProtoHarness.Tests.PlayMode
             UnityEngine.Object.DontDestroyOnLoad(host);
             hosts.Add(host);
             RaceServer server = host.AddComponent<RaceServer>();
-            server.Configure(worlds, port, 3, 0d, 0d, 1, 0f, password: password, gridSeed: 0, interaction: false, catalog: catalog);
+            server.Configure(worlds, port, 3, 0d, 0d, 1, 0f, password: password, gridSeed: 0, interaction: false, catalog: catalog,
+                chooseTimeoutSeconds: choose, resultSeconds: results);
             server.Begin();
             made(server);
         }
@@ -775,6 +891,9 @@ namespace ProtoHarness.Tests.PlayMode
             public bool HasSetup => false;
             public bool IsAssembled => false;
             public void Choose(RunnerProfile runner, bool ready) { }
+            public IReadOnlyList<RaceResultLine> Results { get; set; } = Array.Empty<RaceResultLine>();
+            public bool CanRaceAgain => false;
+            public void RaceAgain() => throw new InvalidOperationException("Not offered.");
             public void Leave() => MultiLaunch.End(this, "");
         }
 
@@ -791,6 +910,10 @@ namespace ProtoHarness.Tests.PlayMode
 
         private static void SendAway(RaceServer server, string reason) =>
             Private(typeof(RaceServer), "SendAway").Invoke(server, new[] { SlotOf(server, 0), reason });
+
+        // The server's run of the only racer is over on its next tick.
+        private static void Finish(RaceServer server) =>
+            PutBeforeTheFinish(((RaceWorld)SlotOf(server, 0).GetType().GetField("World").GetValue(SlotOf(server, 0))).Game);
 
         private static MethodInfo Private(Type type, string name) => type.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance);
 

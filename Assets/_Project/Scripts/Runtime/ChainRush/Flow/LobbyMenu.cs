@@ -312,6 +312,11 @@ namespace ProtoHarness.ChainRush.Flow
             {
                 // This frame's keys were pressed at what was there before.
                 ShowReturn(why);
+                if (MultiLaunch.TryTakeJoinAgain(out RaceAddress server, out string password))
+                {
+                    multiPage.Fill(server, password);
+                    Confirm();
+                }
                 return;
             }
             if (!leaving && page.Id == Page.Multi && MultiLaunch.Current?.Room != null)
@@ -319,6 +324,7 @@ namespace ProtoHarness.ChainRush.Flow
                 Open(Page.Room, context.Runner);
                 return;
             }
+            if (page.Id == Page.Room && MultiLaunch.Current?.HasSetup == true) roomPage.RaceBegins();
             var mouse = Mouse.current;
             if (mouse != null && !leaving) page.Point(mouse);
             var keyboard = Keyboard.current;

@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace ProtoHarness.ChainRush.Flow.Multi
 {
     // A player's connection to a race server, as the lobby and the race's HUD see it. This assembly does not know the
@@ -16,6 +18,13 @@ namespace ProtoHarness.ChainRush.Flow.Multi
         // The runner this player wants, and whether they are ready to race with it. Once the server has said what the race
         // is it changes nothing: the two may cross on their way.
         void Choose(RunnerProfile runner, bool ready);
+
+        // Every racer as the server has them, the best first; empty before it has said so. The same list until it changes.
+        IReadOnlyList<RaceResultLine> Results { get; }
+        // This player has finished, and the server is free for another race.
+        bool CanRaceAgain { get; }
+        // Back to the lobby, which joins the same server again at once. Only while CanRaceAgain.
+        void RaceAgain();
 
         // Gives the race up and goes back to the lobby. Again, or once it is over, it does nothing.
         void Leave();

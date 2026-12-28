@@ -47,6 +47,8 @@ namespace ProtoHarness.Net.Client
 
         // How many lines the newest standings drew (0 before the first arrive).
         public int LinesShown => lines?.Length ?? 0;
+        // Set while something else shows the standings (the results of a race joined from the lobby).
+        public bool IsHidden { get; set; }
 
         public void Initialize(RaceClient client)
         {
@@ -99,7 +101,7 @@ namespace ProtoHarness.Net.Client
                 Debug.Log($"RACE-STANDINGS-VIEW warmed in {MillisecondsSince(warmStart):F1} ms (connected {client.Connected}).");
                 return;
             }
-            if (client.Standings == null) return;
+            if (client.Standings == null || IsHidden) return;
             long drawStart = repaint && !firstDrawLogged ? Stopwatch.GetTimestamp() : 0;
             if (lines == null || shownReceived != client.StandingsReceived || shownOrder != client.OrderReceived)
             {

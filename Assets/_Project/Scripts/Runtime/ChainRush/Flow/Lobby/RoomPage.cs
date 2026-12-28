@@ -18,6 +18,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         private bool ready;
         // The runner the server was last told; the row is said to be highlighted again when its tile is clicked.
         private int toldRunner;
+        private bool raced;
         // The room the texts below were made for, and the second the clock was.
         private RaceRoom told;
         private string[] names = System.Array.Empty<string>();
@@ -56,6 +57,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         public override void Opened(int highlight)
         {
             ready = false;
+            raced = false;
             picker.Open(highlight);
             Tell(highlight);
         }
@@ -80,12 +82,22 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
             ready = !ready;
             // First, so that trouble with saving does not leave the server without what the page shows.
             Tell(row);
-            if (ready)
-            {
-                Context.Runner = row;
-                Context.Settings.SetLastRunner(Context.Runners[row].DisplayName);
-            }
+            if (ready) Remember(row);
             return Step.Stay;
+        }
+
+        // The race begins, for this player perhaps unready: the runner it begins with is the last one they used all the same.
+        public void RaceBegins()
+        {
+            if (raced) return;
+            raced = true;
+            if (!ready) Remember(toldRunner);
+        }
+
+        private void Remember(int runner)
+        {
+            Context.Runner = runner;
+            Context.Settings.SetLastRunner(Context.Runners[runner].DisplayName);
         }
 
         // Gives the seat up. The page is left when the connection is over (LobbyMenu).

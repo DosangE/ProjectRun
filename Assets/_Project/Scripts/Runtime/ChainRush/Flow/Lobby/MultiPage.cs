@@ -9,7 +9,8 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
     // Joining a race server (M7 6-a): its address and, when the room has one, its password; Enter connects from either
     // field. While there is a connection (MultiLaunch.Current) the page says so instead of showing the fields, and ESC
     // gives it up; once it has a seat in the server's waiting room, that page takes over (RoomPage). The address is remembered (GameSettings), the password never leaves this page but to the server it was
-    // typed for: it is forgotten with the page, and once sent, as soon as the address is another server's. A
+    // typed for: it is forgotten with the page, and once sent, as soon as the address is another server's. Only another race on
+    // the same server brings it back (Fill). A
     // connection's end comes back through LobbyMenu, which shows the reason as this page's notice.
     public sealed class MultiPage : LobbyPage
     {
@@ -104,6 +105,14 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
             sentTo = password.Length == 0 ? "" : server.ToString();
             MultiLaunch.Connect(catalog, server, password.Length == 0 ? null : password);
             return Step.Stay;
+        }
+
+        // What the fields held when this server was joined before; password is null for none. The address stays as the player
+        // typed it when it is the same one.
+        public void Fill(in RaceAddress server, string password)
+        {
+            if (!RaceAddress.TryParse(address, out RaceAddress now, out _) || now.ToString() != server.ToString()) Address = server.ToString();
+            Password = password ?? "";
         }
 
         // Gives the connection up first; the page is left only once there is none.
