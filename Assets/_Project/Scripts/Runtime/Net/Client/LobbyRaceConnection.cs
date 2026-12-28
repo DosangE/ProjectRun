@@ -37,10 +37,13 @@ namespace ProtoHarness.Net.Client
         private RaceResultLine[] results = Array.Empty<RaceResultLine>();
         private int resultsStandings;
         private int resultsOrder;
+        // Null until the connection is over after this racer's finish.
+        private string resultsNotice;
 
         public RaceRoom Room => client.Room;
         public float RoomSecondsLeft => client.RoomSecondsLeft;
         public bool HasSetup => client.Round != 0;
+        public RunnerProfile OwnRunner => client.OwnRunner;
         public bool IsAssembled => client.Predictor != null;
         public RaceClient Client => client;
 
@@ -60,7 +63,10 @@ namespace ProtoHarness.Net.Client
             }
         }
 
-        // Not before the server has let go: until the race is over for everybody it takes no one in.
+        public string ResultsNotice => resultsNotice ?? "";
+
+        // Not before the server has let go: until the race is over for everybody it takes no one in. A server that was lost
+        // may still be at it, and says so to whoever joins.
         public bool CanRaceAgain => client.Finished && (client.LeftRace || client.Faulted);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -103,7 +109,9 @@ namespace ProtoHarness.Net.Client
             if (client.StandingsView != null) client.StandingsView.IsHidden = IsOwnRunOver;
             if (client.LeftRace || client.Faulted)
             {
-                if (!client.Finished) End(TextOf(client.LeftRace ? client.LeftBecause : RaceClient.ConnectionLostReason));
+                string because = client.LeftRace ? client.LeftBecause : RaceClient.ConnectionLostReason;
+                if (!client.Finished) End(TextOf(because));
+                else if (resultsNotice == null) resultsNotice = because == RaceServer.OverReason ? "" : TextOf(because);
                 return;
             }
             if (client.Connected || Time.realtimeSinceStartup - beganAt < ConnectSeconds) return;

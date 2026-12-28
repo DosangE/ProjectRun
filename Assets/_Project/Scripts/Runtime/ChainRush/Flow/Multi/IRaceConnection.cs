@@ -12,6 +12,8 @@ namespace ProtoHarness.ChainRush.Flow.Multi
         float RoomSecondsLeft { get; }
         // The server has said what the race is, and its worlds load: the lobby gives way to the race scene.
         bool HasSetup { get; }
+        // The runner the server lets this player race with, whatever they chose last; null until its worlds load.
+        RunnerProfile OwnRunner { get; }
         // Every racer's world stands on the start line; the race waits for the others.
         bool IsAssembled { get; }
 
@@ -21,7 +23,9 @@ namespace ProtoHarness.ChainRush.Flow.Multi
 
         // Every racer as the server has them, the best first; empty before it has said so. The same list until it changes.
         IReadOnlyList<RaceResultLine> Results { get; }
-        // This player has finished, and the server is free for another race.
+        // Why Results may never become final: the connection ended before the race was over for everybody. Empty otherwise.
+        string ResultsNotice { get; }
+        // This player has finished, and the connection is over: the server is free for another race, or it was lost.
         bool CanRaceAgain { get; }
         // Back to the lobby, which joins the same server again at once. Only while CanRaceAgain.
         void RaceAgain();

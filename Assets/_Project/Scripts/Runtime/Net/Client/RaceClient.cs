@@ -176,6 +176,8 @@ namespace ProtoHarness.Net.Client
         // This client has begun to load its race's worlds. Its own replaces every scene that stands, also when it is no longer
         // wanted by then: a load on its way cannot be called back (CancelLoad drops only the request it was made for).
         public bool HasBegunToLoad { get; private set; }
+        // The runner of the catalog the server lets this client race with; null until its setup has been taken.
+        public RunnerProfile OwnRunner { get; private set; }
         // This client broke (RACE-CLIENT-FAULT) and stands still; no leaving of the race.
         public bool Faulted => faultReported;
         public int InputsLost => inputsLost;
@@ -430,6 +432,7 @@ namespace ProtoHarness.Net.Client
                 catalogProfiles[i] = profile;
             }
             var mainSetup = new RaceSetup(track, title, "", RaceMode.Multi, setup.Speed, catalogProfiles[setup.You], keepRecord: false);
+            OwnRunner = catalogProfiles[setup.You];
             HasBegunToLoad = true;
             StartCoroutine(LoadWorlds(mainSetup, catalogProfiles));
         }

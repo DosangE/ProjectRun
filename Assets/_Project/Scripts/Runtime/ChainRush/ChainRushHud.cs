@@ -714,9 +714,9 @@ namespace ProtoHarness.ChainRush
             get
             {
                 if (OffersRaceAgain) return "한 판 더   ENTER";
-                if (connection != null)
-                    foreach (RaceResultLine line in connection.Results)
-                        if (line.IsRacing && !line.IsYou) return "다른 참가자가 달리는 중";
+                IReadOnlyList<RaceResultLine> lines = connection?.Results;
+                for (int i = 0; lines != null && i < lines.Count; i++)
+                    if (lines[i].IsRacing && !lines[i].IsYou) return "다른 참가자가 달리는 중";
                 return "잠시만 기다리세요";
             }
         }
@@ -1613,6 +1613,7 @@ namespace ProtoHarness.ChainRush
             bool again = NightUi.CardButton(new Rect(x + 34, y + 405, actionWidth, 72), RaceAgainText, offered ? button : pauseItem,
                 offered ? NightUi.CardLook.Action : NightUi.CardLook.Locked);
             bool lobby = NightUi.CardButton(new Rect(x + 48 + actionWidth, y + 405, actionWidth, 72), "ESC / 로비로", pauseItem);
+            GUI.Label(new Rect(x + 34, y + 484, panelWidth - 68, 30), connection.ResultsNotice, resultOut);
             DrawControls(width, height);
             if (lobby) LeaveRace();
             else if (again && offered) RaceAgain();

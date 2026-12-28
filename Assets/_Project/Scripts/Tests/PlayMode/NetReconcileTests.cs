@@ -2940,6 +2940,57 @@ namespace ProtoHarness.Tests.PlayMode
             yield return CloseAll();
         }
 
+        // The longest time of a race comes before the one after the first finish. Whoever still races is sent away; the one that
+        // has finished hears that they left and has its moment with the final places like after any other race.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_AtTheLongestTime_TheOneThatFinishedStillGetsTheFinalPlaces()
+        {
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("RACE-SERVER-TIMEOUT .*the limit is 900.0 s"));
+            var pair = new Pair();
+            yield return StartPair(7899, pair, finishLimit: 60d, results: 1d);
+            RaceServer server = pair.Server;
+            RaceClient one = pair.Clients[0], two = pair.Clients[1];
+            yield return UntilBothRace(pair);
+            PutBeforeTheFinish(pair.Worlds[0].Game);
+            yield return Until(() => one.Finished && one.Standings[0].Status == RaceStandings.Status.Finished, 5f);
+            Assert.That(RaceStandings.Describe(one.Standings), Does.Match(@"^0=Finished@\d+#1\?? 1=Running$"), "Premise.");
+            Private(typeof(RaceServer), "startsAt").SetValue(server, Time.realtimeSinceStartupAsDouble - 1000d);
+            float reached = Time.realtimeSinceStartup;
+            yield return Until(() => two.LeftRace, 5f);
+            Assert.That((two.LeftRace, two.LeftBecause, two.Finished), Is.EqualTo((true, RaceServer.TimeLimitReason, false)));
+            yield return Until(() => one.LeftRace, 10f);
+            Assert.That(RaceStandings.Describe(one.Standings), Does.Match(@"^0=Finished@\d+#1 1=Left$"), "Nobody races any more.");
+            Assert.That((one.LeftRace, one.LeftBecause, one.Finished), Is.EqualTo((true, RaceServer.OverReason, true)));
+            Assert.That(Time.realtimeSinceStartup - reached, Is.InRange(0.7f, 4f));
+            yield return CloseAll();
+        }
+
+        // The time after the first finish needs a finish: one that fell is none, however long the other takes. Once both have
+        // fallen the race is over like any other.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Connected_WhenTheOnlyOneThatIsOverHasFallen_TheOtherHasAllItsTime()
+        {
+            const double limit = 1d;
+            var pair = new Pair();
+            yield return StartPair(7900, pair, finishLimit: limit, results: 1d);
+            RaceServer server = pair.Server;
+            RaceClient one = pair.Clients[0], two = pair.Clients[1];
+            yield return UntilBothRace(pair);
+            LetFall(pair.Worlds[0].Game);
+            yield return Until(() => server.Standings[0].Status == RaceStandings.Status.Failed, 5f);
+            Assert.That(RaceStandings.Describe(server.Standings.ToArray()), Does.Match(@"^0=Failed@\d+ 1=Running$"), "Premise.");
+            yield return new WaitForSecondsRealtime((float)limit + 1.5f);
+            Assert.That((one.LeftRace, two.LeftRace, two.Finished), Is.EqualTo((false, false, false)), "Nobody has finished.");
+            LetFall(pair.Worlds[1].Game);
+            yield return Until(() => one.LeftRace && two.LeftRace, 10f);
+            foreach (RaceClient client in pair.Clients)
+            {
+                Assert.That((client.LeftBecause, client.Finished, client.Predictor.Faulted), Is.EqualTo((RaceServer.OverReason, true, false)), client.Predictor.FaultReason);
+                Assert.That(RaceStandings.Describe(client.Standings), Does.Match(@"^0=Failed@\d+ 1=Failed@\d+$"));
+            }
+            yield return CloseAll();
+        }
+
         // Without the two limits a race that is over stays as it is until its clients leave.
         [UnityTest, Timeout(120000)]
         public IEnumerator Connected_WithoutLimitsAfterTheFinish_EveryoneStays()
@@ -2955,6 +3006,14 @@ namespace ProtoHarness.Tests.PlayMode
             foreach (RaceClient client in pair.Clients) client.Disconnect();
             yield return null;
             yield return CloseAll();
+        }
+
+        // The server's run fails with its next tick, as one that falls does on a track that is no circuit: before anyone hears of
+        // that tick.
+        private static void LetFall(ChainRushGame run)
+        {
+            FieldInfo heard = Private(typeof(ChainRushGame), "TickCompleted");
+            heard.SetValue(run, (Action<int>)(_ => run.FailRun()) + (Action<int>)heard.GetValue(run));
         }
 
         private static IEnumerator UntilBothRace(Pair pair)

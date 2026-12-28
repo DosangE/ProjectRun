@@ -256,6 +256,29 @@ namespace ProtoHarness.Tests.PlayMode
             yield return UntilBackInTheLobby("");
         }
 
+        // The server has begun the race with what it knew, and the player, who has not heard of it yet, moves on to another
+        // runner: the last one they used is the one that raced.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Room_AnotherRunnerWhileTheRaceBegins_IsNotTheOneRemembered()
+        {
+            RaceServer server = null;
+            yield return StartServer(7918, 1, made => server = made);
+            LobbyMenu menu = Lobby();
+            menu.Settings = settings;
+            Join(7918);
+            yield return UntilInTheRoom();
+            menu.Highlight(2);
+            menu.Confirm();
+            Assert.That(settings.LastRunner, Is.EqualTo(catalog.RunnerAt(2).DisplayName));
+            yield return Until(() => server.Round != 0, 5f);
+            Assert.That((server.Round, MultiLaunch.Current.HasSetup, menu.CurrentPage), Is.EqualTo((1u, false, LobbyMenu.Page.Room)), "Premise: the setup is on its way.");
+            menu.Highlight(3);
+            yield return Until(() => MultiLaunch.Current == null || (Client().Predictor != null && Client().Predictor.Tick > 5), 40f);
+            Assert.That((Client().WorldOf(0).Player.Profile, settings.LastRunner), Is.EqualTo((catalog.RunnerAt(2), catalog.RunnerAt(2).DisplayName)));
+            Hud().LeaveRace();
+            yield return UntilBackInTheLobby("");
+        }
+
         // ---- not getting in ------------------------------------------------------------------------------
 
         [UnityTest, Timeout(60000)]
@@ -554,6 +577,19 @@ namespace ProtoHarness.Tests.PlayMode
             AssertNothingLeft(ranInBackground);
         }
 
+        // Whoever took too long is told so where they can join again.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Multi_SentAwayInTheRace_ComesBackToThePageWithTheReason([Values(RaceServer.FinishLimitReason, RaceServer.TimeLimitReason)] string reason)
+        {
+            RaceServer server = null;
+            yield return StartServer(7919, 1, made => server = made);
+            Join(7919);
+            yield return UntilRacing(20);
+            SendAway(server, reason);
+            yield return UntilBackInTheLobby(reason == RaceServer.FinishLimitReason
+                ? "1등이 들어온 뒤 제한 시간이 지나 레이스가 끝났습니다." : "제한 시간이 지났습니다.");
+        }
+
         // A client that broke: it is not told of any leaving, and stands still behind a page nobody could leave.
         [UnityTest, Timeout(120000)]
         public IEnumerator Multi_ClientBreaksInTheRace_ComesBackToThePageWithTheReason()
@@ -626,7 +662,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.Throws<InvalidOperationException>(hud.RaceAgain);
             yield return Until(() => hud.OffersRaceAgain, 5f);
             Assert.That((hud.OffersRaceAgain, hud.RaceAgainText, client.LeftBecause), Is.EqualTo((true, "한 판 더   ENTER", RaceServer.OverReason)));
-            Assert.That(MultiLaunch.Current.Results[0].Status, Does.EndWith("확정"), "The results stay.");
+            Assert.That((MultiLaunch.Current.Results[0].Status.EndsWith("확정"), MultiLaunch.Current.ResultsNotice), Is.EqualTo((true, "")), "The results stay.");
 
             hud.RaceAgain();
             hud.RaceAgain();
@@ -680,6 +716,40 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Until(() => client == null && SceneManager.GetActiveScene().name == RaceLaunch.LobbyScene && MultiLaunch.Current != null, 20f);
             Assert.That((Lobby().CurrentPage, Lobby().Multi.Status), Is.EqualTo((LobbyMenu.Page.Multi, "접속하는 중")));
             yield return UntilBackInTheLobby(LobbyRaceConnection.TextOf(RaceClient.ConnectFailedReason));
+        }
+
+        // The places may be old when the connection is lost, and the results say that it was. ESC leaves them at once.
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Result_WhenTheServerIsLost_SaysSo_AndEscapeLeaves()
+        {
+            RaceServer server = null;
+            yield return StartServer(7920, 1, made => server = made);
+            Join(7920);
+            yield return UntilRacing(20);
+            RaceClient client = Client();
+            ChainRushHud hud = Hud();
+            Finish(server);
+            yield return Until(() => client.Finished && client.WorldOf(0).HasFinished, 10f);
+            yield return null;
+            Assert.That(MultiLaunch.Current.ResultsNotice, Is.Empty);
+            Shutdown(server);
+            yield return Until(() => hud.OffersRaceAgain, 5f);
+            yield return null;
+            Assert.That((client.LeftRace, MultiLaunch.Current.ResultsNotice), Is.EqualTo((true, Lost)));
+            Keyboard before = Keyboard.current;
+            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
+            try
+            {
+                keyboard.MakeCurrent();
+                yield return Press(keyboard, Key.Escape);
+                Assert.That(hud == null || !hud.AsksToLeave, Is.True, "The results do not ask.");
+                yield return UntilBackInTheLobby("");
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(keyboard);
+                before?.MakeCurrent();
+            }
         }
 
         // While others race, the button says what it waits for.
@@ -889,6 +959,8 @@ namespace ProtoHarness.Tests.PlayMode
             public RaceRoom Room => null;
             public float RoomSecondsLeft => -1f;
             public bool HasSetup => false;
+            public RunnerProfile OwnRunner => null;
+            public string ResultsNotice => "";
             public bool IsAssembled => false;
             public void Choose(RunnerProfile runner, bool ready) { }
             public IReadOnlyList<RaceResultLine> Results { get; set; } = Array.Empty<RaceResultLine>();

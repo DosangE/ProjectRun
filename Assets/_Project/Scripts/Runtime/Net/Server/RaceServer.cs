@@ -960,9 +960,15 @@ namespace ProtoHarness.Net.Server
 
         // The race has gone on for too long, for the running and for those that linger after their end. No run is ended for it:
         // its client has already been told of ticks after which it was going (ClientPredictor.OnServerEnd refuses such an end).
+        // With a time for the results only those that still race go: the others hear of it, and EndTheRace lets them go.
         private void SendAwayAtTheLimit(double now)
         {
             if (maxRaceSeconds <= 0d || now - startsAt < maxRaceSeconds) return;
+            if (resultSeconds > 0d)
+            {
+                SendTheRacingAway(TimeLimitReason, now - startsAt, "the start", maxRaceSeconds);
+                return;
+            }
             int staying = ClientsStaying();
             if (staying == 0) return;
             Debug.LogWarning($"RACE-SERVER-TIMEOUT the race started {now - startsAt:F1} s ago, the limit is {maxRaceSeconds:F1} s; the {staying} clients still here are sent away ({TimeLimitReason}).", this);
@@ -992,13 +998,17 @@ namespace ProtoHarness.Net.Server
             }
             if (!finished || finishTimeoutSeconds <= 0d) return;
             finishElapsed += passed;
-            if (finishElapsed < finishTimeoutSeconds) return;
+            if (finishElapsed >= finishTimeoutSeconds) SendTheRacingAway(FinishLimitReason, finishElapsed, "the first finish", finishTimeoutSeconds);
+        }
+
+        private void SendTheRacingAway(string reason, double seconds, string since, double limit)
+        {
             for (int i = 0; i < slots.Length; i++)
             {
                 Slot slot = slots[i];
                 if (!slot.HasClient || slot.SentAway || !IsRacing(standings[i].Status)) continue;
-                Debug.LogWarning($"RACE-SERVER-TIMEOUT client {slot.ClientId} (racer {i}) has not finished {finishElapsed:F1} s after the first did (at tick {slot.World.Game.Tick}); it is sent away ({FinishLimitReason}).", this);
-                SendAway(slot, FinishLimitReason);
+                Debug.LogWarning($"RACE-SERVER-TIMEOUT client {slot.ClientId} (racer {i}) has not finished {seconds:F1} s after {since}, the limit is {limit:F1} s (at tick {slot.World.Game.Tick}); it is sent away ({reason}).", this);
+                SendAway(slot, reason);
             }
         }
 

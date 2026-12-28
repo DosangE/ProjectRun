@@ -86,12 +86,19 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
             return Step.Stay;
         }
 
-        // The race begins, for this player perhaps unready: the runner it begins with is the last one they used all the same.
-        public void RaceBegins()
+        // The race begins with that runner, which is the last one this player used: perhaps they were not ready, or have
+        // moved on to another one that came too late.
+        public void RaceBegins(RunnerProfile runner)
         {
             if (raced) return;
             raced = true;
-            if (!ready) Remember(toldRunner);
+            for (int i = 0; i < Context.Runners.Count; i++)
+            {
+                if (Context.Runners[i] != runner) continue;
+                Remember(i);
+                return;
+            }
+            throw new System.InvalidOperationException($"RoomPage: the race begins with {runner.name}, which is not one of the lobby's runners.");
         }
 
         private void Remember(int runner)

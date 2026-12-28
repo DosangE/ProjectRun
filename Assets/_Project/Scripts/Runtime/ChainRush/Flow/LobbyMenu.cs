@@ -324,7 +324,8 @@ namespace ProtoHarness.ChainRush.Flow
                 Open(Page.Room, context.Runner);
                 return;
             }
-            if (page.Id == Page.Room && MultiLaunch.Current?.HasSetup == true) roomPage.RaceBegins();
+            RunnerProfile racesWith = page.Id == Page.Room ? MultiLaunch.Current?.OwnRunner : null;
+            if (racesWith != null) roomPage.RaceBegins(racesWith);
             var mouse = Mouse.current;
             if (mouse != null && !leaving) page.Point(mouse);
             var keyboard = Keyboard.current;
