@@ -1304,7 +1304,7 @@ C 에 **D(서버가 받아 둔 상대 입력을 미리 보내기)** 와 **그림
 - (b) 시험에서 보정 1회까지 허용: 간단하지만 진짜 오류 1회도 통과한다.
 - (c) 그대로 두고 실패하면 다시 돌린다: 실패의 뜻이 흐려진다.
 
-### 8-18. 6단계 요청서 — 로비 (초안 2026-12-28, **승인 전**)
+### 8-18. 6단계 요청서 — 로비 (셋으로 나누기 승인 2026-12-28, 6-b·6-c 는 각각 요청서부터)
 
 완료 조건은 5절: 로비에서 들어가 결과까지 보고 로비로 돌아온다. 레이스 중 한 명이 나가도 나머지가 끝낸다. 한 번에 하기에 커서 셋으로 나누기를 권한다. 묶음마다 요청서를 따로 승인받는다.
 
@@ -1324,6 +1324,108 @@ C 에 **D(서버가 받아 둔 상대 입력을 미리 보내기)** 와 **그림
 1. 위처럼 셋으로 나눠 차례로 할까. **권고: 그렇게 한다.**
 2. 러너는 누가 고르나. **권고: 6-a 는 지금처럼 서버가 정하고, 6-b 에서 `race.hello` 형식을 2로 올려 각자 고른다**(8-11 의 예고대로).
 3. 빈 자리 봇(M7). **권고: 첫 완료에서는 사람만**(1절 M7 의 권고와 같다).
+
+### 8-19. 6-a 요청서 — 로비에서 접속하고 나가기 (2026-12-28 사용자 승인 "권고대로 6-a 구현 진행하라": (5)의 권고 셋 모두)
+
+> 사용자 2026-12-28 "6-a 요청서 작성하라". 코드를 읽고 썼다. 실행·측정한 것은 없다. 셋으로 나누는 것(8-18)도 이 요청서의 승인으로 함께 정한다.
+
+#### (1) 요청서
+
+```
+목표:       로비의 "멀티 레이스" 에서 주소를 넣고 들어가 달리고, 나오거나 끊기면 이유를 보며 로비로 돌아온다
+
+건드릴 것:   R/Flow/LobbyMenu.cs (페이지 추가, RaceCatalog 참조 필드, 글자 입력 중 Space 를 "결정" 으로 받지 않기)
+            R/Flow/Lobby/MainPage.cs (잠금 해제·설명)
+            R/Flow/GameSettings.cs (마지막 주소 저장. 암호는 저장하지 않는다)
+            R/ChainRushHud.cs (Esc 나가기 확인, 멀티 결승 뒤 나가기, 기다리는 글, 소제목, 하단 "ESC" 글)
+            N/Client/RaceClient.cs (고장 여부를 밖에서 읽는 프로퍼티. 예측·메시지는 그대로)
+            Scenes/ChainRushLobby.unity (LobbyMenu 에 RaceCatalog.asset 참조 한 칸, 에디터에서)
+            T/PlayMode/ChainRushFlowTests.cs (아래 "단언이 바뀌는 시험")
+            tools/select-tests.ps1 (새 시험 클래스 배정), docs
+
+새로 만들 것 (경로는 Assets/_Project/Scripts/ 아래):
+  1 목적: 로비·HUD 가 Net 을 모른 채 접속을 시키고 상태를 읽기 위해
+    경로: Runtime/ChainRush/Flow/IRaceConnection.cs   형태: interface
+  2 목적: Net 이 등록한 접속 방법, 지금 접속, 로비로 가져갈 이유를 한 곳에 두기 위해
+    경로: Runtime/ChainRush/Flow/MultiLaunch.cs        형태: static class (RaceLaunch 와 같은 모양)
+  3 목적: "주소" 또는 "주소:포트" 를 검사하기 위해
+    경로: Runtime/ChainRush/Flow/RaceAddress.cs        형태: struct
+  4 목적: 주소·암호 입력, 접속 중, 실패 이유를 보이기 위해
+    경로: Runtime/ChainRush/Flow/Lobby/MultiPage.cs    형태: class (LobbyPage)
+  5 목적: RaceClient 를 만들어 돌리고, 끝나면 정리한 뒤 로비로 돌려보내기 위해
+    경로: Runtime/Net/Client/LobbyRaceConnection.cs    형태: MonoBehaviour
+  6 시험: Tests/EditMode/RaceAddressTests.cs, Tests/PlayMode/LobbyMultiTests.cs
+
+검증 방법:   (4)
+안 하는 것:  대기실·러너 고르기·준비 버튼(6-b), 최종 순위 화면·한 판 더(6-c), 호스트 이름(DNS)·Relay·암호화(S-3),
+            프로토콜·서버 동작·예측·시뮬 변경, 트랙 바깥 풍경((5) 2), asmdef·패키지·ProjectSettings
+배정:       구현·시험·씬 참조 = 메인 직접 / 세션 설정 / feature/m7-lobby-connect / Assets·tools·docs / 커밋은 따로 지시
+            병합 전 Codex 1회 + unity-reviewer 1회 (Tier 1: Runtime/Net/** 변경)
+```
+
+#### (2) 동작
+
+| 때 | 화면 | 나가는 길 |
+|---|---|---|
+| 입력 | 주소(마지막 값, 처음은 `127.0.0.1`), 암호(선택, 가려서 표시), `접속`. "다른 곳에서 쓰는 암호를 넣지 마세요" 한 줄(보안 5절) | Esc → 메인 |
+| 접속 중 | "접속하는 중" | Esc → 취소하고 입력으로 |
+| 자리 받음 | "다른 참가자를 기다리는 중". 서버가 설정을 보내면 레이스 씬으로 넘어간다 | Esc → 취소 |
+| 조립 끝, 출발 전 | 지금은 `트랙을 불러오는 중` 이 그대로 남는다 → "다른 참가자를 기다리는 중" | Esc → 나가기 확인 |
+| 레이스 중 | Esc → "레이스에서 나갈까요? ENTER 나가기 / ESC 계속". **레이스와 내 조작은 계속된다** | Enter |
+| 결승 뒤 | 지금 결과 화면 그대로. `ESC / 로비로` 를 더한다 | Esc |
+| 달리다 끊김 | 바로 로비의 멀티 페이지로 가서 이유를 보인다 | — |
+
+- 결승한 뒤 서버가 닫혀 끊긴 것은 실패로 보이지 않는다. 결과 화면에 그대로 있는다.
+- 이유는 코드(`race.*`)를 한국어로 바꿔 보인다. 모르는 코드는 코드 그대로 보이고 `LogError` 를 남긴다.
+
+| 코드 | 보일 글 |
+|---|---|
+| `connect-failed`, 10초 초과 | 서버에 접속하지 못했습니다. 주소와 게임 버전을 확인하세요 |
+| `wrong-password` / `full` / `already-started` | 암호가 틀렸습니다 / 자리가 없습니다 / 이미 시작한 레이스입니다 |
+| `not-filled` / `not-ready` / `no-input` / `time-limit` | 인원이 차지 않아 닫혔습니다 / 준비 시간이 지났습니다 / 입력이 없어 나왔습니다 / 제한 시간이 지났습니다 |
+| `unknown-content`, `content-mismatch` | 서버와 게임 내용이 다릅니다. 같은 버전인지 확인하세요 |
+| `connection-lost`, 고장 | 서버와 연결이 끊겼습니다 |
+| 그 밖(`violation`·`no-hello`·`server-error`·`load-failed`) | 레이스를 계속할 수 없습니다 (코드) |
+
+#### (3) 지금 코드에서 확인한 것
+
+- **나갈 길이 없다**: 멀티는 `AllowPause` 가 꺼져 Esc 가 아무 일도 하지 않고(`R/ChainRushGame.cs:162`, `N/Client/RaceClient.cs:441`), 결과 화면의 버튼은 `ManualStart` 일 때만 그린다(`R/ChainRushHud.cs:1452`). `RaceAssembler.Update` 도 멀티면 바로 돌아간다(`R/Flow/RaceAssembler.cs:533`).
+- **`RaceAssembler.ReturnToLobby` 를 그대로 부르면 안 된다**: `RaceClient` 는 `DontDestroyOnLoad` 라(`RaceClient.Begin`) 로비로 간 뒤에도 남아 사라진 월드를 붙들고 있다. 접속을 먼저 끊고, 클라를 없앤 뒤 씬을 바꾼다. 이 순서는 `LobbyRaceConnection` 한 곳에만 둔다.
+- **서버가 없으면 60초를 기다린다**: 전송 계층 기본값이 1000 ms × 60회다(`com.unity.transport/Runtime/NetworkParams.cs:31`, `:39`). 전송 설정은 두고 로비 쪽에서 10초를 재서 끊는다. 시험·실행 인자 경로는 그대로다.
+- **카탈로그가 로비에 없다**: `RaceCatalog.asset` 을 참조하는 씬은 `ChainRushCircuit` 뿐이다. 로비 씬에 참조 한 칸을 더한다. 버린 대안: 접속 전에 레이스 씬을 몰래 읽기(느리고 실패할 곳이 는다), 로비 목록으로 카탈로그를 실행 중에 만들기(목록 둘이 어긋나도 모른다).
+- **고장은 밖에서 보이지 않는다**: `RaceClient.faultReported` 가 private 이고 로비에서 켠 클라는 `quitWhenDone` 이 꺼져 멈춘 화면에 남는다. 읽기 전용 프로퍼티 하나를 연다.
+- **글자 입력**: IMGUI `TextField` 는 서킷 제작기에 선례가 있다(`R/Flow/Maker/InGameTrackMaker.cs:545`). 로비는 Space 를 "결정" 으로 읽으므로(`R/Flow/LobbyMenu.cs:315`) 입력 칸에서는 막는다.
+- **전체 게임 빌드로는 서버를 켤 수 없다**: 서버는 처음 열린 씬에서 카탈로그를 찾는데(`N/Server/RaceServer.cs:251-252`) 전체 빌드의 첫 씬들에는 `RaceAssembler` 가 없다. 이번에도 서버는 지금처럼 서킷 씬만 담은 빌드로 켠다.
+
+**단언이 바뀌는 시험** (기존 단언 변경이라 이 요청서로 승인받는다): `ChainRushFlowTests.Lobby_LockedEntries_RefuseWithANoticeAndStay`(`:533`)와 `Lobby_MovesChoicesRefusalsAndBack_EachPlayTheirCueOnce`(`:742`)는 "멀티는 잠겨 있다" 를 잠긴 칸의 예로 쓴다. 메인 메뉴에 잠긴 칸이 없어지므로, 트랙 페이지의 잠긴 칸(읽지 못한 커스텀 트랙)으로 같은 것을 본다. 거절 소리·안내 글·그 자리에 남는 것의 단언은 유지한다.
+
+#### (4) 검증
+
+1. 컴파일 오류 0.
+2. EditMode 전체(`RaceAddressTests` 포함): 주소만, 주소:포트, 빈 값, 글자, 범위 밖 포트.
+3. PlayMode `LobbyMultiTests` (같은 프로세스에 서버를 띄운다):
+   - 로비에서 접속 → 레이스 씬 → 출발 → 나가기 → 로비. 클라·네트워크 오브젝트·상대 씬이 남지 않고, 이어서 다시 접속된다.
+   - 서버 없음(10초), 틀린 암호, 가득 참: 이유가 보이고 멀티 페이지에 남는다.
+   - 접속 중 취소, 기다리는 중 취소, 조립 중 취소.
+   - 레이스 중 서버가 사라짐 → 로비 + 이유. 결승 뒤 사라짐 → 결과 화면 유지.
+   - 나가기 확인이 떠 있는 동안 틱과 입력이 계속된다.
+   - 접속 방법이 등록되지 않은 경우와 카탈로그가 빈 경우: 시끄럽게 거절한다.
+4. PlayMode `NetReconcileTests`(`RaceClient` 를 고친다), `ChainRushFlowTests` 의 로비·일시정지·멀티 조립.
+5. 사용자 플레이: 에디터의 로비에서 서킷 빌드 서버(+ 봇 3)에 들어가 달리다 나오고, 한 번은 틀린 암호로 들어간다.
+
+시뮬을 바꾸지 않으므로 서킷 지문과 `Lap` 은 돌리지 않는다. 레이스 중 한 명이 나가도 나머지가 끝내는 것은 1단계와 Race R 이 이미 본다.
+
+#### (5) 사용자가 정할 것
+
+1. **접속을 기다리는 시간**. 10초 · 60초(지금 기본값). **권고: 10초.**
+2. **트랙 바깥 풍경**. 지금 멀티는 풍경 씬과 트랙 전용 재질 없이 도로만 나온다(`RaceClient` 가 `RaceSetup` 에 빈 환경을 넣는다). (a) 6-a 는 그대로 두고 따로 한 묶음(6-d)으로 · (b) 6-a 에 넣는다. **권고: (a).** `RaceCatalog` 에 트랙마다 풍경 씬과 재질을 더하는 에셋 작업이고, 4월드에서 프레임을 다시 재야 한다.
+3. **전체 게임 빌드로 서버 켜기**. (a) 지금은 서킷 빌드로만 · (b) 6-a 에서 고친다. **권고: (a).** 다른 PC 와 시험하기 전에 따로 고친다.
+
+#### (6) 확인 못 한 것
+
+- 한글 입력기가 켜진 채 주소 칸에 글자를 넣을 때의 동작.
+- 조립 중(상대 월드를 읽는 도중)에 취소했을 때 읽던 씬이 로비 위에 남는지. 클라에 뒤처리가 있지만(`RaceClient.OnLateCancelledOpponentScene`) 클라를 없애면 그 등록도 풀린다(`OnDestroy`). 시험 3의 "조립 중 취소" 가 보고, 남으면 뒤처리가 끝난 뒤에 없앤다.
+- 다른 PC 의 서버에 로비로 접속하기(LAN 은 2-d-1 부터 미확인).
 
 ## 9. 리뷰 기록 (Codex, 2026-12-23, 1차·2차 모두 판정 `needs-attention`)
 
