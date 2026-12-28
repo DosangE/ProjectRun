@@ -7,7 +7,8 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
 {
     // Joining a race server (M7 6-a): its address and, when the room has one, its password; Enter connects from either
     // field. While there is a connection (MultiLaunch.Current) the page shows how far it is instead of the fields, and ESC
-    // gives it up. The address is remembered (GameSettings), the password never leaves this page but to the server. A
+    // gives it up. The address is remembered (GameSettings), the password never leaves this page but to the server it was
+    // typed for: it is forgotten with the page, and once sent, as soon as the address is another server's. A
     // connection's end comes back through LobbyMenu, which shows the reason as this page's notice.
     public sealed class MultiPage : LobbyPage
     {
@@ -27,6 +28,8 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         private string broken = "";
         private string address = "";
         private string password = "";
+        // The server the password was last sent to; empty when it has been to none.
+        private string sentTo = "";
         private GUIStyle field;
         // The highlighted field is to take the keyboard; kept until it has, since focus only moves between events.
         private bool wantsFocus = true;
@@ -41,7 +44,11 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         public string Address
         {
             get => address;
-            set => address = value ?? throw new ArgumentNullException(nameof(value));
+            set
+            {
+                address = value ?? throw new ArgumentNullException(nameof(value));
+                if (sentTo.Length > 0 && !(RaceAddress.TryParse(address, out RaceAddress server, out _) && server.ToString() == sentTo)) ForgetPassword();
+            }
         }
         public string Password
         {
@@ -81,7 +88,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
 
         public override void Opened(int highlight)
         {
-            address = Context.Settings.MultiAddress;
+            Address = Context.Settings.MultiAddress;
             wantsFocus = true;
             broken = "";
             string problem = null;
@@ -101,6 +108,7 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
             if (!RaceAddress.TryParse(address, out RaceAddress server, out string problem))
                 throw new InvalidOperationException("MultiPage: confirmed with an address that does not read: " + problem);
             Context.Settings.SetMultiAddress(address.Trim());
+            sentTo = password.Length == 0 ? "" : server.ToString();
             MultiLaunch.Connect(catalog, server, password.Length == 0 ? null : password);
             return Step.Stay;
         }
@@ -109,9 +117,19 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
         public override Step Back()
         {
             IRaceConnection connection = MultiLaunch.Current;
-            if (connection == null) return Step.Open(LobbyMenu.Page.Main, MainPage.MultiRow);
+            if (connection == null)
+            {
+                ForgetPassword();
+                return Step.Open(LobbyMenu.Page.Main, MainPage.MultiRow);
+            }
             connection.Leave();
             return Step.Stay;
+        }
+
+        private void ForgetPassword()
+        {
+            password = "";
+            sentTo = "";
         }
 
         private string Refusal()
@@ -154,7 +172,11 @@ namespace ProtoHarness.ChainRush.Flow.Lobby
                 view.RowLabel(face, Labels[row], false);
                 var text = new Rect(face.x + FieldLeft, face.y, face.width - FieldLeft - 26, face.height);
                 GUI.SetNextControlName(ControlNames[row]);
-                if (row == AddressRow) address = GUI.TextField(text, address, MaxAddressLength, field);
+                if (row == AddressRow)
+                {
+                    string typed = GUI.TextField(text, address, MaxAddressLength, field);
+                    if (typed != address) Address = typed;
+                }
                 else password = GUI.PasswordField(text, password, '*', MultiLaunch.MaxPasswordBytes, field);
             }
             skin.cursorColor = caret;

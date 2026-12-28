@@ -30,7 +30,14 @@
   - 로비·일시정지·HUD 를 읽는 기존 시험 89/89(09:26:51Z): `ChainRushFlowTests` 38, `ChainRushBotRaceTests` 24, `ChainRushPresentationTests` 19, `TrackMakerPlayTests.Maker_` 4, `RaceBotTests.Lobby_` 3, `ChainRushTutorialTests.Lobby_` 1.
   - `NetReconcileTests` 156/156(09:29:30Z, 513초). 선택 도구가 `Runtime/Net/` 에 함께 내는 `NetFieldPredictionTests`·`NetRemoteTests`·`RaceOrderTests`·`RaceStandings*` 는 돌리지 않았다(`RaceClient` 는 읽기 전용 프로퍼티 한 줄만 바뀌었다). 지문·`Lap` 도 돌리지 않았다(시뮬 불변).
   - 사용자 플레이 확인: 2026-12-28 "문제없다"(에디터 로비 → 서킷 빌드 서버 + 봇 3).
-- **남은 것**: 병합 전 리뷰(Codex 1 + `unity-reviewer` 1). 미확인: 한글 입력기가 켜진 주소 입력, 다른 PC 접속.
+- **리뷰** (Tier 1, `06f6587`): Codex `needs-attention`(high 2, medium 1), `unity-reviewer` 중대 1(Codex 첫째와 같은 것)·보통 1. 모두 맞아 고쳤다. 시험을 먼저 더해 고치기 전 코드에서 실패하는 것을 봤다.
+  - 레이스 씬을 읽는 중 서버가 끊거나 클라가 고장 나면 로비를 덮은 레이스 씬에 갇혔다. 클라가 요청을 먼저 지워 `RaceLaunch.HasPending` 으로는 알 수 없었다 → `RaceClient.HasBegunToLoad` 로 판단하고, 읽기를 시작했으면 늘 로비를 다시 부른다.
+  - 서버 A 에 보낸 암호가 주소를 B 로 바꾼 뒤에도 남아 B 로 갔다 → 페이지를 떠나거나 보낸 뒤 주소가 다른 서버가 되면 암호를 지운다. 같은 서버로 다시 할 때는 남긴다.
+  - 모르는 이유 코드가 화면에 오기 전에 "연결 끊김" 이 됐다 → `RaceServer.IsDisconnectReason` 을 고정 목록에서 형식(`race.` + 소문자·숫자·`-` 32자까지)으로 바꿨다. 형식이 아닌 글은 여전히 보이지 않는다.
+  - `tools/select-tests.ps1`: `RaceWorldLoader`·`RaceCatalog`·`RaceAssembler`·`RaceSetup`·`SpeedScale`·`RaceLaunch` 규칙에 `LobbyMultiTests` 를 더했다.
+  - 고치지 않은 제안 둘: `TextOf`·`MultiPage` 의 `LogError` 에 context 넘기기(정적 메서드·일반 클래스), `Flow/` 하위 폴더 나누기(6-b 전에 정한다).
+  - 고친 뒤 검증: 고치기 전 재현 1/5(10:29:26Z, 4개 실패 — 하나는 시험의 전제가 틀려 "읽는 중 고장" 으로 바꿨다), `LobbyMultiTests` 24/24(10:31:40Z), 네트워크 시험 241/241(10:33:56Z, 629초: `NetReconcileTests` 156, `NetRemoteTests` 29, `NetFieldPredictionTests` 17, `RaceStandingsTextTests` 15, `RaceStandingsTests` 13, `RaceOrderTests` 11), EditMode 전체 684/684(10:44:48Z). 고친 뒤 재리뷰와 사용자 플레이는 하지 않았다.
+- **남은 것**: 미확인 — 한글 입력기가 켜진 주소 입력, 다른 PC 접속.
 
 ## 2026-12-28 · M7 8-17 — 4인 시험이 추측 보정과 예측 오류를 나눠 본다 (`fix/m7-first-field-correction`)
 

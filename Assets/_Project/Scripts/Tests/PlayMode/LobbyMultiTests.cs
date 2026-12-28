@@ -235,9 +235,66 @@ namespace ProtoHarness.Tests.PlayMode
             menu.Confirm();
             yield return Until(() => HasClient(server, 0), 5f);
             Assert.That(HasClient(server, 0), Is.True, "Premise: it waits.");
-            Private(typeof(RaceServer), "SendAway").Invoke(server, new[] { SlotOf(server, 0), reason });
+            SendAway(server, reason);
             yield return UntilBackInTheLobby(LobbyRaceConnection.TextOf(reason));
             Assert.That(Lobby(), Is.SameAs(menu));
+        }
+
+        // A code of a newer server reaches the page as it is, and loudly; anything that is no code does not.
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Multi_SentAwayWithAnUnknownReason_ShowsOnlyWhatIsACode([Values("race.room-closed", "race.<b>Hello")] string reason)
+        {
+            RaceServer server = null;
+            yield return StartServer(7912, 2, made => server = made);
+            Join(7912);
+            yield return Until(() => HasClient(server, 0), 5f);
+            Assert.That(HasClient(server, 0), Is.True, "Premise: it waits.");
+            bool isCode = reason == "race.room-closed";
+            if (isCode) LogAssert.Expect(LogType.Error, new Regex("no text for the reason 'race.room-closed'"));
+            SendAway(server, reason);
+            yield return UntilBackInTheLobby(isCode ? "레이스를 계속할 수 없습니다 (race.room-closed)." : Lost);
+        }
+
+        // The password goes to the server it was typed for and to no other.
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Multi_PasswordSentToOneServer_IsForgottenForAnother()
+        {
+            yield return LoadLobby();
+            var sent = new List<string>();
+            MultiLaunch.Connector = (_, address, password) =>
+            {
+                sent.Add(address + " " + (password ?? "none"));
+                return new NoConnection();
+            };
+            LobbyMenu menu = Lobby();
+            OpenMultiPage(menu);
+            MultiPage page = menu.Multi;
+            page.Password = "secret";
+            page.Address = "192.168.0.10";
+            Assert.That(page.Password, Is.EqualTo("secret"), "Nothing has been sent yet: the fields can be filled in any order.");
+            yield return ConnectAndGiveUp(menu);
+            // The same server, with its port written out.
+            page.Address = "192.168.0.10:" + RaceAddress.DefaultPort;
+            yield return ConnectAndGiveUp(menu);
+            page.Address = "192.168.0.10:7791";
+            Assert.That(page.Password, Is.Empty, "Another port is another server.");
+            yield return ConnectAndGiveUp(menu);
+            page.Password = "second";
+            yield return ConnectAndGiveUp(menu);
+            // On the way to another address the field holds none.
+            page.Address = "192.168.0.";
+            page.Address = "192.168.0.10:7791";
+            Assert.That(page.Password, Is.Empty);
+            page.Password = "third";
+            menu.Back();
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Main));
+            OpenMultiPage(menu);
+            Assert.That(page.Password, Is.Empty, "Left the page.");
+            yield return ConnectAndGiveUp(menu);
+            Assert.That(sent, Is.EqualTo(new[]
+            {
+                "192.168.0.10:7790 secret", "192.168.0.10:7790 secret", "192.168.0.10:7791 none", "192.168.0.10:7791 second", "192.168.0.10:7791 none",
+            }));
         }
 
         [UnityTest, Timeout(60000)]
@@ -365,6 +422,34 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
         // ---- losing the server ---------------------------------------------------------------------------
+
+        // The server lets go, or the client breaks (null), while this player's race scene is on its way and the lobby still
+        // stands. The client then drops its request before the connection hears of it, but the scene comes all the same
+        // (review 2026-12-28).
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Multi_LostWhileTheWorldLoads_BringsTheLobbyBackWithTheReason([Values(RaceServer.NotReadyReason, null)] string reason)
+        {
+            RaceServer server = null;
+            yield return StartServer(7911, 1, made => server = made);
+            bool ranInBackground = Application.runInBackground;
+            Join(7911);
+            yield return Until(() => MultiLaunch.Current.HasSetup, 10f);
+            RaceClient client = Client();
+            if (reason != null) SendAway(server, reason);
+            else
+            {
+                LogAssert.Expect(LogType.Error, new Regex("RACE-CLIENT-FAULT"));
+                Private(typeof(RaceClient), "ProtocolFault").Invoke(client, new object[] { "broken by the test" });
+            }
+            yield return Until(() => client.LeftRace || client.Faulted, 10f);
+            Assert.That((client.LeftRace || client.Faulted, SceneManager.GetActiveScene().name), Is.EqualTo((true, RaceLaunch.LobbyScene)), "Premise: it was lost before its race scene came.");
+            string told = reason != null ? LobbyRaceConnection.TextOf(reason) : Lost;
+            yield return UntilBackInTheLobby(told);
+            // Long enough for a late world to turn up.
+            yield return new WaitForSecondsRealtime(3f);
+            AssertNothingLeft(ranInBackground);
+            Assert.That((RaceLaunch.HasPending, Lobby().Notice), Is.EqualTo((false, told)));
+        }
 
         [UnityTest, Timeout(120000)]
         public IEnumerator Multi_ServerGoneInTheRace_ComesBackToThePageWithTheReason()
@@ -575,6 +660,29 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.Fail($"Scene '{scene.name}' has no {typeof(T).Name}.");
             return null;
         }
+
+        // Never gets anywhere.
+        private sealed class NoConnection : IRaceConnection
+        {
+            public bool IsConnected => false;
+            public bool HasSetup => false;
+            public bool IsAssembled => false;
+            public void Leave() => MultiLaunch.End(this, "");
+        }
+
+        private static IEnumerator ConnectAndGiveUp(LobbyMenu menu)
+        {
+            menu.Confirm();
+            Assert.That(MultiLaunch.Current, Is.Not.Null, menu.Notice);
+            menu.Back();
+            Assert.That(MultiLaunch.Current, Is.Null);
+            // The lobby takes the return.
+            yield return null;
+            yield return null;
+        }
+
+        private static void SendAway(RaceServer server, string reason) =>
+            Private(typeof(RaceServer), "SendAway").Invoke(server, new[] { SlotOf(server, 0), reason });
 
         private static MethodInfo Private(Type type, string name) => type.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance);
 

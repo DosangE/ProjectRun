@@ -231,11 +231,22 @@ namespace ProtoHarness.Net.Server
             if (!(seconds >= 0d)) throw new ArgumentOutOfRangeException(name, seconds, "A time limit is zero (none) or more seconds.");
         }
 
-        // Whether a client's disconnect reason is one of this server's codes. Without one Netcode gives a text of its own.
-        public static bool IsDisconnectReason(string reason) =>
-            reason == NotFilledReason || reason == NoInputReason || reason == TimeLimitReason
-            || reason == ViolationReason || reason == AlreadyStartedReason || reason == FullReason
-            || reason == ServerErrorReason || reason == NotReadyReason || reason == NoHelloReason || reason == WrongPasswordReason;
+        // Whether a client's disconnect reason is a code of a race server: "race." and up to 32 lower-case letters, digits and
+        // hyphens. By its form and not by a list, so that a newer server's code still reaches the player and the log, while
+        // no other text does: without a reason Netcode gives one of its own, and a stranger's server can send anything.
+        public static bool IsDisconnectReason(string reason)
+        {
+            const string prefix = "race.";
+            if (reason == null || !reason.StartsWith(prefix, StringComparison.Ordinal)) return false;
+            int length = reason.Length - prefix.Length;
+            if (length < 1 || length > 32) return false;
+            for (int i = prefix.Length; i < reason.Length; i++)
+            {
+                char c = reason[i];
+                if ((c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-') return false;
+            }
+            return true;
+        }
 
         // Validate all selections before loading any world. The opening scene supplies only the catalog.
         public void Launch(int racers, ushort port, int bufferTicks, double delaySeconds, double jitterSeconds, int seed, float connectTimeoutSeconds, double lossRate = 0d, int checkpointTick = 0,

@@ -112,12 +112,12 @@ namespace ProtoHarness.Net.Client
 
         private IEnumerator Close()
         {
-            // Asked first: Disconnect drops the request of a race scene that is still on its way.
-            bool inLobby = !RaceLaunch.HasPending && SceneManager.GetActiveScene().name == RaceLaunch.LobbyScene;
             client.Disconnect();
             // Netcode shuts down in its own next update; a manager destroyed while it still listens logs an exception.
             yield return null;
-            if (inLobby)
+            // The lobby still stands, and nothing is on its way to replace it. Not asked of the scenes or of RaceLaunch: while
+            // the race scene loads the lobby is still up, and a client that was let go has dropped its request already.
+            if (!client.HasBegunToLoad)
             {
                 Finish();
                 yield break;

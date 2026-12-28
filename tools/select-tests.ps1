@@ -109,8 +109,8 @@ $rules = @(
     # The in-game maker goes through all three: RaceAssembler enters the maker (TryTakeEditorEntry → EnterTrackMaker)
     # and returns from a test drive, the test drive builds a RaceSetup (TrackEditorSession) and every race, test drive
     # included, gets SpeedScale.Of. TrackMakerPlayTests has only Maker_ tests; one rule keeps one list (2026-12-21).
-    @{ Pattern = '^' + $runtime + 'Flow/(RaceWorldLoader|RaceCatalog)\.cs$'; Classes = @('ChainRushRaceFieldTests', 'ChainRushBotRaceTests', 'ChainRushFlowTests') + $net; Why = 'RaceAssembler 의 상대 월드와 서버·클라의 목록 및 월드 조립' }
-    @{ Pattern = '^' + $runtime + 'Flow/(RaceAssembler|RaceSetup|SpeedScale)\.cs$'; Classes = @('ChainRushFlowTests', 'ChainRushProfileTests', 'ChainRushRaceFieldTests', 'ChainRushBotRaceTests'); Tests = @('TrackMakerPlayTests.Maker_'); LapTracks = @('*'); Why = '트랙 정의·속도·프로필을 러너에 전달, 상대 월드 조립, 제작기 진입·시주행 복귀 (표현만 바뀌면 영향 평가로 Lap 제외)' }
+    @{ Pattern = '^' + $runtime + 'Flow/(RaceWorldLoader|RaceCatalog)\.cs$'; Classes = @('ChainRushRaceFieldTests', 'ChainRushBotRaceTests', 'ChainRushFlowTests', 'LobbyMultiTests') + $net; Why = 'RaceAssembler 의 상대 월드와 서버·클라의 목록 및 월드 조립' }
+    @{ Pattern = '^' + $runtime + 'Flow/(RaceAssembler|RaceSetup|SpeedScale)\.cs$'; Classes = @('ChainRushFlowTests', 'ChainRushProfileTests', 'ChainRushRaceFieldTests', 'ChainRushBotRaceTests', 'LobbyMultiTests'); Tests = @('TrackMakerPlayTests.Maker_'); LapTracks = @('*'); Why = '트랙 정의·속도·프로필을 러너에 전달, 상대 월드 조립, 제작기 진입·시주행 복귀 (표현만 바뀌면 영향 평가로 Lap 제외)' }
     # TitleScreen is read only by ChainRushFlowTests.Title_* (2026-12-09 grep). The lobby scene is opened by the Lobby_*
     # tests of four classes; Title_* opens it with Enter (docs/DECISIONS.md 2026-12-09 "테스트 범위 다시 좁히기").
     @{ Pattern = '^' + $runtime + 'Flow/TitleScreen\.cs$'; Tests = @('ChainRushFlowTests.Title_'); Fingerprint = $false; Why = '타이틀 화면 (TitleScreen 을 읽는 테스트는 Title_* 뿐, 시뮬은 읽지 않는다)' }
@@ -123,6 +123,8 @@ $rules = @(
     # no race or sim code reads it (grep 2026-12-21). The in-game maker saves and loads through it (TrackMakerPlayTests).
     # Its own EditMode CustomTrackFilesTests run with the EditMode set.
     @{ Pattern = '^' + $runtime + 'Flow/CustomTrackFiles\.cs$'; Tests = @('ChainRushFlowTests.Title_', 'ChainRushFlowTests.Lobby_', 'ChainRushBotRaceTests.Lobby_', 'ChainRushTutorialTests.Lobby_', 'RaceBotTests.Lobby_', 'TrackMakerPlayTests.Maker_'); Fingerprint = $false; Why = '커스텀 트랙 파일 (로비가 열릴 때마다 읽고 제작기 내보내기·제작기 저장/불러오기가 쓴다, 시뮬은 읽지 않는다)' }
+    # RaceLaunch is also what a joined race's own world is loaded through (RaceWorldLoader).
+    @{ Pattern = '^' + $runtime + 'Flow/RaceLaunch\.cs$';           Classes = @('ChainRushFlowTests', 'ChainRushProfileTests', 'LobbyMultiTests'); Why = '레이스 요청 전달 자리 (로비 출발·접속한 레이스의 월드 읽기)' }
     @{ Pattern = '^' + $runtime + 'Flow/';                          Classes = @('ChainRushFlowTests', 'ChainRushProfileTests'); Why = '타이틀·로비·레이스 조립 (DECISIONS 2026-10-19 "M2 씬 구성")' }
     @{ Pattern = '^' + $runtime + 'RunnerProfile\.cs$';             Classes = @('ChainRushProfileTests', 'ChainRushFlowTests', 'ChainRushReplayTests', 'ChainRushTutorialTests') + $net; Tests = @('ChainRushCornerSwingTests.Swing_BoosterOnAShortenedRope_GoesAtTheHooksSpeed(\(|$)'); LapTracks = @('*'); Why = '러너 프로필·Net StatsHash (DECISIONS 2026-10-19 "M2-b 러너 프로필", CreateInstance<RunnerProfile> 테스트 포함)' }
     @{ Pattern = '^' + $runtime + 'Control/(KeyboardMouseInputSource|InputLatch)\.cs$'; Classes = @('ChainRushInputSourceTests'); LapTracks = @('*'); Why = '장치 입력 경로'; Note = '②에서 Run Device Input Tests 도 1회 (§9-2)' }
