@@ -99,6 +99,9 @@ namespace ProtoHarness.ChainRush
         private const float CueBoxHeight = 440f;
         private const float CueShadow = 6f;
         private const string CueGlyphs = "321GO!";
+        private const int PlaceDrawSize = 96;
+        // Every glyph a place is written with (Ordinal).
+        private const string PlaceGlyphs = "0123456789stndrh";
         // How long each number and "GO!" stay up.
         private const float CueSeconds = 1f;
         private static readonly Color Ink = NightUi.Panel;
@@ -152,6 +155,7 @@ namespace ProtoHarness.ChainRush
             if (shown == null) throw new ArgumentNullException(nameof(shown));
             if (place == null) throw new ArgumentNullException(nameof(place));
             if (IsBotRace) throw new InvalidOperationException("ChainRushHud: a bot race shows its own field.");
+            if (raceWorlds != null) throw new InvalidOperationException("ChainRushHud: it already shows a race; let that one go first (UnbindRace).");
             raceWorlds = worlds;
             raceYou = you;
             raceShown = shown;
@@ -717,7 +721,7 @@ namespace ProtoHarness.ChainRush
             number = NightUi.Style(displayFont, 44, Color.white, FontStyle.BoldAndItalic);
             speedNumber = NightUi.Style(displayFont, 94, Color.white, FontStyle.BoldAndItalic);
             speedNumber.alignment = TextAnchor.MiddleRight;
-            placeNumber = NightUi.Style(displayFont, 96, Color.white, FontStyle.BoldAndItalic);
+            placeNumber = NightUi.Style(displayFont, PlaceDrawSize, Color.white, FontStyle.BoldAndItalic);
             placeNumber.alignment = TextAnchor.MiddleLeft;
             raceWord = NightUi.Style(displayFont, 112, Color.white, FontStyle.BoldAndItalic);
             accentWord = NightUi.Style(displayFont, 112, Mint, FontStyle.BoldAndItalic);
@@ -747,6 +751,8 @@ namespace ProtoHarness.ChainRush
             cue.clipping = TextClipping.Overflow;
             // The first draw of new glyphs can stall a frame (DECISIONS P3 C1c-2b), and "GO!" is drawn on a run's first frame.
             displayFont.RequestCharactersInTexture(CueGlyphs, CueDrawSize, FontStyle.BoldAndItalic);
+            // The same for the place, first drawn while a race runs.
+            displayFont.RequestCharactersInTexture(PlaceGlyphs, PlaceDrawSize, FontStyle.BoldAndItalic);
         }
 
         private void OnGUI()

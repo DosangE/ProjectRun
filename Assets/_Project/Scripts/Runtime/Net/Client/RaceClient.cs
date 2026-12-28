@@ -545,6 +545,7 @@ namespace ProtoHarness.Net.Client
 
         public void Disconnect()
         {
+            ReleaseHud();
             CancelLoad();
             if (manager == null) return;
             if (predictor != null && predictor.Faulted && !LeftRace) HaltOnFault();
@@ -568,6 +569,7 @@ namespace ProtoHarness.Net.Client
                 HaltOnFault();
                 return;
             }
+            ReleaseHud();
             CancelLoad();
             LeftRace = true;
             LeftBecause = reason;
@@ -576,6 +578,14 @@ namespace ProtoHarness.Net.Client
             else Debug.LogWarning(line + ": there never was a connection to the server.", this);
             Hold();
             if (quitWhenDone && !Finished) QuitAfter(QuitSeconds);
+        }
+
+        // Lets the HUD go once, when this client's race is over for it (left, disconnected, broken or destroyed). It must not
+        // be let go later: by then another client may show its own race on the same HUD.
+        private void ReleaseHud()
+        {
+            if (hud != null) hud.UnbindRace();
+            hud = null;
         }
 
         private void Hold()
@@ -1030,6 +1040,7 @@ namespace ProtoHarness.Net.Client
 
         private void HaltOnFault(string reason = null)
         {
+            ReleaseHud();
             PauseWorlds();
             if (faultReported) return;
             faultReported = true;
@@ -1054,6 +1065,7 @@ namespace ProtoHarness.Net.Client
 
         private void OnDestroy()
         {
+            ReleaseHud();
             CancelLoad();
             if (pendingCancelledOpponentLoads > 0)
             {
@@ -1061,7 +1073,6 @@ namespace ProtoHarness.Net.Client
                 SceneManager.sceneLoaded -= OnLateCancelledOpponentScene;
             }
             closing = true;
-            if (hud != null) hud.UnbindRace();
             if (began) Application.runInBackground = ranInBackground;
             if (tilts != null)
                 for (int i = 0; i < tilts.Length; i++)

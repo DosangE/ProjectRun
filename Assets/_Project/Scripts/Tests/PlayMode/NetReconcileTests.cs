@@ -3878,9 +3878,16 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That((client.OwnPlace, hud.BotPlaceText, hud.MinimapOpponents), Is.EqualTo((2, "2nd", 2)), "The one that left is out of the places and off the map.");
             Assert.That(client.LeftRace, Is.False, client.LeftBecause);
 
+            client.Disconnect();
+            Assert.That((client != null, hud.BotPlaceText), Is.EqualTo((true, "")), "The HUD is let go with the race, not only with the client's object.");
+            var own = new[] { game };
+            hud.BindRace(own, 0, _ => false, () => 1);
+            Assert.Throws<InvalidOperationException>(() => hud.BindRace(own, 0, _ => false, () => 1), "One race at a time.");
             yield return CloseAll();
             yield return null;
-            Assert.That(hud.BotPlaceText, Is.Empty, "The HUD is let go with the client.");
+            Assert.That(hud.BotPlaceText, Is.EqualTo("1st"), "The old client's end leaves the next race on the HUD.");
+            hud.UnbindRace();
+            Assert.That(hud.BotPlaceText, Is.Empty);
         }
 
         // An opponent's world as a race loads it (all but its runner hidden) still draws the chain its runner swings on.
