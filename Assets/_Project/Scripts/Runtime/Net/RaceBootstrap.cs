@@ -32,7 +32,8 @@ namespace ProtoHarness.Net
     //           -raceLossPct (whole percent of the input messages and time requests lost, for tests; 0 = none),
     //           -raceStaySeconds (for tests: s it stays connected after it is done), -raceNeverReady (for tests: withhold ready)
     //   both: -racePassword (optional, 1 to 32 UTF-8 bytes, not beginning with -race; visible on the command line and sent in clear text)
-    // Both take the catalog from the opening scene and load fresh race worlds.
+    // Both take the catalog from the opening scene and load fresh race worlds. The whole game opens on its title, which has
+    // none: there the race scene is opened first, as it is saved.
     public static class RaceBootstrap
     {
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -42,14 +43,42 @@ namespace ProtoHarness.Net
             bool server = Array.IndexOf(args, "-raceServer") >= 0;
             bool client = Array.IndexOf(args, "-raceClient") >= 0;
             if (!server && !client) return;
-            try
+            OrQuit(() =>
             {
                 if (server && client) throw new ArgumentException("RaceBootstrap: -raceServer and -raceClient are exclusive.");
                 // A headless player would otherwise draw frames as fast as it can and still emit audio on Windows.
                 Application.targetFrameRate = 100;
                 if (Application.isBatchMode) { AudioListener.pause = true; AudioListener.volume = 0f; }
-                if (server) StartServer(args);
-                else StartClient(args);
+                if (FindAssembler(SceneManager.GetActiveScene()) != null)
+                {
+                    Begin(args, server);
+                    return;
+                }
+                // LoadScene only logs when the build has no such scene, and this process would then wait for good.
+                if (!Application.CanStreamedLevelBeLoaded(RaceLaunch.RaceScene))
+                    throw new InvalidOperationException($"RaceBootstrap: this build has no scene '{RaceLaunch.RaceScene}'.");
+                SceneManager.sceneLoaded += OnLoaded;
+                SceneManager.LoadScene(RaceLaunch.RaceScene);
+
+                void OnLoaded(Scene scene, LoadSceneMode mode)
+                {
+                    SceneManager.sceneLoaded -= OnLoaded;
+                    OrQuit(() => Begin(args, server));
+                }
+            });
+        }
+
+        private static void Begin(string[] args, bool server)
+        {
+            if (server) StartServer(args);
+            else StartClient(args);
+        }
+
+        private static void OrQuit(Action start)
+        {
+            try
+            {
+                start();
             }
             catch (Exception e)
             {
@@ -185,12 +214,19 @@ namespace ProtoHarness.Net
 
         private static RaceAssembler AssemblerOf(Scene scene)
         {
+            RaceAssembler assembler = FindAssembler(scene);
+            if (assembler == null) throw new InvalidOperationException("RaceBootstrap: missing race assembler.");
+            return assembler;
+        }
+
+        private static RaceAssembler FindAssembler(Scene scene)
+        {
             foreach (GameObject root in scene.GetRootGameObjects())
             {
                 var assembler = root.GetComponentInChildren<RaceAssembler>(true);
                 if (assembler != null) return assembler;
             }
-            throw new InvalidOperationException("RaceBootstrap: missing race assembler.");
+            return null;
         }
 
         internal static RaceCatalog CatalogOf(Scene scene)

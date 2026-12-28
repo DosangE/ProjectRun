@@ -83,6 +83,7 @@ $rules = @(
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/BotLapBenchTests\.cs$'; Classes = @(); Why = '봇 측정은 Explicit, 이름으로만 실행'; Fingerprint = $false }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/CustomTrackLapTests\.cs$'; Classes = @(); Why = '커스텀 트랙 봇 1랩은 Explicit, 이름으로만 실행'; Fingerprint = $false }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/TestLogsTests\.cs$'; Classes = @('TestLogsTests'); Why = 'TearDown 로그 검사 도우미 테스트'; Fingerprint = $false }
+    @{ Pattern = '^' + $scripts + 'Tests/PlayMode/LossyRelay\.cs$'; Classes = @('LobbyMultiTests', 'NetReconcileTests'); Why = '유실 회선 흉내 (이 둘만 쓴다)'; Fingerprint = $false }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/(\w+)\.cs$';      Own = $true;  Why = '테스트 클래스 파일' }
     @{ Pattern = '^' + $scripts + 'Runtime/Net/';                   Classes = $net + @('LobbyMultiTests'); Why = 'ProtoHarness.Net (다른 런타임·에디터 어셈블리가 참조하지 않는다)' }
     @{ Pattern = '^' + $runtime + '(RunnerMotor|GrappleController|ChainRushGame|RacerState|Ticks|SimSnapshot)\.cs$'; All = $true; LapTracks = @('*'); Why = '코어 시뮬' }
@@ -806,7 +807,7 @@ function Get-CrossFileReferences([string]$own) {
 # those tests are required (one hop, 2-2 rule 5). Warns only (one summary line per changed path): a name
 # clash must not widen the run.
 function Get-ReferenceDrift([hashtable]$byPath, [System.Collections.Generic.List[string]]$finalClasses) {
-    $skip = @('ShortcutBot', 'TestRoad', 'StateTrace', 'TestLogs') + $explicitOnly + $allOnly
+    $skip = @('ShortcutBot', 'TestRoad', 'StateTrace', 'TestLogs', 'LossyRelay') + $explicitOnly + $allOnly
     $files = Get-PlayFiles
     $methodCache = @{}
     $memberCache = @{}
