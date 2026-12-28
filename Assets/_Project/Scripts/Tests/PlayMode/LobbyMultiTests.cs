@@ -47,6 +47,7 @@ namespace ProtoHarness.Tests.PlayMode
         private RaceCatalog catalog;
         private float timeScale;
         private Func<RaceCatalog, RaceAddress, string, IRaceConnection> connector;
+        private LossyRelay relay;
 
         [SetUp]
         public void SetUp()
@@ -70,6 +71,8 @@ namespace ProtoHarness.Tests.PlayMode
             MultiLaunch.Current?.Leave();
             yield return Until(() => MultiLaunch.Current == null, 10f);
             bool closed = MultiLaunch.Current == null;
+            relay?.Dispose();
+            relay = null;
             MultiLaunch.TryTakeReturn(out _);
             RaceLaunch.Clear();
             Time.timeScale = timeScale;
@@ -679,6 +682,35 @@ namespace ProtoHarness.Tests.PlayMode
             yield return UntilBackInTheLobby("");
             AssertNothingLeft(ranInBackground);
             Assert.That((Lobby().Multi.Password, MultiLaunch.TryTakeJoinAgain(out _, out _)), Is.EqualTo(("", false)));
+        }
+
+        // A line that loses a fifth of the packets each way, 100 ms there and back and up to 30 more: the lobby still gets into
+        // the room and the race, and the last places are there before the server lets go of its clients (RaceBootstrap's 3
+        // seconds). Reliable messages are lost here like any other and have to be sent again.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Multi_OverALineThatLosesPackets_GetsIn_AndHearsTheLastPlaces([Values(1, 2, 3, 4, 5)] int seed)
+        {
+            RaceServer server = null;
+            yield return StartServer(7923, 1, made => server = made, results: 3d);
+            relay = new LossyRelay(7923, 0.2d, 50, 15, seed);
+            float from = Time.realtimeSinceStartup;
+            Join(relay.Port);
+            yield return UntilInTheRoom();
+            float room = Time.realtimeSinceStartup - from;
+            yield return UntilRacing(50);
+            RaceClient client = Client();
+            Finish(server);
+            from = Time.realtimeSinceStartup;
+            yield return Until(() => client.LeftRace || (client.Finished && MultiLaunch.Current.Results[0].Status.EndsWith("확정")), 10f);
+            float places = Time.realtimeSinceStartup - from;
+            Assert.That((client.Finished, MultiLaunch.Current.Results[0].Status.EndsWith("확정"), client.LeftRace), Is.EqualTo((true, true, false)), $"After {places:F2} s: {MultiLaunch.Current.Results[0].Status}, {client.LeftBecause}");
+            yield return Until(() => Hud().OffersRaceAgain, 40f);
+            float again = Time.realtimeSinceStartup - from;
+            TestContext.WriteLine($"in the room after {room:F2} s; the last places {places:F2} s after the finish, another race offered after {again:F2} s ({client.LeftBecause}); lost {relay.LostToServer} to the server and {relay.LostToClients} to the client, passed {relay.Passed}");
+            Assert.That(Hud().OffersRaceAgain, Is.True);
+            Assert.That((relay.LostToServer > 0, relay.LostToClients > 0, relay.Failure), Is.EqualTo((true, true, (Exception)null)), "Premise: the line loses packets both ways.");
+            Hud().LeaveRace();
+            yield return UntilBackInTheLobby("");
         }
 
         // Enter on the results joins again, and nothing before that is offered. A server that is gone by then is told like any
