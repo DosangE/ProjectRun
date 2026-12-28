@@ -1141,8 +1141,8 @@ namespace ProtoHarness.Tests.PlayMode
 
         // Race P. Four racers with contact, draft and catch-up on: three players and the editor send the inputs of a race
         // recorded in the editor. When no input is missed the server's race is the recorded one: every position that comes is
-        // its position bit for bit, and so are the finish ticks and the places. A client predicts its own run alone, so it is
-        // corrected whenever the others do something to its runner; that is counted here, not judged.
+        // its position bit for bit, and so are the finish ticks and the places. A client predicts the whole field, and is
+        // corrected when it guessed an input it had not been told of; that is counted here, not judged (AssertPredicted).
         [UnityTest, Timeout(900000)]
         public IEnumerator FourClients_WithInteraction_TheServersRaceIsTheRecordedOneBitForBit()
         {
@@ -1202,7 +1202,7 @@ namespace ProtoHarness.Tests.PlayMode
             }
             string standings = client.Standings == null ? "none" : RaceStandings.Describe(client.Standings);
             FieldPredictor p = client.Predictor;
-            string editor = $"editor: corrections {p.Corrections}, ownCorrections {p.OwnCorrections}, guessCorrections {p.GuessCorrections}, knownInputCorrections {p.KnownInputCorrections}, firstMismatch {p.FirstMismatchTick}, resyncs {p.Resyncs}, largest jolt {p.LargestJolt:F4} m, noContactJolt p99={p.NoContactJoltP99:F4} max={p.NoContactJoltMax:F4}, replays {p.ReplayMilliseconds:F1} ms (p99 {p.ReplayP99Milliseconds:F3} ms), positions {string.Join(", ", taken)}, {differ} differ (first: {firstDifference}), fault {p.FaultReason ?? "none"}, left {client.LeftBecause ?? "no"}";
+            string editor = $"editor: corrections {p.Corrections}, ownCorrections {p.OwnCorrections}, guessCorrections {p.GuessCorrections}, knownInputCorrections {p.KnownInputCorrections}, compared {p.KnownInputComparisons} of {p.StatesCompared} with every input known, firstMismatch {p.FirstMismatchTick}, resyncs {p.Resyncs}, largest jolt {p.LargestJolt:F4} m, noContactJolt p99={p.NoContactJoltP99:F4} max={p.NoContactJoltMax:F4}, replays {p.ReplayMilliseconds:F1} ms (p99 {p.ReplayP99Milliseconds:F3} ms), positions {string.Join(", ", taken)}, {differ} differ (first: {firstDifference}), fault {p.FaultReason ?? "none"}, left {client.LeftBecause ?? "no"}";
             TestContext.WriteLine("Net race P " + editor + "; standings " + standings);
             client.Disconnect();
             yield return Until(() => server.HasExited && clients[1].HasExited && clients[2].HasExited && clients[3].HasExited, 40f);
@@ -1221,9 +1221,8 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That((entry.Status, entry.EndTick, entry.Place, entry.Final), Is.EqualTo((RaceStandings.Status.Finished, field.Finish[i], place, true)), $"racer {i}: {standings}; {recorded}");
                 if (i > 0) Assert.That(taken[i], Is.GreaterThan(field.Finish[i] * 9 / 10), "Too few positions to judge. " + editor);
             }
-            // A long frame at the start can put a client past the inputs it was told of, and a wrong guess is then corrected.
-            // What must not be is a correction with every input known, or one of the client's own racer.
-            Assert.That((client.Finished, p.Faulted, p.KnownInputCorrections, p.OwnCorrections, p.Resyncs, client.LeftRace), Is.EqualTo((true, false, 0, 0, 0, false)), editor);
+            Assert.That((client.Finished, p.Faulted, p.Resyncs, client.LeftRace), Is.EqualTo((true, false, 0, false)), editor);
+            AssertPredicted(p.StatesCompared, p.KnownInputCorrections, p.KnownInputComparisons, editor);
             Assert.That(server.HasExited, Is.True, "The server must end by itself.");
             Assert.That(server.ExitCode, Is.Zero);
             Assert.That(report, Does.Not.Match(ExceptionLine).And.Not.Contain("RACE-SERVER-GUARD "));
@@ -1233,13 +1232,30 @@ namespace ProtoHarness.Tests.PlayMode
                 Assert.That(clients[i].ExitCode, Is.Zero);
                 string text = ReadShared(logs[i]);
                 Assert.That(text, Does.Match($@"RACE-CLIENT the server's run ended: Finished at tick {field.Finish[i]} \(corrected False\)\."), Tail(logs[i]));
-                Assert.That(text, Does.Match($@"RACE-CLIENT-DONE compared=\d+ remote=\d+ corrections=\d+ ownCorrections=0 guessCorrections=\d+ knownInputCorrections=0 [^\r\n]*ended=Finished@{field.Finish[i]} [^\r\n]*resyncs=0 "), Tail(logs[i]));
+                Assert.That(text, Does.Match($@"RACE-CLIENT-DONE compared=\d+ remote=\d+ [^\r\n]*ended=Finished@{field.Finish[i]} [^\r\n]*resyncs=0 "), Tail(logs[i]));
+                AssertPredicted(text, i);
                 Assert.That(text, Does.Not.Contain("RACE-CLIENT-FAULT").And.Not.Contain("RACE-CLIENT-TIMEOUT").And.Not.Match(ExceptionLine));
             }
         }
 
+        // A frame long enough puts a client past the inputs it was told of, at any time in the race. A wrong guess is then
+        // corrected, its own racer too when the two touched or drafted meanwhile, and that is no fault. A correction with every
+        // input known is one. That there were none says something only when nearly all fields were compared that way.
+        private static void AssertPredicted(int compared, int knownCorrections, int knownCompared, string what)
+        {
+            Assert.That(knownCorrections, Is.Zero, "A tick with every input known did not come out as the server's. " + what);
+            Assert.That(knownCompared, Is.GreaterThanOrEqualTo(compared * 0.9d).And.Positive, $"Too few fields compared with every input known ({knownCompared} of {compared}) to judge. " + what);
+        }
+
+        private static void AssertPredicted(string clientLog, int racer)
+        {
+            Match done = Regex.Match(clientLog, @"RACE-CLIENT-DONE compared=(\d+) [^\r\n]*knownInputCorrections=(\d+) knownInputCompared=(\d+) [^\r\n]*");
+            Assert.That(done.Success, Is.True, $"client {racer} did not report its prediction.");
+            AssertPredicted(int.Parse(done.Groups[1].Value), int.Parse(done.Groups[2].Value), int.Parse(done.Groups[3].Value), $"client {racer}: {done.Value}");
+        }
+
         // Race P-checkpoint (M7 4-b gate): 4 racers with interaction ON on a lossless connection verify bit-exact
-        // race.checkpoint comparison (checkpoint=match, knownInputCorrections=0, ownCorrections=0) on all four clients.
+        // race.checkpoint comparison (checkpoint=match) on all four clients, and that no known input was run wrong (AssertPredicted).
         [UnityTest, Timeout(600000)]
         public IEnumerator FourClients_WithInteraction_LosslessCheckpoint_MatchesBitForBitOnAllFour()
         {
@@ -1271,19 +1287,20 @@ namespace ProtoHarness.Tests.PlayMode
             }
             yield return Until(() => client.Finished || client.LeftRace || (client.Predictor != null && client.Predictor.Faulted) || server.HasExited, ticks * 0.02f + 60f);
             FieldPredictor p = client.Predictor;
-            string editor = $"editor: finished {client.Finished}, checkpoint {client.Checkpoint}, corrections {p.Corrections}, ownCorrections {p.OwnCorrections}, knownInputCorrections {p.KnownInputCorrections}, firstMismatch {p.FirstMismatchTick}, resyncs {p.Resyncs}, fault {p.FaultReason ?? "none"}";
+            string editor = $"editor: finished {client.Finished}, checkpoint {client.Checkpoint}, corrections {p.Corrections}, ownCorrections {p.OwnCorrections}, knownInputCorrections {p.KnownInputCorrections}, compared {p.KnownInputComparisons} of {p.StatesCompared} with every input known, firstMismatch {p.FirstMismatchTick}, resyncs {p.Resyncs}, fault {p.FaultReason ?? "none"}";
             TestContext.WriteLine("Net race P-checkpoint " + editor);
             yield return Until(() => clients[1].HasExited && clients[2].HasExited && clients[3].HasExited, 40f);
             client.Disconnect();
             yield return Until(() => server.HasExited, 40f);
-            Assert.That((client.Finished, client.Checkpoint, p.Faulted, p.KnownInputCorrections, p.OwnCorrections, p.Resyncs, client.LeftRace),
-                Is.EqualTo((true, "match", false, 0, 0, 0, false)), editor);
+            Assert.That((client.Finished, client.Checkpoint, p.Faulted, p.Resyncs, client.LeftRace), Is.EqualTo((true, "match", false, 0, false)), editor);
+            AssertPredicted(p.StatesCompared, p.KnownInputCorrections, p.KnownInputComparisons, editor);
             Assert.That(server.HasExited && server.ExitCode == 0, Is.True, Tail(serverLog));
             for (int i = 1; i < FieldRacers; i++)
             {
                 Assert.That(clients[i].HasExited && clients[i].ExitCode == 0, Is.True, Tail(logs[i]));
                 string text = ReadShared(logs[i]);
-                Assert.That(text, Does.Match(@"RACE-CLIENT-DONE compared=\d+ remote=\d+ corrections=\d+ ownCorrections=0 guessCorrections=\d+ knownInputCorrections=0 [^\r\n]*resyncs=0 [^\r\n]*checkpoint=match "), Tail(logs[i]));
+                Assert.That(text, Does.Match(@"RACE-CLIENT-DONE compared=\d+ remote=\d+ [^\r\n]*resyncs=0 [^\r\n]*checkpoint=match "), Tail(logs[i]));
+                AssertPredicted(text, i);
                 Assert.That(text, Does.Not.Contain("RACE-CLIENT-FAULT").And.Not.Contain("RACE-CLIENT-TIMEOUT").And.Not.Match(ExceptionLine), Tail(logs[i]));
             }
         }

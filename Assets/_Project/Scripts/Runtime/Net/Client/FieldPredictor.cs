@@ -161,9 +161,11 @@ namespace ProtoHarness.Net.Client
         public int Corrections { get; private set; }
         public int OwnCorrections { get; private set; }
         public int GuessCorrections { get; private set; }
-        // Of Corrections, those where nothing had been guessed: up to that tick the server had told of every other running
-        // racer's inputs. A wrong guess is no cause for these (a racer that left, or an input the server missed, still is).
+        // Of Corrections and of StatesCompared, those where nothing had been guessed: up to that tick the server had told of
+        // every other running racer's inputs. A wrong guess is no cause for such a correction (a racer that left, or one of
+        // this client's own inputs that the server missed, still is).
         public int KnownInputCorrections { get; private set; }
+        public int KnownInputComparisons { get; private set; }
         public int FirstMismatchTick { get; private set; } = -1;
         public int StatesCompared { get; private set; }
         public int StatesIgnored { get; private set; }
@@ -465,7 +467,11 @@ namespace ProtoHarness.Net.Client
                 anyone |= confirmed[i] == RaceWire.FieldStatus.Running;
             }
             Over = !anyone;
-            if (!ahead) StatesCompared++;
+            if (!ahead)
+            {
+                StatesCompared++;
+                if (inputsKnown) KnownInputComparisons++;
+            }
             if (StateReceived != null)
             {
                 for (int i = 0; i < games.Length; i++)
@@ -643,7 +649,8 @@ namespace ProtoHarness.Net.Client
 
         private TickInput Believed(int racer, int tick) => tick <= earlyTo[racer] ? early[racer][tick % Window] : held[racer];
 
-        // Whether no input up to `tick` was a guess. To be asked before Learn and before `confirmed` is the new field's.
+        // Whether the server had told of every input up to `tick`. To be asked before Learn and before `confirmed` is the new
+        // field's: a racer that ended on a tick whose field never came still counts as running, and so as not told of.
         private bool InputsKnownTo(int tick)
         {
             for (int i = 0; i < games.Length; i++)

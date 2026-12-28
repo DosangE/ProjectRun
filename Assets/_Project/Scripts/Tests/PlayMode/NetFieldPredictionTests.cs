@@ -401,7 +401,7 @@ namespace ProtoHarness.Tests.PlayMode
                 if (tick % 200 == 0) yield return null;
             }
             Assert.That(field.Corrections + field.GuessCorrections + field.Resyncs, Is.Zero);
-            Assert.That(field.StatesCompared, Is.EqualTo(race.Last + 1));
+            Assert.That((field.StatesCompared, field.KnownInputComparisons), Is.EqualTo((race.Last + 1, race.Last + 1)));
             Assert.That(field.Over, Is.True);
             Assert.That(sent.Count, Is.EqualTo(field.Tick));
             for (int i = 0; i < sent.Count; i++) Assert.That(sent[i], Is.EqualTo(i + 1), "each tick's controls go out once, in order.");
@@ -432,6 +432,7 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That((field.Corrections, field.KnownInputCorrections), Is.EqualTo((4, 3)), "the last known tick");
             Take(race.Messages[after], after);
             Assert.That((field.Corrections, field.KnownInputCorrections), Is.EqualTo((5, 3)), "one tick past the known ones");
+            Assert.That((field.StatesCompared, field.KnownInputComparisons), Is.EqualTo((5, 3)), "the first and the last field came on guesses.");
             Assert.That((field.Resyncs, field.Faulted), Is.EqualTo((0, false)), field.FaultReason);
 
             void Take(byte[] message, int tick)
