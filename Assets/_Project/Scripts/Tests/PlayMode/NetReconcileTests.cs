@@ -2991,8 +2991,8 @@ namespace ProtoHarness.Tests.PlayMode
             yield return CloseAll();
         }
 
-        // A second server on the same port says so and leaves nothing behind it; the first one goes on taking clients in. Once
-        // that one is gone the port, and the world the second was given, serve another.
+        // A second server on the same port says so and leaves its world as it was and no network manager; the first one goes on
+        // taking clients in. Once that one is gone the second can begin after all.
         [UnityTest, Timeout(120000)]
         public IEnumerator Server_OnAPortThatIsTaken_RefusesLoudlyAndLeavesNothing()
         {
@@ -3014,18 +3014,23 @@ namespace ProtoHarness.Tests.PlayMode
             }
             MakeServer(new[] { worlds[0] }, port, 0d, 0);
             Assert.That(NetworkManagers(), Is.EqualTo(1), "Premise.");
-            bool stepped = worlds[1].Game.SelfStepping;
+            ChainRushGame given = worlds[1].Game;
+            Assert.That((given.SelfStepping, given.AllowPause), Is.EqualTo((true, true)), "Premise: a server turns both off.");
             LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("address is already in use"));
             LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Server failed to bind"));
             LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Server is shutting down due to network transport start failure"));
             var refused = Assert.Throws<InvalidOperationException>(() => MakeServer(new[] { worlds[1] }, port, 0d, 0));
             Assert.That(refused.Message, Does.Contain($"could not listen on port {port}"));
             yield return null;
-            Assert.That((NetworkManagers(), worlds[1].Game.SelfStepping, worlds[1].Game.ManualStart), Is.EqualTo((1, stepped, true)), "Only the first server's is left.");
+            Assert.That(NetworkManagers(), Is.EqualTo(1), "Only the first server's is left.");
+            Assert.That((given.SelfStepping, given.AllowPause, given.ManualStart), Is.EqualTo((true, true, true)));
+            Assert.That((hosts.Count, hosts[1] != null), Is.EqualTo((2, true)), "The server itself stays.");
+            RaceServer second = hosts[1].GetComponent<RaceServer>();
             yield return AssertTakesAClientIn(port);
-            yield return CloseAll();
+            UnityEngine.Object.Destroy(hosts[0]);
+            for (int frame = 0; frame < 3; frame++) yield return null;
             Assert.That(NetworkManagers(), Is.Zero);
-            MakeServer(new[] { worlds[1] }, port, 0d, 0);
+            second.Begin();
             yield return AssertTakesAClientIn(port);
             yield return CloseAll();
         }

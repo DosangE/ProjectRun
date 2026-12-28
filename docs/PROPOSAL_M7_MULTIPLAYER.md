@@ -1732,16 +1732,16 @@ C 에 **D(서버가 받아 둔 상대 입력을 미리 보내기)** 와 **그림
 
 | | 결과 |
 |---|---|
-| 1. 끊김 글 | "서버와 연결이 끊겼습니다." 와 "레이스를 계속할 수 없습니다 (race.violation)." 를 869×505 창에서 캡처해 봤다. 버튼 아래 한 줄에 들어가고 겹치지 않는다. HUD 는 고치지 않았다 |
+| 1. 끊김 글 | "서버와 연결이 끊겼습니다." 와 "레이스를 계속할 수 없습니다 (race.violation)." 를 869×505 창에서 캡처해 봤다. 버튼 아래 한 줄에 들어가고 겹치지 않는다. HUD 는 고치지 않았다. 조금 더 긴 `race.server-error` 의 글과 다른 창 크기는 보지 않았다 |
 | 2. 여러 판의 메모리 | **늘어난다.** 셋째 판 → 열째 판: 재질 207 → 242, 텍스처 1021 → 1056. 게임 오브젝트 522, 컴포넌트 896, 메시 68 은 그대로. 고치지 않고 보고한다 |
 | 3. 포트가 쓰이는 중 | 전송 계층이 둘째 시작을 거절한다. 매니저가 남는 것을 재현하고 고쳤다 |
-| 4. 2인 시험 | `AssertPredicted` 와 `checkpoint=match` 로 통과 |
+| 4. 2인 시험 | `AssertPredicted` 와 `checkpoint=match` 로 통과. 리뷰 뒤 `ownCorrections=0` 을 더했다(상호작용을 끈 시험이라 상대 추측이 자기 러너에 닿지 않는다) |
 | 5. 시험 선택표 | 6-c 의 `ChainRushHud.cs` 변경으로 도구를 실행해 넷이 골라지는 것을 봤다. 넷 다 통과 |
 
 2번의 내용:
 
 - 느는 것은 모두 동적 글꼴의 재질과 아틀라스다: 판마다 `Malgun Gothic - Regular` 3, `Bahnschrift - Regular` 2. 글꼴 하나를 열 번 그려 보면 1개, 매번 새 글꼴을 만들고 없애면 7개가 늘었다(임시 시험, 지웠다).
-- 할당 메모리는 판마다 약 5 MB, C# 메모리는 약 6.5 MB 는다. C# 쪽은 끝난 판의 `RaceClient`·`ChainRushGame`·`FieldPredictor` 가 10판 모두 회수되지 않는 것과 맞는다. 붙잡는 곳은 NGO 의 에디터 전용 통계다(`Editor/Analytics/NetcodeAnalytics.cs`). 그것을 끊었을 때 6.5 MB 가 사라지는지는 재지 않았다.
+- 할당 메모리는 판마다 약 5 MB, C# 메모리는 약 6.5 MB 는다. C# 쪽은 끝난 판의 `RaceClient`·`ChainRushGame`·`FieldPredictor` 가 10판 모두 회수되지 않는 것과 맞는다. 찾은 경로는 NGO 의 에디터 전용 통계 하나다(`Editor/Analytics/NetcodeAnalytics.cs`). 다른 경로가 없는지는 확인하지 못했으므로, 플레이어 빌드에서 C# 메모리가 쌓이지 않는다고 말할 수 없다. 그것을 끊었을 때 6.5 MB 가 사라지는지는 재지 않았다.
 - 측정은 `[Explicit]` `LobbyMultiTests.Bench_TenRacesInARow_LeaveNoMoreObjectsThanThree` 로 남겼다. 글꼴을 고칠 때까지 실패한다.
 
 ## 9. 리뷰 기록 (Codex, 2026-12-23, 1차·2차 모두 판정 `needs-attention`)
