@@ -18,7 +18,6 @@ using ProtoHarness.ChainRush.Tutorial;
 using ProtoHarness.ChainRush.Visuals;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.TextCore.Text;
@@ -60,6 +59,8 @@ namespace ProtoHarness.Tests.PlayMode
         // the player's (CustomTrackFiles.Player).
         private static readonly string CustomFolder = Path.Combine(Path.GetTempPath(), "ProtoHarnessTests", "FlowCustomTracks");
         private CustomTrackFiles customTracks;
+        // Disposed by TearDown: the test runner does not run the finally of a test whose nested coroutine threw.
+        private TestKeyboard keyboard;
 
         [SetUp]
         public void SetUp()
@@ -99,6 +100,8 @@ namespace ProtoHarness.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            keyboard?.Dispose();
+            keyboard = null;
             try
             {
                 RaceLaunch.Clear();
@@ -585,52 +588,45 @@ namespace ProtoHarness.Tests.PlayMode
         [Category("Device")]
         public IEnumerator Lobby_RunnerPage_LeftAndRightArrowsChooseRunnerWhileUpAndDownDoNothing()
         {
-            Keyboard originalKeyboard = Keyboard.current;
-            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
-            try
-            {
-                keyboard.MakeCurrent();
-                LobbyMenu menu = null;
-                yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
-                menu.Confirm();
-                menu.Confirm();
-                menu.Confirm();
-                menu.Confirm();
-                Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Runner));
-                Assert.That(menu.Cursor, Is.EqualTo(0));
+            keyboard = new TestKeyboard();
+            LobbyMenu menu = null;
+            yield return Load(LobbyPath, scene => menu = Find<LobbyMenu>(scene));
+            menu.Confirm();
+            menu.Confirm();
+            menu.Confirm();
+            menu.Confirm();
+            Assert.That(menu.CurrentPage, Is.EqualTo(LobbyMenu.Page.Runner));
+            Assert.That(menu.Cursor, Is.EqualTo(0));
 
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.RightArrow));
-                yield return null;
-                yield return null;
-                Assert.That(menu.Cursor, Is.EqualTo(1), "Right arrow selects the next runner.");
+            keyboard.Hold(Key.RightArrow);
+            yield return null;
+            yield return null;
+            keyboard.AssertHeld();
+            Assert.That(menu.Cursor, Is.EqualTo(1), "Right arrow selects the next runner.");
 
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return null;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.LeftArrow));
-                yield return null;
-                yield return null;
-                Assert.That(menu.Cursor, Is.EqualTo(0), "Left arrow selects the previous runner.");
+            keyboard.Hold();
+            yield return null;
+            keyboard.Hold(Key.LeftArrow);
+            yield return null;
+            yield return null;
+            keyboard.AssertHeld();
+            Assert.That(menu.Cursor, Is.EqualTo(0), "Left arrow selects the previous runner.");
 
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return null;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.DownArrow));
-                yield return null;
-                yield return null;
-                Assert.That(menu.Cursor, Is.EqualTo(0), "Down arrow does not move on the runner page.");
+            keyboard.Hold();
+            yield return null;
+            keyboard.Hold(Key.DownArrow);
+            yield return null;
+            yield return null;
+            keyboard.AssertHeld();
+            Assert.That(menu.Cursor, Is.EqualTo(0), "Down arrow does not move on the runner page.");
 
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return null;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow));
-                yield return null;
-                yield return null;
-                Assert.That(menu.Cursor, Is.EqualTo(0), "Up arrow does not move on the runner page.");
-            }
-            finally
-            {
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                InputSystem.RemoveDevice(keyboard);
-                if (originalKeyboard != null) originalKeyboard.MakeCurrent();
-            }
+            keyboard.Hold();
+            yield return null;
+            keyboard.Hold(Key.UpArrow);
+            yield return null;
+            yield return null;
+            keyboard.AssertHeld();
+            Assert.That(menu.Cursor, Is.EqualTo(0), "Up arrow does not move on the runner page.");
         }
 
         [UnityTest]

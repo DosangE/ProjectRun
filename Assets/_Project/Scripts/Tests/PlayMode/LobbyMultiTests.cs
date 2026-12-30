@@ -18,7 +18,6 @@ using ProtoHarness.Net.Protocol;
 using ProtoHarness.Net.Server;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 #if UNITY_EDITOR
@@ -48,6 +47,8 @@ namespace ProtoHarness.Tests.PlayMode
         private float timeScale;
         private Func<RaceCatalog, RaceAddress, string, IRaceConnection> connector;
         private LossyRelay relay;
+        // Disposed by TearDown: Press asserts, and the test runner does not run the finally of a test whose nested coroutine threw.
+        private TestKeyboard keyboard;
 
         [SetUp]
         public void SetUp()
@@ -67,6 +68,8 @@ namespace ProtoHarness.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            keyboard?.Dispose();
+            keyboard = null;
             MultiLaunch.Connector = connector;
             MultiLaunch.Current?.Leave();
             yield return Until(() => MultiLaunch.Current == null, 10f);
@@ -149,36 +152,25 @@ namespace ProtoHarness.Tests.PlayMode
         public IEnumerator Multi_Keys_SpaceDoesNotConnect_AndEscapeAsksBeforeEnterLeaves()
         {
             yield return StartServer(7902, 1, _ => { });
-            Keyboard before = Keyboard.current;
-            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
-            try
-            {
-                keyboard.MakeCurrent();
-                LobbyMenu menu = Lobby();
-                OpenMultiPage(menu);
-                menu.Multi.Address = "127.0.0.1:7902";
-                yield return Press(keyboard, Key.Space);
-                Assert.That((MultiLaunch.Current, menu.CurrentPage), Is.EqualTo(((IRaceConnection)null, LobbyMenu.Page.Multi)));
-                yield return Press(keyboard, Key.Enter);
-                Assert.That(MultiLaunch.Current, Is.Not.Null, "Enter connects.");
-                yield return UntilRacing(20);
-                ChainRushHud hud = Hud();
-                yield return Press(keyboard, Key.Enter);
-                Assert.That((MultiLaunch.Current != null, hud.AsksToLeave), Is.EqualTo((true, false)), "Enter alone does nothing.");
-                yield return Press(keyboard, Key.Escape);
-                Assert.That(hud.AsksToLeave, Is.True);
-                yield return Press(keyboard, Key.Escape);
-                Assert.That((hud.AsksToLeave, Client().WorldOf(0).IsRunning), Is.EqualTo((false, true)));
-                yield return Press(keyboard, Key.Escape);
-                yield return Press(keyboard, Key.Enter);
-                yield return UntilBackInTheLobby("");
-            }
-            finally
-            {
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                InputSystem.RemoveDevice(keyboard);
-                if (before != null) before.MakeCurrent();
-            }
+            keyboard = new TestKeyboard();
+            LobbyMenu menu = Lobby();
+            OpenMultiPage(menu);
+            menu.Multi.Address = "127.0.0.1:7902";
+            yield return Press(Key.Space);
+            Assert.That((MultiLaunch.Current, menu.CurrentPage), Is.EqualTo(((IRaceConnection)null, LobbyMenu.Page.Multi)));
+            yield return Press(Key.Enter);
+            Assert.That(MultiLaunch.Current, Is.Not.Null, "Enter connects.");
+            yield return UntilRacing(20);
+            ChainRushHud hud = Hud();
+            yield return Press(Key.Enter);
+            Assert.That((MultiLaunch.Current != null, hud.AsksToLeave), Is.EqualTo((true, false)), "Enter alone does nothing.");
+            yield return Press(Key.Escape);
+            Assert.That(hud.AsksToLeave, Is.True);
+            yield return Press(Key.Escape);
+            Assert.That((hud.AsksToLeave, Client().WorldOf(0).IsRunning), Is.EqualTo((false, true)));
+            yield return Press(Key.Escape);
+            yield return Press(Key.Enter);
+            yield return UntilBackInTheLobby("");
         }
 
         // ---- the waiting room ----------------------------------------------------------------------------
@@ -797,26 +789,16 @@ namespace ProtoHarness.Tests.PlayMode
             yield return UntilRacing(20);
             RaceClient client = Client();
             ChainRushHud hud = Hud();
-            Keyboard before = Keyboard.current;
-            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
-            try
-            {
-                keyboard.MakeCurrent();
-                yield return Press(keyboard, Key.Enter);
-                Finish(server);
-                yield return Until(() => client.Finished && client.WorldOf(0).HasFinished, 10f);
-                yield return Press(keyboard, Key.Enter);
-                Assert.That((SceneManager.GetActiveScene().name, client != null, hud.OffersRaceAgain), Is.EqualTo((RaceLaunch.RaceScene, true, false)));
-                Shutdown(server);
-                yield return Until(() => hud.OffersRaceAgain, 5f);
-                Assert.That(hud.OffersRaceAgain, Is.True);
-                yield return Press(keyboard, Key.Enter);
-            }
-            finally
-            {
-                InputSystem.RemoveDevice(keyboard);
-                before?.MakeCurrent();
-            }
+            keyboard = new TestKeyboard();
+            yield return Press(Key.Enter);
+            Finish(server);
+            yield return Until(() => client.Finished && client.WorldOf(0).HasFinished, 10f);
+            yield return Press(Key.Enter);
+            Assert.That((SceneManager.GetActiveScene().name, client != null, hud.OffersRaceAgain), Is.EqualTo((RaceLaunch.RaceScene, true, false)));
+            Shutdown(server);
+            yield return Until(() => hud.OffersRaceAgain, 5f);
+            Assert.That(hud.OffersRaceAgain, Is.True);
+            yield return Press(Key.Enter);
             yield return Until(() => client == null && SceneManager.GetActiveScene().name == RaceLaunch.LobbyScene && MultiLaunch.Current != null, 20f);
             Assert.That((Lobby().CurrentPage, Lobby().Multi.Status), Is.EqualTo((LobbyMenu.Page.Multi, "접속하는 중")));
             yield return UntilBackInTheLobby(LobbyRaceConnection.TextOf(RaceClient.ConnectFailedReason));
@@ -897,20 +879,10 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Until(() => hud.OffersRaceAgain, 5f);
             yield return null;
             Assert.That((client.LeftRace, MultiLaunch.Current.ResultsNotice), Is.EqualTo((true, Lost)));
-            Keyboard before = Keyboard.current;
-            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
-            try
-            {
-                keyboard.MakeCurrent();
-                yield return Press(keyboard, Key.Escape);
-                Assert.That(hud == null || !hud.AsksToLeave, Is.True, "The results do not ask.");
-                yield return UntilBackInTheLobby("");
-            }
-            finally
-            {
-                InputSystem.RemoveDevice(keyboard);
-                before?.MakeCurrent();
-            }
+            keyboard = new TestKeyboard();
+            yield return Press(Key.Escape);
+            Assert.That(hud == null || !hud.AsksToLeave, Is.True, "The results do not ask.");
+            yield return UntilBackInTheLobby("");
         }
 
         // While others race, the button says what it waits for.
@@ -1089,17 +1061,16 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(Application.runInBackground, Is.EqualTo(ranInBackground));
         }
 
-        private static IEnumerator Press(Keyboard keyboard, Key key)
+        private IEnumerator Press(Key key)
         {
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+            keyboard.Hold(key);
             yield return null;
             yield return null;
-            // A press was lost once and nothing told why (2026-12-29): the game reads the current keyboard, whichever that is.
-            if (Keyboard.current != keyboard || !keyboard[key].isPressed)
-                TestContext.WriteLine($"{key} may not have reached the game: current keyboard {Keyboard.current?.name ?? "none"}, the test's {keyboard.name} (enabled {keyboard.enabled}, pressed {keyboard[key].isPressed}), focused {Application.isFocused}");
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            keyboard.AssertHeld();
+            keyboard.Hold();
             yield return null;
             yield return null;
+            keyboard.AssertHeld();
         }
 
         private static LobbyMenu Lobby() => Find<LobbyMenu>(SceneManager.GetActiveScene());

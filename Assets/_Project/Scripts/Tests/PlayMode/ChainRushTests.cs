@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using NUnit.Framework;
 using ProtoHarness.ChainRush;
 using ProtoHarness.ChainRush.Control;
@@ -9,7 +10,6 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 #if UNITY_EDITOR
 using UnityEditor.SceneManagement;
 #endif
@@ -62,6 +62,8 @@ namespace ProtoHarness.Tests.PlayMode
         private ChainRushHud hud;
         private ControlFeedback feedback;
         private float previousTimeScale;
+        // Disposed by TearDown: the test runner does not run the finally of a test whose nested coroutine threw.
+        private TestKeyboard keyboard;
 
         [UnitySetUp]
         public IEnumerator SetUp()
@@ -95,6 +97,8 @@ namespace ProtoHarness.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            keyboard?.Dispose();
+            keyboard = null;
             Time.timeScale = previousTimeScale;
             yield return null;
             TestLogs.AssertNoUnexpected();
@@ -398,87 +402,89 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(game.Racer.AirGrappleUsed, Is.False);
         }
 
-        // Device: depends on virtual keyboard event delivery, which failed repeatedly in the editor
-        // (docs/DECISIONS.md 2026-10-04). Excluded from the merge gate run; run it with the Device menu.
+        // Device: depends on virtual keyboard event delivery, which failed repeatedly in the editor (docs/DECISIONS.md 2026-10-04)
+        // until TestKeyboard (2026-12-30). Still excluded from the merge gate run; run it with the Device menu.
         // KartRider-style keys with no mouse (2026-10-18): arrows steer, left Alt jumps and grapples, letting go of it releases.
         // The up arrow is the throttle (2026-10-19): held through every step that needs the runner moving.
         [UnityTest]
         [Category("Device")]
         public IEnumerator Input_ArrowKeys_StartsSteersJumpsGrapplesAndRestarts()
         {
-            Keyboard originalKeyboard = Keyboard.current;
-            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
-            try
-            {
-                // Enter counts down 3, 2, 1, then the run starts.
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Enter));
-                yield return new WaitForSeconds(0.15f);
-                Assert.That(game.IsCountingDown, Is.True);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return WaitOutCountdown();
-                Assert.That(game.IsRunning, Is.True);
-                float startZ = player.transform.position.z;
-                yield return new WaitForSeconds(0.3f);
-                Assert.That(player.transform.position.z - startZ, Is.LessThan(0.1f), "Without the up arrow the runner stays on the start line.");
-                // The bench runs circuit physics (2026-10-19): the turn rate is held to speed / 22 m, so a runner at rest
-                // barely turns. Get up to speed on the up arrow first.
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow));
-                yield return new WaitForSeconds(0.7f);
-                Assert.That(player.transform.position.z - startZ, Is.GreaterThan(2f), "The up arrow is the throttle.");
-                // Free steering (2026-10-05, T2a): the left and right arrows turn the facing.
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow, Key.LeftArrow));
-                yield return new WaitForSeconds(0.3f);
-                float leftHeading = player.Heading;
-                Assert.That(leftHeading, Is.LessThan(-10f));
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow, Key.RightArrow));
-                yield return new WaitForSeconds(0.4f);
-                Assert.That(player.Heading, Is.GreaterThan(leftHeading + 10f));
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow));
-                MovePlayer(new Vector3(0f, 1f, GrappleJumpZ));
-                player.FaceTrack();
-                yield return new WaitForFixedUpdate();
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow, Key.LeftAlt));
-                yield return new WaitForSeconds(0.15f);
-                Assert.That(player.IsGrounded, Is.False);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow));
-                // Left Alt again once the anchor is in reach (about 9 m since 2026-10-19, see GrappleJumpZ).
-                yield return WaitForAnchorInReach();
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow, Key.LeftAlt));
-                yield return new WaitForSeconds(0.1f);
-                Assert.That(grapple.IsAttached, Is.True);
-                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ChainRush-grapple.png"));
-                yield return new WaitForSeconds(0.05f);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow));
-                yield return new WaitForSeconds(0.05f);
-                Assert.That(grapple.IsAttached, Is.False);
-                // R no longer restarts (user 2026-10-20): the run goes on.
-                int tickBeforeR = game.Tick;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow, Key.R));
-                yield return new WaitForSeconds(0.15f);
-                Assert.That(game.IsRunning, Is.True, "R must not restart the run.");
-                Assert.That(game.Tick, Is.GreaterThan(tickBeforeR));
-                Assert.That(game.Grapples, Is.GreaterThan(0));
-                // ESC opens the pause menu; ↓ then Enter picks 재시작, which puts the runner back on the start line and
-                // counts down again.
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
-                yield return new WaitForSeconds(0.05f);
-                Assert.That(game.IsPaused, Is.True);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.DownArrow));
-                yield return new WaitForSeconds(0.05f);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Enter));
-                yield return new WaitForSeconds(0.05f);
-                Assert.That(game.IsCountingDown, Is.True);
-                Assert.That(game.Grapples, Is.Zero);
-                Assert.That(player.transform.position.z, Is.LessThan(7f));
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return WaitOutCountdown();
-                Assert.That(game.IsRunning, Is.True);
-            }
-            finally
-            {
-                InputSystem.RemoveDevice(keyboard);
-                if (originalKeyboard != null) originalKeyboard.MakeCurrent();
-            }
+            keyboard = new TestKeyboard();
+            // Enter counts down 3, 2, 1, then the run starts.
+            keyboard.Hold(Key.Enter);
+            yield return new WaitForSeconds(0.15f);
+            keyboard.AssertHeld();
+            Assert.That(game.IsCountingDown, Is.True);
+            keyboard.Hold();
+            yield return WaitOutCountdown();
+            Assert.That(game.IsRunning, Is.True);
+            float startZ = player.transform.position.z;
+            yield return new WaitForSeconds(0.3f);
+            Assert.That(player.transform.position.z - startZ, Is.LessThan(0.1f), "Without the up arrow the runner stays on the start line.");
+            // The bench runs circuit physics (2026-10-19): the turn rate is held to speed / 22 m, so a runner at rest
+            // barely turns. Get up to speed on the up arrow first.
+            keyboard.Hold(Key.UpArrow);
+            yield return new WaitForSeconds(0.7f);
+            keyboard.AssertHeld();
+            Assert.That(player.transform.position.z - startZ, Is.GreaterThan(2f), "The up arrow is the throttle.");
+            // Free steering (2026-10-05, T2a): the left and right arrows turn the facing.
+            keyboard.Hold(Key.UpArrow, Key.LeftArrow);
+            yield return new WaitForSeconds(0.3f);
+            keyboard.AssertHeld();
+            float leftHeading = player.Heading;
+            Assert.That(leftHeading, Is.LessThan(-10f));
+            keyboard.Hold(Key.UpArrow, Key.RightArrow);
+            yield return new WaitForSeconds(0.4f);
+            keyboard.AssertHeld();
+            Assert.That(player.Heading, Is.GreaterThan(leftHeading + 10f));
+            keyboard.Hold(Key.UpArrow);
+            MovePlayer(new Vector3(0f, 1f, GrappleJumpZ));
+            player.FaceTrack();
+            yield return new WaitForFixedUpdate();
+            keyboard.Hold(Key.UpArrow, Key.LeftAlt);
+            yield return new WaitForSeconds(0.15f);
+            keyboard.AssertHeld();
+            Assert.That(player.IsGrounded, Is.False);
+            keyboard.Hold(Key.UpArrow);
+            // Left Alt again once the anchor is in reach (about 9 m since 2026-10-19, see GrappleJumpZ).
+            yield return WaitForAnchorInReach();
+            keyboard.Hold(Key.UpArrow, Key.LeftAlt);
+            yield return new WaitForSeconds(0.1f);
+            keyboard.AssertHeld();
+            Assert.That(grapple.IsAttached, Is.True);
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ChainRush-grapple.png"));
+            yield return new WaitForSeconds(0.05f);
+            keyboard.Hold(Key.UpArrow);
+            yield return new WaitForSeconds(0.05f);
+            keyboard.AssertHeld();
+            Assert.That(grapple.IsAttached, Is.False);
+            // R no longer restarts (user 2026-10-20): the run goes on.
+            int tickBeforeR = game.Tick;
+            keyboard.Hold(Key.UpArrow, Key.R);
+            yield return new WaitForSeconds(0.15f);
+            keyboard.AssertHeld();
+            Assert.That(game.IsRunning, Is.True, "R must not restart the run.");
+            Assert.That(game.Tick, Is.GreaterThan(tickBeforeR));
+            Assert.That(game.Grapples, Is.GreaterThan(0));
+            // ESC opens the pause menu; ↓ then Enter picks 재시작, which puts the runner back on the start line and
+            // counts down again.
+            keyboard.Hold(Key.Escape);
+            yield return new WaitForSeconds(0.05f);
+            keyboard.AssertHeld();
+            Assert.That(game.IsPaused, Is.True);
+            keyboard.Hold(Key.DownArrow);
+            yield return new WaitForSeconds(0.05f);
+            keyboard.AssertHeld();
+            keyboard.Hold(Key.Enter);
+            yield return new WaitForSeconds(0.05f);
+            keyboard.AssertHeld();
+            Assert.That(game.IsCountingDown, Is.True);
+            Assert.That(game.Grapples, Is.Zero);
+            Assert.That(player.transform.position.z, Is.LessThan(7f));
+            keyboard.Hold();
+            yield return WaitOutCountdown();
+            Assert.That(game.IsRunning, Is.True);
         }
 
         // Device: left Shift pressed with a corner pole in reach hooks it, the right arrow held with it shortens the rope of a right-hand
@@ -488,8 +494,7 @@ namespace ProtoHarness.Tests.PlayMode
         [Category("Device")]
         public IEnumerator Input_ShiftAndCtrl_SwingsOnThePoleAndFiresChainAction()
         {
-            Keyboard originalKeyboard = Keyboard.current;
-            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
+            keyboard = new TestKeyboard();
             var built = new List<Object>();
             try
             {
@@ -499,40 +504,43 @@ namespace ProtoHarness.Tests.PlayMode
                 line.AppendStraight(40f);
                 TestRoad.Build(line, -5d, line.EndS, 6f, true, built);
                 game.SetTrack(line);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Enter));
+                keyboard.Hold(Key.Enter);
                 yield return new WaitForSeconds(0.15f);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                keyboard.AssertHeld();
+                keyboard.Hold();
                 yield return WaitOutCountdown();
                 Assert.That(game.IsRunning, Is.True);
                 // The up arrow is the throttle (2026-10-19): held while the runner has to get to the pole.
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow));
+                keyboard.Hold(Key.UpArrow);
                 player.ShiftOrigin(line.FrameAt(5d).TransformPoint(new Vector3(0f, 1.2f, 0f)) - player.transform.position);
                 Physics.SyncTransforms();
                 float deadline = Time.time + 4f;
                 while (game.IsRunning && line.Project(player.transform.position).S < 16d && Time.time < deadline) yield return new WaitForFixedUpdate();
                 Assert.That(line.Project(player.transform.position).S, Is.GreaterThanOrEqualTo(16d), "The runner never reached the hook point on the test road.");
                 Assert.That(player.TryFindPole(out _), Is.True, "precondition: the pole is in reach here.");
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow, Key.LeftShift));
+                keyboard.Hold(Key.UpArrow, Key.LeftShift);
                 yield return new WaitForSeconds(0.1f);
+                keyboard.AssertHeld();
                 Assert.That(player.IsSwinging, Is.True, "Pressing left Shift with a pole in reach must hook it.");
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow, Key.LeftShift, Key.RightArrow));
+                keyboard.Hold(Key.UpArrow, Key.LeftShift, Key.RightArrow);
                 yield return new WaitForSeconds(0.2f);
+                keyboard.AssertHeld();
                 Assert.That(player.IsSwinging, Is.True, "The swing lasts while left Shift is held.");
                 Assert.That(game.Racer.SwingRadius, Is.LessThan(game.Racer.SwingHookRadius - 0.5f), "The right arrow is the key toward the pole of a right-hand corner: it shortens the rope.");
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow));
+                keyboard.Hold(Key.UpArrow);
                 yield return new WaitForSeconds(0.1f);
+                keyboard.AssertHeld();
                 Assert.That(player.IsSwinging, Is.False, "Letting go of left Shift ends the swing.");
                 game.Racer.AddGauge(1f);
                 float before = game.Racer.Gauge;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow, Key.LeftCtrl));
+                keyboard.Hold(Key.UpArrow, Key.LeftCtrl);
                 yield return new WaitForSeconds(0.1f);
+                keyboard.AssertHeld();
                 Assert.That(game.Racer.Gauge, Is.EqualTo(before - 1f).Within(0.05f), "Left Ctrl must spend one slot.");
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                keyboard.Hold();
             }
             finally
             {
-                InputSystem.RemoveDevice(keyboard);
-                if (originalKeyboard != null) originalKeyboard.MakeCurrent();
                 for (int i = 0; i < built.Count; i++) if (built[i] != null) Object.Destroy(built[i]);
             }
         }
@@ -542,37 +550,84 @@ namespace ProtoHarness.Tests.PlayMode
         [Category("Device")]
         public IEnumerator Input_ManualStartOff_EnterAndRDoNothing()
         {
-            Keyboard originalKeyboard = Keyboard.current;
-            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
+            keyboard = new TestKeyboard();
             game.ManualStart = false;
             try
             {
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Enter));
+                keyboard.Hold(Key.Enter);
                 yield return new WaitForSeconds(0.15f);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                keyboard.AssertHeld();
+                keyboard.Hold();
                 yield return new WaitForSeconds(0.05f);
                 Assert.That(game.IsReady, Is.True, "Enter must not start a run while ManualStart is off.");
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.R));
+                keyboard.Hold(Key.R);
                 yield return new WaitForSeconds(0.15f);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                keyboard.AssertHeld();
+                keyboard.Hold();
                 Assert.That(game.IsReady, Is.True, "R must not start a run while ManualStart is off.");
 
                 game.StartRun();
                 yield return new WaitForSeconds(0.3f);
                 int tick = game.Tick;
                 Assert.That(tick, Is.GreaterThan(0));
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.R));
+                keyboard.AssertHeld();
+                keyboard.Hold(Key.R);
                 yield return new WaitForSeconds(0.15f);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                keyboard.AssertHeld();
+                keyboard.Hold();
                 Assert.That(game.IsRunning, Is.True, "R must not restart a run while ManualStart is off.");
                 Assert.That(game.Tick, Is.GreaterThan(tick), "The run must go on, not start over.");
             }
             finally
             {
                 game.ManualStart = true;
-                InputSystem.RemoveDevice(keyboard);
-                if (originalKeyboard != null) originalKeyboard.MakeCurrent();
             }
+        }
+
+        // Without the Game view's focus the input package drops keys. The tests' keyboard reaches the game all the same, also when
+        // the focus goes while it is there, and leaves the package's settings as they were.
+        [UnityTest]
+        public IEnumerator TestKeyboard_WithoutTheFocus_StillReachesTheGame()
+        {
+            InputSettings settings = InputSystem.settings;
+            var before = (settings.backgroundBehavior, settings.editorInputBehaviorInPlayMode);
+            try
+            {
+                SignalFocus(false);
+                Keyboard plain = InputSystem.AddDevice<Keyboard>();
+                bool enabled = plain.enabled;
+                InputSystem.RemoveDevice(plain);
+                Assert.That(enabled, Is.False, "Premise: without the focus the package disables a new keyboard.");
+                keyboard = new TestKeyboard();
+                keyboard.Hold(Key.Enter);
+                yield return null;
+                yield return null;
+                keyboard.AssertHeld();
+                Assert.That(game.IsCountingDown, Is.True, "Enter counts down.");
+                SignalFocus(true);
+                SignalFocus(false);
+                keyboard.Hold(Key.UpArrow);
+                yield return null;
+                yield return null;
+                keyboard.AssertHeld();
+                keyboard.Dispose();
+                keyboard = null;
+                Assert.That((settings.backgroundBehavior, settings.editorInputBehaviorInPlayMode), Is.EqualTo(before));
+            }
+            finally
+            {
+                // The focus as it is now: the user may have moved between windows meanwhile.
+                SignalFocus(Application.isFocused);
+            }
+        }
+
+        // As Unity itself tells that the Game view got or lost the focus (Application.focusChanged): a test cannot move the real one
+        // while the editor is behind another window.
+        private static void SignalFocus(bool focused)
+        {
+            MethodInfo signal = typeof(Application).GetMethod("InvokeFocusChanged", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.That(signal, Is.Not.Null, "Premise: this Unity version has Application.InvokeFocusChanged.");
+            signal.Invoke(null, new object[] { focused });
         }
 
         // The countdown before a run: 3, 2, 1 (game time), then one CountdownFinished and the run starts at tick 0.

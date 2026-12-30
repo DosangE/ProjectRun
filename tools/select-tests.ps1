@@ -83,6 +83,7 @@ $rules = @(
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/BotLapBenchTests\.cs$'; Classes = @(); Why = '봇 측정은 Explicit, 이름으로만 실행'; Fingerprint = $false }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/CustomTrackLapTests\.cs$'; Classes = @(); Why = '커스텀 트랙 봇 1랩은 Explicit, 이름으로만 실행'; Fingerprint = $false }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/TestLogsTests\.cs$'; Classes = @('TestLogsTests'); Why = 'TearDown 로그 검사 도우미 테스트'; Fingerprint = $false }
+    @{ Pattern = '^' + $scripts + 'Tests/PlayMode/TestKeyboard\.cs$'; Classes = @('LobbyMultiTests'); Tests = @('ChainRushTests.TestKeyboard_', 'ChainRushFlowTests.Lobby_RunnerPage_LeftAndRightArrows'); Why = '시험용 키보드 (LobbyMultiTests 와 ChainRushTests·ChainRushFlowTests 의 키 시험만 쓴다)'; Fingerprint = $false; Note = 'Run Device Input Tests 도 1회 돌린다 (키 시험 4개는 Device 라 여기서 고르지 않는다)' }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/LossyRelay\.cs$'; Classes = @('LobbyMultiTests', 'NetReconcileTests'); Why = '유실 회선 흉내 (이 둘만 쓴다)'; Fingerprint = $false }
     @{ Pattern = '^' + $scripts + 'Tests/PlayMode/(\w+)\.cs$';      Own = $true;  Why = '테스트 클래스 파일' }
     @{ Pattern = '^' + $scripts + 'Runtime/Net/';                   Classes = $net + @('LobbyMultiTests'); Why = 'ProtoHarness.Net (다른 런타임·에디터 어셈블리가 참조하지 않는다)' }
@@ -807,7 +808,7 @@ function Get-CrossFileReferences([string]$own) {
 # those tests are required (one hop, 2-2 rule 5). Warns only (one summary line per changed path): a name
 # clash must not widen the run.
 function Get-ReferenceDrift([hashtable]$byPath, [System.Collections.Generic.List[string]]$finalClasses) {
-    $skip = @('ShortcutBot', 'TestRoad', 'StateTrace', 'TestLogs', 'LossyRelay') + $explicitOnly + $allOnly
+    $skip = @('ShortcutBot', 'TestRoad', 'StateTrace', 'TestLogs', 'LossyRelay', 'TestKeyboard') + $explicitOnly + $allOnly
     $files = Get-PlayFiles
     $methodCache = @{}
     $memberCache = @{}
