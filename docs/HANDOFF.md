@@ -50,7 +50,7 @@
    - Antigravity: 시범 ②(다음 아트 킷 렌더 검수 1건), `.agents/` 정의(시범 뒤), `docs/RULES/CODEX-AGY.md` 의 "확인 못 한 것".
    - Codex: 실제 사용량 소진 원문은 얻었다(2026-12-25 "묶음 2-d-1", 래퍼 종료 코드 13). `jobId` 특정 방법, `codex-unity.ps1` 10 뒤 `-ResumeLast`·sparse 사용, `codex-wait.ps1` 무활동(3)·자정 넘김, `codex -c mcp_servers.blender.enabled=true` 실호출.
    - 훅·래퍼 미실증(2026-11-28·12-04·12-06): 훅 실패 동작·`onFailure: block`, SessionStart `resume`·서브에이전트 훅, `Invoke-GitQuery` 타임아웃, linked 트리 `agy-run` 위반 탐지·`-Role fix`·`-Resume`, `agent-relay` 타임아웃·`is_error=true`, 파견 기록 자리가 폴더인 경우, TOCTOU 한계.
-   - 테스트: `Device` 테스트 미실행 원인(다음 마일스톤 XML 로 확인), `Token refresh` 경고가 실제로 날 때 `TestLogs.AssertNoUnexpected()` 통과 확인과 음성·LogType 테스트 제안(2026-12-21).
+   - 테스트: 키를 누르는 시험 7개를 창 포커스와 무관하게 — 구현·검증했고 커밋 전이다(`fix/key-input-tests`, `docs/PROPOSAL_M7_MULTIPLAYER.md` 8-26 (7)). 남은 것: 커밋, 리뷰, 병합. `Device` 시험 4개를 병합 조건에 다시 넣을지는 v0.8 전체 실행 뒤에 정한다. `Device` 테스트 미실행 원인(다음 마일스톤 XML 로 확인), `Token refresh` 경고가 실제로 날 때 `TestLogs.AssertNoUnexpected()` 통과 확인과 음성·LogType 테스트 제안(2026-12-21).
    - 보류: 큰 셸 출력 규칙(D6), Codex·agy 세션 초기 로드 실측, cowork 플러그인 스킬 2종 숨기기.
 8. **사용자가 적은 기능·콘텐츠 후보** (범위·순서는 각각 §3-2 요청서에서):
    - **맵별 장식 보충** — 5트랙 1차 끝. 남은 것:
