@@ -38,7 +38,9 @@ namespace ProtoHarness.Net.Client
         private const double SilenceFrameSeconds = 0.5d;
         // How long the connection may stay open after the server's reason, which it closes in the same frame (LeaveIfLetGo).
         private const double ClosingSeconds = 1d;
-        // With the race over for everybody, a server that answers nothing for this long has let go: a dozen requests.
+        // With the race over for everybody, a server that answers nothing for this long has let go: a dozen requests. No less than
+        // the server's usual time with the results (-raceResultSeconds, 3): a client that only missed the answers finds the room
+        // new when it comes back. On a server with a longer time, or none, it may be told that the race has started.
         private const double UnansweredSeconds = 3d;
         // How long the last messages get to leave before the process ends after a fault, a timeout or leaving the race.
         private const float QuitSeconds = 1f;

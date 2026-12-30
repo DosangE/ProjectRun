@@ -765,6 +765,13 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That(MultiLaunch.Current.Results[0].Status, Does.EndWith("확정"), "Premise: the last places are there.");
             yield return new WaitForSecondsRealtime(5f);
             Assert.That((client.LeftRace, Hud().OffersRaceAgain, IsKept(server, 0)), Is.EqualTo((false, false, true)), "The server still answers.");
+            // Two seconds without an answer are too few, and the next answer starts the count again.
+            relay.LosesAllToClients = true;
+            yield return new WaitForSecondsRealtime(2f);
+            Assert.That(client.LeftRace, Is.False, "After 2 s without an answer.");
+            relay.LosesAllToClients = false;
+            yield return new WaitForSecondsRealtime(2f);
+            Assert.That((client.LeftRace, IsKept(server, 0)), Is.EqualTo((false, true)), "It answers again.");
             relay.LosesAllToClients = true;
             float from = Time.realtimeSinceStartup;
             yield return Until(() => Hud().OffersRaceAgain, 5f);
@@ -772,6 +779,8 @@ namespace ProtoHarness.Tests.PlayMode
             yield return null;
             TestContext.WriteLine($"another race offered {again:F2} s after the last answer ({client.LeftBecause})");
             Assert.That((Hud().OffersRaceAgain, client.LeftBecause, MultiLaunch.Current.ResultsNotice), Is.EqualTo((true, RaceClient.ConnectionLostReason, "")), $"After {again:F2} s.");
+            // 3 seconds from the last answer, which came up to a quarter of a second before the line went.
+            Assert.That(again, Is.GreaterThan(2.5f), "Too soon: the server may still have it.");
             Hud().LeaveRace();
             yield return UntilBackInTheLobby("");
         }
@@ -880,6 +889,7 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Until(() => client.Finished && client.WorldOf(0).HasFinished, 10f);
             yield return null;
             Assert.That(MultiLaunch.Current.ResultsNotice, Is.Empty);
+            Assert.That(MultiLaunch.Current.Results.Count, Is.EqualTo(1), "Premise: the results are made up, and stay as they are.");
             // The lobby's client has room for no second racer here, so the last standings it heard are given one.
             typeof(RaceClient).GetField("standings", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(client,
                 new[] { client.Standings[0], new RaceStandings.Entry(RaceStandings.Status.Running, -1, 0, false) });
@@ -1084,6 +1094,9 @@ namespace ProtoHarness.Tests.PlayMode
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
             yield return null;
             yield return null;
+            // A press was lost once and nothing told why (2026-12-29): the game reads the current keyboard, whichever that is.
+            if (Keyboard.current != keyboard || !keyboard[key].isPressed)
+                TestContext.WriteLine($"{key} may not have reached the game: current keyboard {Keyboard.current?.name ?? "none"}, the test's {keyboard.name} (enabled {keyboard.enabled}, pressed {keyboard[key].isPressed}), focused {Application.isFocused}");
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             yield return null;
             yield return null;
