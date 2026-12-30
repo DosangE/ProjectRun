@@ -11,8 +11,8 @@ namespace ProtoHarness.Tests.PlayMode
     // disables keyboards and hands their keys to the editor, so presses were lost whenever the editor was behind another window
     // (docs/DECISIONS.md 2026-12-30). It leaves both alone only with these two settings together; they are put back by Dispose,
     // and by the package itself when play ends.
-    // Assert in the test's own body, or Dispose in TearDown: when a nested coroutine throws, the test runner never runs the
-    // finally (or using) of the test around it.
+    // Dispose in TearDown: when a nested coroutine throws, or on a timeout, the test runner never runs the finally (or using) of
+    // the test around it.
     internal sealed class TestKeyboard : IDisposable
     {
         private readonly Keyboard before;
@@ -42,12 +42,14 @@ namespace ProtoHarness.Tests.PlayMode
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(keys));
         }
 
-        // A frame or more after Hold: the game sees those keys down. Without this, "the key does nothing" also passes when the
-        // key never arrived.
+        // A frame or more after Hold: the game sees those keys down and no others. Without this, "the key does nothing" also passes
+        // when the key never arrived, or was still down from the press before.
         public void AssertHeld()
         {
-            Assert.That(Keyboard.current == keyboard && held.All(key => keyboard[key].isPressed), Is.True,
-                $"{string.Join("+", held)} did not reach the game: current keyboard {Keyboard.current?.name ?? "none"}, the test's {keyboard.name} (enabled {keyboard.enabled}), focused {Application.isFocused}.");
+            string down = string.Join("+", keyboard.allKeys.Where(key => key != null && key.isPressed).Select(key => key.keyCode).OrderBy(key => key));
+            string expected = string.Join("+", held.OrderBy(key => key));
+            Assert.That(Keyboard.current == keyboard && down == expected, Is.True,
+                $"The game should see '{expected}' down but sees '{down}': current keyboard {Keyboard.current?.name ?? "none"}, the test's {keyboard.name} (enabled {keyboard.enabled}), focused {Application.isFocused}.");
         }
 
         public void Dispose()

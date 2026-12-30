@@ -1070,6 +1070,7 @@ namespace ProtoHarness.Tests.PlayMode
             keyboard.Hold();
             yield return null;
             yield return null;
+            keyboard.AssertHeld();
         }
 
         private static LobbyMenu Lobby() => Find<LobbyMenu>(SceneManager.GetActiveScene());
