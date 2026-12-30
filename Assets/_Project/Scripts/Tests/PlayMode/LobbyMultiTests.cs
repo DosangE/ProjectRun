@@ -710,11 +710,77 @@ namespace ProtoHarness.Tests.PlayMode
             Assert.That((client.Finished, MultiLaunch.Current.Results[0].Status.EndsWith("확정"), client.LeftRace), Is.EqualTo((true, true, false)), $"After {places:F2} s: {MultiLaunch.Current.Results[0].Status}, {client.LeftBecause}");
             // The client may not have heard yet that it was sent away.
             Assert.That(IsKept(server, 0), Is.True, $"The places came after {places:F2} s, when the server had let go.");
-            yield return Until(() => Hud().OffersRaceAgain, 40f);
+            // 3 seconds with the results, and at most 3 more when neither the reason nor the closing came (RaceClient.LeaveIfLetGo).
+            yield return Until(() => Hud().OffersRaceAgain, 8f);
             float again = Time.realtimeSinceStartup - from;
+            yield return null;
             TestContext.WriteLine($"in the room after {room:F2} s; the last places {places:F2} s after the finish, another race offered after {again:F2} s ({client.LeftBecause}); lost {relay.LostToServer} to the server and {relay.LostToClients} to the client, passed {relay.Passed}");
-            Assert.That(Hud().OffersRaceAgain, Is.True);
+            Assert.That((Hud().OffersRaceAgain, MultiLaunch.Current.ResultsNotice), Is.EqualTo((true, "")), $"After {again:F2} s, {client.LeftBecause}.");
             Assert.That((relay.LostToServer > 0, relay.LostToClients > 0, relay.Failure), Is.EqualTo((true, true, (Exception)null)), "Premise: the line loses packets both ways.");
+            Hud().LeaveRace();
+            yield return UntilBackInTheLobby("");
+        }
+
+        // The server says why it lets go and closes the connection in the same frame, each only once. The reason alone is enough
+        // for the client, which does not wait for the transport to miss the server (30 s), and the room takes the player back.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Multi_OnlyTheClosingIsLost_OffersAnotherRaceSoon_InTheSameRoom()
+        {
+            RaceServer server = null;
+            yield return StartServer(7927, 1, made => server = made, results: 3d);
+            relay = new LossyRelay(7927, 0d, 0, 0, 1) { LosesClosings = true };
+            Join(relay.Port);
+            yield return UntilRacing(20);
+            RaceClient client = Client();
+            Finish(server);
+            float from = Time.realtimeSinceStartup;
+            yield return Until(() => Hud().OffersRaceAgain, 6f);
+            float again = Time.realtimeSinceStartup - from;
+            yield return null;
+            TestContext.WriteLine($"another race offered after {again:F2} s ({client.LeftBecause})");
+            Assert.That(relay.ClosingsLost, Is.GreaterThan(0), "Premise: the server closed the connection, and the client did not hear it.");
+            Assert.That((Hud().OffersRaceAgain, client.LeftBecause, MultiLaunch.Current.ResultsNotice), Is.EqualTo((true, RaceServer.OverReason, "")), $"After {again:F2} s.");
+            Hud().RaceAgain();
+            yield return Until(() => client == null && SceneManager.GetActiveScene().name == RaceLaunch.LobbyScene, 20f);
+            yield return UntilInTheRoom();
+            Assert.That(HasClient(server, 0), Is.True);
+            Lobby().Back();
+            yield return UntilBackInTheLobby("");
+        }
+
+        // Neither the reason nor the closing comes: with the race over for everybody, a server that no longer answers has let go,
+        // and there is nothing to tell the player. One that still answers has not, however long it takes.
+        [UnityTest, Timeout(180000)]
+        public IEnumerator Multi_NothingMoreComesAfterTheRace_OffersAnotherRaceSoon_AndSaysNothing()
+        {
+            RaceServer server = null;
+            // No time for the results: this server never lets go by itself.
+            yield return StartServer(7928, 1, made => server = made);
+            relay = new LossyRelay(7928, 0d, 0, 0, 1);
+            Join(relay.Port);
+            yield return UntilRacing(20);
+            RaceClient client = Client();
+            Finish(server);
+            yield return Until(() => client.Finished && MultiLaunch.Current.Results[0].Status.EndsWith("확정"), 10f);
+            Assert.That(MultiLaunch.Current.Results[0].Status, Does.EndWith("확정"), "Premise: the last places are there.");
+            yield return new WaitForSecondsRealtime(5f);
+            Assert.That((client.LeftRace, Hud().OffersRaceAgain, IsKept(server, 0)), Is.EqualTo((false, false, true)), "The server still answers.");
+            // Two seconds without an answer are too few, and the next answer starts the count again.
+            relay.LosesAllToClients = true;
+            yield return new WaitForSecondsRealtime(2f);
+            Assert.That(client.LeftRace, Is.False, "After 2 s without an answer.");
+            relay.LosesAllToClients = false;
+            yield return new WaitForSecondsRealtime(2f);
+            Assert.That((client.LeftRace, IsKept(server, 0)), Is.EqualTo((false, true)), "It answers again.");
+            relay.LosesAllToClients = true;
+            float from = Time.realtimeSinceStartup;
+            yield return Until(() => Hud().OffersRaceAgain, 5f);
+            float again = Time.realtimeSinceStartup - from;
+            yield return null;
+            TestContext.WriteLine($"another race offered {again:F2} s after the last answer ({client.LeftBecause})");
+            Assert.That((Hud().OffersRaceAgain, client.LeftBecause, MultiLaunch.Current.ResultsNotice), Is.EqualTo((true, RaceClient.ConnectionLostReason, "")), $"After {again:F2} s.");
+            // 3 seconds from the last answer, which came up to a quarter of a second before the line went.
+            Assert.That(again, Is.GreaterThan(2.5f), "Too soon: the server may still have it.");
             Hud().LeaveRace();
             yield return UntilBackInTheLobby("");
         }
@@ -808,7 +874,8 @@ namespace ProtoHarness.Tests.PlayMode
         }
 
 
-        // The places may be old when the connection is lost, and the results say that it was. ESC leaves them at once.
+        // While somebody still races the places may be old when the connection is lost, and the results say that it was. ESC
+        // leaves them at once.
         [UnityTest, Timeout(120000)]
         public IEnumerator Result_WhenTheServerIsLost_SaysSo_AndEscapeLeaves()
         {
@@ -822,6 +889,10 @@ namespace ProtoHarness.Tests.PlayMode
             yield return Until(() => client.Finished && client.WorldOf(0).HasFinished, 10f);
             yield return null;
             Assert.That(MultiLaunch.Current.ResultsNotice, Is.Empty);
+            Assert.That(MultiLaunch.Current.Results.Count, Is.EqualTo(1), "Premise: the results are made up, and stay as they are.");
+            // The lobby's client has room for no second racer here, so the last standings it heard are given one.
+            typeof(RaceClient).GetField("standings", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(client,
+                new[] { client.Standings[0], new RaceStandings.Entry(RaceStandings.Status.Running, -1, 0, false) });
             Shutdown(server);
             yield return Until(() => hud.OffersRaceAgain, 5f);
             yield return null;
@@ -1023,6 +1094,9 @@ namespace ProtoHarness.Tests.PlayMode
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
             yield return null;
             yield return null;
+            // A press was lost once and nothing told why (2026-12-29): the game reads the current keyboard, whichever that is.
+            if (Keyboard.current != keyboard || !keyboard[key].isPressed)
+                TestContext.WriteLine($"{key} may not have reached the game: current keyboard {Keyboard.current?.name ?? "none"}, the test's {keyboard.name} (enabled {keyboard.enabled}, pressed {keyboard[key].isPressed}), focused {Application.isFocused}");
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             yield return null;
             yield return null;

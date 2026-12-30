@@ -36,6 +36,12 @@ namespace ProtoHarness.Net.Client
         private const double SilenceSeconds = 10d;
         // The most one frame adds to the silence: when this process stood still, it was not the server that was silent.
         private const double SilenceFrameSeconds = 0.5d;
+        // How long the connection may stay open after the server's reason, which it closes in the same frame (LeaveIfLetGo).
+        private const double ClosingSeconds = 1d;
+        // With the race over for everybody, a server that answers nothing for this long has let go: a dozen requests. No less than
+        // the server's usual time with the results (-raceResultSeconds, 3): a client that only missed the answers finds the room
+        // new when it comes back. On a server with a longer time, or none, it may be told that the race has started.
+        private const double UnansweredSeconds = 3d;
         // How long the last messages get to leave before the process ends after a fault, a timeout or leaving the race.
         private const float QuitSeconds = 1f;
 
@@ -95,6 +101,9 @@ namespace ProtoHarness.Net.Client
         private readonly RaceClock clock = new RaceClock();
         private bool started;
         private double nextTimeRequestAt;
+        private double letGoCheckedAt;
+        private double reasonHeldSeconds;
+        private double unansweredSeconds;
         private long undelivered;
         private bool began;
         private bool ranInBackground;
@@ -141,6 +150,17 @@ namespace ProtoHarness.Net.Client
         public IReadOnlyList<RaceStandings.Entry> Standings => standings;
         public int You => you;
         public int StandingsReceived => standingsReceived;
+        // Nobody races any more, by the last standings heard: no place changes after that, and the server lets everybody go.
+        public bool IsRaceOver
+        {
+            get
+            {
+                if (standings == null) return false;
+                for (int i = 0; i < standings.Length; i++)
+                    if (standings[i].Status == RaceStandings.Status.Waiting || standings[i].Status == RaceStandings.Status.Running) return false;
+                return true;
+            }
+        }
         public IReadOnlyList<int> Order => order;
         public int OrderTick => orderTick;
         public int OrderReceived => orderReceived;
@@ -312,9 +332,9 @@ namespace ProtoHarness.Net.Client
             opponentScenes.Clear();
         }
 
-        private void Reject(string reason)
+        private void Reject(string reason, string detail = "")
         {
-            Leave(reason);
+            Leave(reason, detail);
             Disconnect();
         }
 
@@ -688,6 +708,32 @@ namespace ProtoHarness.Net.Client
         {
             RaceWire.DecodeTimeAnswer(RaceNetwork.Read(reader), out double sentAt, out double serverTime);
             clock.AddSample(sentAt, serverTime, Time.realtimeSinceStartupAsDouble);
+            unansweredSeconds = 0d;
+        }
+
+        // The server says why it lets a client go and closes the connection in the same frame, and neither is sent again when it
+        // is lost. Without the closing the transport would miss the server only after 30 seconds. True when this client has left.
+        private bool LeaveIfLetGo(double now)
+        {
+            double passed = Math.Min(now - letGoCheckedAt, SilenceFrameSeconds);
+            letGoCheckedAt = now;
+            string reason = manager.DisconnectReason;
+            if (RaceServer.IsDisconnectReason(reason))
+            {
+                reasonHeldSeconds += passed;
+                if (reasonHeldSeconds < ClosingSeconds) return false;
+                Reject(reason, $": the connection was still open {reasonHeldSeconds:F1} s after the server's reason.");
+                return true;
+            }
+            if (!IsRaceOver)
+            {
+                unansweredSeconds = 0d;
+                return false;
+            }
+            unansweredSeconds += passed;
+            if (unansweredSeconds < UnansweredSeconds) return false;
+            Reject(ConnectionLostReason, $": the race is over and the server has not answered for {unansweredSeconds:F1} s.");
+            return true;
         }
 
         private void OnGo(ulong sender, FastBufferReader reader)
@@ -999,6 +1045,8 @@ namespace ProtoHarness.Net.Client
             double now = Time.realtimeSinceStartupAsDouble;
             if (started) AskForTime(now);
             delayed.Pump(now);
+            // A client that broke stays as it is (Leave).
+            if (started && (predictor == null || !predictor.Faulted) && LeaveIfLetGo(now)) return;
             if (predictor == null)
             {
                 if (started && quitWhenDone && timeoutSeconds > 0f && !gaveUp && Time.realtimeSinceStartup - connectedAt > timeoutSeconds)

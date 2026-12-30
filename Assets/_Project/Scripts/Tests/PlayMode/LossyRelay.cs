@@ -23,6 +23,9 @@ namespace ProtoHarness.Tests.PlayMode
 
         // Windows reports a port that nobody listens on (yet, or any more) as an error of the next receive; off with this.
         private const int UdpConnectionReset = -1744830452;
+        // How Unity Transport 2.7.4 closes a connection: a packet of this first byte and an 8 byte token (SimpleConnectionLayer).
+        private const byte ClosingType = 2;
+        private const int ClosingBytes = 9;
 
         private readonly Socket front;
         private readonly EndPoint server;
@@ -38,7 +41,8 @@ namespace ProtoHarness.Tests.PlayMode
         private readonly Thread thread;
         private volatile bool stopping;
         private volatile Exception failure;
-        private int lostToServer, lostToClients, passed;
+        private int lostToServer, lostToClients, passed, closingsLost;
+        private volatile bool losesClosings, losesAllToClients;
 
         // serverPort: where the server listens. delayMs: each way, plus 0..jitterMs drawn for each packet, so packets overtake each other. loss: 0 to 1, each way.
         public LossyRelay(ushort serverPort, double loss, int delayMs, int jitterMs, int seed)
@@ -61,6 +65,10 @@ namespace ProtoHarness.Tests.PlayMode
         public int LostToServer => Volatile.Read(ref lostToServer);
         public int LostToClients => Volatile.Read(ref lostToClients);
         public int Passed => Volatile.Read(ref passed);
+        // Whatever the draws say: the server's closing packets are lost, or from now on everything it sends.
+        public bool LosesClosings { set => losesClosings = value; }
+        public bool LosesAllToClients { set => losesAllToClients = value; }
+        public int ClosingsLost => Volatile.Read(ref closingsLost);
         // What ended the thread before Dispose did; null while it works.
         public Exception Failure => failure;
 
@@ -125,7 +133,9 @@ namespace ProtoHarness.Tests.PlayMode
                 clients.Add(back, from);
             }
             int wait = delayMs + (jitterMs > 0 ? random.Next(jitterMs + 1) : 0);
-            if (random.NextDouble() < loss)
+            bool closing = !toServer && losesClosings && length == ClosingBytes && buffer[0] == ClosingType;
+            if (closing) Interlocked.Increment(ref closingsLost);
+            if (random.NextDouble() < loss || closing || (!toServer && losesAllToClients))
             {
                 if (toServer) Interlocked.Increment(ref lostToServer);
                 else Interlocked.Increment(ref lostToClients);

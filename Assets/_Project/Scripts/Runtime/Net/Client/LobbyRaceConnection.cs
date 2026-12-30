@@ -111,7 +111,7 @@ namespace ProtoHarness.Net.Client
             {
                 string because = client.LeftRace ? client.LeftBecause : RaceClient.ConnectionLostReason;
                 if (!client.Finished) End(TextOf(because));
-                else if (resultsNotice == null) resultsNotice = because == RaceServer.OverReason ? "" : TextOf(because);
+                else if (resultsNotice == null) resultsNotice = IsNoNews(because) ? "" : TextOf(because);
                 return;
             }
             if (client.Connected || Time.realtimeSinceStartup - beganAt < ConnectSeconds) return;
@@ -134,6 +134,11 @@ namespace ProtoHarness.Net.Client
             joinsAgain = true;
             End("");
         }
+
+        // With the race over for everybody no place changes any more, so a lost connection takes nothing from the results; the
+        // server's reason may just have been lost on the way (RaceClient.LeaveIfLetGo).
+        private bool IsNoNews(string because) =>
+            because == RaceServer.OverReason || (client.LeftRace && because == RaceClient.ConnectionLostReason && client.IsRaceOver);
 
         // As the HUD sees it (ChainRushHud): by this player's own world.
         private bool IsOwnRunOver
